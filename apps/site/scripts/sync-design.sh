@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# Pull the latest Lorx design handoff from the OpenDesign project into design-source/.
+set -euo pipefail
+SRC="${LORX_DESIGN_SRC:-$HOME/dev/tools/open-design/.od/projects/83a10b67-0c85-4097-af6d-0cdc1e22cf47/lorx}"
+DST="$(cd "$(dirname "$0")/.." && pwd)"
+rsync -a --delete --exclude '*.artifact.json' "$SRC/site/" "$DST/design-source/site/"
+rsync -a "$SRC/brand-spec.md" "$SRC/index.html" "$DST/design-source/"
+rsync -a --delete "$SRC/fonts/" "$DST/design-source/fonts/"
+rsync -a --delete "$SRC/assets/" "$DST/design-source/assets/"
+rsync -a "$SRC/fonts/" "$DST/public/fonts/"
+rsync -a "$SRC/assets/people/" "$DST/public/assets/people/"
+rsync -a "$SRC/site/press/" "$DST/public/press/"
+cp "$SRC/brand-spec.md" "$DST/public/brand-spec.md"
+sed "s#url('../../fonts/#url('/fonts/#g" "$DST/design-source/site/css/lorx.css" > "$DST/public/css/lorx.css"
+echo "synced from $SRC"

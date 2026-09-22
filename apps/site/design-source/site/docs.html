@@ -1,0 +1,411 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Docs · Lorx</title>
+<meta name="description" content="Docs and guides for Lorx: repositories, ci.yml, review rules, the bit CLI, Projects, agents and security." />
+<script>(function(){try{var q=new URLSearchParams(location.search).get("theme"),t=(q==="dark"||q==="light")?q:localStorage.getItem("lorx-theme");if(t!=="dark"&&t!=="light")t=matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light";document.documentElement.dataset.theme=t}catch(e){}})()</script>
+<meta name="color-scheme" content="light dark" />
+<link rel="stylesheet" href="css/lorx.css" />
+<style>
+  .search { position: relative; max-width: 680px; margin: 36px auto 0; }
+  .search svg { position: absolute; left: 26px; top: 50%; width: 22px; height: 22px; margin-top: -11px; color: var(--muted); pointer-events: none; }
+  .search input { width: 100%; height: 72px; padding: 0 130px 0 64px; border-radius: 999px; border: 1.5px solid transparent; background: var(--surface); box-shadow: var(--shadow); font-size: 18px; font-weight: 500; }
+  .search input:focus { outline: none; border-color: var(--accent); }
+  .search kbd { position: absolute; right: 24px; top: 50%; transform: translateY(-50%); padding: 4px 10px; border-radius: 8px; background: var(--tint); font: 600 13px var(--font); color: var(--muted); }
+  .popular { margin-top: 18px; display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; font-size: 14px; color: var(--muted); }
+  .popular button { color: var(--ink-2); font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
+  .popular button:hover { color: var(--accent-text); }
+  .cats { display: grid; grid-template-columns: repeat(5, 1fr); gap: 16px; }
+  .cat { display: grid; gap: 14px; padding: 26px; border-radius: 26px; background: var(--surface); box-shadow: var(--shadow-sm); text-align: left; transition: transform .2s, box-shadow .2s, background .2s; }
+  .cat:hover { transform: translateY(-3px); box-shadow: var(--shadow); }
+  .cat[aria-pressed="true"] { background: var(--ink); color: var(--on-fill); }
+  .cat[aria-pressed="true"] .ico { background: var(--surface); color: var(--fg); }
+  .cat b { font-size: 18px; } .cat > span:not(.ico) { font-size: 14px; color: var(--muted); } .cat[aria-pressed="true"] > span:not(.ico) { color: var(--on-dark-2); }
+  .results-head { margin: 56px 0 20px; display: flex; justify-content: space-between; align-items: baseline; gap: 20px; flex-wrap: wrap; }
+  .results-head p { font-size: 15px; color: var(--muted); }
+  .clear { font-weight: 600; color: var(--accent-text); } .clear:hover { text-decoration: underline; }
+  .articles { display: grid; grid-template-columns: repeat(2, 1fr); gap: 14px; }
+  .article { display: flex; align-items: center; gap: 18px; padding: 22px 24px; border-radius: 22px; background: var(--tint); text-align: left; width: 100%; transition: background .18s; }
+  .article:hover { background: var(--tint-2); }
+  .article .ico { width: 46px; height: 46px; background: var(--surface); color: var(--accent-text); }
+  .article .ico svg { width: 20px; height: 20px; }
+  .article b { display: block; font-size: 17px; font-weight: 600; } .article small { font-size: 13px; color: var(--muted); }
+  .article > svg { margin-left: auto; width: 20px; height: 20px; flex: none; color: var(--muted); }
+  .article mark { background: var(--accent-soft); color: inherit; border-radius: 4px; padding: 0 2px; }
+  .no-results { display: none; padding: 50px; text-align: center; border-radius: 26px; background: var(--tint); }
+  .no-results.show { display: block; }
+  .guides .card { display: flex; flex-direction: column; min-height: 340px; }
+  .guides .card h3 { margin-top: auto; }
+  .guides .kicker { font-size: 13px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; }
+  .guides .card .link { margin-top: 22px; }
+  .card.violet .link, .card.dark .link { color: var(--on-fill); }
+  .help-band { display: grid; grid-template-columns: 1fr auto; gap: 30px; align-items: center; padding: 48px 56px; border-radius: var(--r-lg); background: var(--surface); box-shadow: var(--shadow-sm); }
+  .help-band h2 { font-size: 34px; } .help-band p { margin-top: 10px; color: var(--muted); }
+  dialog.reader { width: min(720px, calc(100% - 32px)); max-height: calc(100% - 64px); padding: 0; border: 0; border-radius: 32px; background: var(--surface); color: var(--fg); box-shadow: var(--shadow); }
+  dialog.reader::backdrop { background: color-mix(in oklch, var(--shadow-c) 45%, transparent); backdrop-filter: blur(4px); }
+  .reader-in { padding: 44px 48px 40px; }
+  .reader-top { display: flex; justify-content: space-between; align-items: center; }
+  .reader-close { width: 44px; height: 44px; border-radius: 50%; background: var(--tint); display: grid; place-items: center; font-size: 22px; line-height: 1; }
+  .reader-close:hover { background: var(--tint-2); }
+  .reader h2 { margin-top: 18px; font-size: 34px; line-height: 1.15; }
+  .reader .body p + p, .reader .body ol { margin-top: 14px; }
+  .reader .body { margin-top: 20px; }
+  .reader ol { padding-left: 22px; display: grid; gap: 8px; }
+  .helpful { margin-top: 32px; padding-top: 24px; border-top: 1px solid var(--border); display: flex; align-items: center; gap: 12px; flex-wrap: wrap; font-size: 15px; color: var(--muted); }
+  @media (max-width: 1180px) { .cats { grid-template-columns: repeat(3, 1fr); } }
+  @media (max-width: 920px) { .cats { grid-template-columns: 1fr 1fr; } .articles { grid-template-columns: 1fr; } .help-band { grid-template-columns: 1fr; padding: 32px; } .reader-in { padding: 30px 24px; } .search kbd { display: none; } .search input { padding-right: 24px; } }
+</style>
+<style>
+  :root { --mono: 'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, monospace; --t-ok: oklch(0.82 0.14 158); --t-high: oklch(0.76 0.15 32); --t-low: oklch(0.8 0.1 235); --term: oklch(0.2 0.012 205); }
+  code { font-family: var(--mono); font-size: .9em; }
+</style>
+<style>
+.reader .body p, .reader .body li { overflow-wrap: anywhere; }
+  .cats { grid-template-columns: repeat(3, 1fr) !important; }
+  @media (max-width: 920px) { .cats { grid-template-columns: 1fr 1fr !important; } }
+</style>
+</head>
+<body data-page="docs">
+<div data-slot="nav"></div>
+<div class="glow soft" aria-hidden="true"><i class="g-base"></i><i class="g-lilac"></i><i class="g-violet"></i><i class="g-peri"></i><i class="g-peach"></i><i class="g-mint"></i></div>
+
+<main id="main">
+  <header class="page-head container" data-od-id="docs-head" style="padding-bottom:80px">
+    <nav class="crumbs" aria-label="Breadcrumb"><a href="index.html">Home</a><span aria-hidden="true">/</span><span aria-current="page">Docs</span></nav>
+    <h1 class="display">How can we help?</h1>
+    <div class="search" role="search"><svg><use href="#i-search"/></svg><label for="q" class="sr-only">Search the docs</label><input id="q" type="search" placeholder="Search for remotes, ci.yml, review rules, agents…" autocomplete="off" /><kbd>/</kbd></div>
+    <p class="popular">Popular: <button data-q="remote">add a remote</button><button data-q="ci.yml">ci.yml</button><button data-q="LX-123">link issues</button><button data-q="lorx serve">lorx serve</button></p>
+  </header>
+
+  <section class="container" id="help" data-od-id="docs-centre">
+    <div class="cats" role="group" aria-label="Filter by topic">
+      <button class="cat" aria-pressed="false" data-cat="start"><span class="ico"><svg><use href="#i-repo"/></svg></span><b>Getting started</b><span>Repos, remotes, lorx serve</span></button>
+      <button class="cat" aria-pressed="false" data-cat="actions"><span class="ico"><svg><use href="#i-actions"/></svg></span><b>Actions</b><span>ci.yml, speed, runners</span></button>
+      <button class="cat" aria-pressed="false" data-cat="review"><span class="ico"><svg><use href="#i-review"/></svg></span><b>Review</b><span>Findings, rules, models</span></button>
+      <button class="cat" aria-pressed="false" data-cat="bit"><span class="ico"><svg><use href="#i-terminal"/></svg></span><b>bit CLI</b><span>Install, commands, local runs</span></button>
+      <button class="cat" aria-pressed="false" data-cat="projects"><span class="ico"><svg><use href="#i-doc"/></svg></span><b>Projects &amp; agents</b><span>Issues, planning, agents</span></button>
+      <button class="cat" aria-pressed="false" data-cat="security"><span class="ico"><svg><use href="#i-shield"/></svg></span><b>Security</b><span>Secrets, sandboxes, storage</span></button>
+    </div>
+    <div class="results-head"><h2 class="h3" data-results-title>All articles</h2><p><span data-count></span> <button class="clear" data-clear hidden>· Clear filters</button></p></div>
+    <div class="articles" data-articles></div>
+    <div class="no-results" data-none><h3 class="h3">No articles match that search</h3><p class="body" style="margin-top:10px">Try a different word, or <a href="company.html#contact" class="link">contact our team</a>.</p></div>
+  </section>
+
+  <section class="section container guides" id="guides" data-od-id="guides">
+    <div class="sec-head"><div><span class="tag">Guides</span><h2 class="h2" style="margin-top:20px">Get more from Lorx</h2></div><p class="body">Longer walkthroughs for the things people ask about most.</p></div>
+    <div class="grid-3">
+      <div class="card dark lift reveal"><span class="kicker" style="color:var(--on-dark-2)">Getting started</span><h3>Move a repository from another forge</h3><button class="link" data-open="migrate">Read guide <svg><use href="#i-arrow"/></svg></button></div>
+      <div class="card violet lift reveal"><span class="kicker">Actions</span><h3>Port a GitHub Actions workflow to Lorx</h3><button class="link" data-open="port">Read guide <svg><use href="#i-arrow"/></svg></button></div>
+      <div class="card lift reveal"><span class="kicker" style="color: var(--accent-text)">Review</span><h3>Write review rules your team will trust</h3><button class="link" data-open="rules">Read guide <svg><use href="#i-arrow"/></svg></button></div>
+    </div>
+  </section>
+
+  <section class="container" data-od-id="docs-contact">
+    <div class="help-band"><div><h2>Still stuck?</h2><p>Open an issue or start a discussion, and someone from the team will get back to you.</p></div><div style="display:flex;gap:12px;flex-wrap:wrap"><a href="company.html#contact" class="btn btn-accent btn-lg">Contact us</a><a href="https://github.com/hallelx2/lorx" class="btn btn-ghost btn-lg">Open an issue</a></div></div>
+  </section>
+</main>
+
+<dialog class="reader" id="reader" aria-labelledby="reader-title">
+  <div class="reader-in">
+    <div class="reader-top"><span class="tag" data-r-cat></span><button class="reader-close" aria-label="Close article" data-close>×</button></div>
+    <h2 id="reader-title" data-r-title></h2>
+    <div class="body" data-r-body></div>
+    <div class="helpful"><span>Was this helpful?</span><button class="btn btn-sm btn-ghost" data-vote>Yes</button><button class="btn btn-sm btn-ghost" data-vote>No</button></div>
+  </div>
+</dialog>
+
+<div data-slot="footer"></div>
+<script src="js/lorx.js"></script>
+<script>
+  const ICON = {"start": "i-repo", "actions": "i-actions", "review": "i-review", "bit": "i-terminal", "projects": "i-doc", "security": "i-shield"};
+  const LABEL = {"start": "Getting started", "actions": "Actions", "review": "Review", "bit": "bit CLI", "projects": "Projects & agents", "security": "Security", "guide": "Guide"};
+  const A = [
+ {
+  "id": "first-repo",
+  "cat": "start",
+  "t": "Create your first repository and push",
+  "b": [
+   "Every Lorx repository is a plain git repository, so pushing to it works with any git client.",
+   [
+    "Create an empty repository from the web app.",
+    "Add it as a remote: git remote add origin https://lorx.dev/you/app.git",
+    "Push your branch: git push -u origin main"
+   ]
+  ]
+ },
+ {
+  "id": "remotes",
+  "cat": "start",
+  "t": "Add Lorx as a git remote over HTTPS or SSH",
+  "b": [
+   "Use HTTPS with a personal token, or SSH with a key you add under Settings → Keys.",
+   "HTTPS: git remote add origin https://lorx.dev/you/app.git",
+   "SSH: git remote add origin git@lorx.dev:you/app.git"
+  ]
+ },
+ {
+  "id": "mirror",
+  "cat": "start",
+  "t": "Move a repository with git push --mirror",
+  "b": [
+   "Mirroring copies every branch, tag and commit exactly as it is.",
+   [
+    "git clone --mirror <old-forge-url>",
+    "cd app.git",
+    "git push --mirror https://lorx.dev/you/app.git"
+   ]
+  ]
+ },
+ {
+  "id": "serve",
+  "cat": "start",
+  "t": "Run Lorx yourself with lorx serve",
+  "b": [
+   "lorx serve runs git hosting, the API, the web app, the scheduler and a local runner in one process, on SQLite by default.",
+   "As you grow, swap in Postgres, S3-compatible storage, NATS and OIDC or SAML sign-in. Nothing else changes."
+  ]
+ },
+ {
+  "id": "ci-yml",
+  "cat": "actions",
+  "t": "Write your .lorx/ci.yml",
+  "b": [
+   "Your whole pipeline is one file. Each top-level key is a job, and a bare string is the command it runs.",
+   "Toolchains and dependency caches are inferred from your lockfiles, so you rarely need setup steps. Check the file with bit ci check."
+  ]
+ },
+ {
+  "id": "speed",
+  "cat": "actions",
+  "t": "Why jobs start in under a second",
+  "b": [
+   "Jobs run in warm Firecracker microVMs restored from memory snapshots, on runners that sit next to git storage — so checkout is a local copy-on-write, not a network clone.",
+   "A step whose files, command and env already passed is skipped, and path-aware triggering runs only the jobs your change affects."
+  ]
+ },
+ {
+  "id": "import",
+  "cat": "actions",
+  "t": "Import GitHub Actions with bit ci import",
+  "b": [
+   "bit ci import reads a GitHub Actions workflow and writes the equivalent .lorx/ci.yml.",
+   "Review the result, run it locally with bit run, then push."
+  ]
+ },
+ {
+  "id": "runners",
+  "cat": "actions",
+  "t": "Attach your own runner — even to Lorx Cloud",
+  "b": [
+   "Runners deploy separately and can attach to any Lorx, self-hosted or Cloud. Use them for GPUs, macOS or on-prem machines.",
+   "Jobs are leased with heartbeats, so if a runner dies its job is requeued."
+  ]
+ },
+ {
+  "id": "findings",
+  "cat": "review",
+  "t": "Understand review findings and severities",
+  "b": [
+   "Every finding has a severity: high, medium or low. High findings can block merging when the review check is required.",
+   "Each finding explains what is wrong, why it matters and, where possible, suggests a fix."
+  ]
+ },
+ {
+  "id": "review-yml",
+  "cat": "review",
+  "t": "Configure rules in .lorx/review.yml",
+  "b": [
+   "review.yml sets which severity blocks a merge and lists your own rules, each with the paths it applies to.",
+   "The engine also reads AGENTS.md for conventions, and earlier review threads for context."
+  ]
+ },
+ {
+  "id": "required",
+  "cat": "review",
+  "t": "Make the review check required on main",
+  "b": [
+   "Open Settings → Branches, choose main, and add \"lorx review\" to the required checks. Change requests can then only merge once high findings are resolved."
+  ]
+ },
+ {
+  "id": "model",
+  "cat": "review",
+  "t": "Choose the review model on a self-hosted Lorx",
+  "b": [
+   "Self-hosted Lorx brings its own model: Anthropic, OpenAI or a model you run locally. Set it once for your instance."
+  ]
+ },
+ {
+  "id": "install-bit",
+  "cat": "bit",
+  "t": "Install the bit CLI",
+  "b": [
+   "bit is a single static binary written in Rust. It needs git 2.x on your machine.",
+   "cargo install --git https://github.com/hallelx2/lorx bit",
+   "Anything bit does not recognise is passed to git, so bit status runs git status."
+  ]
+ },
+ {
+  "id": "bit-run",
+  "cat": "bit",
+  "t": "Run CI locally with bit run",
+  "b": [
+   "bit run plans and runs .lorx/ci.yml on your machine with the same engine the server uses, so what passes locally passes in CI."
+  ]
+ },
+ {
+  "id": "bit-review",
+  "cat": "bit",
+  "t": "Review your changes before you push",
+  "b": [
+   "bit review sends your working diff to the review engine and prints findings in your terminal. Nothing is pushed."
+  ]
+ },
+ {
+  "id": "json",
+  "cat": "bit",
+  "t": "Script bit with --json",
+  "b": [
+   "Every bit command accepts --json, so scripts, editors and agents can read its output without parsing text."
+  ]
+ },
+ {
+  "id": "link-issues",
+  "cat": "projects",
+  "t": "Link work to issues with LX-123",
+  "b": [
+   "Put an issue key like LX-123 in a branch name or commit trailer and Lorx moves the issue for you:",
+   [
+    "In Progress when the branch is pushed",
+    "In Review when a change request opens",
+    "Done when it merges",
+    "Deployed when the deploy job passes"
+   ]
+  ]
+ },
+ {
+  "id": "plan",
+  "cat": "projects",
+  "t": "Organise work with initiatives, projects and milestones",
+  "b": [
+   "Planning lives above repositories: Organisation > Initiatives > Projects > Milestones > Issues, with sub-issues and cycles.",
+   "An issue belongs to the organisation, not a repo, and can link to any number of repos, branches and change requests."
+  ]
+ },
+ {
+  "id": "agents",
+  "cat": "projects",
+  "t": "Assign an issue to an agent",
+  "b": [
+   "Assigning an issue to an agent creates a copy-on-write workspace and a scoped, short-lived token for it. Everything the agent does is linked back to the issue.",
+   "Changes are verified with CI and review before the agent pushes."
+  ]
+ },
+ {
+  "id": "provenance",
+  "cat": "projects",
+  "t": "See who — or what — made a change",
+  "b": [
+   "Every change records its agent, model, session, task and approver. Automatic snapshots and an operation log let you undo any step."
+  ]
+ },
+ {
+  "id": "secrets",
+  "cat": "security",
+  "t": "Store secrets for CI",
+  "b": [
+   "Add secrets under Settings → Secrets and reference them in .lorx/ci.yml. They are masked in logs and never passed to runs from forks."
+  ]
+ },
+ {
+  "id": "forks",
+  "cat": "security",
+  "t": "How runs from forks are isolated",
+  "b": [
+   "Untrusted changes from forks run in Firecracker microVMs, without access to your secrets. Changes from your own branches run in containers."
+  ]
+ },
+ {
+  "id": "replication",
+  "cat": "security",
+  "t": "How your repositories are stored",
+  "b": [
+   "Every push is written to three replicas and acknowledged once a quorum has it. The git data path is independent of the API and web app, so git keeps working if the web app is down."
+  ]
+ }
+];
+  const G = {
+ "migrate": {
+  "t": "Move a repository from another forge",
+  "b": [
+   "Because Lorx speaks plain git, moving is a mirror push. Your history arrives exactly as it was.",
+   [
+    "Create an empty repository on Lorx.",
+    "git clone --mirror <old-forge-url> && cd app.git",
+    "git push --mirror https://lorx.dev/you/app.git",
+    "Point your local clone at the new remote with git remote set-url origin."
+   ]
+  ]
+ },
+ "port": {
+  "t": "Port a GitHub Actions workflow to Lorx",
+  "b": [
+   "Lorx CI is one file, .lorx/ci.yml, and bit can write it for you.",
+   [
+    "Run bit ci import in your repository.",
+    "Remove setup steps that Lorx now infers from your lockfiles.",
+    "Check the file with bit ci check, then run it locally with bit run before you push."
+   ]
+  ]
+ },
+ "rules": {
+  "t": "Write review rules your team will trust",
+  "b": [
+   "Start small. A few precise rules beat a long list the team learns to ignore.",
+   [
+    "Write each rule as something a reviewer would say out loud.",
+    "Scope it to the paths it applies to.",
+    "Only mark a rule high if you would block a merge for it."
+   ]
+  ]
+ }
+};
+  const esc = s => s.replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
+  const list = document.querySelector('[data-articles]'), none = document.querySelector('[data-none]'), count = document.querySelector('[data-count]'), clear = document.querySelector('[data-clear]'), title = document.querySelector('[data-results-title]');
+  const q = document.getElementById('q'), cats = [...document.querySelectorAll('.cat')];
+  let cat = null;
+  const text = a => [a.t, ...a.b.flat()].join(' ').toLowerCase();
+  const hl = (s, term) => term ? esc(s).replace(new RegExp(`(${term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')})`, 'ig'), '<mark>$1</mark>') : esc(s);
+  function render() {
+    const term = q.value.trim();
+    const res = A.filter(a => (!cat || a.cat === cat) && (!term || text(a).includes(term.toLowerCase())));
+    list.innerHTML = res.map(a => `<button class="article" data-id="${a.id}"><span class="ico"><svg><use href="#${ICON[a.cat]}"/></svg></span><span><b>${hl(a.t, term)}</b><small>${LABEL[a.cat]}</small></span><svg><use href="#i-right"/></svg></button>`).join('');
+    none.classList.toggle('show', !res.length);
+    count.textContent = `${res.length} article${res.length === 1 ? '' : 's'}`;
+    clear.hidden = !cat && !term;
+    title.textContent = term ? `Results for “${term}”` : cat ? LABEL[cat] : 'All articles';
+  }
+  cats.forEach(c => c.addEventListener('click', () => { cat = cat === c.dataset.cat ? null : c.dataset.cat; cats.forEach(x => x.setAttribute('aria-pressed', x.dataset.cat === cat)); render(); }));
+  q.addEventListener('input', render);
+  clear.addEventListener('click', () => { cat = null; q.value = ''; cats.forEach(x => x.setAttribute('aria-pressed', false)); render(); q.focus(); });
+  document.querySelectorAll('[data-q]').forEach(b => b.addEventListener('click', () => { q.value = b.dataset.q; render(); }));
+  addEventListener('keydown', e => { if (e.key === '/' && document.activeElement !== q && !/INPUT|TEXTAREA/.test(document.activeElement.tagName)) { e.preventDefault(); q.focus(); } });
+
+  const dlg = document.getElementById('reader');
+  const openReader = (t, b, c) => {
+    dlg.querySelector('[data-r-cat]').textContent = c;
+    dlg.querySelector('[data-r-title]').textContent = t;
+    dlg.querySelector('[data-r-body]').innerHTML = b.map(p => Array.isArray(p) ? `<ol>${p.map(i => `<li>${esc(i)}</li>`).join('')}</ol>` : `<p>${esc(p)}</p>`).join('');
+    dlg.showModal();
+  };
+  list.addEventListener('click', e => { const b = e.target.closest('.article'); if (!b) return; const a = A.find(x => x.id === b.dataset.id); openReader(a.t, a.b, LABEL[a.cat]); });
+  document.querySelectorAll('[data-open]').forEach(b => b.addEventListener('click', () => { const g = G[b.dataset.open]; openReader(g.t, g.b, LABEL.guide); }));
+  dlg.querySelector('[data-close]').addEventListener('click', () => dlg.close());
+  dlg.addEventListener('click', e => { if (e.target === dlg) dlg.close(); });
+  dlg.querySelectorAll('[data-vote]').forEach(b => b.addEventListener('click', () => { lorxToast('Thanks for the feedback.'); dlg.close(); }));
+  render();
+</script>
+</body>
+</html>
