@@ -1,0 +1,184 @@
+// Behaviour check: every interaction in the handoff works in the port.
+//
+//   bun run build && bun run test:interactions          # against `next start`
+//   DEV=1 bun run test:interactions                     # against `next dev` (catches double wiring)
+import { chromium } from "playwright";
+import { spawn } from "node:child_process";
+
+const ROOT = new URL("..", import.meta.url).pathname;
+const PORT = 4046;
+const BASE = `http://localhost:${PORT}`;
+const server = spawn("bunx", ["next", process.env.DEV ? "dev" : "start", "-p", String(PORT)], { cwd: ROOT, stdio: "ignore" });
+for (let i = 0; ; i++) {
+  try {
+    if ((await fetch(BASE)).ok) break;
+  } catch {}
+  if (i > 120) throw new Error("server did not start");
+  await new Promise((r) => setTimeout(r, 500));
+}
+
+const browser = await chromium.launch();
+const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, permissions: ["clipboard-read", "clipboard-write"] });
+let failures = 0;
+const errors = [];
+
+async function check(name, fn) {
+  const page = await ctx.newPage();
+  page.on("pageerror", (e) => errors.push(`${name}: ${e}`));
+  page.on("console", (m) => m.type() === "error" && errors.push(`${name}: ${m.text()}`));
+  try {
+    await fn(page);
+    console.log(`PASS ${name}`);
+  } catch (e) {
+    failures++;
+    console.log(`FAIL ${name}\n     ${String(e.message ?? e).split("\n")[0]}`);
+  } finally {
+    await page.close();
+  }
+}
+const expectEq = (a, b, what) => {
+  if (a !== b) throw new Error(`${what}: expected ${JSON.stringify(b)}, got ${JSON.stringify(a)}`);
+};
+// Behaviours wire up after hydration; wait for them like a user's first interaction would.
+const ready = (page) => page.locator("#main[data-behaviors='ready']").waitFor({ state: "attached", timeout: 10000 });
+const toastText = (page) => page.locator(".toast.show").textContent({ timeout: 3000 });
+
+await check("theme toggle switches and persists", async (page) => {
+  await page.goto(`${BASE}/?theme=light`);
+  await ready(page);
+  await page.click("[data-theme-toggle]");
+  expectEq(await page.evaluate(() => document.documentElement.dataset.theme), "dark", "theme after click");
+  await page.goto(`${BASE}/pricing`);
+  await ready(page);
+  expectEq(await page.evaluate(() => document.documentElement.dataset.theme), "dark", "theme after reload");
+  await page.evaluate(() => localStorage.removeItem("lorx-theme"));
+});
+
+await check("mobile menu opens and closes", async (page) => {
+  await page.setViewportSize({ width: 390, height: 800 });
+  await page.goto(BASE);
+  await ready(page);
+  await page.click(".menu-btn");
+  expectEq(await page.locator(".nav").evaluate((n) => n.classList.contains("menu-open")), true, "menu open");
+  await page.click(".menu-btn");
+  expectEq(await page.locator(".nav").evaluate((n) => n.classList.contains("menu-open")), false, "menu closed");
+});
+
+await check("home: bit command tabs play the terminal", async (page) => {
+  await page.goto(BASE);
+  await ready(page);
+  const tabs = page.locator(".bit-cmds button");
+  await tabs.nth(1).scrollIntoViewIfNeeded();
+  await tabs.nth(1).click();
+  expectEq(await tabs.nth(1).getAttribute("aria-selected"), "true", "selected tab");
+  await page.locator("#try-term .tb-cmd", { hasText: "bit run ci" }).waitFor({ timeout: 5000 });
+});
+
+await check("home: copy install command shows a toast", async (page) => {
+  await page.goto(BASE);
+  await ready(page);
+  await page.locator("[data-copy-install]").first().click();
+  expectEq(await toastText(page), "Install command copied. Paste it into your terminal.", "toast");
+});
+
+await check("pricing: FAQ accordion opens one item at a time", async (page) => {
+  await page.goto(`${BASE}/pricing`);
+  await ready(page);
+  const items = page.locator("[data-accordion] > *");
+  if ((await items.count()) < 2) throw new Error("no accordion items");
+  await items.nth(1).locator("button").click();
+  expectEq(await items.nth(1).evaluate((i) => i.classList.contains("open")), true, "second open");
+  expectEq(await page.locator("[data-accordion] > .open").count(), 1, "open count");
+});
+
+await check("product: tabs, toggle, approve and toasts", async (page) => {
+  await page.goto(`${BASE}/product`);
+  await ready(page);
+  const tab = page.locator('[role="tab"][aria-controls="panel-teams"]');
+  await tab.click();
+  expectEq(await page.locator("#panel-teams").isHidden(), false, "teams panel visible");
+  expectEq(await page.locator("#panel-you").isHidden(), true, "you panel hidden");
+  const toggle = page.locator("[data-action='toggle-checked']").first();
+  const before = await toggle.getAttribute("aria-checked");
+  await toggle.click();
+  expectEq(await toggle.getAttribute("aria-checked"), before === "true" ? "false" : "true", "toggle flipped");
+  await page.locator("[data-action='approve']").first().click();
+  await page.locator(".approve[data-state='approved']").first().waitFor({ timeout: 2000 });
+});
+
+await check("docs: search filters, reader opens, / focuses search", async (page) => {
+  await page.goto(`${BASE}/docs`);
+  await ready(page);
+  const all = await page.locator("[data-articles] .article").count();
+  await page.fill("#q", "mirror");
+  const some = await page.locator("[data-articles] .article").count();
+  if (!(some > 0 && some < all)) throw new Error(`filter: ${all} -> ${some}`);
+  await page.locator("[data-articles] .article").first().click();
+  expectEq(await page.locator("#reader").evaluate((d) => d.open), true, "reader open");
+  await page.click("#reader [data-close]");
+  await page.locator("body").click({ position: { x: 5, y: 400 } });
+  await page.keyboard.press("/");
+  expectEq(await page.evaluate(() => document.activeElement?.id), "q", "focused search");
+});
+
+await check("register: validation, stepper and deep links", async (page) => {
+  await page.goto(`${BASE}/register`);
+  await ready(page);
+  const step1 = page.locator("[data-step='1']");
+  await step1.locator("[type=submit]").click();
+  if ((await page.locator("[data-step='1'] [aria-invalid='true']").count()) === 0) throw new Error("empty submit was not flagged");
+  await page.fill("#r-pw", "Tr0ub4dor&3xyz");
+  if (!(Number(await page.locator(".strength").getAttribute("data-s")) >= 3)) throw new Error("strength meter did not rise");
+  await page.goto(`${BASE}/register#signin`);
+  await ready(page);
+  expectEq(await page.locator("#tab-signin").getAttribute("aria-selected"), "true", "sign-in tab from #signin");
+  await page.locator("#signin-form [type=submit]").click();
+  if ((await page.locator("#signin-form [aria-invalid='true']").count()) === 0) throw new Error("sign-in empty submit not flagged");
+});
+
+await check("company: role filter and contact form", async (page) => {
+  await page.goto(`${BASE}/company`);
+  await ready(page);
+  const chips = page.locator("[data-role-filter] button");
+  await chips.nth(1).click();
+  expectEq(await chips.nth(1).getAttribute("aria-pressed"), "true", "chip pressed");
+  const dept = await chips.nth(1).getAttribute("data-dept");
+  const visible = await page.locator(".role:not([hidden])").evaluateAll((rs) => rs.map((r) => r.dataset.dept));
+  if (visible.some((d) => d !== dept)) throw new Error(`filter leaked ${visible}`);
+  await page.locator("#contact-form [type=submit]").click();
+  if ((await page.locator("#contact-form [aria-invalid='true']").count()) === 0) throw new Error("contact empty submit not flagged");
+});
+
+await check("about: quote words wrapped exactly once", async (page) => {
+  await page.goto(`${BASE}/about`);
+  await ready(page);
+  expectEq(await page.locator("[data-quote] .w .w").count(), 0, "nested word spans");
+  if ((await page.locator("[data-quote] .w").count()) === 0) throw new Error("quote not wrapped");
+});
+
+await check("client navigation keeps behaviours wired once", async (page) => {
+  await page.goto(BASE);
+  await ready(page);
+  await page.click(".nav-links >> text=Pricing");
+  await page.waitForURL(`${BASE}/pricing`);
+  await page.click(".nav-links >> text=Docs");
+  await page.waitForURL(`${BASE}/docs`);
+  await page.click(".nav-links >> text=Pricing");
+  await page.waitForURL(`${BASE}/pricing`);
+  await ready(page);
+  const items = page.locator("[data-accordion] > *");
+  await items.nth(1).locator("button").click();
+  expectEq(await items.nth(1).evaluate((i) => i.classList.contains("open")), true, "accordion toggled exactly once");
+  await page.fill("#nl-email", "not-an-email");
+  await page.locator("[data-newsletter] [type=submit]").click();
+  expectEq(await page.locator(".nl-msg").textContent(), "Enter a valid email address.", "newsletter message");
+});
+
+await browser.close();
+server.kill();
+if (errors.length) {
+  failures++;
+  console.log(`FAIL console/page errors:\n  ${errors.join("\n  ")}`);
+}
+console.log(failures ? `\n${failures} failing` : "\nAll interactions pass");
+process.exit(failures ? 1 : 0);

@@ -1,0 +1,242 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Get started · Lorx</title>
+<meta name="description" content="Create a Lorx account or sign in." />
+<script>(function(){try{var q=new URLSearchParams(location.search).get("theme"),t=(q==="dark"||q==="light")?q:localStorage.getItem("lorx-theme");if(t!=="dark"&&t!=="light")t=matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light";document.documentElement.dataset.theme=t}catch(e){}})()</script>
+<meta name="color-scheme" content="light dark" />
+<link rel="stylesheet" href="css/lorx.css" />
+<style>
+  .auth { position: relative; z-index: 1; display: grid; grid-template-columns: 1fr 1fr; gap: 40px; padding-block: 30px 120px; align-items: start; }
+  .brand-panel { position: sticky; top: 110px; min-height: 720px; border-radius: var(--r-lg); background: var(--ink); color: var(--on-fill); overflow: hidden; padding: 56px; }
+  .brand-panel .rings { width: 800px; right: -300px; bottom: -300px; color: color-mix(in oklch, var(--on-fill) 8%, transparent); }
+  .brand-panel .blob { position: absolute; width: 520px; height: 520px; right: -140px; top: 140px; border-radius: 50%; background: var(--accent); filter: blur(120px); opacity: .55; }
+  .brand-panel h2 { position: relative; font-size: 46px; line-height: 1.12; max-width: 12ch; }
+  .brand-panel .body { position: relative; margin-top: 18px; color: var(--on-dark-2); max-width: 36ch; }
+  .bp-list { position: relative; margin-top: 36px; display: grid; gap: 14px; }
+  .bp-list li { display: flex; gap: 12px; } .bp-list svg { width: 22px; height: 22px; color: var(--on-fill); flex: none; }
+  .bp-card { position: absolute; left: 56px; bottom: 56px; width: 300px; height: 186px; padding: 22px; display: flex; flex-direction: column; justify-content: space-between; transform: rotate(-6deg); box-shadow: var(--shadow); font-size: 14px; }
+  .bp-proof { position: absolute; right: 44px; bottom: 150px; display: flex; align-items: center; gap: 12px; padding: 12px 18px 12px 12px; border-radius: 999px; background: var(--surface); color: var(--fg); box-shadow: var(--shadow); }
+  .bp-proof .avatars { display: flex; } .bp-proof img { width: 34px; height: 34px; border-radius: 50%; border: 2px solid var(--surface); object-fit: cover; } .bp-proof img + img { margin-left: -10px; }
+  .bp-proof b { font-size: 16px; }
+  .panel { padding: 48px; border-radius: var(--r-lg); background: var(--surface); box-shadow: var(--shadow); }
+  .panel .seg { display: flex; box-shadow: none; background: var(--tint); }
+  .panel .seg button { flex: 1; }
+  .panel h1 { margin-top: 36px; font-size: 38px; line-height: 1.15; }
+  .panel .sub { margin-top: 8px; color: var(--muted); }
+  .progress { margin-top: 28px; display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  .progress div { display: grid; gap: 8px; font-size: 13px; font-weight: 600; color: var(--muted); }
+  .progress i { height: 6px; border-radius: 6px; background: var(--tint-2); }
+  .progress .on { color: var(--fg); } .progress .on i { background: var(--accent); }
+  .form { margin-top: 28px; }
+  .choice { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .choice label { position: relative; display: grid; gap: 6px; padding: 20px; border-radius: 22px; border: 1.5px solid var(--border); cursor: pointer; transition: border-color .18s, background .18s; }
+  .choice label:hover { border-color: var(--muted); }
+  .choice input { position: absolute; opacity: 0; }
+  .choice label:has(input:checked) { border-color: var(--accent); background: var(--accent-ghost); }
+  .choice label:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 3px; }
+  .choice b { font-size: 17px; } .choice span { font-size: 14px; color: var(--muted); }
+  .choice .price { font-size: 22px; font-weight: 650; color: var(--fg); }
+  .choice label::after { content: ''; position: absolute; right: 18px; top: 18px; width: 20px; height: 20px; border-radius: 50%; border: 1.5px solid var(--border); background: var(--surface); }
+  .choice label:has(input:checked)::after { border: 6px solid var(--accent); }
+  .pw { position: relative; }
+  .pw .input { padding-right: 60px; }
+  .pw .eye { position: absolute; right: 8px; top: 8px; width: 42px; height: 42px; border-radius: 50%; display: grid; place-items: center; color: var(--muted); }
+  .pw .eye:hover { background: var(--tint); color: var(--fg); }
+  .strength { margin-top: 10px; display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+  .strength i { height: 5px; border-radius: 5px; background: var(--tint-2); transition: background .2s; }
+  .strength[data-s="1"] i:nth-child(-n+1) { background: var(--down); }
+  .strength[data-s="2"] i:nth-child(-n+2) { background: var(--curve-2); }
+  .strength[data-s="3"] i:nth-child(-n+3) { background: var(--accent); }
+  .strength[data-s="4"] i { background: var(--up); }
+  .strength-lbl { margin-top: 6px; font-size: 13px; color: var(--muted); }
+  .form-actions { display: flex; gap: 12px; margin-top: 8px; }
+  .form-actions .btn:last-child { flex: 1; }
+  .otp { display: grid; grid-template-columns: repeat(6, 1fr); gap: 10px; }
+  .otp input { height: 68px; text-align: center; font-size: 28px; font-weight: 650; border-radius: 18px; padding: 0; }
+  .resend { font-size: 14px; color: var(--muted); } .resend button { color: var(--accent-text); font-weight: 600; } .resend button:hover { text-decoration: underline; } .resend button[disabled] { color: var(--muted); cursor: default; text-decoration: none; }
+  .done { text-align: center; padding: 30px 0 10px; }
+  .done .ico { width: 76px; height: 76px; margin: 0 auto 24px; } .done .ico svg { width: 34px; height: 34px; }
+  .done h2 { font-size: 34px; }
+  .meta-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+  .meta-row a, .meta-row button.lnk { color: var(--accent-text); font-weight: 600; font-size: 15px; } .meta-row a:hover, .meta-row button.lnk:hover { text-decoration: underline; }
+  .divider { display: flex; align-items: center; gap: 14px; font-size: 13px; color: var(--muted); } .divider::before, .divider::after { content: ''; flex: 1; height: 1px; background: var(--border); }
+  .alt { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .fine { margin-top: 26px; font-size: 13px; color: var(--muted); text-align: center; }
+  .fine a { color: var(--ink-2); text-decoration: underline; }
+  .check input[aria-invalid="true"] { border-color: var(--down); }
+  @media (max-width: 1180px) { .auth { grid-template-columns: 1fr; } .brand-panel { position: relative; top: 0; min-height: 0; padding-bottom: 300px; order: 2; } }
+  @media (max-width: 920px) { .panel { padding: 28px 22px; } .choice, .alt { grid-template-columns: 1fr; } .otp input { height: 56px; font-size: 22px; } .brand-panel { padding: 36px 28px 300px; } .bp-card { left: 28px; } .bp-proof { right: 20px; } }
+</style>
+<style>
+  :root { --mono: 'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, monospace; --t-ok: oklch(0.82 0.14 158); --t-high: oklch(0.76 0.15 32); --t-low: oklch(0.8 0.1 235); --term: oklch(0.2 0.012 205); }
+  code { font-family: var(--mono); font-size: .9em; }
+</style>
+</head>
+<body data-page="register">
+<div data-slot="nav"></div>
+<div class="glow soft" aria-hidden="true"><i class="g-base"></i><i class="g-lilac"></i><i class="g-violet"></i><i class="g-peri"></i><i class="g-peach"></i><i class="g-mint"></i></div>
+
+<main id="main" class="container auth">
+  <div class="panel" data-od-id="auth-panel">
+    <div class="seg" role="tablist" aria-label="Account access" data-tabs>
+      <button role="tab" id="tab-create" aria-selected="true" aria-controls="create">Create account</button>
+      <button role="tab" id="tab-signin" aria-selected="false" aria-controls="signin" tabindex="-1">Sign in</button>
+    </div>
+
+    <!-- create account -->
+    <div id="create" role="tabpanel" aria-labelledby="tab-create">
+      <div data-step-wrap>
+        <h1 data-step-title>Create your Lorx account</h1>
+        <p class="sub" data-step-sub>It takes a minute. Then add Lorx as a remote and push.</p>
+        <div class="progress" aria-label="Sign-up progress"><div class="on" data-p="1"><i></i>Details</div><div data-p="2"><i></i>Hosting</div><div data-p="3"><i></i>Verify</div></div>
+
+        <form class="form" data-step="1" novalidate>
+          <fieldset style="border:0;padding:0;margin:0"><legend class="label">Account type</legend>
+            <div class="choice"><label><input type="radio" name="type" value="personal" checked /><b>Personal</b><span>For your own projects</span></label><label><input type="radio" name="type" value="team" /><b>Team</b><span>For a team or company</span></label></div></fieldset>
+          <div class="form-row">
+            <div class="field-wrap"><label class="label" for="r-first">Name</label><input class="input" id="r-first" required autocomplete="name" /><p class="err">Enter your name.</p></div>
+            <div class="field-wrap"><label class="label" for="r-last">Username</label><input class="input" id="r-last" required pattern="[a-z0-9][a-z0-9-]{1,38}" autocomplete="username" placeholder="your-handle" /><p class="err">Use 2–39 lowercase letters, numbers or dashes.</p></div>
+          </div>
+          <div class="field-wrap" data-company hidden><label class="label" for="r-company">Team name</label><input class="input" id="r-company" required autocomplete="organization" /><p class="err">Enter your team name.</p></div>
+          <div class="field-wrap"><label class="label" for="r-email">Email</label><input class="input" id="r-email" type="email" required autocomplete="email" placeholder="you@example.com" /><p class="err">Enter a valid email address.</p></div>
+          <div class="field-wrap"><label class="label" for="r-pw">Password</label>
+            <div class="pw"><input class="input" id="r-pw" type="password" required minlength="8" autocomplete="new-password" aria-describedby="pw-lbl" /><button type="button" class="eye" aria-label="Show password" aria-pressed="false" data-eye="r-pw"><svg width="20" height="20"><use href="#i-eye"/></svg></button></div>
+            <div class="strength" data-s="0" aria-hidden="true"><i></i><i></i><i></i><i></i></div><p class="strength-lbl" id="pw-lbl">Use 8+ characters with a mix of letters, numbers and symbols.</p><p class="err">Password must be at least 8 characters.</p></div>
+          <label class="check"><input type="checkbox" required /> <span>I agree to the <a href="#">Terms</a> and <a href="#">Privacy Policy</a>.</span></label>
+          <button class="btn btn-accent btn-lg" type="submit">Continue</button>
+        </form>
+
+        <form class="form" data-step="2" novalidate hidden>
+          <fieldset style="border:0;padding:0;margin:0"><legend class="sr-only">Choose where Lorx runs</legend>
+            <div class="choice" data-plans>
+              <label><input type="radio" name="plan" value="self" checked /><b>Self-hosted</b><span class="price">Free</span><span>Run Lorx on your own hardware</span></label>
+              <label><input type="radio" name="plan" value="cloud" /><b>Lorx Cloud</b><span class="price">Waitlist</span><span>We host it for you · opening soon</span></label>
+            </div></fieldset>
+          <a href="pricing.html#compare" class="link" target="_blank">Compare self-hosted and Cloud <svg><use href="#i-arrow"/></svg></a>
+          <div class="form-actions"><button type="button" class="btn btn-ghost btn-lg" data-back>Back</button><button class="btn btn-accent btn-lg" type="submit">Continue</button></div>
+        </form>
+
+        <form class="form" data-step="3" novalidate hidden>
+          <p class="body">We sent a 6-digit code to <b data-email-echo></b>. Enter it below.</p>
+          <div class="otp" data-otp><input class="input" inputmode="numeric" maxlength="1" pattern="[0-9]" required aria-label="Digit 1" /><input class="input" inputmode="numeric" maxlength="1" pattern="[0-9]" required aria-label="Digit 2" /><input class="input" inputmode="numeric" maxlength="1" pattern="[0-9]" required aria-label="Digit 3" /><input class="input" inputmode="numeric" maxlength="1" pattern="[0-9]" required aria-label="Digit 4" /><input class="input" inputmode="numeric" maxlength="1" pattern="[0-9]" required aria-label="Digit 5" /><input class="input" inputmode="numeric" maxlength="1" pattern="[0-9]" required aria-label="Digit 6" /></div>
+          <p class="resend">Didn't get it? <button type="button" data-resend>Resend code</button> <span data-timer></span></p>
+          <p class="small">Prototype: any 6 digits will verify.</p>
+          <div class="form-actions"><button type="button" class="btn btn-ghost btn-lg" data-back>Back</button><button class="btn btn-accent btn-lg" type="submit">Verify &amp; create account</button></div>
+        </form>
+      </div>
+
+      <div class="done" data-done hidden role="status">
+        <span class="ico"><svg><use href="#i-check"/></svg></span>
+        <h2>Welcome to Lorx, <span data-name></span></h2>
+        <p class="body" style="margin-top:12px">Your <b data-plan-name></b> account is ready. Add Lorx as a remote and push your first repository.</p>
+        <div style="margin-top:30px;display:flex;gap:12px;justify-content:center;flex-wrap:wrap"><a href="index.html#app" class="btn btn-dark btn-lg">Get the app</a><a href="index.html" class="btn btn-ghost btn-lg">Back to home</a></div>
+      </div>
+    </div>
+
+    <!-- sign in -->
+    <div id="signin" role="tabpanel" aria-labelledby="tab-signin" hidden>
+      <div data-signin-view>
+        <h1>Welcome back!</h1>
+        <p class="sub">Please enter your details.</p>
+        <form class="form" id="signin-form" novalidate>
+          <div class="field-wrap"><label class="label" for="s-email">Email</label><input class="input" id="s-email" type="email" required autocomplete="email" /><p class="err">Enter a valid email address.</p></div>
+          <div class="field-wrap"><label class="label" for="s-pw">Password</label><div class="pw"><input class="input" id="s-pw" type="password" required autocomplete="current-password" /><button type="button" class="eye" aria-label="Show password" aria-pressed="false" data-eye="s-pw"><svg width="20" height="20"><use href="#i-eye"/></svg></button></div><p class="err">Enter your password.</p></div>
+          <div class="meta-row"><label class="check"><input type="checkbox" checked /> Keep me login</label><button type="button" class="lnk" data-forgot>Forgot Password?</button></div>
+          <button class="btn btn-accent btn-lg" type="submit">Sign In</button>
+          <div class="divider">or continue with</div>
+          <div class="alt"><button type="button" class="btn btn-ghost" onclick="lorxToast('GitHub sign-in is not connected in this prototype.')"><svg><use href="#i-github"/></svg>GitHub</button><button type="button" class="btn btn-ghost" onclick="lorxToast('Passkey sign-in is not connected in this prototype.')"><svg><use href="#i-key"/></svg>Passkey</button></div>
+        </form>
+      </div>
+      <div data-reset-view hidden>
+        <h1>Reset your password</h1>
+        <p class="sub">Enter your email and we'll send you a reset link.</p>
+        <form class="form" id="reset-form" novalidate>
+          <div class="field-wrap"><label class="label" for="rs-email">Email</label><input class="input" id="rs-email" type="email" required autocomplete="email" /><p class="err">Enter a valid email address.</p></div>
+          <div class="form-actions"><button type="button" class="btn btn-ghost btn-lg" data-back-signin>Back</button><button class="btn btn-accent btn-lg" type="submit">Send reset link</button></div>
+        </form>
+      </div>
+    </div>
+    <p class="fine">Protected by end-to-end encryption and two-factor authentication. <a href="about.html#security">Learn more</a></p>
+  </div>
+
+  <aside class="brand-panel" aria-label="Why Lorx" data-od-id="auth-brand">
+    <span class="blob" aria-hidden="true"></span>
+    <svg class="rings" aria-hidden="true" viewBox="0 0 400 400"><use href="#i-rings"/></svg>
+    <h2>From push to merge, in one place</h2>
+    <p class="body">Host your code on plain git, run CI with the actions engine, and get an automatic review on every change.</p>
+    <ul class="bp-list"><li><svg><use href="#i-check"/></svg>Plain git hosting</li><li><svg><use href="#i-check"/></svg>CI with a job graph</li><li><svg><use href="#i-check"/></svg>Automatic review on every change</li></ul>
+    <div class="bp-proof"><span class="avatars"><img src="../assets/people/women-44.jpg" width="128" height="128" alt="" /><img src="../assets/people/men-11.jpg" width="128" height="128" alt="" /><img src="../assets/people/women-65.jpg" width="128" height="128" alt="" /></span><b>Open source</b></div>
+    <div class="bank-card c-violet bp-card" aria-hidden="true"><span class="chip" style="display:grid;place-items:center"><svg style="width:16px;height:16px;color:var(--on-fill)"><use href="#i-repo"/></svg></span><div style="display:flex;justify-content:space-between;align-items:flex-end"><span style="font:600 19px var(--mono)">you / app</span><span style="font:500 13px var(--mono)">main</span></div></div>
+  </aside>
+</main>
+
+<script src="js/lorx.js"></script>
+<script>
+  const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
+  // deep links: #signin, ?plan=, ?type=
+  const params = new URLSearchParams(location.search);
+  if (location.hash === '#signin') $('#tab-signin').click();
+  addEventListener('hashchange', () => { if (location.hash === '#signin') $('#tab-signin').click(); });
+  if (params.get('plan')) { const r = document.querySelector(`input[name="plan"][value="${params.get('plan')}"]`); if (r) r.checked = true; }
+  if (params.get('type') === 'team') document.querySelector('input[name="type"][value="team"]').checked = true;
+
+  // business toggles company field
+  const company = $('[data-company]');
+  const syncType = () => { company.hidden = document.querySelector('input[name="type"]:checked').value !== 'team'; };
+  $$('input[name="type"]').forEach(r => r.addEventListener('change', syncType)); syncType();
+
+  // password reveal + strength
+  $$('[data-eye]').forEach(b => b.addEventListener('click', () => { const i = document.getElementById(b.dataset.eye), show = i.type === 'password'; i.type = show ? 'text' : 'password'; b.setAttribute('aria-pressed', show); b.setAttribute('aria-label', show ? 'Hide password' : 'Show password'); }));
+  const pw = $('#r-pw'), meter = $('.strength'), lbl = $('#pw-lbl');
+  pw.addEventListener('input', () => {
+    const v = pw.value; let s = 0;
+    if (v.length >= 8) s++; if (/[A-Z]/.test(v) && /[a-z]/.test(v)) s++; if (/\d/.test(v)) s++; if (/[^A-Za-z0-9]/.test(v)) s++;
+    if (!v) s = 0; else if (v.length < 8) s = Math.min(s, 1) || 1;
+    meter.dataset.s = s;
+    lbl.textContent = ['Use 8+ characters with a mix of letters, numbers and symbols.', 'Weak password', 'Fair password', 'Good password', 'Strong password'][s];
+  });
+
+  // stepper
+  const steps = $$('[data-step]'), bars = $$('[data-p]');
+  const titles = [['Create your Lorx account', 'It takes a minute. Then add Lorx as a remote and push.'], ['Where should Lorx run?', 'You can move between self-hosted and Cloud later with a mirror push.'], ['Verify your email', 'One last step to secure your account.']];
+  let cur = 1, timerId;
+  const go = n => {
+    cur = n; steps.forEach(f => f.hidden = +f.dataset.step !== n);
+    bars.forEach(b => b.classList.toggle('on', +b.dataset.p <= n));
+    $('[data-step-title]').textContent = titles[n - 1][0]; $('[data-step-sub]').textContent = titles[n - 1][1];
+    if (n === 3) { $('[data-email-echo]').textContent = $('#r-email').value.trim(); startTimer(); setTimeout(() => $('[data-otp] input').focus(), 30); }
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+  steps.forEach(f => f.addEventListener('submit', e => {
+    e.preventDefault(); if (!lorxValidate(f)) return;
+    if (cur < 3) return go(cur + 1);
+    const plan = document.querySelector('input[name="plan"]:checked').value;
+    $('[data-name]').textContent = $('#r-first').value.trim();
+    $('[data-plan-name]').textContent = plan === 'cloud' ? 'Lorx Cloud waitlist' : 'self-hosted';
+    $('[data-step-wrap]').hidden = true; $('[data-done]').hidden = false; clearInterval(timerId);
+  }));
+  $$('[data-back]').forEach(b => b.addEventListener('click', () => go(cur - 1)));
+
+  // OTP behaviour
+  const otp = $$('[data-otp] input');
+  otp.forEach((i, k) => {
+    i.addEventListener('input', () => { i.value = i.value.replace(/\D/g, '').slice(-1); if (i.value && otp[k + 1]) otp[k + 1].focus(); });
+    i.addEventListener('keydown', e => { if (e.key === 'Backspace' && !i.value && otp[k - 1]) otp[k - 1].focus(); });
+    i.addEventListener('paste', e => { const d = (e.clipboardData.getData('text').match(/\d/g) || []).slice(0, 6); if (!d.length) return; e.preventDefault(); d.forEach((v, j) => { if (otp[j]) otp[j].value = v; }); otp[Math.min(d.length, 5)].focus(); });
+  });
+  const resend = $('[data-resend]'), timer = $('[data-timer]');
+  function startTimer() { let t = 30; resend.disabled = true; clearInterval(timerId); timer.textContent = `in ${t}s`; timerId = setInterval(() => { t--; timer.textContent = t ? `in ${t}s` : ''; if (!t) { clearInterval(timerId); resend.disabled = false; } }, 1000); }
+  resend.addEventListener('click', () => { lorxToast('A new code is on its way.'); startTimer(); });
+
+  // sign in / reset
+  $('#signin-form').addEventListener('submit', e => { e.preventDefault(); if (lorxValidate(e.target)) lorxToast(`Signed in as ${$('#s-email').value.trim()} (prototype).`); });
+  $('[data-forgot]').addEventListener('click', () => { $('[data-signin-view]').hidden = true; $('[data-reset-view]').hidden = false; $('#rs-email').value = $('#s-email').value; $('#rs-email').focus(); });
+  $('[data-back-signin]').addEventListener('click', () => { $('[data-reset-view]').hidden = true; $('[data-signin-view]').hidden = false; });
+  $('#reset-form').addEventListener('submit', e => { e.preventDefault(); if (lorxValidate(e.target)) { lorxToast(`Reset link sent to ${$('#rs-email').value.trim()}.`); $('[data-back-signin]').click(); } });
+</script>
+<div class="toast" role="status" aria-live="polite"></div>
+</body>
+</html>
