@@ -43,3 +43,36 @@ git push ──> lorx-server ──> Event ──┬──> lorx-actions ──>
 - Inputs: the diff, the files it touches, repository conventions (`.lorx/review.yml`, `AGENTS.md`), and prior review threads.
 - Output: inline comments with severity, plus a check status that branch protection can require.
 - Runs as a first-class check, alongside workflows, not a bolt-on bot.
+
+## Actions: speed and config
+
+- Warm Firecracker microVMs restored from memory snapshots: sub-second job start.
+- Runners sit next to git storage: checkout is a local copy-on-write, not a network clone.
+- Content-addressed step cache: hash of (files, command, env) that already passed is skipped.
+- Dependency caches on local NVMe; path-aware triggering runs only affected jobs.
+- One file, `.lorx/ci.yml`. Top-level keys are jobs, a bare string is a `run`, toolchains and caches are inferred from lockfiles. `bit run`, `bit ci check`, `bit ci import` (from GitHub Actions).
+
+## Reliability
+
+Replicated repo storage (3 replicas, push acknowledged on quorum). The git data path is independent of the API and web UI. Jobs are leased with heartbeats and requeued when a runner dies.
+
+## The bit CLI
+
+Single static binary. Reads (clone, fetch, status, diff, log) go through `gix`; push, merge and rebase go through system git until gix supports them (gix 0.87.1, checked 2026-09-22: push, merge and rebase still unchecked in crate-status.md). Requires git 2.x.
+
+## Agent-native layer
+
+Instant copy-on-write workspaces, automatic snapshots with an undoable operation log, provenance per change (agent, model, session, task, approver), `--json` everywhere, scoped short-lived agent tokens (repo, branch pattern, path, action), first-class conflicts and semantic merge, code search and symbol APIs without cloning, pre-push verification, leases for coordination, stacked changes with stable change IDs. Stored in git (trailers, `refs/lorx/*`) so plain git clients stay compatible.
+
+## Lorx Projects
+
+Planning that lives above repositories: Organisation > Initiatives > Projects > Milestones > Issues (with sub-issues), plus cycles. Issues belong to the organisation, not a repo, and link to any number of repos, branches and change requests. Because Lorx owns git, change requests, actions and review, issue state moves natively: branch or trailer references `LX-123` > In Progress on push > In Review when a change request opens > Done on merge > Deployed when the deploy job passes. An issue is also the unit of work for agents: assigning one creates a workspace and a scoped token, and everything the agent does is linked back.
+
+## Managed and self-hosted: one codebase
+
+- `lorx serve` runs everything in one process for small installs: git hosting, API, embedded web UI, scheduler and a local runner. SQLite by default.
+- Every dependency is pluggable: SQLite or Postgres; local disk or S3-compatible object storage (R2 on the managed side, no egress fees); in-process queue or NATS; local accounts or OIDC/SAML.
+- Runners deploy separately and can attach to any Lorx, including self-hosted runners attached to the managed cloud.
+- Review engine is bring-your-own-model on self-hosted (Anthropic, OpenAI, or a local model).
+- Managed Lorx is the same code in multi-tenant mode, plus replication, the microVM fleet and global edge. No features exist only in the managed product except operational ones.
+- Consequence for `apps/web`: it must build to static assets embedded in the Rust binary (a Vite single-page app with a local-first sync layer), not a Node server.
