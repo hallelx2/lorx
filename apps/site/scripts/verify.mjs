@@ -36,10 +36,12 @@ const design = createServer(async (req, res) => {
   }
 }).listen(DESIGN_PORT);
 
-const site = spawn("bunx", ["next", "start", "-p", String(SITE_PORT)], { cwd: ROOT, stdio: "ignore" });
+// SITE_URL=https://lorx.hallelx2.com bun run verify checks a deployment instead of a local build.
+const SITE = process.env.SITE_URL ?? `http://localhost:${SITE_PORT}`;
+const site = process.env.SITE_URL ? null : spawn("bunx", ["next", "start", "-p", String(SITE_PORT)], { cwd: ROOT, stdio: "ignore" });
 for (let i = 0; ; i++) {
   try {
-    if ((await fetch(`http://localhost:${SITE_PORT}/`)).ok) break;
+    if ((await fetch(`${SITE}/`)).ok) break;
   } catch {}
   if (i > 60) throw new Error("site did not start");
   await new Promise((r) => setTimeout(r, 500));
@@ -69,7 +71,7 @@ for (const [key, file, route] of pages) {
       const ctx = await browser.newContext({ viewport: { width, height: 900 }, deviceScaleFactor: 1, reducedMotion: "reduce" });
       const errors = [];
       const d = await shoot(ctx, `http://localhost:${DESIGN_PORT}/site/${file}?shot&theme=${theme}`);
-      const p = await shoot(ctx, `http://localhost:${SITE_PORT}${route}?shot&theme=${theme}`, errors);
+      const p = await shoot(ctx, `${SITE}${route}?shot&theme=${theme}`, errors);
       await ctx.close();
 
       const a = PNG.sync.read(d.png), b = PNG.sync.read(p.png);
@@ -99,7 +101,7 @@ for (const [key, file, route] of pages) {
 
 await writeFile(join(OUT, "report.json"), JSON.stringify(report, null, 2));
 await browser.close();
-site.kill();
+site?.kill();
 design.close();
 console.log(failed ? "\nFAILED: see verify-out/" : `\nAll ${report.length} comparisons within ${THRESHOLD}%`);
 process.exit(failed ? 1 : 0);
