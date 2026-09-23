@@ -157,6 +157,18 @@ await check("unknown URLs get the design's 404 in the app shell", async (page) =
   expectEq(await page.locator(".code-big").textContent(), "404", "error code");
 });
 
+// The design reloads on every navigation, so its timers die with the page; ours must be cleared on leave.
+for (const [from, wait] of [["/repo-new", 10000], ["/agents", 30000]]) {
+  await check(`timers on ${from} stop when you leave it`, async (page) => {
+    await page.goto(`${BASE}${from}`);
+    await ready(page);
+    await page.click(".app-links >> text=Dashboard");
+    await page.waitForURL(`${BASE}/dashboard`);
+    await page.waitForTimeout(wait);
+    expectEq(await page.locator(".toast.show").count(), 0, "stray toast from the previous page");
+  });
+}
+
 await check("company: role filter and contact form", async (page) => {
   await page.goto(`${BASE}/company`);
   await ready(page);

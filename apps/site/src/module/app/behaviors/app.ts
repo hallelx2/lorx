@@ -45,8 +45,15 @@ const REPOS = ["lorx/lorx", "lorx/runner-images", "hallelx2/bit-demo", "lorx/doc
 type Item = { g: string; t: string; i: string; h?: string; k?: string; act?: () => void };
 
 /** Wires every shared app behaviour on the current page. Listener cleanup is handled by the caller. */
-export function initApp(navigate: Navigate) {
+export function initApp(clientNavigate: Navigate) {
   installAppGlobals();
+  // Page scripts read the query once when they run, so a new query on the same page needs a
+  // full load (as the design does); other pages use client navigation.
+  const navigate: Navigate = (href) => {
+    const url = new URL(href, location.href);
+    if (url.pathname === location.pathname) location.assign(url.href);
+    else clientNavigate(url.pathname + url.search + url.hash);
+  };
   const body = document.body;
   // The shell persists across client navigation; reset what a full page load would.
   closeMenus();

@@ -32,6 +32,8 @@ const SCENARIOS = {
   ]],
   "shell: palette search and jump": ["dashboard", [["press", "Control+k"], ["fill", "#pq", "issues"], ["press", "ArrowDown"], ["press", "Enter"]], { realtime: true }],
   "shell: keyboard g i": ["dashboard", [["press", "g"], ["press", "i"]]],
+  "shell: c on /issues opens New issue": ["issues", [["press", "c"]], { realtime: true }],
+  "shell: palette search everything from /search": ["search.html?q=lease", [["press", "Control+k"], ["fill", "#pq", "queue"], ["press", "End"], ["press", "Enter"]], { realtime: true }],
   "shell: shortcuts and new repo validation": ["dashboard", [["press", "?"], ["press", "Escape"], ["click", '[data-dd="m-new"]'], ["click", '[data-modal="new-repo"]'], ["fill", "#nr-n", "bad name!"], ["click", '#new-repo button[value="ok"]']]],
   "dashboard: star, dismiss, rerun": ["dashboard", [["click", "[data-star]"], ["click", "[data-dismiss]"], ["click", "[data-rerun]"]]],
   "repo: open a file from the tree": ["repo", [["click", "[data-go]"]]],

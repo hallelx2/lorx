@@ -5,4 +5,6 @@ import docs from "./docs.js";
 import home from "./home.js";
 import register from "./register.js";
 
-export const pageInits: Record<string, () => void> = { "about": about, "company": company, "docs": docs, "home": home, "register": register };
+import type { PageTimers } from "@/lib/wire-page";
+
+export const pageInits: Record<string, (timers: PageTimers) => void> = { "about": about, "company": company, "docs": docs, "home": home, "register": register };
