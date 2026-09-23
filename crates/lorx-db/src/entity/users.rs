@@ -11,6 +11,7 @@ pub struct Model {
     pub kind: String,
     pub pending_team_name: Option<String>,
     pub plan: String,
+    pub security_stamp: String,
     pub created_at: DateTimeUtc,
     pub verified_at: Option<DateTimeUtc>,
     pub disabled_at: Option<DateTimeUtc>,

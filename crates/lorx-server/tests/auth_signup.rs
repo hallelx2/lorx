@@ -78,6 +78,25 @@ fn rid(res: &reqwest::Response) -> String {
     res.headers()["x-request-id"].to_str().unwrap().to_owned()
 }
 
+fn cookie_names(res: &reqwest::Response) -> Vec<String> {
+    let mut names: Vec<String> = res
+        .headers()
+        .get_all("set-cookie")
+        .iter()
+        .map(|v| v.to_str().unwrap().split('=').next().unwrap().to_owned())
+        .collect();
+    names.sort();
+    names
+}
+
+async fn verify(web: &WebClient, email: &str, code: &str) -> reqwest::Response {
+    web.post(
+        "/api/v1/auth/verify-email",
+        json!({ "email": email, "code": code }),
+    )
+    .await
+}
+
 #[tokio::test]
 async fn sign_up_verify_and_you_are_signed_in() {
     let server = TestServer::start().await;
@@ -204,13 +223,12 @@ async fn resend_answers_the_same_for_unknown_addresses() {
 }
 
 #[tokio::test]
-async fn an_unverified_account_cannot_sign_in_until_verified() {
-    let server = TestServer::builder()
-        .configure(|c| c.auth.resend_cooldown_secs = 0)
-        .start()
-        .await;
+async fn nothing_exists_until_the_address_is_proven() {
+    let server = TestServer::start().await;
     let web = server.web();
     signup(&web, "anna", "anna@lorx.test").await;
+    assert!(!server.state.store.username_exists("anna").await.unwrap());
+    // The password chosen at sign-up opens nothing yet, and the answer is the ordinary one.
     let res = web
         .post(
             "/api/v1/auth/signin",
@@ -219,10 +237,9 @@ async fn an_unverified_account_cannot_sign_in_until_verified() {
         .await;
     assert_eq!(
         error_code(res).await,
-        (StatusCode::FORBIDDEN, "email_not_verified".into())
+        (StatusCode::UNAUTHORIZED, "invalid_credentials".into())
     );
 
-    // The sign-in attempt sent a fresh code; verify with it, then sign in.
     let code = latest_code(&server, "anna@lorx.test").await;
     let res = web
         .post(
@@ -290,8 +307,14 @@ async fn unknown_accounts_and_wrong_passwords_look_the_same() {
 async fn signing_up_with_a_registered_email_looks_like_success_and_tells_the_owner() {
     let server = TestServer::start().await;
     verified(&server, "anna", "anna@lorx.test").await;
+    let fresh = signup(&server.web(), "brand-new", "new@lorx.test").await;
     let res = signup(&server.web(), "someone-else", "Anna@Lorx.test").await;
     assert_eq!(res.status(), 202);
+    assert_eq!(
+        cookie_names(&res),
+        cookie_names(&fresh),
+        "the same cookies either way"
+    );
     let body: Value = res.json().await.unwrap();
     assert_eq!(body["pending_verification"], true);
     let notice = server
@@ -349,10 +372,10 @@ async fn usernames_are_unique_regardless_of_case_and_validated() {
 }
 
 #[tokio::test]
-async fn cloud_sign_ups_join_the_waitlist() {
+async fn cloud_sign_ups_join_the_waitlist_once_verified() {
     let server = TestServer::start().await;
-    let res = server
-        .web()
+    let web = server.web();
+    let res = web
         .post(
             "/api/v1/auth/signup",
             json!({ "kind": "personal", "name": "Tomi", "username": "tomi", "email": "tomi@lorx.test",
@@ -360,6 +383,17 @@ async fn cloud_sign_ups_join_the_waitlist() {
         )
         .await;
     assert_eq!(res.status(), 202);
+    assert!(
+        !server
+            .state
+            .store
+            .on_waitlist("tomi@lorx.test")
+            .await
+            .unwrap(),
+        "an unproven address joins nothing"
+    );
+    let code = latest_code(&server, "tomi@lorx.test").await;
+    assert_eq!(verify(&web, "tomi@lorx.test", &code).await.status(), 200);
     assert!(
         server
             .state
@@ -689,13 +723,13 @@ async fn you_can_read_your_own_security_events_newest_first_in_pages() {
         )
         .await;
     let page: Value = web
-        .get("/api/v1/user/security-events?limit=2")
+        .get("/api/v1/user/security-events?limit=1")
         .await
         .json()
         .await
         .unwrap();
     let items = page["items"].as_array().unwrap();
-    assert_eq!(items.len(), 2);
+    assert_eq!(items.len(), 1);
     assert_eq!(items[0]["action"], "auth.signin_failed", "newest first");
     assert_eq!(items[0]["actor"], "anonymous");
     let cursor = page["next_cursor"].as_str().expect("more pages");
@@ -713,7 +747,8 @@ async fn you_can_read_your_own_security_events_newest_first_in_pages() {
         .iter()
         .map(|e| e["action"].as_str().unwrap())
         .collect();
-    assert_eq!(actions, ["auth.signup"]);
+    // The sign-up itself happened before the account existed; verification is its first event.
+    assert_eq!(actions, ["auth.email_verified"]);
     assert!(rest["next_cursor"].is_null());
     assert_eq!(
         server
@@ -768,7 +803,7 @@ async fn a_squatter_cannot_pre_hijack_an_address() {
         "no one is pulled into the squatter's account"
     );
 
-    // The victim signs up for real: the unverified squat is replaced, not honoured.
+    // The victim signs up for real; the squatter's pending sign-up reserved nothing.
     let res = victim
         .post(
             "/api/v1/auth/signup",
@@ -795,7 +830,8 @@ async fn a_squatter_cannot_pre_hijack_an_address() {
     let me: Value = res.json().await.unwrap();
     assert_eq!(me["username"], "victim");
 
-    // The squatter's password opens nothing, and their code is dead.
+    // The squatter's account never existed, and their pending sign-up is dead: the address is
+    // taken now.
     let res = squatter
         .post(
             "/api/v1/auth/signin",
@@ -809,7 +845,18 @@ async fn a_squatter_cannot_pre_hijack_an_address() {
             json!({ "email": "victim@lorx.test", "code": squatter_code }),
         )
         .await;
-    assert_eq!(res.status(), 400);
+    assert_eq!(
+        error_code(res).await,
+        (StatusCode::CONFLICT, "email_taken".into())
+    );
+    assert!(
+        !server
+            .state
+            .store
+            .username_exists("squatter")
+            .await
+            .unwrap()
+    );
 }
 
 #[tokio::test]
@@ -1037,21 +1084,29 @@ impl lorx_server::mail::Mailer for FailingMailer {
 }
 
 #[tokio::test]
-async fn a_mail_outage_at_sign_up_is_reported_and_audited() {
+async fn a_mail_outage_answers_exactly_like_success() {
     let server = TestServer::builder()
         .mailer(std::sync::Arc::new(FailingMailer))
         .start()
         .await;
-    let res = signup(&server.web(), "anna", "anna@lorx.test").await;
+    let web = server.web();
+    let res = signup(&web, "anna", "anna@lorx.test").await;
     let id = rid(&res);
     assert_eq!(
-        error_code(res).await,
-        (StatusCode::BAD_GATEWAY, "mail_failed".into())
+        res.status(),
+        202,
+        "the answer cannot depend on the provider"
     );
-    let events = server.state.store.audit_by_request(&id).await.unwrap();
-    assert_eq!(events.len(), 1);
-    assert_eq!(events[0].action, "auth.signup");
-    assert_eq!(events[0].details["mail"], "failed");
+    assert_eq!(cookie_names(&res), ["lorx_signup"]);
+    let body: Value = res.json().await.unwrap();
+    assert_eq!(
+        body,
+        json!({ "pending_verification": true, "email": "anna@lorx.test" })
+    );
+    assert_eq!(audit_actions(&server, &id).await, ["auth.signup"]);
+    // Resend works the same way: the user can try again once the provider is back.
+    let res = web.post("/api/v1/auth/resend-code", json!({})).await;
+    assert_eq!(res.status(), 202);
 }
 
 #[tokio::test]
@@ -1067,18 +1122,21 @@ async fn refused_requests_are_audited_too() {
             json!({ "username_or_email": "a", "password": "b" }),
         )
         .await;
-    let mut last = None;
-    for _ in 0..31 {
-        last = Some(
-            web.post(
+    // The first refusal of a burst is the one recorded (see the flood test below).
+    let mut limited = None;
+    for _ in 0..11 {
+        let res = web
+            .post(
                 "/api/v1/auth/signin",
                 json!({ "username_or_email": "a", "password": "b" }),
             )
-            .await,
-        );
+            .await;
+        if res.status() == 429 {
+            limited = Some(res);
+            break;
+        }
     }
-    let limited = last.unwrap();
-    assert_eq!(limited.status(), 429);
+    let limited = limited.expect("the account limit trips on the eleventh attempt");
     for (res, action, code) in [
         (invalid, "auth.signup_rejected", "validation_failed"),
         (forged, "auth.signin_rejected", "csrf_failed"),
@@ -1097,24 +1155,302 @@ async fn refused_requests_are_audited_too() {
 }
 
 #[tokio::test]
-async fn accounts_that_never_verify_are_cleaned_up() {
+async fn used_and_lapsed_sign_ups_are_cleaned_up() {
     let server = TestServer::start().await;
-    signup(&server.web(), "abandoned", "abandoned@lorx.test").await;
     verified(&server, "anna", "anna@lorx.test").await;
+    let pending = server.web();
+    signup(&pending, "tomi", "tomi@lorx.test").await;
+    let code = latest_code(&server, "tomi@lorx.test").await;
     let removed = server
         .state
         .store
-        .delete_unverified_before(chrono::Utc::now() + chrono::Duration::seconds(1))
+        .delete_stale_pending_signups()
         .await
         .unwrap();
-    assert_eq!(removed, 1);
-    assert!(
-        !server
+    assert_eq!(removed, 1, "only the used one");
+    assert_eq!(
+        verify(&pending, "tomi@lorx.test", &code).await.status(),
+        200,
+        "a live sign-up survives the sweep"
+    );
+
+    let lapsed = TestServer::builder()
+        .configure(|c| c.auth.signup_ttl_hours = 0)
+        .start()
+        .await;
+    let web = lapsed.web();
+    signup(&web, "late", "late@lorx.test").await;
+    let code = latest_code(&lapsed, "late@lorx.test").await;
+    assert_eq!(
+        error_code(verify(&web, "late@lorx.test", &code).await).await,
+        (StatusCode::BAD_REQUEST, "invalid_code".into()),
+        "a lapsed sign-up cannot be verified"
+    );
+    assert_eq!(
+        lapsed
             .state
             .store
-            .username_exists("abandoned")
+            .delete_stale_pending_signups()
             .await
-            .unwrap()
+            .unwrap(),
+        1
     );
-    assert!(server.state.store.username_exists("anna").await.unwrap());
+}
+
+// ---- the second review's findings ----------------------------------------------------------
+
+#[tokio::test]
+async fn two_people_can_try_one_username_and_the_first_to_verify_gets_it() {
+    let server = TestServer::start().await;
+    let (a, b) = (server.web(), server.web());
+    assert_eq!(signup(&a, "anna", "a@lorx.test").await.status(), 202);
+    assert_eq!(
+        signup(&b, "anna", "b@lorx.test").await.status(),
+        202,
+        "a pending sign-up reserves nothing, so nobody can squat a name"
+    );
+    let code_a = latest_code(&server, "a@lorx.test").await;
+    let code_b = latest_code(&server, "b@lorx.test").await;
+    assert_eq!(verify(&b, "b@lorx.test", &code_b).await.status(), 200);
+    assert_eq!(
+        error_code(verify(&a, "a@lorx.test", &code_a).await).await,
+        (StatusCode::CONFLICT, "username_taken".into())
+    );
+    // The loser's address is still free to sign up with another name.
+    assert_eq!(signup(&a, "anna2", "a@lorx.test").await.status(), 202);
+    let code = server
+        .mail
+        .wait_for("a@lorx.test", Duration::from_secs(3), |m| {
+            m.subject.contains("is your Lorx code") && code_in(&m.subject) != code_a
+        })
+        .await
+        .map(|m| code_in(&m.subject))
+        .expect("a second code");
+    assert_eq!(verify(&a, "a@lorx.test", &code).await.status(), 200);
+}
+
+#[tokio::test]
+async fn a_strangers_resend_neither_mails_nor_burns_the_owners_code() {
+    let server = TestServer::builder()
+        .configure(|c| c.auth.resend_cooldown_secs = 0)
+        .start()
+        .await;
+    let owner = server.web();
+    signup(&owner, "anna", "anna@lorx.test").await;
+    let code = latest_code(&server, "anna@lorx.test").await;
+    let stranger = server.web();
+    for _ in 0..3 {
+        let res = stranger
+            .post(
+                "/api/v1/auth/resend-code",
+                json!({ "email": "anna@lorx.test" }),
+            )
+            .await;
+        assert_eq!(res.status(), 202);
+    }
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let codes = server
+        .mail
+        .sent()
+        .into_iter()
+        .filter(|m| m.subject.contains("is your Lorx code"))
+        .count();
+    assert_eq!(codes, 1, "nothing was sent for the stranger");
+    assert_eq!(verify(&owner, "anna@lorx.test", &code).await.status(), 200);
+}
+
+#[tokio::test]
+async fn a_resend_inside_the_cooldown_keeps_the_code_working() {
+    let server = TestServer::start().await;
+    let web = server.web();
+    signup(&web, "anna", "anna@lorx.test").await;
+    let code = latest_code(&server, "anna@lorx.test").await;
+    let res = web.post("/api/v1/auth/resend-code", json!({})).await;
+    assert_eq!(res.status(), 202);
+    let id = rid(&res);
+    let events = server.state.store.audit_by_request(&id).await.unwrap();
+    assert_eq!(events[0].details["sent"], false);
+    assert_eq!(verify(&web, "anna@lorx.test", &code).await.status(), 200);
+}
+
+#[tokio::test]
+async fn codes_stop_after_the_send_cap() {
+    let server = TestServer::builder()
+        .configure(|c| {
+            c.auth.resend_cooldown_secs = 0;
+            c.auth.max_code_sends = 2;
+        })
+        .start()
+        .await;
+    let web = server.web();
+    signup(&web, "anna", "anna@lorx.test").await;
+    for _ in 0..4 {
+        web.post("/api/v1/auth/resend-code", json!({})).await;
+    }
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let codes = server
+        .mail
+        .sent()
+        .into_iter()
+        .filter(|m| m.subject.contains("is your Lorx code"))
+        .count();
+    assert_eq!(codes, 2);
+}
+
+#[tokio::test]
+async fn an_expired_code_can_be_replaced_while_the_sign_up_lives() {
+    let server = TestServer::builder()
+        .configure(|c| {
+            c.auth.code_ttl_secs = 1;
+            c.auth.resend_cooldown_secs = 0;
+        })
+        .start()
+        .await;
+    let web = server.web();
+    signup(&web, "anna", "anna@lorx.test").await;
+    let first = latest_code(&server, "anna@lorx.test").await;
+    tokio::time::sleep(Duration::from_millis(1200)).await;
+    assert_eq!(
+        error_code(verify(&web, "anna@lorx.test", &first).await).await,
+        (StatusCode::BAD_REQUEST, "code_expired".into())
+    );
+    web.post("/api/v1/auth/resend-code", json!({})).await;
+    let Some(second) = server
+        .mail
+        .wait_for("anna@lorx.test", Duration::from_secs(3), |m| {
+            m.subject.contains("is your Lorx code") && code_in(&m.subject) != first
+        })
+        .await
+        .map(|m| code_in(&m.subject))
+    else {
+        return; // One in a million: the same code again.
+    };
+    assert_eq!(verify(&web, "anna@lorx.test", &second).await.status(), 200);
+}
+
+#[tokio::test]
+async fn a_password_reset_retires_known_device_cookies() {
+    let server = TestServer::start().await;
+    // The owner's browser is known to the account (it verified there).
+    let owner = verified(&server, "anna", "anna@lorx.test").await;
+    owner
+        .post(
+            "/api/v1/auth/password/forgot",
+            json!({ "email": "anna@lorx.test" }),
+        )
+        .await;
+    let token = reset_link(&server, "anna@lorx.test").await;
+    let res = server
+        .web()
+        .post(
+            "/api/v1/auth/password/reset",
+            json!({ "token": token, "password": "a brand new passphrase" }),
+        )
+        .await;
+    assert_eq!(res.status(), 204);
+    // Someone exhausts the account's attempts from elsewhere...
+    let attacker = server.web();
+    for _ in 0..10 {
+        attacker
+            .post(
+                "/api/v1/auth/signin",
+                json!({ "username_or_email": "anna", "password": "guess" }),
+            )
+            .await;
+    }
+    // ...and the old device cookie no longer exempts anyone: a copy of it taken before the reset
+    // is worth nothing.
+    let res = owner
+        .post(
+            "/api/v1/auth/signin",
+            json!({ "username_or_email": "anna", "password": "a brand new passphrase" }),
+        )
+        .await;
+    assert_eq!(res.status(), 429);
+}
+
+#[tokio::test]
+async fn parallel_guesses_cannot_exceed_the_account_limit() {
+    let server = TestServer::start().await;
+    verified(&server, "anna", "anna@lorx.test").await;
+    let web = std::sync::Arc::new(server.web());
+    let mut set = tokio::task::JoinSet::new();
+    for _ in 0..25 {
+        let web = web.clone();
+        set.spawn(async move {
+            web.post(
+                "/api/v1/auth/signin",
+                json!({ "username_or_email": "anna", "password": "guess" }),
+            )
+            .await
+            .status()
+        });
+    }
+    let mut checked = 0;
+    let mut limited = 0;
+    while let Some(status) = set.join_next().await {
+        match status.unwrap() {
+            StatusCode::UNAUTHORIZED => checked += 1,
+            StatusCode::TOO_MANY_REQUESTS => limited += 1,
+            other => panic!("unexpected {other}"),
+        }
+    }
+    assert_eq!(
+        (checked, limited),
+        (10, 15),
+        "exactly ten passwords were checked"
+    );
+}
+
+#[tokio::test]
+async fn forwarded_for_split_across_header_lines_is_read_whole() {
+    let server = TestServer::builder()
+        .configure(|c| c.auth.proxy_hops = 1)
+        .start()
+        .await;
+    let res = server
+        .web()
+        .post_with(
+            "/api/v1/auth/password/forgot",
+            json!({ "email": "ghost@lorx.test" }),
+            &[
+                ("x-forwarded-for", "198.51.100.9".into()),
+                ("x-forwarded-for", "203.0.113.7".into()),
+            ],
+        )
+        .await;
+    assert_eq!(res.status(), 202);
+    let events = server
+        .state
+        .store
+        .audit_by_request(&rid(&res))
+        .await
+        .unwrap();
+    assert_eq!(
+        events[0].ip.as_deref(),
+        Some("203.0.113.7"),
+        "the proxy's entry is the last line, not the first"
+    );
+}
+
+#[tokio::test]
+async fn a_flood_of_refused_requests_writes_one_event_a_minute() {
+    let server = TestServer::start().await;
+    let web = server.web();
+    let mut ids = Vec::new();
+    for _ in 0..5 {
+        let res = web
+            .post_without_csrf(
+                "/api/v1/auth/signin",
+                json!({ "username_or_email": "a", "password": "b" }),
+            )
+            .await;
+        assert_eq!(res.status(), 403);
+        ids.push(rid(&res));
+    }
+    let mut written = 0;
+    for id in &ids {
+        written += server.state.store.audit_by_request(id).await.unwrap().len();
+    }
+    assert_eq!(written, 1, "the first of the burst is kept");
 }

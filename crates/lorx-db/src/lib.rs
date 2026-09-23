@@ -15,7 +15,9 @@ mod entity;
 mod migration;
 mod store;
 
-pub use accounts::{EmailCode, NewAccount, NewAuditEvent, NewSession, key as normalise_key};
+pub use accounts::{
+    NewAuditEvent, NewPendingSignup, NewSession, PendingSignup, key as normalise_key,
+};
 pub use migration::Migrator;
 pub use store::{Backend, Error, Store};
 

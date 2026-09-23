@@ -1,19 +1,25 @@
 //! Sign up, verify the email, sign in and out, and reset a password (HAL-1478).
 //!
-//! Rules every handler here keeps:
-//! - Nothing reveals whether an email address has an account: sign-in failures share one
-//!   answer and similar timing; sign-up with a taken address looks like success (the owner is
-//!   emailed instead); resend-code and forgot-password always answer 202; every one of these
-//!   sets the same cookies whichever branch ran.
-//! - An emailed code only works in the browser that asked for it. Sign-up, resend and an
-//!   unverified sign-in set a nonce cookie, and verification needs the code *and* that nonce.
-//!   Without it, a squatter who registered someone else's address (and chose its password)
-//!   could have the real owner verify the squatter's account from their inbox and step into an
-//!   account the squatter can still sign in to. Signing up again with an address held only by
-//!   an unverified account replaces that account, and unverified accounts expire.
-//! - Every request writes exactly one audit event: the handler's, or the fallback's
-//!   (`audit::fallback`) when the request was refused before the handler recorded anything.
-//! - Codes, session tokens, nonces and reset tokens are stored only as SHA-256 hashes.
+//! **An account exists only once someone has proven its email address.** Sign-up records a
+//! *pending* sign-up bound to the browser that made it: the browser holds a nonce cookie, and
+//! the emailed code works only together with that nonce. Verification then creates the account
+//! atomically; the first pending sign-up to prove an address (or claim a username) wins. So:
+//! - nobody can squat a username or an address they have not proven;
+//! - nobody can be pulled into an account someone else created with their address (the code
+//!   in their inbox is useless without the other browser's nonce);
+//! - nobody can burn or replace someone else's code: verify and resend act only on the pending
+//!   sign-up this browser's nonce names.
+//!
+//! **Nothing reveals whether an address has an account.** Sign-in failures share one answer and
+//! similar timing (a dummy argon2 verification when there is no user). Sign-up, resend-code and
+//! forgot-password answer 202 whichever branch ran, set the same cookies, and send their mail in
+//! the background so response time does not depend on it. Verify-email gives one answer to every
+//! request whose nonce names no live sign-up.
+//!
+//! **Every request is audited**: the handler writes exactly one event, and a request refused
+//! before the handler ran gets the fallback's (`audit::fallback`), at most one per endpoint,
+//! source and error per minute so a flood cannot fill the table. Codes, session
+//! tokens, nonces and reset tokens are stored only as SHA-256 hashes.
 
 use std::{collections::BTreeMap, time::Duration};
 
@@ -26,7 +32,7 @@ use axum::{
 use axum_extra::extract::cookie::{Cookie, CookieJar, SameSite};
 use chrono::Duration as ChronoDuration;
 use lorx_core::{Actor, SignInMethod, User};
-use lorx_db::{Error as DbError, NewAccount, NewSession};
+use lorx_db::{Error as DbError, NewPendingSignup, NewSession};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use utoipa::ToSchema;
@@ -35,7 +41,7 @@ use crate::{
     api::me::{Me, me_for},
     audit,
     auth::{
-        context::RequestContext,
+        context::{RequestContext, limit_key_for_ip},
         csrf, device, password,
         session::{MaybeUser, clear_session_cookie, session_cookie},
         tokens::{constant_time_eq, random_token, sha256_hex, six_digit_code},
@@ -45,9 +51,8 @@ use crate::{
     state::AppState,
 };
 
-const VERIFY: &str = "verify";
-/// Wrong passwords allowed per account per 15 minutes, from browsers not known to the account.
-const ACCOUNT_FAILURES: u32 = 10;
+/// Sign-in attempts per account per 15 minutes from browsers not known to the account.
+const ACCOUNT_ATTEMPTS: u32 = 10;
 const ACCOUNT_WINDOW: Duration = Duration::from_secs(900);
 
 /// Names that cannot be usernames because routes or roles use them.
@@ -116,8 +121,8 @@ fn mail_allowed(state: &AppState, key: String, window_secs: u64) -> bool {
         .is_ok()
 }
 
-fn ip_key(ctx: &RequestContext) -> &str {
-    ctx.ip.as_deref().unwrap_or("?")
+fn ip_key(ctx: &RequestContext) -> String {
+    limit_key_for_ip(ctx.ip.as_deref())
 }
 
 /// `^[a-z0-9](?:[a-z0-9]|-(?=[a-z0-9])){0,38}$`, case-insensitive: 1 to 39 characters, letters,
@@ -156,7 +161,7 @@ fn nonce_cookie_name(state: &AppState) -> &'static str {
     }
 }
 
-/// The cookie holding the verification nonce for this browser.
+/// The cookie binding this browser to its pending sign-up.
 fn nonce_cookie(state: &AppState, nonce: String) -> Cookie<'static> {
     let mut c = Cookie::build((nonce_cookie_name(state), nonce))
         .http_only(true)
@@ -164,8 +169,8 @@ fn nonce_cookie(state: &AppState, nonce: String) -> Cookie<'static> {
         .same_site(SameSite::Lax)
         .path("/")
         .build();
-    c.set_max_age(cookie::time::Duration::seconds(
-        state.config.auth.code_ttl_secs,
+    c.set_max_age(cookie::time::Duration::hours(
+        state.config.auth.signup_ttl_hours,
     ));
     c
 }
@@ -180,46 +185,14 @@ fn clear_nonce_cookie(state: &AppState) -> Cookie<'static> {
     c
 }
 
-/// Emails a fresh verification code for `user`, bound to a new nonce; returns the nonce cookie.
-async fn issue_code(
-    state: &AppState,
-    user: &User,
-    email_id: &str,
-    address: &str,
-    now: bool,
-) -> ApiResult<(Cookie<'static>, bool)> {
-    let code = six_digit_code();
-    let nonce = random_token();
-    let ttl = state.config.auth.code_ttl_secs;
-    state
-        .store
-        .issue_email_code(
-            &user.id,
-            email_id,
-            VERIFY,
-            &sha256_hex(&code),
-            &sha256_hex(&nonce),
-            ChronoDuration::seconds(ttl),
-        )
-        .await?;
-    let mail = templates::signup_code(address, &user.name, &code, ttl / 60);
-    let sent = if now {
-        match state.mailer.send(mail).await {
-            Ok(()) => true,
-            Err(e) => {
-                tracing::error!(error = %e, "sending the sign-up code failed");
-                false
-            }
-        }
-    } else {
-        send_later(state, mail);
-        true
-    };
-    Ok((nonce_cookie(state, nonce), sent))
+fn nonce_from(state: &AppState, jar: &CookieJar) -> Option<String> {
+    jar.get(nonce_cookie_name(state))
+        .map(|c| c.value().to_owned())
+        .filter(|v| !v.is_empty())
 }
 
-/// Starts a session and returns the cookies that carry it (the session, and the known-device
-/// marker for this account).
+/// Starts a session and returns the cookies that carry it: the session, and the known-device
+/// marker for this account.
 async fn start_session(
     state: &AppState,
     ctx: &RequestContext,
@@ -249,11 +222,12 @@ async fn start_session(
         .await?;
     Ok([
         session_cookie(state, token, remember),
-        device::cookie(state, &user.id),
+        device::cookie(state, user),
     ])
 }
 
-/// Sends mail without holding up the response (and without its timing showing in it).
+/// Sends mail without holding up the response, so its timing (and any provider failure) does
+/// not show in the answer. Failures are logged.
 fn send_later(state: &AppState, email: crate::mail::Email) {
     let mailer = state.mailer.clone();
     tokio::spawn(async move {
@@ -295,21 +269,21 @@ pub struct SignupRequest {
     pub team_name: Option<String>,
     pub email: String,
     pub password: String,
-    /// `self` (self-hosted, free) or `cloud` (joins the waitlist).
+    /// `self` (self-hosted, free) or `cloud` (joins the waitlist once verified).
     pub plan: String,
     pub accept_terms: bool,
 }
 
 #[derive(Serialize, ToSchema)]
 pub struct SignupAccepted {
-    /// Always true: the account is created unverified and a 6-digit code is emailed.
+    /// Always true: a 6-digit code is on its way, and it works in this browser only.
     pub pending_verification: bool,
     pub email: String,
 }
 
-/// Creates an unverified account and emails a 6-digit code, which works only in this browser.
-/// An address that already has a verified account gets the same answer (its owner is emailed
-/// instead); an address held only by an unverified account is taken over by this sign-up.
+/// Starts a sign-up: emails a 6-digit code that works in this browser. The account is created
+/// when the code is confirmed. An address that already has an account gets the same answer (its
+/// owner is emailed instead), so sign-up does not reveal which addresses are registered.
 #[utoipa::path(
     post,
     path = "/auth/signup",
@@ -317,9 +291,8 @@ pub struct SignupAccepted {
     request_body = SignupRequest,
     responses(
         (status = 202, body = SignupAccepted),
-        (status = 422, description = "A field is invalid, or the username is taken", body = ErrorBody),
+        (status = 422, description = "A field is invalid, or the username belongs to an account", body = ErrorBody),
         (status = 429, body = ErrorBody),
-        (status = 502, description = "`mail_failed`: the account exists but the code could not be sent; use resend-code", body = ErrorBody),
     )
 )]
 pub async fn signup(
@@ -327,7 +300,7 @@ pub async fn signup(
     ctx: RequestContext,
     jar: CookieJar,
     Json(req): Json<SignupRequest>,
-) -> ApiResult<Response> {
+) -> ApiResult<(StatusCode, CookieJar, Json<SignupAccepted>)> {
     if !state.config.auth.signup_open {
         return Err(ApiError::forbidden(
             "signup_closed",
@@ -382,16 +355,9 @@ pub async fn signup(
     }
     let username = req.username.trim();
     let email = req.email.trim().to_owned();
-    // A username held by an unverified account of this same address is being reclaimed below.
-    let squatter = match state.store.user_by_email(&email).await? {
-        Some((u, _)) if u.verified_at.is_none() => Some(u),
-        _ => None,
-    };
-    if state.store.username_exists(username).await?
-        && squatter
-            .as_ref()
-            .is_none_or(|s| !s.username.eq_ignore_ascii_case(username))
-    {
+    // Usernames are public, so saying one belongs to an account reveals nothing. Pending
+    // sign-ups reserve nothing: the first to verify gets the name.
+    if state.store.username_exists(username).await? {
         return Err(ApiError::field("username", "That username is taken."));
     }
     if state.config.auth.breach_check && password::is_breached(&state.http, &req.password).await {
@@ -403,100 +369,73 @@ pub async fn signup(
     let hash = password::hash(&req.password)
         .await
         .map_err(ApiError::internal)?;
-    if req.plan == "cloud" {
-        state.store.join_waitlist(&email, "cloud").await?;
+    let nonce = random_token();
+    let accepted = Json(SignupAccepted {
+        pending_verification: true,
+        email: email.clone(),
+    });
+
+    if let Some((owner, _)) = state.store.user_by_email(&email).await? {
+        // At most one "someone tried to sign up" notice per address per hour.
+        let notify = mail_allowed(&state, format!("exists-mail:{}", owner.id), 3600);
+        if notify {
+            send_later(
+                &state,
+                templates::account_exists(&email, &state.config.web_base()),
+            );
+        }
+        audit::record(
+            &state,
+            &ctx,
+            Actor::Anonymous,
+            "auth.signup_existing_email",
+            Some(&owner.id),
+            json!({ "notified": notify }),
+        )
+        .await?;
+        return Ok((
+            StatusCode::ACCEPTED,
+            jar.add(nonce_cookie(&state, nonce)),
+            accepted,
+        ));
     }
 
-    let account = NewAccount {
-        username,
-        name,
-        email: &email,
-        password_hash: &hash,
-        kind: &req.kind,
-        team_name,
-        plan: &req.plan,
-    };
-    let mut created = state.store.create_account(account).await;
-    if matches!(created, Err(DbError::EmailTaken))
-        && let Some((holder, _)) = state.store.user_by_email(&email).await?
-        && holder.verified_at.is_none()
-        && state.store.delete_unverified_user(&holder.id).await?
-    {
-        // Nobody proved they own this address; the new sign-up takes it over.
-        let account = NewAccount {
+    let code = six_digit_code();
+    let ttl = state.config.auth.code_ttl_secs;
+    let pending = state
+        .store
+        .create_pending_signup(NewPendingSignup {
+            email: &email,
             username,
             name,
-            email: &email,
-            password_hash: &hash,
             kind: &req.kind,
             team_name,
             plan: &req.plan,
-        };
-        created = state.store.create_account(account).await;
-    }
-
-    let accepted = || {
-        Json(SignupAccepted {
-            pending_verification: true,
-            email: email.clone(),
+            password_hash: &hash,
+            nonce_hash: &sha256_hex(&nonce),
+            code_hash: &sha256_hex(&code),
+            code_ttl: ChronoDuration::seconds(ttl),
+            lifetime: ChronoDuration::hours(state.config.auth.signup_ttl_hours),
         })
-    };
-    match created {
-        Ok((user, addr)) => {
-            let (nonce, sent) = issue_code(&state, &user, &addr.id, &email, true).await?;
-            audit::record(
-                &state,
-                &ctx,
-                Actor::Anonymous,
-                "auth.signup",
-                Some(&user.id),
-                json!({ "kind": req.kind, "plan": req.plan, "mail": if sent { "sent" } else { "failed" } }),
-            )
-            .await?;
-            if !sent {
-                let err = ApiError::new(
-                    StatusCode::BAD_GATEWAY,
-                    "mail_failed",
-                    "Your account was created but we couldn't send the code. Ask for a new one.",
-                );
-                return Ok((jar.add(nonce), err).into_response());
-            }
-            Ok((jar.add(nonce), (StatusCode::ACCEPTED, accepted())).into_response())
-        }
-        Err(DbError::EmailTaken) => {
-            let owner = state.store.user_by_email(&email).await?.map(|(u, _)| u.id);
-            // At most one "someone tried to sign up" notice per address per hour.
-            let notify = mail_allowed(
-                &state,
-                format!("exists-mail:{}", lorx_db::normalise_key(&email)),
-                3600,
-            );
-            if notify {
-                send_later(
-                    &state,
-                    templates::account_exists(&email, &state.config.web_base()),
-                );
-            }
-            audit::record(
-                &state,
-                &ctx,
-                Actor::Anonymous,
-                "auth.signup_existing_email",
-                owner.as_deref(),
-                json!({ "notified": notify }),
-            )
-            .await?;
-            // The same cookie a real sign-up sets, so the answer looks identical.
-            Ok((
-                jar.add(nonce_cookie(&state, random_token())),
-                (StatusCode::ACCEPTED, accepted()),
-            )
-                .into_response())
-        }
-        // Lost a race for the username with a sign-up that started at the same moment.
-        Err(DbError::UsernameTaken) => Err(ApiError::field("username", "That username is taken.")),
-        Err(e) => Err(e.into()),
-    }
+        .await?;
+    send_later(
+        &state,
+        templates::signup_code(&email, name, &code, ttl / 60),
+    );
+    audit::record(
+        &state,
+        &ctx,
+        Actor::Anonymous,
+        "auth.signup",
+        None,
+        json!({ "pending": pending.id, "kind": req.kind, "plan": req.plan }),
+    )
+    .await?;
+    Ok((
+        StatusCode::ACCEPTED,
+        jar.add(nonce_cookie(&state, nonce)),
+        accepted,
+    ))
 }
 
 // ---- verify email ----------------------------------------------------------------------------
@@ -508,16 +447,17 @@ pub struct VerifyEmailRequest {
     pub code: String,
 }
 
-/// Confirms the emailed code, verifies the account and signs it in. Works only in the browser
-/// that received the code (it holds the matching nonce cookie).
+/// Confirms the emailed code, creates the account and signs it in. Works only in the browser
+/// that started the sign-up.
 #[utoipa::path(
     post,
     path = "/auth/verify-email",
     tag = "auth",
     request_body = VerifyEmailRequest,
     responses(
-        (status = 200, description = "Verified and signed in; the session cookie is set", body = Me),
-        (status = 400, description = "`invalid_code`, or `code_expired` after too many wrong tries (request a new one)", body = ErrorBody),
+        (status = 200, description = "The account is created and signed in; the session cookie is set", body = Me),
+        (status = 400, description = "`invalid_code`, or `code_expired` after too many wrong tries (ask for a new one)", body = ErrorBody),
+        (status = 409, description = "`username_taken` or `email_taken`: someone else verified first", body = ErrorBody),
         (status = 429, body = ErrorBody),
     )
 )]
@@ -534,23 +474,18 @@ pub async fn verify_email(
             "That code isn't right, or it has expired. Ask for a new one.",
         )
     };
-    let nonce = jar
-        .get(nonce_cookie_name(&state))
-        .map(|c| c.value().to_owned())
-        .unwrap_or_default();
 
-    // Every refusal before the nonce matches looks the same and touches nothing, so this
-    // endpoint reveals nothing about an address, and nobody can burn another person's code.
-    let found = match state.store.user_by_email(&req.email).await? {
-        Some((user, _)) if user.verified_at.is_none() => state
-            .store
-            .live_email_code(&user.id, VERIFY)
-            .await?
-            .map(|code| (user, code)),
-        _ => None,
+    let pending = match nonce_from(&state, &jar) {
+        Some(nonce) => {
+            state
+                .store
+                .pending_signup_by_nonce(&sha256_hex(&nonce))
+                .await?
+        }
+        None => None,
     };
-    let Some((user, code)) = found
-        .filter(|(_, c)| !nonce.is_empty() && constant_time_eq(&sha256_hex(&nonce), &c.nonce_hash))
+    let Some(pending) =
+        pending.filter(|p| lorx_db::normalise_key(&p.email) == lorx_db::normalise_key(&req.email))
     else {
         audit::record(
             &state,
@@ -558,7 +493,7 @@ pub async fn verify_email(
             Actor::Anonymous,
             "auth.verify_failed",
             None,
-            json!({ "reason": "no_matching_code" }),
+            json!({ "reason": "no_pending_signup" }),
         )
         .await?;
         return Err(invalid());
@@ -566,7 +501,7 @@ pub async fn verify_email(
     // Count the guess before checking it, atomically, so parallel guesses cannot exceed the cap.
     if !state
         .store
-        .count_code_attempt(&code.id, state.config.auth.code_max_attempts)
+        .count_pending_attempt(&pending.id, state.config.auth.code_max_attempts)
         .await?
     {
         audit::record(
@@ -574,8 +509,8 @@ pub async fn verify_email(
             &ctx,
             Actor::Anonymous,
             "auth.verify_failed",
-            Some(&user.id),
-            json!({ "reason": "attempts_exhausted" }),
+            None,
+            json!({ "reason": "attempts_exhausted", "pending": pending.id }),
         )
         .await?;
         return Err(ApiError::bad_request(
@@ -583,22 +518,69 @@ pub async fn verify_email(
             "Too many wrong tries. Ask for a new code.",
         ));
     }
-    if !constant_time_eq(&sha256_hex(req.code.trim()), &code.code_hash) {
+    if !constant_time_eq(&sha256_hex(req.code.trim()), &pending.code_hash) {
         audit::record(
             &state,
             &ctx,
             Actor::Anonymous,
             "auth.verify_failed",
-            Some(&user.id),
-            json!({ "reason": "wrong_code" }),
+            None,
+            json!({ "reason": "wrong_code", "pending": pending.id }),
         )
         .await?;
         return Err(invalid());
     }
-    if !state.store.consume_email_code(&code.id).await? {
-        return Err(invalid());
+    let user = match state.store.complete_pending_signup(&pending.id).await {
+        Ok((user, _)) => user,
+        Err(DbError::UsernameTaken) => {
+            audit::record(
+                &state,
+                &ctx,
+                Actor::Anonymous,
+                "auth.verify_failed",
+                None,
+                json!({ "reason": "username_taken", "pending": pending.id }),
+            )
+            .await?;
+            return Err(ApiError::new(
+                StatusCode::CONFLICT,
+                "username_taken",
+                "Someone took that username while you were verifying. Sign up again with another one.",
+            ));
+        }
+        Err(DbError::EmailTaken) => {
+            audit::record(
+                &state,
+                &ctx,
+                Actor::Anonymous,
+                "auth.verify_failed",
+                None,
+                json!({ "reason": "email_taken", "pending": pending.id }),
+            )
+            .await?;
+            return Err(ApiError::new(
+                StatusCode::CONFLICT,
+                "email_taken",
+                "This address now has an account. Sign in instead.",
+            ));
+        }
+        Err(DbError::PendingGone) => {
+            audit::record(
+                &state,
+                &ctx,
+                Actor::Anonymous,
+                "auth.verify_failed",
+                None,
+                json!({ "reason": "already_used", "pending": pending.id }),
+            )
+            .await?;
+            return Err(invalid());
+        }
+        Err(e) => return Err(e.into()),
+    };
+    if pending.plan == "cloud" {
+        state.store.join_waitlist(&pending.email, "cloud").await?;
     }
-    state.store.mark_verified(&user.id, &code.email_id).await?;
     let [session, known] =
         start_session(&state, &ctx, &user, SignInMethod::EmailCode, false).await?;
     audit::record(
@@ -609,7 +591,7 @@ pub async fn verify_email(
         },
         "auth.email_verified",
         Some(&user.id),
-        json!({}),
+        json!({ "pending": pending.id }),
     )
     .await?;
     let me = me_for(&state, &user.id).await?;
@@ -624,45 +606,57 @@ pub struct EmailRequest {
     pub email: String,
 }
 
-/// Emails a new code if the address belongs to an unverified account; the code works in this
-/// browser. Always answers 202 and sets the same cookie either way.
-#[utoipa::path(
-    post,
-    path = "/auth/resend-code",
-    tag = "auth",
-    request_body = EmailRequest,
-    responses((status = 202), (status = 429, body = ErrorBody))
-)]
+/// Emails a new code for this browser's pending sign-up (at most one every 30 seconds, and a
+/// few in total). Always answers 202; the code already in the inbox keeps working until the new
+/// one is sent.
+#[utoipa::path(post, path = "/auth/resend-code", tag = "auth", responses((status = 202), (status = 429, body = ErrorBody)))]
 pub async fn resend_code(
     State(state): State<AppState>,
     ctx: RequestContext,
     jar: CookieJar,
-    Json(req): Json<EmailRequest>,
-) -> ApiResult<(CookieJar, StatusCode)> {
+) -> ApiResult<StatusCode> {
     limit(&state, format!("resend:ip:{}", ip_key(&ctx)), 10, 3600)?;
-    let target = state.store.user_by_email(&req.email).await?;
-    let mut cookie = nonce_cookie(&state, random_token());
+    let pending = match nonce_from(&state, &jar) {
+        Some(nonce) => {
+            state
+                .store
+                .pending_signup_by_nonce(&sha256_hex(&nonce))
+                .await?
+        }
+        None => None,
+    };
     let mut sent = false;
-    if let Some((user, addr)) = &target
-        && user.verified_at.is_none()
-    {
-        let cooldown = ChronoDuration::seconds(state.config.auth.resend_cooldown_secs);
-        let last = state.store.last_email_code_at(&user.id, VERIFY).await?;
-        if last.is_none_or(|t| chrono::Utc::now() - t >= cooldown) {
-            (cookie, sent) = issue_code(&state, user, &addr.id, &addr.address, false).await?;
+    if let Some(p) = &pending {
+        let a = &state.config.auth;
+        let code = six_digit_code();
+        sent = state
+            .store
+            .reissue_pending_code(
+                &p.id,
+                &sha256_hex(&code),
+                ChronoDuration::seconds(a.code_ttl_secs),
+                ChronoDuration::seconds(a.resend_cooldown_secs),
+                a.max_code_sends,
+            )
+            .await?;
+        if sent {
+            send_later(
+                &state,
+                templates::signup_code(&p.email, &p.name, &code, a.code_ttl_secs / 60),
+            );
         }
     }
-    let subject = target.as_ref().map(|(u, _)| u.id.as_str());
+    let details = json!({ "pending": pending.as_ref().map(|p| p.id.clone()), "sent": sent });
     audit::record(
         &state,
         &ctx,
         Actor::Anonymous,
         "auth.code_resent",
-        subject,
-        json!({ "sent": sent }),
+        None,
+        details,
     )
     .await?;
-    Ok((jar.add(cookie), StatusCode::ACCEPTED))
+    Ok(StatusCode::ACCEPTED)
 }
 
 // ---- sign in and out -------------------------------------------------------------------------
@@ -685,8 +679,7 @@ pub struct SigninRequest {
     responses(
         (status = 200, description = "Signed in; the session cookie is set", body = Me),
         (status = 401, description = "`invalid_credentials`: the same answer for an unknown account and a wrong password", body = ErrorBody),
-        (status = 403, description = "`email_not_verified`: a new code was emailed, for this browser", body = ErrorBody),
-        (status = 429, description = "Too many attempts from this address, or too many wrong passwords on this account from browsers it has not signed in on", body = ErrorBody),
+        (status = 429, description = "Too many attempts from this address, or on this account from browsers it has not signed in on", body = ErrorBody),
     )
 )]
 pub async fn signin(
@@ -705,23 +698,24 @@ pub async fn signin(
     };
 
     let user = state.store.user_by_login(&req.username_or_email).await?;
-    // The lockout belongs to the account, however it is named (username or any email), and
-    // browsers that have signed in to it before are exempt, so an attacker cannot lock the
-    // owner out.
-    let account_key = match &user {
-        Some(u) => format!("signin:acct:{}", u.id),
-        None => format!(
-            "signin:login:{}",
-            lorx_db::normalise_key(&req.username_or_email)
-        ),
-    };
+    // The lockout belongs to the account, however it is named (username or any email). Every
+    // attempt is counted before the password is checked, so a parallel burst cannot exceed it.
+    // Browsers that have signed in to the account before are exempt, so an attacker cannot lock
+    // the owner out.
     let known = user
         .as_ref()
-        .is_some_and(|u| device::is_known(&state, &jar, &u.id));
+        .is_some_and(|u| device::is_known(&state, &jar, u));
     if !known {
+        let key = match &user {
+            Some(u) => format!("signin:acct:{}", u.id),
+            None => format!(
+                "signin:login:{}",
+                lorx_db::normalise_key(&req.username_or_email)
+            ),
+        };
         state
             .limits
-            .check(&account_key, ACCOUNT_FAILURES)
+            .hit(&key, ACCOUNT_ATTEMPTS, ACCOUNT_WINDOW)
             .map_err(ApiError::rate_limited)?;
     }
 
@@ -738,7 +732,6 @@ pub async fn signin(
     };
     let subject = user.as_ref().map(|u| u.id.clone());
     let Some(user) = user.filter(|u| ok && u.disabled_at.is_none()) else {
-        let _ = state.limits.hit(&account_key, u32::MAX, ACCOUNT_WINDOW);
         audit::record(
             &state,
             &ctx,
@@ -750,35 +743,6 @@ pub async fn signin(
         .await?;
         return Err(invalid());
     };
-    if user.verified_at.is_none() {
-        // Only someone holding the password gets this far, so saying so reveals nothing new.
-        // The new code is bound to this browser, like the one from sign-up.
-        let mut jar = jar;
-        let emails = state.store.emails_of(&user.id).await?;
-        if let Some(primary) = emails.into_iter().find(|e| e.primary) {
-            let cooldown = ChronoDuration::seconds(state.config.auth.resend_cooldown_secs);
-            let last = state.store.last_email_code_at(&user.id, VERIFY).await?;
-            if last.is_none_or(|t| chrono::Utc::now() - t >= cooldown) {
-                let (nonce, _) =
-                    issue_code(&state, &user, &primary.id, &primary.address, false).await?;
-                jar = jar.add(nonce);
-            }
-        }
-        audit::record(
-            &state,
-            &ctx,
-            Actor::Anonymous,
-            "auth.signin_unverified",
-            Some(&user.id),
-            json!({}),
-        )
-        .await?;
-        let err = ApiError::forbidden(
-            "email_not_verified",
-            "Confirm your email first. We sent you a new code.",
-        );
-        return Ok((jar, err).into_response());
-    }
     let [session, device_cookie] =
         start_session(&state, &ctx, &user, SignInMethod::Password, req.remember).await?;
     audit::record(
@@ -839,9 +803,9 @@ pub async fn signout(
 
 // ---- password reset --------------------------------------------------------------------------
 
-/// Emails a single-use reset link if the address has a verified account. Always answers 202,
-/// in the same time either way (the email is sent in the background). At most one email per
-/// address per minute; asking again sooner quietly sends nothing.
+/// Emails a single-use reset link if the address has an account. Always answers 202, in the same
+/// time either way (the email is sent in the background). At most one email per account per
+/// minute; asking again sooner quietly sends nothing, so nobody can block a reset.
 #[utoipa::path(
     post,
     path = "/auth/password/forgot",
@@ -858,7 +822,6 @@ pub async fn password_forgot(
     let target = state.store.user_by_email(&req.email).await?;
     let mut sent = false;
     if let Some((user, addr)) = &target
-        && user.verified_at.is_some()
         && user.disabled_at.is_none()
         && mail_allowed(&state, format!("forgot-mail:{}", user.id), 60)
     {
@@ -899,8 +862,8 @@ pub struct ResetRequest {
     pub password: String,
 }
 
-/// Sets a new password with a reset link's token. The link works once, every other reset link
-/// of the account stops working, and every session is signed out.
+/// Sets a new password with a reset link's token. The link works once; every other reset link,
+/// every session and every known-device cookie of the account stops working.
 #[utoipa::path(
     post,
     path = "/auth/password/reset",
@@ -995,6 +958,7 @@ pub async fn password_reset(
         return Err(invalid());
     }
     state.store.set_password_hash(&user.id, &hash).await?;
+    state.store.rotate_security_stamp(&user.id).await?;
     let retired = state.store.retire_password_resets(&user.id).await?;
     let revoked = state.store.revoke_sessions(&user.id, None).await?;
     if let Some(p) = &primary {

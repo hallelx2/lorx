@@ -1843,7 +1843,9 @@ version = "0.0.1"
 dependencies = [
  "async-trait",
  "chrono",
+ "hex",
  "lorx-core",
+ "rand 0.10.3",
  "sea-orm",
  "sea-orm-migration",
  "serde_json",

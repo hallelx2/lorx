@@ -57,10 +57,16 @@ pub fn client_ip(
 
 impl RequestContext {
     pub fn from_parts(parts: &Parts, state: &AppState) -> Self {
-        let forwarded = parts
+        // Every X-Forwarded-For line, in order: some proxies add their own line instead of
+        // appending to the client's, and reading only the first would believe the client.
+        let lines: Vec<&str> = parts
             .headers
-            .get("x-forwarded-for")
-            .and_then(|v| v.to_str().ok());
+            .get_all("x-forwarded-for")
+            .iter()
+            .filter_map(|v| v.to_str().ok())
+            .collect();
+        let joined = lines.join(",");
+        let forwarded = (!lines.is_empty()).then_some(joined.as_str());
         let peer = parts
             .extensions
             .get::<ConnectInfo<SocketAddr>>()
@@ -124,6 +130,19 @@ impl RequestContext {
     }
 }
 
+/// The key rate limits use for a client address: the address itself for IPv4, and its /64 for
+/// IPv6, since one host is routinely handed a whole /64 and could otherwise rotate through it.
+pub fn limit_key_for_ip(ip: Option<&str>) -> String {
+    match ip.and_then(|s| s.parse::<IpAddr>().ok()) {
+        Some(IpAddr::V6(v6)) => {
+            let s = v6.segments();
+            format!("{:x}:{:x}:{:x}:{:x}::/64", s[0], s[1], s[2], s[3])
+        }
+        Some(IpAddr::V4(v4)) => v4.to_string(),
+        None => "?".into(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::RequestContext;
@@ -161,6 +180,21 @@ mod tests {
         assert_eq!(client_ip(Some("x".repeat(500).as_str()), peer, 1), peer);
         assert_eq!(client_ip(None, peer, 1), peer);
         assert_eq!(client_ip(Some("203.0.113.9"), peer, 3), peer);
+    }
+
+    #[test]
+    fn ipv6_clients_are_limited_per_slash_64() {
+        use super::limit_key_for_ip;
+        assert_eq!(
+            limit_key_for_ip(Some("2001:db8:1:2::abcd")),
+            limit_key_for_ip(Some("2001:db8:1:2:ffff::1"))
+        );
+        assert_ne!(
+            limit_key_for_ip(Some("2001:db8:1:2::1")),
+            limit_key_for_ip(Some("2001:db8:1:3::1"))
+        );
+        assert_eq!(limit_key_for_ip(Some("203.0.113.9")), "203.0.113.9");
+        assert_eq!(limit_key_for_ip(None), "?");
     }
 
     #[test]

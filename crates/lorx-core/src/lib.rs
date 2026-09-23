@@ -73,6 +73,8 @@ pub struct User {
     /// When the primary email was confirmed. Unverified accounts cannot sign in.
     pub verified_at: Option<DateTime<Utc>>,
     pub disabled_at: Option<DateTime<Utc>>,
+    /// Changes when the password does; signs device cookies so a reset invalidates them.
+    pub security_stamp: String,
 }
 
 /// An email address on an account.

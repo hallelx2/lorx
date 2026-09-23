@@ -35,9 +35,9 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Emails a single-use reset link if the address has a verified account. Always answers 202,
-         *     in the same time either way (the email is sent in the background). At most one email per
-         *     address per minute; asking again sooner quietly sends nothing.
+         * Emails a single-use reset link if the address has an account. Always answers 202, in the same
+         *     time either way (the email is sent in the background). At most one email per account per
+         *     minute; asking again sooner quietly sends nothing, so nobody can block a reset.
          */
         post: operations["password_forgot"];
         delete?: never;
@@ -56,8 +56,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Sets a new password with a reset link's token. The link works once, every other reset link
-         *     of the account stops working, and every session is signed out.
+         * Sets a new password with a reset link's token. The link works once; every other reset link,
+         *     every session and every known-device cookie of the account stops working.
          */
         post: operations["password_reset"];
         delete?: never;
@@ -76,8 +76,9 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Emails a new code if the address belongs to an unverified account; the code works in this
-         *     browser. Always answers 202 and sets the same cookie either way.
+         * Emails a new code for this browser's pending sign-up (at most one every 30 seconds, and a
+         *     few in total). Always answers 202; the code already in the inbox keeps working until the new
+         *     one is sent.
          */
         post: operations["resend_code"];
         delete?: never;
@@ -130,9 +131,9 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Creates an unverified account and emails a 6-digit code, which works only in this browser.
-         *     An address that already has a verified account gets the same answer (its owner is emailed
-         *     instead); an address held only by an unverified account is taken over by this sign-up.
+         * Starts a sign-up: emails a 6-digit code that works in this browser. The account is created
+         *     when the code is confirmed. An address that already has an account gets the same answer (its
+         *     owner is emailed instead), so sign-up does not reveal which addresses are registered.
          */
         post: operations["signup"];
         delete?: never;
@@ -151,8 +152,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Confirms the emailed code, verifies the account and signs it in. Works only in the browser
-         *     that received the code (it holds the matching nonce cookie).
+         * Confirms the emailed code, creates the account and signs it in. Works only in the browser
+         *     that started the sign-up.
          */
         post: operations["verify_email"];
         delete?: never;
@@ -333,7 +334,7 @@ export interface components {
         };
         SignupAccepted: {
             email: string;
-            /** @description Always true: the account is created unverified and a 6-digit code is emailed. */
+            /** @description Always true: a 6-digit code is on its way, and it works in this browser only. */
             pending_verification: boolean;
         };
         SignupRequest: {
@@ -343,7 +344,7 @@ export interface components {
             kind: string;
             name: string;
             password: string;
-            /** @description `self` (self-hosted, free) or `cloud` (joins the waitlist). */
+            /** @description `self` (self-hosted, free) or `cloud` (joins the waitlist once verified). */
             plan: string;
             /** @description Required for a team account. */
             team_name?: string | null;
@@ -464,11 +465,7 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["EmailRequest"];
-            };
-        };
+        requestBody?: never;
         responses: {
             202: {
                 headers: {
@@ -517,16 +514,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description `email_not_verified`: a new code was emailed, for this browser */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-            /** @description Too many attempts from this address, or too many wrong passwords on this account from browsers it has not signed in on */
+            /** @description Too many attempts from this address, or on this account from browsers it has not signed in on */
             429: {
                 headers: {
                     [name: string]: unknown;
@@ -575,7 +563,7 @@ export interface operations {
                     "application/json": components["schemas"]["SignupAccepted"];
                 };
             };
-            /** @description A field is invalid, or the username is taken */
+            /** @description A field is invalid, or the username belongs to an account */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -585,15 +573,6 @@ export interface operations {
                 };
             };
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-            /** @description `mail_failed`: the account exists but the code could not be sent; use resend-code */
-            502: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -616,7 +595,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Verified and signed in; the session cookie is set */
+            /** @description The account is created and signed in; the session cookie is set */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -625,8 +604,17 @@ export interface operations {
                     "application/json": components["schemas"]["Me"];
                 };
             };
-            /** @description `invalid_code`, or `code_expired` after too many wrong tries (request a new one) */
+            /** @description `invalid_code`, or `code_expired` after too many wrong tries (ask for a new one) */
             400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description `username_taken` or `email_taken`: someone else verified first */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

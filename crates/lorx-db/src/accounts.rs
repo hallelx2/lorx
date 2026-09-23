@@ -11,24 +11,44 @@ use sea_orm::{
 use crate::{
     Error, Store,
     entity::{
-        audit_events, email_codes, emails, password_credentials, password_resets, sessions, users,
-        waitlist_entries,
+        audit_events, emails, password_credentials, password_resets, pending_signups, sessions,
+        users, waitlist_entries,
     },
     new_id,
 };
 
-/// Everything needed to create an account in one transaction.
-pub struct NewAccount<'a> {
+/// A sign-up waiting for its email address to be proven.
+pub struct NewPendingSignup<'a> {
+    pub email: &'a str,
     pub username: &'a str,
     pub name: &'a str,
-    pub email: &'a str,
-    pub password_hash: &'a str,
     /// `personal` or `team`.
     pub kind: &'a str,
     /// For team sign-ups: the organisation to create once organisations exist (Step 1c).
     pub team_name: Option<&'a str>,
     /// `self` or `cloud`.
     pub plan: &'a str,
+    pub password_hash: &'a str,
+    pub nonce_hash: &'a str,
+    pub code_hash: &'a str,
+    /// How long the current code works.
+    pub code_ttl: Duration,
+    /// How long the sign-up itself lasts, however many codes are sent.
+    pub lifetime: Duration,
+}
+
+/// A live pending sign-up, as verification sees it.
+#[derive(Debug, Clone)]
+pub struct PendingSignup {
+    pub id: String,
+    pub email: String,
+    pub username: String,
+    pub name: String,
+    pub plan: String,
+    pub code_hash: String,
+    pub sends: i32,
+    pub created_at: DateTime<Utc>,
+    pub last_sent_at: DateTime<Utc>,
 }
 
 pub struct NewSession<'a> {
@@ -52,17 +72,6 @@ pub struct NewAuditEvent<'a> {
     pub details: serde_json::Value,
 }
 
-/// A live email code, as the verifier sees it.
-pub struct EmailCode {
-    pub id: String,
-    pub email_id: String,
-    pub code_hash: String,
-    pub nonce_hash: String,
-    pub attempts: i32,
-    pub created_at: DateTime<Utc>,
-    pub expires_at: DateTime<Utc>,
-}
-
 pub fn key(s: &str) -> String {
     s.trim().to_lowercase()
 }
@@ -75,7 +84,27 @@ fn user(m: users::Model) -> User {
         created_at: m.created_at,
         verified_at: m.verified_at,
         disabled_at: m.disabled_at,
+        security_stamp: m.security_stamp,
     }
+}
+
+fn pending(m: pending_signups::Model) -> PendingSignup {
+    PendingSignup {
+        id: m.id,
+        email: m.email,
+        username: m.username,
+        name: m.name,
+        plan: m.plan,
+        code_hash: m.code_hash,
+        sends: m.sends,
+        created_at: m.created_at,
+        last_sent_at: m.last_sent_at,
+    }
+}
+
+/// A fresh security stamp: 16 random bytes as hex.
+fn new_stamp() -> String {
+    hex::encode(rand::random::<[u8; 16]>())
 }
 
 fn email(m: emails::Model) -> Email {
@@ -128,22 +157,143 @@ fn is_unique_violation(e: &sea_orm::DbErr) -> bool {
 impl Store {
     // ---- users and emails ------------------------------------------------------------------
 
-    /// Creates an unverified user with a primary email and a password, atomically.
-    /// Fails with [`Error::UsernameTaken`] or [`Error::EmailTaken`]; which one is decided by the
-    /// unique indexes, so two sign-ups racing for one name cannot both succeed.
-    pub async fn create_account(&self, a: NewAccount<'_>) -> Result<(User, Email), Error> {
+    /// Records a sign-up awaiting proof of its email address. Nothing is reserved: usernames
+    /// and addresses stay free until someone verifies.
+    pub async fn create_pending_signup(
+        &self,
+        p: NewPendingSignup<'_>,
+    ) -> Result<PendingSignup, Error> {
+        let now = Utc::now();
+        let m = pending_signups::ActiveModel {
+            id: Set(new_id()),
+            email: Set(p.email.trim().to_owned()),
+            email_key: Set(key(p.email)),
+            username: Set(p.username.to_owned()),
+            username_key: Set(key(p.username)),
+            name: Set(p.name.to_owned()),
+            kind: Set(p.kind.to_owned()),
+            team_name: Set(p.team_name.map(str::to_owned)),
+            plan: Set(p.plan.to_owned()),
+            password_hash: Set(p.password_hash.to_owned()),
+            nonce_hash: Set(p.nonce_hash.to_owned()),
+            code_hash: Set(p.code_hash.to_owned()),
+            attempts: Set(0),
+            sends: Set(1),
+            created_at: Set(now),
+            last_sent_at: Set(now),
+            code_expires_at: Set(now + Ord::min(p.code_ttl, p.lifetime)),
+            expires_at: Set(now + p.lifetime),
+            consumed_at: Set(None),
+        }
+        .insert(&self.db)
+        .await?;
+        Ok(pending(m))
+    }
+
+    /// The live (unconsumed, unexpired) pending sign-up a browser nonce belongs to.
+    pub async fn pending_signup_by_nonce(
+        &self,
+        nonce_hash: &str,
+    ) -> Result<Option<PendingSignup>, Error> {
+        Ok(pending_signups::Entity::find()
+            .filter(pending_signups::Column::NonceHash.eq(nonce_hash))
+            .filter(pending_signups::Column::ConsumedAt.is_null())
+            .filter(pending_signups::Column::ExpiresAt.gt(Utc::now()))
+            .one(&self.db)
+            .await?
+            .map(pending))
+    }
+
+    /// Counts one guess against a pending sign-up's code, atomically. False when the code is
+    /// used up (consumed, expired or at `max_attempts`): the guess must not be checked.
+    pub async fn count_pending_attempt(&self, id: &str, max_attempts: i32) -> Result<bool, Error> {
+        let res = pending_signups::Entity::update_many()
+            .col_expr(
+                pending_signups::Column::Attempts,
+                Expr::col(pending_signups::Column::Attempts).add(1),
+            )
+            .filter(pending_signups::Column::Id.eq(id))
+            .filter(pending_signups::Column::ConsumedAt.is_null())
+            .filter(pending_signups::Column::Attempts.lt(max_attempts))
+            .filter(pending_signups::Column::CodeExpiresAt.gt(Utc::now()))
+            .exec(&self.db)
+            .await?;
+        Ok(res.rows_affected == 1)
+    }
+
+    /// Replaces a pending sign-up's code (resend), resetting its attempts. The new code works
+    /// for `code_ttl`, never past the sign-up's own expiry. False when the sign-up is gone, a
+    /// code was sent within `cooldown`, or it has had `max_sends` codes: the old code then
+    /// keeps working.
+    pub async fn reissue_pending_code(
+        &self,
+        id: &str,
+        code_hash: &str,
+        code_ttl: Duration,
+        cooldown: Duration,
+        max_sends: i32,
+    ) -> Result<bool, Error> {
+        let now = Utc::now();
+        let Some(row) = pending_signups::Entity::find_by_id(id.to_owned())
+            .one(&self.db)
+            .await?
+        else {
+            return Ok(false);
+        };
+        let code_expires = Ord::min(now + code_ttl, row.expires_at);
+        let res = pending_signups::Entity::update_many()
+            .col_expr(pending_signups::Column::CodeHash, Expr::value(code_hash))
+            .col_expr(pending_signups::Column::Attempts, Expr::value(0))
+            .col_expr(
+                pending_signups::Column::Sends,
+                Expr::col(pending_signups::Column::Sends).add(1),
+            )
+            .col_expr(pending_signups::Column::LastSentAt, Expr::value(now))
+            .col_expr(
+                pending_signups::Column::CodeExpiresAt,
+                Expr::value(code_expires),
+            )
+            .filter(pending_signups::Column::Id.eq(id))
+            .filter(pending_signups::Column::ConsumedAt.is_null())
+            .filter(pending_signups::Column::ExpiresAt.gt(now))
+            .filter(pending_signups::Column::LastSentAt.lte(now - cooldown))
+            .filter(pending_signups::Column::Sends.lt(max_sends))
+            .exec(&self.db)
+            .await?;
+        Ok(res.rows_affected == 1)
+    }
+
+    /// Turns a proven sign-up into an account, atomically: the pending row is consumed and the
+    /// verified user, email and password are created, or nothing happens. Fails with
+    /// [`Error::UsernameTaken`] / [`Error::EmailTaken`] when someone else verified first, and
+    /// [`Error::PendingGone`] when this sign-up was already used.
+    pub async fn complete_pending_signup(&self, id: &str) -> Result<(User, Email), Error> {
         let now = Utc::now();
         let txn = self.db.begin().await?;
+        let row = pending_signups::Entity::find_by_id(id.to_owned())
+            .one(&txn)
+            .await?
+            .ok_or(Error::PendingGone)?;
+        let consumed = pending_signups::Entity::update_many()
+            .col_expr(pending_signups::Column::ConsumedAt, Expr::value(now))
+            .filter(pending_signups::Column::Id.eq(id))
+            .filter(pending_signups::Column::ConsumedAt.is_null())
+            .exec(&txn)
+            .await?;
+        if consumed.rows_affected != 1 {
+            return Err(Error::PendingGone);
+        }
         let u = users::ActiveModel {
             id: Set(new_id()),
-            username: Set(a.username.to_owned()),
-            username_key: Set(key(a.username)),
-            name: Set(a.name.to_owned()),
-            kind: Set(a.kind.to_owned()),
-            pending_team_name: Set(a.team_name.map(str::to_owned)),
-            plan: Set(a.plan.to_owned()),
+            username: Set(row.username.clone()),
+            username_key: Set(row.username_key.clone()),
+            name: Set(row.name.clone()),
+            kind: Set(row.kind.clone()),
+            pending_team_name: Set(row.team_name.clone()),
+            plan: Set(row.plan.clone()),
+            security_stamp: Set(new_stamp()),
             created_at: Set(now),
-            verified_at: Set(None),
+            verified_at: Set(Some(now)),
             disabled_at: Set(None),
         }
         .insert(&txn)
@@ -158,10 +308,10 @@ impl Store {
         let e = emails::ActiveModel {
             id: Set(new_id()),
             user_id: Set(u.id.clone()),
-            address: Set(a.email.trim().to_owned()),
-            address_key: Set(key(a.email)),
+            address: Set(row.email.clone()),
+            address_key: Set(row.email_key.clone()),
             is_primary: Set(true),
-            verified_at: Set(None),
+            verified_at: Set(Some(now)),
             created_at: Set(now),
         }
         .insert(&txn)
@@ -175,13 +325,38 @@ impl Store {
         })?;
         password_credentials::ActiveModel {
             user_id: Set(u.id.clone()),
-            hash: Set(a.password_hash.to_owned()),
+            hash: Set(row.password_hash.clone()),
             updated_at: Set(now),
         }
         .insert(&txn)
         .await?;
         txn.commit().await?;
         Ok((user(u), email(e)))
+    }
+
+    /// Deletes pending sign-ups that expired or were used. Returns how many.
+    pub async fn delete_stale_pending_signups(&self) -> Result<u64, Error> {
+        let now = Utc::now();
+        Ok(pending_signups::Entity::delete_many()
+            .filter(
+                Condition::any()
+                    .add(pending_signups::Column::ExpiresAt.lte(now))
+                    .add(pending_signups::Column::ConsumedAt.is_not_null()),
+            )
+            .exec(&self.db)
+            .await?
+            .rows_affected)
+    }
+
+    /// A new security stamp for the account (after a password change). Returns it.
+    pub async fn rotate_security_stamp(&self, user_id: &str) -> Result<String, Error> {
+        let stamp = new_stamp();
+        users::Entity::update_many()
+            .col_expr(users::Column::SecurityStamp, Expr::value(stamp.clone()))
+            .filter(users::Column::Id.eq(user_id))
+            .exec(&self.db)
+            .await?;
+        Ok(stamp)
     }
 
     pub async fn username_exists(&self, username: &str) -> Result<bool, Error> {
@@ -238,48 +413,6 @@ impl Store {
             .collect())
     }
 
-    /// Marks the account and the given email as verified.
-    pub async fn mark_verified(&self, user_id: &str, email_id: &str) -> Result<(), Error> {
-        let now = Utc::now();
-        let txn = self.db.begin().await?;
-        users::Entity::update_many()
-            .col_expr(users::Column::VerifiedAt, Expr::value(now))
-            .filter(users::Column::Id.eq(user_id))
-            .filter(users::Column::VerifiedAt.is_null())
-            .exec(&txn)
-            .await?;
-        emails::Entity::update_many()
-            .col_expr(emails::Column::VerifiedAt, Expr::value(now))
-            .filter(emails::Column::Id.eq(email_id))
-            .filter(emails::Column::UserId.eq(user_id))
-            .exec(&txn)
-            .await?;
-        txn.commit().await?;
-        Ok(())
-    }
-
-    /// Deletes an account that never verified its email (everything cascades). Does nothing to
-    /// a verified account. Returns whether it deleted.
-    pub async fn delete_unverified_user(&self, user_id: &str) -> Result<bool, Error> {
-        let res = users::Entity::delete_many()
-            .filter(users::Column::Id.eq(user_id))
-            .filter(users::Column::VerifiedAt.is_null())
-            .exec(&self.db)
-            .await?;
-        Ok(res.rows_affected == 1)
-    }
-
-    /// Deletes accounts created before `before` that never verified, so abandoned sign-ups do not
-    /// hold usernames and addresses. Returns how many.
-    pub async fn delete_unverified_before(&self, before: DateTime<Utc>) -> Result<u64, Error> {
-        Ok(users::Entity::delete_many()
-            .filter(users::Column::VerifiedAt.is_null())
-            .filter(users::Column::CreatedAt.lt(before))
-            .exec(&self.db)
-            .await?
-            .rows_affected)
-    }
-
     // ---- passwords -------------------------------------------------------------------------
 
     pub async fn password_hash(&self, user_id: &str) -> Result<Option<String>, Error> {
@@ -307,118 +440,6 @@ impl Store {
             .await?;
         }
         Ok(())
-    }
-
-    // ---- email codes -----------------------------------------------------------------------
-
-    /// Stores a new code for `purpose`, retiring any earlier live code for the same purpose so
-    /// only the latest email works.
-    pub async fn issue_email_code(
-        &self,
-        user_id: &str,
-        email_id: &str,
-        purpose: &str,
-        code_hash: &str,
-        nonce_hash: &str,
-        ttl: Duration,
-    ) -> Result<(), Error> {
-        let now = Utc::now();
-        let txn = self.db.begin().await?;
-        email_codes::Entity::update_many()
-            .col_expr(email_codes::Column::ConsumedAt, Expr::value(now))
-            .filter(email_codes::Column::UserId.eq(user_id))
-            .filter(email_codes::Column::Purpose.eq(purpose))
-            .filter(email_codes::Column::ConsumedAt.is_null())
-            .exec(&txn)
-            .await?;
-        email_codes::ActiveModel {
-            id: Set(new_id()),
-            user_id: Set(user_id.to_owned()),
-            email_id: Set(email_id.to_owned()),
-            code_hash: Set(code_hash.to_owned()),
-            nonce_hash: Set(nonce_hash.to_owned()),
-            purpose: Set(purpose.to_owned()),
-            attempts: Set(0),
-            created_at: Set(now),
-            expires_at: Set(now + ttl),
-            consumed_at: Set(None),
-        }
-        .insert(&txn)
-        .await?;
-        txn.commit().await?;
-        Ok(())
-    }
-
-    /// The latest code for `purpose` that is unconsumed and unexpired, if any.
-    pub async fn live_email_code(
-        &self,
-        user_id: &str,
-        purpose: &str,
-    ) -> Result<Option<EmailCode>, Error> {
-        Ok(email_codes::Entity::find()
-            .filter(email_codes::Column::UserId.eq(user_id))
-            .filter(email_codes::Column::Purpose.eq(purpose))
-            .filter(email_codes::Column::ConsumedAt.is_null())
-            .filter(email_codes::Column::ExpiresAt.gt(Utc::now()))
-            .order_by_desc(email_codes::Column::CreatedAt)
-            .one(&self.db)
-            .await?
-            .map(|m| EmailCode {
-                id: m.id,
-                email_id: m.email_id,
-                code_hash: m.code_hash,
-                nonce_hash: m.nonce_hash,
-                attempts: m.attempts,
-                created_at: m.created_at,
-                expires_at: m.expires_at,
-            }))
-    }
-
-    /// When the latest code for `purpose` was sent (resend cooldown).
-    pub async fn last_email_code_at(
-        &self,
-        user_id: &str,
-        purpose: &str,
-    ) -> Result<Option<DateTime<Utc>>, Error> {
-        Ok(email_codes::Entity::find()
-            .filter(email_codes::Column::UserId.eq(user_id))
-            .filter(email_codes::Column::Purpose.eq(purpose))
-            .order_by_desc(email_codes::Column::CreatedAt)
-            .one(&self.db)
-            .await?
-            .map(|m| m.created_at))
-    }
-
-    /// Counts one guess against a code, atomically. Returns false when the code was already
-    /// used up (consumed, expired or at `max_attempts`), so the guess must not be checked.
-    pub async fn count_code_attempt(
-        &self,
-        code_id: &str,
-        max_attempts: i32,
-    ) -> Result<bool, Error> {
-        let res = email_codes::Entity::update_many()
-            .col_expr(
-                email_codes::Column::Attempts,
-                Expr::col(email_codes::Column::Attempts).add(1),
-            )
-            .filter(email_codes::Column::Id.eq(code_id))
-            .filter(email_codes::Column::ConsumedAt.is_null())
-            .filter(email_codes::Column::Attempts.lt(max_attempts))
-            .filter(email_codes::Column::ExpiresAt.gt(Utc::now()))
-            .exec(&self.db)
-            .await?;
-        Ok(res.rows_affected == 1)
-    }
-
-    /// Marks a code used. Returns false if another request consumed it first.
-    pub async fn consume_email_code(&self, code_id: &str) -> Result<bool, Error> {
-        let res = email_codes::Entity::update_many()
-            .col_expr(email_codes::Column::ConsumedAt, Expr::value(Utc::now()))
-            .filter(email_codes::Column::Id.eq(code_id))
-            .filter(email_codes::Column::ConsumedAt.is_null())
-            .exec(&self.db)
-            .await?;
-        Ok(res.rows_affected == 1)
     }
 
     // ---- password resets -------------------------------------------------------------------

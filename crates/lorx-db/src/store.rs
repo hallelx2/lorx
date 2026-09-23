@@ -20,6 +20,8 @@ pub enum Error {
     UsernameTaken,
     #[error("that email address is already registered")]
     EmailTaken,
+    #[error("that sign-up was already completed or has expired")]
+    PendingGone,
 }
 
 /// Which database this server runs on.

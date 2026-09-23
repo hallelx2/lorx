@@ -1,5 +1,10 @@
-//! Accounts (Step 1a): users, their emails and passwords, verification codes, password resets,
+//! Accounts (Step 1a): users, their emails and passwords, pending sign-ups, password resets,
 //! sessions, the audit log and the cloud waitlist.
+//!
+//! An account exists only once someone has proven its email address. Until then a sign-up is a
+//! `pending_signups` row bound to the browser that made it (by a nonce), so nobody can hold a
+//! username or an address they have not proven, and several people can have a pending sign-up
+//! for one address without affecting each other: the first to verify gets the account.
 //!
 //! Uniqueness that matters for security is enforced by the database, not by code that checks
 //! first: `username_key` and `address_key` hold the lowercase form, so `Anna` and `anna` cannot
@@ -21,6 +26,7 @@ enum Users {
     Kind,
     PendingTeamName,
     Plan,
+    SecurityStamp,
     CreatedAt,
     VerifiedAt,
     DisabledAt,
@@ -47,16 +53,25 @@ enum PasswordCredentials {
 }
 
 #[derive(DeriveIden)]
-enum EmailCodes {
+enum PendingSignups {
     Table,
     Id,
-    UserId,
-    EmailId,
-    CodeHash,
+    Email,
+    EmailKey,
+    Username,
+    UsernameKey,
+    Name,
+    Kind,
+    TeamName,
+    Plan,
+    PasswordHash,
     NonceHash,
-    Purpose,
+    CodeHash,
     Attempts,
+    Sends,
     CreatedAt,
+    LastSentAt,
+    CodeExpiresAt,
     ExpiresAt,
     ConsumedAt,
 }
@@ -171,6 +186,13 @@ impl MigrationTrait for Migration {
                         .null(),
                 )
                 .col(ColumnDef::new(Users::Plan).string_len(16).not_null())
+                // Rotated when the password changes: device cookies signed with the old stamp
+                // stop counting as known devices.
+                .col(
+                    ColumnDef::new(Users::SecurityStamp)
+                        .string_len(32)
+                        .not_null(),
+                )
                 .col(at(Users::CreatedAt))
                 .col(at_opt(Users::VerifiedAt))
                 .col(at_opt(Users::DisabledAt))
@@ -225,51 +247,85 @@ impl MigrationTrait for Migration {
         )
         .await?;
 
+        let s64 = |c: PendingSignups| ColumnDef::new(c).string_len(64).not_null().to_owned();
         m.create_table(
             Table::create()
-                .table(EmailCodes::Table)
-                .col(id(EmailCodes::Id))
-                .col(fk_user(EmailCodes::UserId))
+                .table(PendingSignups::Table)
+                .col(id(PendingSignups::Id))
                 .col(
-                    ColumnDef::new(EmailCodes::EmailId)
-                        .string_len(26)
+                    ColumnDef::new(PendingSignups::Email)
+                        .string_len(254)
+                        .not_null(),
+                )
+                // Not unique: several pending sign-ups may name one address; the first to prove
+                // it gets the account.
+                .col(
+                    ColumnDef::new(PendingSignups::EmailKey)
+                        .string_len(254)
                         .not_null(),
                 )
                 .col(
-                    ColumnDef::new(EmailCodes::CodeHash)
-                        .string_len(64)
-                        .not_null(),
-                )
-                // The code only works together with a nonce held by the browser that asked for
-                // it, so a code alone cannot pull someone into another person's account.
-                .col(
-                    ColumnDef::new(EmailCodes::NonceHash)
-                        .string_len(64)
+                    ColumnDef::new(PendingSignups::Username)
+                        .string_len(39)
                         .not_null(),
                 )
                 .col(
-                    ColumnDef::new(EmailCodes::Purpose)
+                    ColumnDef::new(PendingSignups::UsernameKey)
+                        .string_len(39)
+                        .not_null(),
+                )
+                .col(
+                    ColumnDef::new(PendingSignups::Name)
+                        .string_len(100)
+                        .not_null(),
+                )
+                .col(
+                    ColumnDef::new(PendingSignups::Kind)
                         .string_len(16)
                         .not_null(),
                 )
                 .col(
-                    ColumnDef::new(EmailCodes::Attempts)
+                    ColumnDef::new(PendingSignups::TeamName)
+                        .string_len(100)
+                        .null(),
+                )
+                .col(
+                    ColumnDef::new(PendingSignups::Plan)
+                        .string_len(16)
+                        .not_null(),
+                )
+                .col(
+                    ColumnDef::new(PendingSignups::PasswordHash)
+                        .text()
+                        .not_null(),
+                )
+                .col(s64(PendingSignups::NonceHash).unique_key().to_owned())
+                .col(s64(PendingSignups::CodeHash))
+                .col(
+                    ColumnDef::new(PendingSignups::Attempts)
                         .integer()
                         .not_null()
                         .default(0),
                 )
-                .col(at(EmailCodes::CreatedAt))
-                .col(at(EmailCodes::ExpiresAt))
-                .col(at_opt(EmailCodes::ConsumedAt))
-                .foreign_key(&mut cascade(EmailCodes::Table, EmailCodes::UserId))
+                .col(
+                    ColumnDef::new(PendingSignups::Sends)
+                        .integer()
+                        .not_null()
+                        .default(1),
+                )
+                .col(at(PendingSignups::CreatedAt))
+                .col(at(PendingSignups::LastSentAt))
+                .col(at(PendingSignups::CodeExpiresAt))
+                .col(at(PendingSignups::ExpiresAt))
+                .col(at_opt(PendingSignups::ConsumedAt))
                 .to_owned(),
         )
         .await?;
         m.create_index(
             Index::create()
-                .name("email_codes_user")
-                .table(EmailCodes::Table)
-                .col(EmailCodes::UserId)
+                .name("pending_signups_expires")
+                .table(PendingSignups::Table)
+                .col(PendingSignups::ExpiresAt)
                 .to_owned(),
         )
         .await?;
@@ -414,7 +470,7 @@ impl MigrationTrait for Migration {
             AuditEvents::Table.into_iden(),
             Sessions::Table.into_iden(),
             PasswordResets::Table.into_iden(),
-            EmailCodes::Table.into_iden(),
+            PendingSignups::Table.into_iden(),
             PasswordCredentials::Table.into_iden(),
             Emails::Table.into_iden(),
             Users::Table.into_iden(),

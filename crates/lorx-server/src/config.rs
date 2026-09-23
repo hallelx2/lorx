@@ -79,8 +79,11 @@ pub struct AuthConfig {
     /// the entries your proxies appended; anything further left is client-supplied and ignored.
     /// 0 (the default) ignores the header and uses the connection's address.
     pub proxy_hops: usize,
-    /// Accounts that never verify their email are deleted after this many days.
-    pub unverified_ttl_days: i64,
+    /// A pending sign-up (not yet verified) can be kept alive by resending codes for at most
+    /// this long.
+    pub signup_ttl_hours: i64,
+    /// Codes one pending sign-up may be sent in total.
+    pub max_code_sends: i32,
     pub audit_retention_days: i64,
 }
 
@@ -115,7 +118,8 @@ impl Default for AuthConfig {
             reset_ttl_secs: 30 * 60,
             breach_check: true,
             proxy_hops: 0,
-            unverified_ttl_days: 7,
+            signup_ttl_hours: 24,
+            max_code_sends: 5,
             audit_retention_days: 365,
         }
     }

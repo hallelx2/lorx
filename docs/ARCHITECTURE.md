@@ -160,13 +160,17 @@ Built in Step 1a (HAL-1478, HAL-1482).
 
 **Not revealing who has an account.**
 - An unknown account and a wrong password get the same 401. A dummy argon2 verification runs when there is no user, so response time does not differ.
-- Signing up with a verified address answers like success and emails the owner instead, at most once an hour per address.
-- Resend-code and forgot-password always answer 202, send their mail in the background, and set the same cookies whichever branch ran.
-- Verify-email gives one answer to every request whose browser nonce does not match (see below), so it reveals nothing about an address.
+- Signing up with a registered address answers like success (the same body and cookies) and emails the owner instead, at most once an hour per address.
+- Sign-up, resend-code and forgot-password answer 202 whichever branch ran, send their mail in the background, and set the same cookies.
+- Verify-email gives one answer to every request whose browser nonce names no live sign-up, so it reveals nothing about an address.
 
-**Codes are bound to a browser.** An emailed code works only together with a nonce cookie set in the browser that asked for it: by sign-up, resend-code, or a sign-in to an unverified account. This closes account pre-hijacking. Without it, someone could register your address with a password they know, and you would verify their account from your inbox and step into an account they can still sign in to. On top of that:
-- signing up again with an address held only by an unverified account replaces that account;
-- unverified accounts are deleted after `auth.unverified_ttl_days` (7).
+**An account exists only once its email is proven.** Sign-up writes a *pending sign-up* (`pending_signups`) holding the hashed password and code, and sets a nonce cookie in the browser that made it. Verify-email, with the emailed code and that nonce, creates the verified user, email and password in one transaction. Consequences:
+- **No squatting.** A pending sign-up reserves nothing. Two people can try the same username or address, and the first to verify wins; the other gets `409 username_taken` or `email_taken`.
+- **No pre-hijacking.** Registering your address with a password someone else knows gets them nothing. The code in your inbox is useless without their browser's nonce, so you cannot verify their account by accident, and their pending sign-up dies the moment you verify your own.
+- **Nobody can touch your pending sign-up.** Verify and resend act only on the sign-up the browser's nonce names, so a stranger can neither burn your code with guesses nor replace it with a resend.
+- **Lifetimes.** A code works for `auth.code_ttl_secs` (15 minutes) and 5 guesses. Resend replaces it, at most once per `auth.resend_cooldown_secs` and `auth.max_code_sends` times in all; a refused resend leaves the current code working. The sign-up itself lapses after `auth.signup_ttl_hours` (24), and used or lapsed rows are deleted hourly.
+- **Mail outages are invisible.** Codes are sent in the background, so a provider failure answers the same as success; the user resends once it recovers.
+- **Cloud plans** join the waitlist at verification, never on an unproven address.
 
 **Codes and reset links.**
 - A code attempt is counted atomically, once the nonce matches, so parallel guesses cannot beat the 5-attempt cap, and nobody without the nonce can burn someone else's code.
@@ -177,9 +181,12 @@ Built in Step 1a (HAL-1478, HAL-1482).
 **Rate limits.**
 - **Per IP:** fixed windows, in memory, swept once a minute.
 - **The client IP:** the connection's address. Behind `auth.proxy_hops` trusted proxies, it is instead the `X-Forwarded-For` entry those proxies appended (counted from the right), validated as an IP. Entries further left are whatever the client sent, and are ignored.
-- **Per account:** the wrong-password lockout keys on the account itself, whichever name was typed. Browsers holding a signed known-device cookie for that account are exempt, so an attacker hammering an account slows themselves down but cannot lock its owner out.
-- **The signing secret:** `secret_key`, or `<data_dir>/secret.key` generated on first start.
+- **Per account:** the wrong-password lockout (10 attempts per 15 minutes) keys on the account itself, whichever name was typed. Every attempt is counted atomically before the password is checked, so parallel guesses cannot exceed it. Browsers holding a known-device cookie for the account are exempt, so an attacker hammering an account slows themselves down but cannot lock its owner out.
+- **Known-device cookies** are HMAC-signed over the account id, its *security stamp* and the issue time, and expire after a year. A password reset rotates the stamp, so a device cookie copied before the reset stops exempting anyone.
+- **Bounded memory:** keys longer than 96 bytes are hashed, IPv6 clients are limited per /64, and past 200,000 live windows a new key goes untracked (and logged) instead of growing the map.
+- **`X-Forwarded-For`** is read across every header line, joined in order, so a proxy that adds its own line is still counted from the right.
+- **The signing secret:** `secret_key`, or `<data_dir>/secret.key` generated on first start (mode 0600). The server refuses to start with a key under 32 bytes.
 
-**Audit.** Every auth request writes exactly one row to `audit_events`, carrying the request id: the handler's own event, or `auth.<endpoint>_rejected` (with the status and error code) from `audit::fallback` when the request was refused first (rate limit, CSRF, validation). The table is append-only; a background job deletes rows older than `auth.audit_retention_days` (365 by default). You can read your own events at `GET /api/v1/user/security-events`.
+**Audit.** Every auth request is audited in `audit_events` with its request id. A handler writes exactly one event. A request refused before its handler ran (rate limit, CSRF, validation) gets `auth.<endpoint>_rejected` with the status and error code from `audit::fallback`, at most once per endpoint, source and error per minute, so a flood keeps its first row instead of filling the table. The table is append-only; a background job deletes rows older than `auth.audit_retention_days` (365 by default). You can read your own events at `GET /api/v1/user/security-events`.
 
 **Mail.** `mail.provider` is `log` (the default for self-hosting) or `resend` (`mail.resend_api_key`, `mail.from`). Links in emails point at `web_url`.

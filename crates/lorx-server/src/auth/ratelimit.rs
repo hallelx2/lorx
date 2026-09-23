@@ -2,14 +2,40 @@
 //! memory, per server process.
 //!
 //! Expired windows are swept at most once a minute, so a flood of distinct keys costs one
-//! sweep per minute rather than a scan on every request; per-IP limits are checked first
-//! everywhere, which caps how fast any one client can create keys.
+//! sweep per minute rather than a scan on every request. Memory is bounded twice over: keys are
+//! capped in length (longer ones are hashed), and past `MAX_KEYS` live windows a new key is not
+//! tracked (it is let through and logged) rather than growing the map. Per-IP limits are checked
+//! first everywhere, and IPv6 clients are limited per /64, which caps how fast one client can
+//! create keys at all.
 
 use std::{
     collections::HashMap,
     sync::Mutex,
     time::{Duration, Instant},
 };
+
+/// Live windows at most. Past this, new keys go untracked until the next sweep.
+const MAX_KEYS: usize = 200_000;
+/// Keys longer than this are replaced by their hash.
+const MAX_KEY_LEN: usize = 96;
+
+fn bounded(key: &str) -> std::borrow::Cow<'_, str> {
+    if key.len() <= MAX_KEY_LEN {
+        return key.into();
+    }
+    use sha2::Digest;
+    let (prefix, _) = key.split_at(
+        key.char_indices()
+            .take_while(|(i, _)| *i < 32)
+            .last()
+            .map_or(0, |(i, c)| i + c.len_utf8()),
+    );
+    format!(
+        "{prefix}#{}",
+        hex::encode(sha2::Sha256::digest(key.as_bytes()))
+    )
+    .into()
+}
 
 struct Window {
     start: Instant,
@@ -53,8 +79,18 @@ impl RateLimiter {
     /// Counts one hit on `key`. Errs with the time until the window reopens once `max` hits
     /// happened within `window`.
     pub fn hit(&self, key: &str, max: u32, window: Duration) -> Result<(), Duration> {
+        let key = bounded(key);
         self.with(|map, now| {
-            let w = map.entry(key.to_owned()).or_insert(Window {
+            if !map.contains_key(key.as_ref()) && map.len() >= MAX_KEYS {
+                // Full even after this minute's sweep: sweep again now, and if every window is
+                // still live, let this one through untracked rather than grow without bound.
+                map.retain(|_, w| now.duration_since(w.start) < w.len);
+                if map.len() >= MAX_KEYS {
+                    tracing::warn!(keys = map.len(), "rate limiter full; request not tracked");
+                    return Ok(());
+                }
+            }
+            let w = map.entry(key.into_owned()).or_insert(Window {
                 start: now,
                 len: window,
                 count: 0,
@@ -77,7 +113,8 @@ impl RateLimiter {
     /// Whether `key` is over its limit, without counting a hit (for limits that only count
     /// failures, such as wrong passwords).
     pub fn check(&self, key: &str, max: u32) -> Result<(), Duration> {
-        self.with(|map, now| match map.get(key) {
+        let key = bounded(key);
+        self.with(|map, now| match map.get(key.as_ref()) {
             Some(w) if now.duration_since(w.start) < w.len && w.count >= max => {
                 Err(w.len.saturating_sub(now.duration_since(w.start)))
             }
@@ -129,6 +166,50 @@ mod tests {
         rl.hit("k", 2, Duration::from_secs(60)).unwrap();
         rl.hit("k", 2, Duration::from_secs(60)).unwrap();
         assert!(rl.check("k", 2).is_err());
+    }
+
+    #[test]
+    fn long_keys_are_bounded_and_still_distinct() {
+        let rl = RateLimiter::default();
+        let a = format!("signin:login:{}", "a".repeat(10_000));
+        let b = format!("signin:login:{}b", "a".repeat(9_999));
+        rl.hit(&a, 1, Duration::from_secs(60)).unwrap();
+        assert!(rl.hit(&a, 1, Duration::from_secs(60)).is_err());
+        rl.hit(&b, 1, Duration::from_secs(60)).unwrap();
+        assert!(
+            rl.inner
+                .lock()
+                .unwrap()
+                .windows
+                .keys()
+                .all(|k| k.len() <= 32 + 1 + 64)
+        );
+    }
+
+    #[test]
+    fn a_full_limiter_sweeps_then_stops_tracking() {
+        let rl = RateLimiter::default();
+        {
+            let mut inner = rl.inner.lock().unwrap();
+            let now = Instant::now();
+            for i in 0..MAX_KEYS {
+                inner.windows.insert(
+                    format!("k{i}"),
+                    Window {
+                        start: now,
+                        len: Duration::from_secs(60),
+                        count: 1,
+                    },
+                );
+            }
+        }
+        // Every window is live: the new key is let through and not stored.
+        for _ in 0..3 {
+            rl.hit("new", 1, Duration::from_secs(60)).unwrap();
+        }
+        assert_eq!(rl.len(), MAX_KEYS);
+        // An existing key is still counted.
+        assert!(rl.hit("k0", 1, Duration::from_secs(60)).is_err());
     }
 
     #[test]
