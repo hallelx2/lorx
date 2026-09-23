@@ -377,6 +377,164 @@
         }
       }
     },
+    "/api/v1/device/{user_code}": {
+      "get": {
+        "tags": [
+          "oauth"
+        ],
+        "summary": "A device waiting for approval, by the code shown on it.",
+        "operationId": "show",
+        "parameters": [
+          {
+            "name": "user_code",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeviceRequestOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`code_expired`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/device/{user_code}/approve": {
+      "post": {
+        "tags": [
+          "oauth"
+        ],
+        "summary": "Approves a waiting device (needs step-up), adding the SSH key it offered unless told not to.",
+        "operationId": "approve",
+        "parameters": [
+          {
+            "name": "user_code",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApproveRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {},
+          "403": {
+            "description": "`step_up_required`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "410": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/device/{user_code}/deny": {
+      "post": {
+        "tags": [
+          "oauth"
+        ],
+        "summary": "Denies a waiting device: its code stops working at once.",
+        "operationId": "deny",
+        "parameters": [
+          {
+            "name": "user_code",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "410": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/health": {
       "get": {
         "tags": [
@@ -435,6 +593,94 @@
                 }
               }
             }
+          }
+        }
+      }
+    },
+    "/api/v1/oauth/device/code": {
+      "post": {
+        "tags": [
+          "oauth"
+        ],
+        "summary": "Starts a device sign-in (RFC 8628 §3.1).",
+        "operationId": "device_code",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeviceCodeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeviceCodeResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "RFC 6749 error: `invalid_client`, `invalid_request`"
+          }
+        }
+      }
+    },
+    "/api/v1/oauth/revoke": {
+      "post": {
+        "tags": [
+          "oauth"
+        ],
+        "summary": "Signs a device out (RFC 7009): revokes the session the token belongs to, with all its\ntokens. Always answers 200, as the RFC asks, so it reveals nothing about the token.",
+        "operationId": "revoke",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RevokeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {}
+        }
+      }
+    },
+    "/api/v1/oauth/token": {
+      "post": {
+        "tags": [
+          "oauth"
+        ],
+        "summary": "Exchanges a device code (RFC 8628 §3.4) or a refresh token (RFC 6749 §6) for tokens.",
+        "operationId": "token",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TokenRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TokenResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "RFC 6749/8628 error: `authorization_pending`, `slow_down`, `access_denied`, `expired_token`, `invalid_grant`, `unsupported_grant_type`"
           }
         }
       }
@@ -1023,6 +1269,15 @@
           "write"
         ]
       },
+      "ApproveRequest": {
+        "type": "object",
+        "properties": {
+          "add_ssh_key": {
+            "type": "boolean",
+            "description": "Add the SSH key the device offered for signing (true by default; ignored if it offered\nnone)."
+          }
+        }
+      },
       "Check": {
         "type": "object",
         "required": [
@@ -1045,6 +1300,23 @@
           "status": {
             "type": "string",
             "description": "`ok` or `failing`. Causes are logged, not returned."
+          }
+        }
+      },
+      "ClientInfo": {
+        "type": "object",
+        "properties": {
+          "arch": {
+            "type": "string"
+          },
+          "host": {
+            "type": "string"
+          },
+          "os": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
           }
         }
       },
@@ -1085,6 +1357,199 @@
           "token": {
             "type": "string",
             "description": "Send this in the `x-csrf-token` header on every POST, PUT, PATCH and DELETE."
+          }
+        }
+      },
+      "DeviceClientOut": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "version",
+          "host",
+          "os",
+          "arch"
+        ],
+        "properties": {
+          "arch": {
+            "type": "string"
+          },
+          "host": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string",
+            "description": "From the server's registry of clients, not from the device."
+          },
+          "os": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string",
+            "description": "The rest is what the device says about itself."
+          }
+        }
+      },
+      "DeviceCodeRequest": {
+        "type": "object",
+        "required": [
+          "client_id"
+        ],
+        "properties": {
+          "client": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ClientInfo",
+                "description": "JSON form: what the device says about itself (its name is taken from `client_id`)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "client_arch": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "client_host": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "client_id": {
+            "type": "string",
+            "description": "`bit` or `lorx-mobile`."
+          },
+          "client_os": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "client_version": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Form-encoded equivalents of `client`."
+          },
+          "scope": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Space-separated scopes requested. Informational: a device always receives the device\ncapabilities (see the module docs)."
+          },
+          "ssh_signing_key": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The device's public SSH key (`ssh-ed25519 AAAA…`), offered for signing commits. The\napproval page shows its fingerprint and the person decides whether to add it."
+          }
+        }
+      },
+      "DeviceCodeResponse": {
+        "type": "object",
+        "required": [
+          "device_code",
+          "user_code",
+          "verification_uri",
+          "verification_uri_complete",
+          "expires_in",
+          "interval"
+        ],
+        "properties": {
+          "device_code": {
+            "type": "string",
+            "description": "Secret: keep it on the device and poll with it."
+          },
+          "expires_in": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "interval": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Poll no more often than this many seconds."
+          },
+          "user_code": {
+            "type": "string",
+            "description": "Show this: `WDJB-MJHT`."
+          },
+          "verification_uri": {
+            "type": "string"
+          },
+          "verification_uri_complete": {
+            "type": "string",
+            "description": "The same page with the code filled in."
+          }
+        }
+      },
+      "DeviceRequestOut": {
+        "type": "object",
+        "required": [
+          "user_code",
+          "client",
+          "requested_capabilities",
+          "cannot",
+          "asked_at",
+          "expires_at",
+          "same_address_as_you"
+        ],
+        "properties": {
+          "asked_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "cannot": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "What it can never do: `settings`, `secrets`, `access`."
+          },
+          "client": {
+            "$ref": "#/components/schemas/DeviceClientOut"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "ip": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The address the request came from."
+          },
+          "requested_capabilities": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "What approving grants: `code:write`, `change_requests:write`, `review`, `runs:write`,\n`ssh_signing_key`."
+          },
+          "same_address_as_you": {
+            "type": "boolean",
+            "description": "Whether it came from the same address as you. If not, and you did not just run\n`bit auth login` somewhere else, someone may be trying to get you to approve their device."
+          },
+          "ssh_key_fingerprint": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The SHA-256 fingerprint of the SSH key the device offers for signing, if any."
+          },
+          "user_code": {
+            "type": "string",
+            "description": "`WDJB-MJHT`"
           }
         }
       },
@@ -1517,6 +1982,18 @@
           }
         }
       },
+      "RevokeRequest": {
+        "type": "object",
+        "required": [
+          "token"
+        ],
+        "properties": {
+          "token": {
+            "type": "string",
+            "description": "An access or refresh token of this device."
+          }
+        }
+      },
       "ScopeWord": {
         "type": "string",
         "enum": [
@@ -1807,6 +2284,72 @@
             "$ref": "#/components/schemas/AccessLevel",
             "description": "Runs and their artifacts.",
             "default": "none"
+          }
+        }
+      },
+      "TokenRequest": {
+        "type": "object",
+        "required": [
+          "grant_type"
+        ],
+        "properties": {
+          "client_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "device_code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "grant_type": {
+            "type": "string",
+            "description": "`urn:ietf:params:oauth:grant-type:device_code` or `refresh_token`."
+          },
+          "refresh_token": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "TokenResponse": {
+        "type": "object",
+        "required": [
+          "access_token",
+          "token_type",
+          "expires_in",
+          "refresh_token",
+          "scope",
+          "ssh_key_added"
+        ],
+        "properties": {
+          "access_token": {
+            "type": "string",
+            "description": "`lorx_at_…`, for `Authorization: Bearer` and as the git password."
+          },
+          "expires_in": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "refresh_token": {
+            "type": "string",
+            "description": "`lorx_rt_…`: exchange it for a new pair before or after the access token expires.\nSingle use."
+          },
+          "scope": {
+            "type": "string"
+          },
+          "ssh_key_added": {
+            "type": "boolean",
+            "description": "Whether approving added the device's SSH key for signing."
+          },
+          "token_type": {
+            "type": "string",
+            "description": "`Bearer`"
           }
         }
       },

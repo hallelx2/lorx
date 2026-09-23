@@ -431,6 +431,7 @@ async fn revoked_expired_and_malformed_tokens_are_refused_at_once() {
             },
             ttl: chrono::Duration::seconds(-1),
             max_lifetime: chrono::Duration::days(365),
+            session_id: None,
         })
         .await
         .unwrap();
@@ -685,6 +686,7 @@ async fn renewal_near_the_cap_stops_exactly_at_it() {
             },
             ttl: chrono::Duration::days(30),
             max_lifetime: chrono::Duration::days(40),
+            session_id: None,
         })
         .await
         .unwrap();

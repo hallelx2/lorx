@@ -354,6 +354,7 @@ pub async fn create(
             permissions,
             ttl: chrono::Duration::days(req.expires_in_days),
             max_lifetime: chrono::Duration::days(MAX_LIFETIME_DAYS),
+            session_id: None,
         })
         .await?;
     audit::record_after(

@@ -1,6 +1,7 @@
 //! The HTTP API, mounted at `/api/v1`, and the top-level router.
 
 mod auth;
+mod device;
 mod health;
 pub mod me;
 mod repos;
@@ -43,6 +44,12 @@ pub fn api_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(tokens::list, tokens::create))
         .routes(routes!(tokens::renew))
         .routes(routes!(tokens::delete))
+        .routes(routes!(device::device_code))
+        .routes(routes!(device::token))
+        .routes(routes!(device::revoke))
+        .routes(routes!(device::show))
+        .routes(routes!(device::approve))
+        .routes(routes!(device::deny))
         .routes(routes!(repos::create))
         .routes(routes!(repos::get, repos::delete))
         .routes(routes!(repos::restore))

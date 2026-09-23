@@ -83,6 +83,11 @@ pub async fn me(State(state): State<AppState>, principal: Principal) -> ApiResul
     match &principal {
         Principal::Anonymous => Err(ApiError::unauthenticated()),
         Principal::Session { user, .. } => Ok(Json(me_for(&state, &user.id).await?)),
+        // A device signed in through the device flow is the person at that device: it sees
+        // the whole profile, like a browser session.
+        Principal::Token { user, token } if token.kind == lorx_core::TokenKind::Access => {
+            Ok(Json(me_for(&state, &user.id).await?))
+        }
         Principal::Token { user, .. } => Ok(Json(Me {
             id: user.id.clone(),
             username: user.username.clone(),

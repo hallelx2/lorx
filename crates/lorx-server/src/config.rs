@@ -92,6 +92,22 @@ pub struct AuthConfig {
     /// A session this fresh counts as stepped up already: someone who just signed in has just
     /// proven who they are.
     pub step_up_grace_secs: i64,
+    /// How long a device code (`bit auth login`) waits for approval.
+    pub device_code_ttl_secs: i64,
+    /// How often a device may poll, at first (RFC 8628 adds 5 seconds per `slow_down`).
+    pub device_poll_interval_secs: i32,
+    /// How long a device's access token works before it is refreshed.
+    pub access_token_ttl_secs: i64,
+    /// How long a device stays signed in without refreshing.
+    pub refresh_token_ttl_days: i64,
+    /// A refresh token presented again this soon after its use is taken for a concurrent retry
+    /// (answered `invalid_grant`); later, for theft (the device is signed out).
+    pub refresh_reuse_grace_secs: i64,
+    /// A device stays signed in at most this long, however often it refreshes: then it must be
+    /// approved again.
+    pub device_session_max_days: i64,
+    /// Public OAuth clients allowed to use the device flow.
+    pub oauth_clients: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -178,6 +194,13 @@ impl Default for AuthConfig {
             audit_retention_days: 365,
             step_up_ttl_secs: 300,
             step_up_grace_secs: 300,
+            device_code_ttl_secs: 900,
+            device_poll_interval_secs: 5,
+            access_token_ttl_secs: 3600,
+            refresh_token_ttl_days: 30,
+            device_session_max_days: 365,
+            refresh_reuse_grace_secs: 30,
+            oauth_clients: vec!["bit".into(), "lorx-mobile".into()],
         }
     }
 }

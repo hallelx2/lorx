@@ -124,6 +124,10 @@ fn email(m: emails::Model) -> Email {
     }
 }
 
+pub(crate) fn session_model(m: sessions::Model) -> Session {
+    session(m)
+}
+
 fn session(m: sessions::Model) -> Session {
     Session {
         id: m.id,
@@ -411,6 +415,20 @@ impl Store {
             .one(&self.db)
             .await?;
         Ok(u.map(|u| (user(u), email(e))))
+    }
+
+    /// Disables (or re-enables) an account: a disabled account cannot sign in, and its tokens
+    /// and device sessions stop working.
+    pub async fn set_user_disabled(&self, user_id: &str, disabled: bool) -> Result<(), Error> {
+        users::Entity::update_many()
+            .col_expr(
+                users::Column::DisabledAt,
+                Expr::value(disabled.then(Utc::now)),
+            )
+            .filter(users::Column::Id.eq(user_id))
+            .exec(&self.db)
+            .await?;
+        Ok(())
     }
 
     /// Looks a user up by username only (case-insensitive). Anything addressed by a public name
