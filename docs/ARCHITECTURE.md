@@ -64,6 +64,11 @@ Replicated repo storage (3 replicas, push acknowledged on quorum). The git data 
 
 Single static binary. Reads (clone, fetch, status, diff, log) go through `gix`; push, merge and rebase go through system git until gix supports them (gix 0.87.1, checked 2026-09-22: push, merge and rebase still unchecked in crate-status.md). Requires git 2.x.
 
+**Signing in (HAL-1438).** `bit auth login [host]` runs the device flow: it prints a code, opens the browser at the host's `/device` page, and polls until the person approves. It offers `~/.ssh/id_ed25519.pub` (or `--signing-key FILE`, or none with `--no-signing-key`) for signing commits. `--with-token` reads a personal access token from stdin instead. `bit auth status` shows each host and account; `bit auth logout [host]` revokes the device on the server and forgets it locally.
+- **Secrets live in the OS keychain** (Keychain, Credential Manager, Secret Service), never in a file and never on screen. `hosts.json` in the config directory holds only the host list and usernames. (Debug builds also read a test keychain directory from `LORX_TEST_KEYRING_DIR`, so integration tests can share credentials across processes; release builds do not contain that code.)
+- **bit is git's credential helper for each signed-in host**, registered per host URL (`credential.<host>.helper`, after an empty value that clears inherited helpers), so a plain `git push` to that host needs no prompt and other hosts are untouched. Several hosts work side by side.
+- **Access tokens refresh themselves**: when git asks for a credential and the token has under a minute left, bit refreshes it first, under a lock file so concurrent git processes refresh once (a refresh token presented twice would sign the device out). A refresh the server refuses (the device was signed out elsewhere) forgets the credential.
+
 ## Agent-native layer
 
 Instant copy-on-write workspaces, automatic snapshots with an undoable operation log, provenance per change (agent, model, session, task, approver), `--json` everywhere, scoped short-lived agent tokens (repo, branch pattern, path, action), first-class conflicts and semantic merge, code search and symbol APIs without cloning, pre-push verification, leases for coordination, stacked changes with stable change IDs. Stored in git (trailers, `refs/lorx/*`) so plain git clients stay compatible.
