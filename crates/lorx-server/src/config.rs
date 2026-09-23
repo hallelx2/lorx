@@ -100,6 +100,12 @@ pub struct AuthConfig {
     pub access_token_ttl_secs: i64,
     /// How long a device stays signed in without refreshing.
     pub refresh_token_ttl_days: i64,
+    /// A refresh token presented again this soon after its use is taken for a concurrent retry
+    /// (answered `invalid_grant`); later, for theft (the device is signed out).
+    pub refresh_reuse_grace_secs: i64,
+    /// A device stays signed in at most this long, however often it refreshes: then it must be
+    /// approved again.
+    pub device_session_max_days: i64,
     /// Public OAuth clients allowed to use the device flow.
     pub oauth_clients: Vec<String>,
 }
@@ -192,6 +198,8 @@ impl Default for AuthConfig {
             device_poll_interval_secs: 5,
             access_token_ttl_secs: 3600,
             refresh_token_ttl_days: 30,
+            device_session_max_days: 365,
+            refresh_reuse_grace_secs: 30,
             oauth_clients: vec!["bit".into(), "lorx-mobile".into()],
         }
     }

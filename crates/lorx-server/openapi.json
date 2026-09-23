@@ -440,7 +440,7 @@
         "tags": [
           "oauth"
         ],
-        "summary": "Approves a waiting device (needs step-up). Optionally adds its SSH key for signing.",
+        "summary": "Approves a waiting device (needs step-up), adding the SSH key it offered unless told not to.",
         "operationId": "approve",
         "parameters": [
           {
@@ -484,16 +484,6 @@
             }
           },
           "410": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "The SSH key is not usable",
             "content": {
               "application/json": {
                 "schema": {
@@ -1282,12 +1272,9 @@
       "ApproveRequest": {
         "type": "object",
         "properties": {
-          "ssh_signing_key": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "The device's public SSH key (`ssh-ed25519 AAAA… comment`), to add for signing commits."
+          "add_ssh_key": {
+            "type": "boolean",
+            "description": "Add the SSH key the device offered for signing (true by default; ignored if it offered\nnone)."
           }
         }
       },
@@ -1323,9 +1310,6 @@
             "type": "string"
           },
           "host": {
-            "type": "string"
-          },
-          "name": {
             "type": "string"
           },
           "os": {
@@ -1397,13 +1381,15 @@
             "type": "string"
           },
           "name": {
-            "type": "string"
+            "type": "string",
+            "description": "From the server's registry of clients, not from the device."
           },
           "os": {
             "type": "string"
           },
           "version": {
-            "type": "string"
+            "type": "string",
+            "description": "The rest is what the device says about itself."
           }
         }
       },
@@ -1417,7 +1403,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/ClientInfo",
-                "description": "JSON form: what the device says about itself."
+                "description": "JSON form: what the device says about itself (its name is taken from `client_id`)."
               },
               {
                 "type": "null"
@@ -1440,13 +1426,6 @@
             "type": "string",
             "description": "`bit` or `lorx-mobile`."
           },
-          "client_name": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "Form-encoded equivalents of `client`."
-          },
           "client_os": {
             "type": [
               "string",
@@ -1457,7 +1436,8 @@
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "description": "Form-encoded equivalents of `client`."
           },
           "scope": {
             "type": [
@@ -1465,6 +1445,13 @@
               "null"
             ],
             "description": "Space-separated scopes requested. Informational: a device always receives the device\ncapabilities (see the module docs)."
+          },
+          "ssh_signing_key": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The device's public SSH key (`ssh-ed25519 AAAA…`), offered for signing commits. The\napproval page shows its fingerprint and the person decides whether to add it."
           }
         }
       },
@@ -1513,7 +1500,8 @@
           "requested_capabilities",
           "cannot",
           "asked_at",
-          "expires_at"
+          "expires_at",
+          "same_address_as_you"
         ],
         "properties": {
           "asked_at": {
@@ -1547,6 +1535,17 @@
               "type": "string"
             },
             "description": "What approving grants: `code:write`, `change_requests:write`, `review`, `runs:write`,\n`ssh_signing_key`."
+          },
+          "same_address_as_you": {
+            "type": "boolean",
+            "description": "Whether it came from the same address as you. If not, and you did not just run\n`bit auth login` somewhere else, someone may be trying to get you to approve their device."
+          },
+          "ssh_key_fingerprint": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The SHA-256 fingerprint of the SSH key the device offers for signing, if any."
           },
           "user_code": {
             "type": "string",
@@ -2346,7 +2345,7 @@
           },
           "ssh_key_added": {
             "type": "boolean",
-            "description": "Whether the device's SSH key was added for signing at approval."
+            "description": "Whether approving added the device's SSH key for signing."
           },
           "token_type": {
             "type": "string",

@@ -23,6 +23,8 @@ pub struct Model {
     pub user_id: Option<String>,
     #[sea_orm(column_type = "Text", nullable)]
     pub ssh_key: Option<String>,
+    pub ssh_key_fingerprint: Option<String>,
+    pub ssh_key_added: bool,
     pub decided_at: Option<DateTimeUtc>,
 }
 

@@ -14,14 +14,23 @@ fn fast() -> lorx_testkit::Builder {
 }
 
 async fn start(server: &TestServer) -> Value {
+    start_with(server, json!({})).await
+}
+
+/// Starts a device sign-in; `extra` is merged into the request.
+async fn start_with(server: &TestServer, extra: Value) -> Value {
+    let mut body = json!({ "client_id": "bit", "scope": "repo",
+                           "client": { "version": "0.3.1", "host": "hallelx2-mbp", "os": "macOS 15", "arch": "arm64" } });
+    for (k, v) in extra.as_object().unwrap() {
+        body[k] = v.clone();
+    }
     let res = reqwest::Client::new()
         .post(server.url("/api/v1/oauth/device/code"))
-        .json(&json!({ "client_id": "bit", "scope": "repo",
-                       "client": { "name": "bit", "version": "0.3.1", "host": "hallelx2-mbp", "os": "macOS 15", "arch": "arm64" } }))
+        .json(&body)
         .send()
         .await
         .unwrap();
-    assert_eq!(res.status(), 200);
+    assert_eq!(res.status(), 200, "{}", res.text().await.unwrap());
     res.json().await.unwrap()
 }
 
@@ -87,8 +96,8 @@ async fn bit_auth_login_round_trip() {
     )
     .await;
 
-    // bit asks for a code.
-    let d = start(&server).await;
+    // bit asks for a code, offering this machine's SSH key for signing.
+    let d = start_with(&server, json!({ "ssh_signing_key": KEY })).await;
     let code = d["user_code"].as_str().unwrap().to_owned();
     assert!(code.len() == 9 && code.as_bytes()[4] == b'-', "{code}");
     assert!(d["verification_uri"].as_str().unwrap().ends_with("/device"));
@@ -262,7 +271,14 @@ async fn polling_faster_than_the_interval_slows_down() {
 
 #[tokio::test]
 async fn a_refresh_token_used_twice_kills_the_family() {
-    let server = fast().start().await;
+    // No grace: the second use counts as theft at once.
+    let server = TestServer::builder()
+        .configure(|c| {
+            c.auth.device_poll_interval_secs = 0;
+            c.auth.refresh_reuse_grace_secs = 0;
+        })
+        .start()
+        .await;
     let anna = server.sign_up("anna").await;
     let (_, r1) = signed_in_device(&server, &anna).await;
 
@@ -334,7 +350,7 @@ async fn a_device_cannot_touch_settings_secrets_or_access() {
 }
 
 #[tokio::test]
-async fn approving_needs_step_up_and_a_usable_key() {
+async fn approving_needs_step_up_and_the_key_is_the_approvers_choice() {
     let server = TestServer::builder()
         .configure(|c| {
             c.auth.step_up_grace_secs = 0;
@@ -343,10 +359,25 @@ async fn approving_needs_step_up_and_a_usable_key() {
         .start()
         .await;
     let anna = server.sign_up("anna").await;
-    let d = start(&server).await;
+    // A device cannot offer something that is not a key.
+    let res = reqwest::Client::new()
+        .post(server.url("/api/v1/oauth/device/code"))
+        .json(&json!({ "client_id": "bit", "ssh_signing_key": "ssh-rsa not-a-key" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(
+        res.json::<Value>().await.unwrap()["error"],
+        "invalid_request"
+    );
+
+    let d = start_with(&server, json!({ "ssh_signing_key": KEY })).await;
     let code = d["user_code"].as_str().unwrap();
-    let res = approve(&anna, code, json!({})).await;
-    assert_eq!(res.status(), 403);
+    assert_eq!(
+        approve(&anna, code, json!({})).await.status(),
+        403,
+        "step-up first"
+    );
     let step: Value = anna
         .post("/api/v1/auth/step-up", json!({ "password": TEST_PASSWORD }))
         .await
@@ -361,26 +392,29 @@ async fn approving_needs_step_up_and_a_usable_key() {
         .send_with(
             Method::POST,
             &format!("/api/v1/device/{code}/approve"),
-            Some(json!({ "ssh_signing_key": "ssh-rsa not-a-key" })),
-            &headers,
-        )
-        .await;
-    assert_eq!(
-        res.status(),
-        422,
-        "a bad key refuses the approval as a whole"
-    );
-    let (_, body) = poll(&server, d["device_code"].as_str().unwrap()).await;
-    assert_eq!(body["error"], "authorization_pending", "still waiting");
-    let res = anna
-        .send_with(
-            Method::POST,
-            &format!("/api/v1/device/{code}/approve"),
-            Some(json!({})),
+            Some(json!({ "add_ssh_key": false })),
             &headers,
         )
         .await;
     assert_eq!(res.status(), 204);
+    let (_, tokens) = poll(&server, d["device_code"].as_str().unwrap()).await;
+    assert_eq!(tokens["ssh_key_added"], false, "declined");
+    let user = server
+        .state
+        .store
+        .user_by_username("anna")
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(
+        server
+            .state
+            .store
+            .ssh_keys_of(&user.id)
+            .await
+            .unwrap()
+            .is_empty()
+    );
 }
 
 #[tokio::test]
@@ -501,4 +535,141 @@ async fn signing_a_device_out_or_resetting_the_password_ends_it() {
     );
     let (_, body) = refresh(&server, &refresh_token).await;
     assert_eq!(body["error"], "invalid_grant");
+}
+
+// ---- the review's findings --------------------------------------------------------------
+
+#[tokio::test]
+async fn two_refreshes_at_once_do_not_sign_the_device_out() {
+    let server = fast().start().await;
+    let anna = server.sign_up("anna").await;
+    let (_, r1) = signed_in_device(&server, &anna).await;
+    let (a, b) = tokio::join!(refresh(&server, &r1), refresh(&server, &r1));
+    let winner = [&a, &b]
+        .into_iter()
+        .find(|(s, _)| *s == StatusCode::OK)
+        .expect("one refresh wins");
+    let loser = [&a, &b].into_iter().find(|(s, _)| *s != StatusCode::OK);
+    if let Some((_, body)) = loser {
+        assert_eq!(body["error"], "invalid_grant");
+    }
+    let access = winner.1["access_token"].as_str().unwrap();
+    assert_eq!(
+        bearer(&server, Method::GET, "/api/v1/me", access)
+            .await
+            .status(),
+        200,
+        "the winner still works"
+    );
+    let (status, _) = refresh(&server, winner.1["refresh_token"].as_str().unwrap()).await;
+    assert_eq!(status, 200, "and can refresh again");
+}
+
+#[tokio::test]
+async fn revoking_is_not_mistaken_for_theft() {
+    let server = fast().start().await;
+    let anna = server.sign_up("anna").await;
+    let (access, refresh_token) = signed_in_device(&server, &anna).await;
+    // Revoke with the access token this time.
+    reqwest::Client::new()
+        .post(server.url("/api/v1/oauth/revoke"))
+        .form(&[("token", access.as_str())])
+        .send()
+        .await
+        .unwrap();
+    let (_, body) = refresh(&server, &refresh_token).await;
+    assert_eq!(body["error"], "invalid_grant");
+    let user = server
+        .state
+        .store
+        .user_by_username("anna")
+        .await
+        .unwrap()
+        .unwrap();
+    let actions: Vec<String> = server
+        .state
+        .store
+        .audit_for_user(&user.id, None, 50)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|e| e.action)
+        .collect();
+    assert!(actions.contains(&"oauth.revoke".to_owned()), "{actions:?}");
+    assert!(
+        !actions.contains(&"oauth.refresh_reused".to_owned()),
+        "a revoked token is not a stolen one: {actions:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_disabled_account_cannot_refresh() {
+    let server = fast().start().await;
+    let anna = server.sign_up("anna").await;
+    let (access, refresh_token) = signed_in_device(&server, &anna).await;
+    let user = server
+        .state
+        .store
+        .user_by_username("anna")
+        .await
+        .unwrap()
+        .unwrap();
+    server
+        .state
+        .store
+        .set_user_disabled(&user.id, true)
+        .await
+        .unwrap();
+    assert_eq!(
+        bearer(&server, Method::GET, "/api/v1/me", &access)
+            .await
+            .status(),
+        401
+    );
+    let (_, body) = refresh(&server, &refresh_token).await;
+    assert_eq!(body["error"], "invalid_grant");
+}
+
+#[tokio::test]
+async fn a_device_cannot_disguise_itself() {
+    let server = fast().start().await;
+    let anna = server.sign_up("anna").await;
+    let d = start_with(
+        &server,
+        json!({ "client": { "name": "GitHub Desktop", "version": "9.9\u{202E}", "host": "work\u{202E}\u{200B}-laptop\nreally", "os": "macOS", "arch": "arm64" } }),
+    )
+    .await;
+    let shown: Value = anna
+        .get(&format!(
+            "/api/v1/device/{}",
+            d["user_code"].as_str().unwrap()
+        ))
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(
+        shown["client"]["name"], "bit",
+        "the name comes from the server's registry"
+    );
+    assert_eq!(shown["client"]["version"], "9.9");
+    assert_eq!(shown["client"]["host"], "work-laptopreally");
+}
+
+#[tokio::test]
+async fn a_device_must_be_approved_again_after_the_maximum_lifetime() {
+    let server = TestServer::builder()
+        .configure(|c| {
+            c.auth.device_poll_interval_secs = 0;
+            c.auth.device_session_max_days = 0;
+        })
+        .start()
+        .await;
+    let anna = server.sign_up("anna").await;
+    let (_, refresh_token) = signed_in_device(&server, &anna).await;
+    let (_, body) = refresh(&server, &refresh_token).await;
+    assert_eq!(
+        body["error"], "invalid_grant",
+        "however often it refreshes, the session has an end"
+    );
 }

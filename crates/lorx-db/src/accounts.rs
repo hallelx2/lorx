@@ -417,6 +417,20 @@ impl Store {
         Ok(u.map(|u| (user(u), email(e))))
     }
 
+    /// Disables (or re-enables) an account: a disabled account cannot sign in, and its tokens
+    /// and device sessions stop working.
+    pub async fn set_user_disabled(&self, user_id: &str, disabled: bool) -> Result<(), Error> {
+        users::Entity::update_many()
+            .col_expr(
+                users::Column::DisabledAt,
+                Expr::value(disabled.then(Utc::now)),
+            )
+            .filter(users::Column::Id.eq(user_id))
+            .exec(&self.db)
+            .await?;
+        Ok(())
+    }
+
     /// Looks a user up by username only (case-insensitive). Anything addressed by a public name
     /// (profiles, repository owners) must use this, never [`Store::user_by_login`], which also
     /// matches email addresses and would let a caller probe for registered ones.

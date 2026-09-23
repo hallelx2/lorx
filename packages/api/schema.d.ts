@@ -209,7 +209,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Approves a waiting device (needs step-up). Optionally adds its SSH key for signing. */
+        /** Approves a waiting device (needs step-up), adding the SSH key it offered unless told not to. */
         post: operations["approve"];
         delete?: never;
         options?: never;
@@ -485,8 +485,11 @@ export interface components {
         /** @enum {string} */
         AccessLevel: "none" | "read" | "write";
         ApproveRequest: {
-            /** @description The device's public SSH key (`ssh-ed25519 AAAA… comment`), to add for signing commits. */
-            ssh_signing_key?: string | null;
+            /**
+             * @description Add the SSH key the device offered for signing (true by default; ignored if it offered
+             *     none).
+             */
+            add_ssh_key?: boolean;
         };
         Check: {
             /** @description For the database: `sqlite` or `postgres`. */
@@ -499,7 +502,6 @@ export interface components {
         ClientInfo: {
             arch?: string;
             host?: string;
-            name?: string;
             os?: string;
             version?: string;
         };
@@ -520,8 +522,10 @@ export interface components {
             arch: string;
             host: string;
             id: string;
+            /** @description From the server's registry of clients, not from the device. */
             name: string;
             os: string;
+            /** @description The rest is what the device says about itself. */
             version: string;
         };
         DeviceCodeRequest: {
@@ -530,15 +534,19 @@ export interface components {
             client_host?: string | null;
             /** @description `bit` or `lorx-mobile`. */
             client_id: string;
-            /** @description Form-encoded equivalents of `client`. */
-            client_name?: string | null;
             client_os?: string | null;
+            /** @description Form-encoded equivalents of `client`. */
             client_version?: string | null;
             /**
              * @description Space-separated scopes requested. Informational: a device always receives the device
              *     capabilities (see the module docs).
              */
             scope?: string | null;
+            /**
+             * @description The device's public SSH key (`ssh-ed25519 AAAA…`), offered for signing commits. The
+             *     approval page shows its fingerprint and the person decides whether to add it.
+             */
+            ssh_signing_key?: string | null;
         };
         DeviceCodeResponse: {
             /** @description Secret: keep it on the device and poll with it. */
@@ -571,6 +579,13 @@ export interface components {
              *     `ssh_signing_key`.
              */
             requested_capabilities: string[];
+            /**
+             * @description Whether it came from the same address as you. If not, and you did not just run
+             *     `bit auth login` somewhere else, someone may be trying to get you to approve their device.
+             */
+            same_address_as_you: boolean;
+            /** @description The SHA-256 fingerprint of the SSH key the device offers for signing, if any. */
+            ssh_key_fingerprint?: string | null;
             /** @description `WDJB-MJHT` */
             user_code: string;
         };
@@ -847,7 +862,7 @@ export interface components {
              */
             refresh_token: string;
             scope: string;
-            /** @description Whether the device's SSH key was added for signing at approval. */
+            /** @description Whether approving added the device's SSH key for signing. */
             ssh_key_added: boolean;
             /** @description `Bearer` */
             token_type: string;
@@ -1283,15 +1298,6 @@ export interface operations {
                 };
             };
             410: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-            /** @description The SSH key is not usable */
-            422: {
                 headers: {
                     [name: string]: unknown;
                 };

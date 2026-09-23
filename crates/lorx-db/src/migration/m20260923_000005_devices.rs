@@ -35,6 +35,8 @@ enum DeviceAuthorizations {
     Status,
     UserId,
     SshKey,
+    SshKeyFingerprint,
+    SshKeyAdded,
     DecidedAt,
 }
 
@@ -49,6 +51,7 @@ enum RefreshTokens {
     CreatedAt,
     ExpiresAt,
     UsedAt,
+    RevokedAt,
 }
 
 #[derive(DeriveIden)]
@@ -167,6 +170,17 @@ impl MigrationTrait for Migration {
                             .null(),
                     )
                     .col(ColumnDef::new(DeviceAuthorizations::SshKey).text().null())
+                    .col(
+                        ColumnDef::new(DeviceAuthorizations::SshKeyFingerprint)
+                            .string_len(80)
+                            .null(),
+                    )
+                    .col(
+                        ColumnDef::new(DeviceAuthorizations::SshKeyAdded)
+                            .boolean()
+                            .not_null()
+                            .default(false),
+                    )
                     .col(at_opt(DeviceAuthorizations::DecidedAt))
                     .to_owned(),
             )
@@ -197,6 +211,7 @@ impl MigrationTrait for Migration {
                     .col(at(RefreshTokens::CreatedAt))
                     .col(at(RefreshTokens::ExpiresAt))
                     .col(at_opt(RefreshTokens::UsedAt))
+                    .col(at_opt(RefreshTokens::RevokedAt))
                     .foreign_key(
                         ForeignKey::create()
                             .from(RefreshTokens::Table, RefreshTokens::SessionId)
@@ -212,6 +227,24 @@ impl MigrationTrait for Migration {
                     .name("refresh_tokens_family")
                     .table(RefreshTokens::Table)
                     .col(RefreshTokens::FamilyId)
+                    .to_owned(),
+            )
+            .await?;
+        manager
+            .create_index(
+                Index::create()
+                    .name("refresh_tokens_session")
+                    .table(RefreshTokens::Table)
+                    .col(RefreshTokens::SessionId)
+                    .to_owned(),
+            )
+            .await?;
+        manager
+            .create_index(
+                Index::create()
+                    .name("refresh_tokens_expires")
+                    .table(RefreshTokens::Table)
+                    .col(RefreshTokens::ExpiresAt)
                     .to_owned(),
             )
             .await?;
@@ -259,10 +292,27 @@ impl MigrationTrait for Migration {
                     .add_column(ColumnDef::new(Tokens::SessionId).string_len(26).null())
                     .to_owned(),
             )
+            .await?;
+        manager
+            .create_index(
+                Index::create()
+                    .name("tokens_session")
+                    .table(Tokens::Table)
+                    .col(Tokens::SessionId)
+                    .to_owned(),
+            )
             .await
     }
 
     async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        manager
+            .drop_index(
+                Index::drop()
+                    .name("tokens_session")
+                    .table(Tokens::Table)
+                    .to_owned(),
+            )
+            .await?;
         manager
             .alter_table(
                 Table::alter()

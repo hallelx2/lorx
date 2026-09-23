@@ -25,10 +25,10 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use chrono::{DateTime, Utc};
-use lorx_core::{Actor, Level, Permissions, RepoScope, SignInMethod, TokenKind};
+use lorx_core::{Actor, Level, Permissions};
 use lorx_db::{
-    DeviceAuthorization, DeviceClient, DeviceStatus, NewDeviceAuthorization, NewSession, NewSshKey,
-    NewToken, Poll, Refresh,
+    DeviceAuthorization, DeviceClient, DeviceStatus, NewDeviceAuthorization, NewDeviceSession,
+    NewDeviceTokens, Poll, Refresh,
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::json;
@@ -187,12 +187,52 @@ impl<T: DeserializeOwned + Send + 'static, S: Send + Sync> FromRequest<S> for OA
     }
 }
 
+// ---- what a device says about itself --------------------------------------------------------
+
+/// The name the approval page shows for a client: from the server's own registry, never from the
+/// device, so a request cannot present itself as some other program.
+fn client_display_name(client_id: &str) -> String {
+    match client_id {
+        "bit" => "bit".into(),
+        "lorx-mobile" => "Lorx for mobile".into(),
+        other => other.into(),
+    }
+}
+
+/// Keeps only characters in `allowed`, up to `max`: device-supplied text is shown to the person
+/// approving, so no control, bidirectional or zero-width characters that could make it read as
+/// something else.
+fn clean(text: &str, max: usize, allowed: impl Fn(char) -> bool) -> String {
+    text.chars()
+        .filter(|c| allowed(*c))
+        .take(max)
+        .collect::<String>()
+        .trim()
+        .to_owned()
+}
+
+fn clean_client(client_id: &str, info: ClientInfo) -> DeviceClient {
+    DeviceClient {
+        id: client_id.to_owned(),
+        name: client_display_name(client_id),
+        version: clean(&info.version, 32, |c| {
+            c.is_ascii_alphanumeric() || matches!(c, '.' | '+' | '-')
+        }),
+        host: clean(&info.host, 63, |c| {
+            c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_')
+        }),
+        os: clean(&info.os, 32, |c| {
+            c.is_ascii_alphanumeric() || matches!(c, ' ' | '.' | '-' | '_' | '(' | ')')
+        }),
+        arch: clean(&info.arch, 16, |c| c.is_ascii_alphanumeric() || c == '_'),
+    }
+}
+
 // ---- 1. the device asks for a code -------------------------------------------------------
 
 #[derive(Deserialize, ToSchema, Default)]
 pub struct ClientInfo {
-    #[serde(default)]
-    pub name: String,
+    // A `name` the device sends is ignored: the name shown comes from `client_id`.
     #[serde(default)]
     pub version: String,
     #[serde(default)]
@@ -210,14 +250,16 @@ pub struct DeviceCodeRequest {
     /// Space-separated scopes requested. Informational: a device always receives the device
     /// capabilities (see the module docs).
     pub scope: Option<String>,
-    /// JSON form: what the device says about itself.
+    /// JSON form: what the device says about itself (its name is taken from `client_id`).
     pub client: Option<ClientInfo>,
     /// Form-encoded equivalents of `client`.
-    pub client_name: Option<String>,
     pub client_version: Option<String>,
     pub client_host: Option<String>,
     pub client_os: Option<String>,
     pub client_arch: Option<String>,
+    /// The device's public SSH key (`ssh-ed25519 AAAA…`), offered for signing commits. The
+    /// approval page shows its fingerprint and the person decides whether to add it.
+    pub ssh_signing_key: Option<String>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -258,21 +300,27 @@ pub async fn device_code(
     if !state.config.auth.oauth_clients.contains(&req.client_id) {
         return Err(OAuthError::new("invalid_client", "Unknown client_id."));
     }
-    let info = req.client.unwrap_or_default();
-    let pick = |a: String, b: Option<String>| {
+    let mut info = req.client.unwrap_or_default();
+    let pick = |a: &mut String, b: Option<String>| {
         if a.is_empty() {
-            b.unwrap_or_default()
-        } else {
-            a
+            *a = b.unwrap_or_default();
         }
     };
-    let client = DeviceClient {
-        id: req.client_id.clone(),
-        name: pick(info.name, req.client_name),
-        version: pick(info.version, req.client_version),
-        host: pick(info.host, req.client_host),
-        os: pick(info.os, req.client_os),
-        arch: pick(info.arch, req.client_arch),
+    pick(&mut info.version, req.client_version);
+    pick(&mut info.host, req.client_host);
+    pick(&mut info.os, req.client_os);
+    pick(&mut info.arch, req.client_arch);
+    let client = clean_client(&req.client_id, info);
+    let key = match req
+        .ssh_signing_key
+        .as_deref()
+        .map(str::trim)
+        .filter(|k| !k.is_empty())
+    {
+        Some(text) => {
+            Some(parse_signing_key(text).map_err(|m| OAuthError::new("invalid_request", m))?)
+        }
+        None => None,
     };
     let a = &state.config.auth;
     let device_code = random_token();
@@ -285,10 +333,13 @@ pub async fn device_code(
                 device_code_hash: &sha256_hex(&device_code),
                 user_code: &user_code,
                 client: &client,
-                scopes: req.scope.as_deref().unwrap_or(""),
+                scopes: &clean(req.scope.as_deref().unwrap_or(""), 200, |c| {
+                    c.is_ascii_graphic() || c == ' '
+                }),
                 ip: ctx.ip.as_deref(),
                 ttl: chrono::Duration::seconds(a.device_code_ttl_secs),
                 interval_secs: a.device_poll_interval_secs,
+                ssh_key: key.as_ref().map(|(k, f)| (k.as_str(), f.as_str())),
             })
             .await?;
         if let Some(d) = created {
@@ -332,52 +383,42 @@ pub struct TokenResponse {
     /// Single use.
     pub refresh_token: String,
     pub scope: String,
-    /// Whether the device's SSH key was added for signing at approval.
+    /// Whether approving added the device's SSH key for signing.
     pub ssh_key_added: bool,
 }
 
-async fn issue_tokens(
-    state: &AppState,
-    user_id: &str,
-    session_id: &str,
-    family_id: &str,
-    name: &str,
-) -> Result<(String, String), OAuthError> {
-    let a = &state.config.auth;
+/// A fresh access and refresh token: the secrets for the device, and their hashes for the store.
+struct Minted {
+    access: String,
+    refresh: String,
+    access_hash: String,
+    access_last4: String,
+    refresh_hash: String,
+}
+
+fn mint() -> Minted {
     let access = new_secret(SecretKind::Access);
-    let ttl = chrono::Duration::seconds(a.access_token_ttl_secs);
-    state
-        .store
-        .create_token(NewToken {
-            user_id,
-            kind: TokenKind::Access,
-            name,
-            secret_hash: &sha256_hex(&access),
-            last4: &last4(&access),
-            repo_scope: &RepoScope::AllMine,
-            permissions: device_permissions(),
-            ttl,
-            max_lifetime: ttl,
-            session_id: Some(session_id),
-        })
-        .await?;
     let refresh = new_secret(SecretKind::Refresh);
-    let refresh_ttl = chrono::Duration::days(a.refresh_token_ttl_days);
-    state
-        .store
-        .create_refresh_token(
-            family_id,
-            session_id,
-            user_id,
-            &sha256_hex(&refresh),
-            refresh_ttl,
-        )
-        .await?;
-    state
-        .store
-        .extend_session(session_id, Utc::now() + refresh_ttl)
-        .await?;
-    Ok((access, refresh))
+    Minted {
+        access_hash: sha256_hex(&access),
+        access_last4: last4(&access),
+        refresh_hash: sha256_hex(&refresh),
+        access,
+        refresh,
+    }
+}
+
+fn device_tokens<'a>(state: &AppState, m: &'a Minted, permissions: &'a str) -> NewDeviceTokens<'a> {
+    let a = &state.config.auth;
+    NewDeviceTokens {
+        access_hash: &m.access_hash,
+        access_last4: &m.access_last4,
+        access_ttl: chrono::Duration::seconds(a.access_token_ttl_secs),
+        permissions,
+        refresh_hash: &m.refresh_hash,
+        refresh_ttl: chrono::Duration::days(a.refresh_token_ttl_days),
+        session_max: chrono::Duration::days(a.device_session_max_days),
+    }
 }
 
 fn device_name(c: &DeviceClient) -> String {
@@ -386,7 +427,6 @@ fn device_name(c: &DeviceClient) -> String {
         .filter(|s| !s.is_empty())
         .collect::<Vec<_>>()
         .join(" ");
-    let who = if who.is_empty() { c.id.clone() } else { who };
     if c.host.is_empty() {
         who
     } else {
@@ -394,17 +434,12 @@ fn device_name(c: &DeviceClient) -> String {
     }
 }
 
-fn token_response(
-    state: &AppState,
-    access: String,
-    refresh: String,
-    ssh_key_added: bool,
-) -> Response {
+fn token_response(state: &AppState, m: Minted, ssh_key_added: bool) -> Response {
     let body = TokenResponse {
-        access_token: access,
+        access_token: m.access,
         token_type: "Bearer".into(),
         expires_in: state.config.auth.access_token_ttl_secs,
-        refresh_token: refresh,
+        refresh_token: m.refresh,
         scope: CAPABILITIES.join(" "),
         ssh_key_added,
     };
@@ -437,6 +472,7 @@ pub async fn token(
     {
         return Err(OAuthError::new("invalid_client", "Unknown client_id."));
     }
+    let permissions = serde_json::to_string(&device_permissions()).expect("permissions serialise");
     match req.grant_type.as_str() {
         DEVICE_CODE_GRANT => {
             let code = req
@@ -460,26 +496,72 @@ pub async fn token(
                     "Waiting for approval.",
                 )),
                 Poll::Denied => Err(OAuthError::new("access_denied", "The request was denied.")),
-                Poll::Approved(d) => collect(&state, &ctx, &d).await,
+                Poll::Approved(d) => {
+                    let minted = mint();
+                    let name = device_name(&d.client);
+                    let session = state
+                        .store
+                        .finish_device_signin(
+                            &d,
+                            NewDeviceSession {
+                                name: &name,
+                                ip: d.ip.as_deref().or(ctx.ip.as_deref()),
+                                user_agent: &format!("{} {}", d.client.os, d.client.arch),
+                                // Device sessions are reached through their tokens, never a
+                                // cookie: this hash matches no secret anyone holds.
+                                token_hash: &sha256_hex(&random_token()),
+                            },
+                            device_tokens(&state, &minted, &permissions),
+                        )
+                        .await?
+                        .ok_or_else(|| {
+                            OAuthError::new("invalid_grant", "Unknown or already used device code.")
+                        })?;
+                    let user_id = session.user_id.clone();
+                    audit::record_after(
+                        &state,
+                        &ctx,
+                        Actor::User {
+                            id: user_id.clone(),
+                        },
+                        "auth.device_signin",
+                        Some(&user_id),
+                        json!({ "session": session.id, "device": name, "client": d.client.id }),
+                    )
+                    .await;
+                    Ok(token_response(&state, minted, d.ssh_key_added))
+                }
             }
         }
         "refresh_token" => {
             let refresh = req
                 .refresh_token
                 .ok_or_else(|| OAuthError::new("invalid_request", "refresh_token is required."))?;
-            match state.store.use_refresh_token(&sha256_hex(&refresh)).await? {
+            let minted = mint();
+            match state
+                .store
+                .rotate_refresh_token(
+                    &sha256_hex(&refresh),
+                    chrono::Duration::seconds(state.config.auth.refresh_reuse_grace_secs),
+                    device_tokens(&state, &minted, &permissions),
+                )
+                .await?
+            {
                 Refresh::Invalid => Err(OAuthError::new(
                     "invalid_grant",
                     "Unknown, expired or revoked refresh token.",
                 )),
-                Refresh::Reused => {
+                Refresh::Reused {
+                    user_id,
+                    session_id,
+                } => {
                     audit::record_after(
                         &state,
                         &ctx,
                         Actor::Anonymous,
                         "oauth.refresh_reused",
-                        None,
-                        json!({}),
+                        Some(&user_id),
+                        json!({ "session": session_id, "revoked": true }),
                     )
                     .await;
                     Err(OAuthError::new(
@@ -487,21 +569,7 @@ pub async fn token(
                         "This refresh token was already used; the device has been signed out.",
                     ))
                 }
-                Refresh::Ok {
-                    session_id,
-                    user_id,
-                    family_id,
-                } => {
-                    let name = state
-                        .store
-                        .live_session(&session_id)
-                        .await?
-                        .map(|s| s.name)
-                        .unwrap_or_default();
-                    let (access, refresh) =
-                        issue_tokens(&state, &user_id, &session_id, &family_id, &name).await?;
-                    Ok(token_response(&state, access, refresh, false))
-                }
+                Refresh::Rotated { .. } => Ok(token_response(&state, minted, false)),
             }
         }
         _ => Err(OAuthError::new(
@@ -509,49 +577,6 @@ pub async fn token(
             "Use the device_code or refresh_token grant.",
         )),
     }
-}
-
-/// Turns a freshly approved authorization into a device session and its first tokens.
-async fn collect(
-    state: &AppState,
-    ctx: &RequestContext,
-    d: &DeviceAuthorization,
-) -> Result<Response, OAuthError> {
-    let user_id = d
-        .user_id
-        .clone()
-        .ok_or_else(|| OAuthError::new("invalid_grant", "Not approved."))?;
-    let name = device_name(&d.client);
-    let a = &state.config.auth;
-    let session = state
-        .store
-        .create_session(NewSession {
-            user_id: &user_id,
-            // Device sessions are reached through their tokens, never a cookie: this hash
-            // matches no secret anyone holds.
-            token_hash: &sha256_hex(&random_token()),
-            method: SignInMethod::DeviceCode,
-            name: &name,
-            ip: d.ip.as_deref().or(ctx.ip.as_deref()),
-            user_agent: Some(&format!("{} {}", d.client.os, d.client.arch)),
-            remember: true,
-            ttl: chrono::Duration::days(a.refresh_token_ttl_days),
-        })
-        .await?;
-    let family = lorx_db::new_id();
-    let (access, refresh) = issue_tokens(state, &user_id, &session.id, &family, &name).await?;
-    audit::record_after(
-        state,
-        ctx,
-        Actor::User {
-            id: user_id.clone(),
-        },
-        "auth.device_signin",
-        Some(&user_id),
-        json!({ "session": session.id, "device": name, "client": d.client.id }),
-    )
-    .await;
-    Ok(token_response(state, access, refresh, d.ssh_key.is_some()))
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -565,16 +590,29 @@ pub struct RevokeRequest {
 #[utoipa::path(post, path = "/oauth/revoke", tag = "oauth", request_body = RevokeRequest, responses((status = 200)))]
 pub async fn revoke(
     State(state): State<AppState>,
+    ctx: RequestContext,
     OAuthBody(req): OAuthBody<RevokeRequest>,
 ) -> Result<StatusCode, OAuthError> {
     let hash = sha256_hex(req.token.trim());
-    if let Some(t) = state.store.token_by_hash(&hash).await?
-        && t.kind == TokenKind::Access
-        && let Some(session) = t.session_id
+    let session = match state.store.token_by_hash(&hash).await? {
+        Some(t) if t.kind == lorx_core::TokenKind::Access => t.session_id,
+        _ => state.store.refresh_token_session(&hash).await?,
+    };
+    if let Some(session_id) = session
+        && let Some(s) = state.store.live_session(&session_id).await?
     {
-        state.store.revoke_device_session(&session).await?;
-    } else if let Some(session) = state.store.refresh_token_session(&hash).await? {
-        state.store.revoke_device_session(&session).await?;
+        state.store.revoke_device_session(&session_id).await?;
+        audit::record_after(
+            &state,
+            &ctx,
+            Actor::User {
+                id: s.user_id.clone(),
+            },
+            "oauth.revoke",
+            Some(&s.user_id),
+            json!({ "session": session_id, "device": s.name }),
+        )
+        .await;
     }
     Ok(StatusCode::OK)
 }
@@ -584,7 +622,9 @@ pub async fn revoke(
 #[derive(Serialize, ToSchema)]
 pub struct DeviceClientOut {
     pub id: String,
+    /// From the server's registry of clients, not from the device.
     pub name: String,
+    /// The rest is what the device says about itself.
     pub version: String,
     pub host: String,
     pub os: String,
@@ -605,9 +645,14 @@ pub struct DeviceRequestOut {
     pub expires_at: DateTime<Utc>,
     /// The address the request came from.
     pub ip: Option<String>,
+    /// Whether it came from the same address as you. If not, and you did not just run
+    /// `bit auth login` somewhere else, someone may be trying to get you to approve their device.
+    pub same_address_as_you: bool,
+    /// The SHA-256 fingerprint of the SSH key the device offers for signing, if any.
+    pub ssh_key_fingerprint: Option<String>,
 }
 
-fn out(d: &DeviceAuthorization) -> DeviceRequestOut {
+fn out(d: &DeviceAuthorization, viewer_ip: Option<&str>) -> DeviceRequestOut {
     DeviceRequestOut {
         user_code: display_code(&d.user_code),
         client: DeviceClientOut {
@@ -622,23 +667,31 @@ fn out(d: &DeviceAuthorization) -> DeviceRequestOut {
         cannot: CANNOT.iter().map(|s| (*s).to_owned()).collect(),
         asked_at: d.created_at,
         expires_at: d.expires_at,
+        same_address_as_you: d.ip.is_some() && d.ip.as_deref() == viewer_ip,
         ip: d.ip.clone(),
+        ssh_key_fingerprint: d.ssh_key_fingerprint.clone(),
     }
 }
 
-/// Finds a waiting request by the code the person typed. Lookups are limited per account so
-/// codes cannot be guessed.
+/// Finds a waiting request by the code the person typed. Lookups are limited per account and
+/// per address, so codes cannot be guessed.
 async fn waiting(
     state: &AppState,
+    ctx: &RequestContext,
     current: &CurrentUser,
     typed: &str,
 ) -> ApiResult<DeviceAuthorization> {
+    let window = Duration::from_secs(900);
+    state
+        .limits
+        .hit(&format!("device:lookup:{}", current.user.id), 20, window)
+        .map_err(ApiError::rate_limited)?;
     state
         .limits
         .hit(
-            &format!("device:lookup:{}", current.user.id),
-            20,
-            Duration::from_secs(900),
+            &format!("device:lookupip:{}", limit_key_for_ip(ctx.ip.as_deref())),
+            60,
+            window,
         )
         .map_err(ApiError::rate_limited)?;
     let invalid = || ApiError::not_found("That code doesn't match a waiting device.");
@@ -676,16 +729,30 @@ async fn waiting(
 )]
 pub async fn show(
     State(state): State<AppState>,
+    ctx: RequestContext,
     current: CurrentUser,
     Path(code): Path<String>,
 ) -> ApiResult<Json<DeviceRequestOut>> {
-    Ok(Json(out(&waiting(&state, &current, &code).await?)))
+    let d = waiting(&state, &ctx, &current, &code).await?;
+    Ok(Json(out(&d, ctx.ip.as_deref())))
 }
 
-#[derive(Deserialize, ToSchema, Default)]
+#[derive(Deserialize, ToSchema)]
 pub struct ApproveRequest {
-    /// The device's public SSH key (`ssh-ed25519 AAAA… comment`), to add for signing commits.
-    pub ssh_signing_key: Option<String>,
+    /// Add the SSH key the device offered for signing (true by default; ignored if it offered
+    /// none).
+    #[serde(default = "yes")]
+    pub add_ssh_key: bool,
+}
+
+fn yes() -> bool {
+    true
+}
+
+impl Default for ApproveRequest {
+    fn default() -> Self {
+        Self { add_ssh_key: true }
+    }
 }
 
 /// A public key parsed and checked: its canonical text and SHA-256 fingerprint.
@@ -709,13 +776,16 @@ fn parse_signing_key(text: &str) -> Result<(String, String), &'static str> {
         }
         _ => return Err("Use an Ed25519, ECDSA or RSA key."),
     }
+    // Canonical form without the comment: the comment is the device's own text.
+    let mut key = key;
+    key.set_comment("");
     let canonical = key
         .to_openssh()
         .map_err(|_| "That is not an SSH public key.")?;
     Ok((canonical, key.fingerprint(HashAlg::Sha256).to_string()))
 }
 
-/// Approves a waiting device (needs step-up). Optionally adds its SSH key for signing.
+/// Approves a waiting device (needs step-up), adding the SSH key it offered unless told not to.
 #[utoipa::path(
     post,
     path = "/device/{user_code}/approve",
@@ -727,7 +797,6 @@ fn parse_signing_key(text: &str) -> Result<(String, String), &'static str> {
         (status = 403, description = "`step_up_required`", body = ErrorBody),
         (status = 404, body = ErrorBody),
         (status = 410, body = ErrorBody),
-        (status = 422, description = "The SSH key is not usable", body = ErrorBody),
     )
 )]
 pub async fn approve(
@@ -738,57 +807,30 @@ pub async fn approve(
     Path(code): Path<String>,
     body: Option<Json<ApproveRequest>>,
 ) -> ApiResult<StatusCode> {
-    let d = waiting(&state, &current, &code).await?;
+    let d = waiting(&state, &ctx, &current, &code).await?;
     step_up::require_session(&state, &current.session, &headers).await?;
     let req = body.map(|Json(b)| b).unwrap_or_default();
-    let key = match req
-        .ssh_signing_key
-        .as_deref()
-        .map(str::trim)
-        .filter(|k| !k.is_empty())
-    {
-        Some(text) => {
-            Some(parse_signing_key(text).map_err(|m| ApiError::field("ssh_signing_key", m))?)
-        }
-        None => None,
+    let title = if d.client.host.is_empty() {
+        device_name(&d.client)
+    } else {
+        d.client.host.clone()
     };
-    if !state
+    let Some(key_added) = state
         .store
-        .decide_device(
-            &d.id,
-            Some(&current.user.id),
-            key.as_ref().map(|(k, _)| k.as_str()),
-        )
+        .approve_device(&d.id, &current.user.id, req.add_ssh_key, &title)
         .await?
-    {
+    else {
         return Err(ApiError::not_found(
             "That code doesn't match a waiting device.",
         ));
-    }
-    if let Some((public_key, fingerprint)) = &key {
-        let title = if d.client.host.is_empty() {
-            device_name(&d.client)
-        } else {
-            d.client.host.clone()
-        };
-        state
-            .store
-            .add_ssh_key(NewSshKey {
-                user_id: &current.user.id,
-                kind: "signing",
-                title: &title,
-                public_key,
-                fingerprint,
-            })
-            .await?;
-    }
+    };
     audit::record_after(
         &state,
         &ctx,
         Actor::User { id: current.user.id.clone() },
         "device.approve",
         Some(&current.user.id),
-        json!({ "device": device_name(&d.client), "client": d.client.id, "from_ip": d.ip, "ssh_key": key.as_ref().map(|(_, f)| f) }),
+        json!({ "device": device_name(&d.client), "client": d.client.id, "from_ip": d.ip, "ssh_key_added": key_added.then_some(&d.ssh_key_fingerprint) }),
     )
     .await;
     Ok(StatusCode::NO_CONTENT)
@@ -808,8 +850,8 @@ pub async fn deny(
     current: CurrentUser,
     Path(code): Path<String>,
 ) -> ApiResult<StatusCode> {
-    let d = waiting(&state, &current, &code).await?;
-    if !state.store.decide_device(&d.id, None, None).await? {
+    let d = waiting(&state, &ctx, &current, &code).await?;
+    if !state.store.deny_device(&d.id).await? {
         return Err(ApiError::not_found(
             "That code doesn't match a waiting device.",
         ));
@@ -849,10 +891,31 @@ mod tests {
     }
 
     #[test]
+    fn device_text_is_cleaned() {
+        let c = clean_client(
+            "bit",
+            ClientInfo {
+                version: "0.3.1\u{202E}".into(),
+                host: "evil\u{202E}\u{200B}\nhost name".into(),
+                os: "macOS 15\u{0007}".into(),
+                arch: "arm64".into(),
+            },
+        );
+        assert_eq!(c.name, "bit", "the name comes from the registry");
+        assert_eq!(c.version, "0.3.1");
+        assert_eq!(c.host, "evilhostname");
+        assert_eq!(c.os, "macOS 15");
+    }
+
+    #[test]
     fn signing_keys_are_parsed_and_fingerprinted() {
         let ed = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl laptop";
         let (canonical, fp) = parse_signing_key(ed).unwrap();
         assert!(canonical.starts_with("ssh-ed25519 AAAA"));
+        assert!(
+            !canonical.contains("laptop"),
+            "the device's comment is dropped"
+        );
         assert!(fp.starts_with("SHA256:"), "{fp}");
         assert!(parse_signing_key("ssh-ed25519 not-base64").is_err());
         assert!(parse_signing_key("hello").is_err());
