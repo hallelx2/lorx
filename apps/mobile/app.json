@@ -10,7 +10,8 @@
       "supportsTablet": false,
       "bundleIdentifier": "com.hallelx2.lorx",
       "infoPlist": {
-        "NSSupportsLiveActivitiesFrequentUpdates": true
+        "NSSupportsLiveActivitiesFrequentUpdates": true,
+        "ITSAppUsesNonExemptEncryption": false
       }
     },
     "android": {

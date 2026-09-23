@@ -23,6 +23,7 @@ Why not a new VCS: a forge lives or dies on adoption, and asking people to aband
 | `crates/lorx-runner` | Runner agent: leases jobs, executes them in a sandbox, streams logs |
 | `crates/lorx-review` | Review engine: change-request event to inline, structured review comments |
 | `apps/site` | The web frontend (Next.js): the marketing site at `/` and the app at `/dashboard`, `/repo`, `/settings/*` and friends, ported from the OpenDesign handoff |
+| `apps/mobile` | The phone app (Expo, iPhone and Android), ported from the mobile design, with the run Live Activity |
 
 ## Event flow
 
@@ -85,3 +86,25 @@ Planning that lives above repositories: Organisation > Initiatives > Projects > 
 - `(app)`: the signed-in product. `<body class="app">`, Geist and Geist Mono, `lorx.css` plus `app.css`, the app bar, command palette and shortcuts.
 
 Pages, page CSS and page scripts are generated from the design handoff (`bun run sync`); the shell and shared behaviour are hand-ported. `bun run verify` pixel-diffs every screen against the handoff and `bun run test:app` replays interactions on both and diffs the state. Today the app renders the design's mock data; each screen moves to the API as lorx-server grows the endpoints it needs.
+
+## Mobile app
+
+`apps/mobile` is one Expo codebase (SDK 57, React Native with the new architecture, expo-router) for iPhone and Android, decided 2026-09-23 because Android had to ship alongside iPhone. It is built from the vendored mobile design in `apps/mobile/design-source`.
+
+**Design pipeline.** Colours and icons are generated from the design, not copied by hand:
+- `scripts/tokens.mjs` converts the design's oklch and color-mix values;
+- `scripts/icons.mjs` extracts the SVG sprite.
+
+**Checking the port.** `scripts/design-shots.mjs` captures the design, and `scripts/device-shots.sh` captures the emulator, both at 390x844 in light and dark, for side-by-side review.
+
+**Native code.** Anything native lives in config plugins or local Expo modules under `modules/`. `android/` and `ios/` are generated and never edited.
+
+**Run Live Activity.** The run on the lock screen and status bar uses one driver, `src/live/LiveRun.tsx`, with one adapter per platform:
+- iOS: an ActivityKit Live Activity built with `expo-widgets` and `@expo/ui` SwiftUI views (`src/live/CiRunActivity.tsx`);
+- Android: `modules/lorx-live`, an ongoing progress notification that Android 16 promotes to a Live Update, with one segment per job.
+
+Today the activity is fed by the app's own timer. Server pushes replace that in HAL-1466.
+
+**Frosted bars on Android.** expo-blur blurs only a `BlurTargetView`, so each screen registers one (`src/ui/Frost.tsx`). Inside one, a rounded `overflow: hidden` view needs a border, transparent is fine, or its children render blank.
+
+Like the web app, the screens render the design's mock data (`src/mock/`) until the API lands (HAL-1455).
