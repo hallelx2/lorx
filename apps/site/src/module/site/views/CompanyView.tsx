@@ -19,7 +19,7 @@ export function CompanyView() {
       </div>
       <main id="main">
         {"\n  "}
-        <header className="page-head container" style={{ paddingBottom: "80px" } as React.CSSProperties}>
+        <header className="page-head container" data-od-id="company-head" style={{ paddingBottom: "80px" } as React.CSSProperties}>
           {"\n    "}
           <nav className="crumbs" aria-label="Breadcrumb">
             <Link href="/">
@@ -55,7 +55,7 @@ export function CompanyView() {
           {"\n  "}
         </header>
         {"\n\n  "}
-        <section className="section tint" id="careers">
+        <section className="section tint" id="careers" data-od-id="careers">
           {"\n    "}
           <div className="container">
             {"\n      "}
@@ -306,7 +306,7 @@ export function CompanyView() {
           {"\n  "}
         </section>
         {"\n\n  "}
-        <section className="section container" id="press">
+        <section className="section container" id="press" data-od-id="press">
           {"\n    "}
           <div className="sec-head">
             <div>
@@ -427,7 +427,7 @@ export function CompanyView() {
           {"\n  "}
         </section>
         {"\n\n  "}
-        <section className="section tint" id="contact">
+        <section className="section tint" id="contact" data-od-id="contact">
           {"\n    "}
           <div className="container contact-grid">
             {"\n      "}
@@ -499,7 +499,7 @@ export function CompanyView() {
               {"\n      "}
             </div>
             {"\n      "}
-            <div className="form-card">
+            <div className="form-card" data-od-id="contact-form">
               {"\n        "}
               <form className="form" data-validate="" id="contact-form" noValidate>
                 {"\n          "}

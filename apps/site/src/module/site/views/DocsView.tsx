@@ -19,7 +19,7 @@ export function DocsView() {
       </div>
       <main id="main">
         {"\n  "}
-        <header className="page-head container" style={{ paddingBottom: "80px" } as React.CSSProperties}>
+        <header className="page-head container" data-od-id="docs-head" style={{ paddingBottom: "80px" } as React.CSSProperties}>
           {"\n    "}
           <nav className="crumbs" aria-label="Breadcrumb">
             <Link href="/">
@@ -68,7 +68,7 @@ export function DocsView() {
           {"\n  "}
         </header>
         {"\n\n  "}
-        <section className="container" id="help">
+        <section className="container" id="help" data-od-id="docs-centre">
           {"\n    "}
           <div className="cats" role="group" aria-label="Filter by topic">
             {"\n      "}
@@ -188,7 +188,7 @@ export function DocsView() {
           {"\n  "}
         </section>
         {"\n\n  "}
-        <section className="section container guides" id="guides">
+        <section className="section container guides" id="guides" data-od-id="guides">
           {"\n    "}
           <div className="sec-head">
             <div>
@@ -255,7 +255,7 @@ export function DocsView() {
           {"\n  "}
         </section>
         {"\n\n  "}
-        <section className="container">
+        <section className="container" data-od-id="docs-contact">
           {"\n    "}
           <div className="help-band">
             <div>

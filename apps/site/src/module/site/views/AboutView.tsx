@@ -19,7 +19,7 @@ export function AboutView() {
       </div>
       <main id="main">
         {"\n  "}
-        <header className="page-head container">
+        <header className="page-head container" data-od-id="about-head">
           {"\n    "}
           <nav className="crumbs" aria-label="Breadcrumb">
             <Link href="/">
@@ -43,7 +43,7 @@ export function AboutView() {
           {"\n  "}
         </header>
         {"\n\n  "}
-        <section className="mission container">
+        <section className="mission container" data-od-id="mission">
           {"\n    "}
           <figure className="quote" data-quote="" style={{ margin: "0" } as React.CSSProperties}>
             {"\n      "}
@@ -99,7 +99,7 @@ export function AboutView() {
           {"\n  "}
         </section>
         {"\n\n  "}
-        <section className="section container principles">
+        <section className="section container principles" data-od-id="principles">
           {"\n    "}
           <div className="sec-head">
             <div>
@@ -169,7 +169,7 @@ export function AboutView() {
           {"\n  "}
         </section>
         {"\n\n  "}
-        <section className="section tint" id="how">
+        <section className="section tint" id="how" data-od-id="how-built">
           {"\n    "}
           <div className="container split">
             {"\n      "}
@@ -298,7 +298,7 @@ export function AboutView() {
           {"\n  "}
         </section>
         {"\n\n  "}
-        <section className="section dark" id="security">
+        <section className="section dark" id="security" data-od-id="security">
           {"\n    "}
           <div className="container">
             {"\n      "}
@@ -421,7 +421,7 @@ export function AboutView() {
           {"\n  "}
         </section>
         {"\n\n  "}
-        <section className="section container" style={{ paddingBottom: "0" } as React.CSSProperties}>
+        <section className="section container" data-od-id="about-cta" style={{ paddingBottom: "0" } as React.CSSProperties}>
           {"\n    "}
           <div className="cta-panel">
             <svg className="rings" aria-hidden="true" viewBox="0 0 400 400">

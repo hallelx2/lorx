@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>New repository · Lorx</title>
+<script>(function(){try{var q=new URLSearchParams(location.search).get("theme"),t=(q==="dark"||q==="light")?q:localStorage.getItem("lorx-theme");if(t!=="dark"&&t!=="light")t=matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light";document.documentElement.dataset.theme=t}catch(e){}})()</script>
+<meta name="color-scheme" content="light dark" />
+<link rel="stylesheet" href="css/lorx.css" />
+<link rel="stylesheet" href="css/app.css" />
+<style>
+  .hero { display: grid; gap: 14px; padding: 28px; border-radius: 22px; background: var(--surface); box-shadow: inset 0 0 0 1px var(--line); }
+  .hero h1 { font-size: 24px; font-weight: 650; letter-spacing: -0.02em; }
+  .hero p { font-size: 14.5px; color: var(--muted); }
+  .urlrow { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .urlrow .inp { flex: 1; min-width: 240px; height: 40px; }
+  .waiting { display: flex; align-items: center; gap: 10px; font-size: 13.5px; color: var(--muted); }
+  .waiting svg { width: 16px; height: 16px; }
+  .waiting.ok { color: var(--fg); font-weight: 600; } .waiting.ok svg { color: var(--accent-text); }
+  .paths { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; margin-top: 20px; }
+  .path { display: grid; align-content: start; gap: 10px; padding: 20px; border-radius: 20px; box-shadow: inset 0 0 0 1px var(--line); background: var(--surface); }
+  .path .ic { width: 36px; height: 36px; border-radius: 11px; display: grid; place-items: center; background: var(--tint-2); color: var(--ink-2); }
+  .path .ic svg { width: 18px; height: 18px; }
+  .path h2 { font-size: 16px; font-weight: 650; }
+  .path p { font-size: 13.5px; color: var(--muted); line-height: 1.5; }
+  .term2 { position: relative; padding: 12px 40px 12px 14px; border-radius: 14px; background: var(--log-bg); color: var(--log-fg); font: 400 12px/1.75 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+  .term2 .p { color: var(--log-dim); user-select: none; }
+  .term2 .icon-btn { position: absolute; top: 6px; right: 6px; color: var(--log-dim); }
+  .term2 .icon-btn:hover { background: oklch(1 0 0 / .08); color: var(--log-fg); }
+  .tpl-row { display: flex; gap: 8px; flex-wrap: wrap; }
+  .ck-list { display: grid; }
+  .ck-list a { display: grid; grid-template-columns: 18px minmax(0, 1fr) 14px; gap: 12px; align-items: center; padding: 12px 0; border-top: 1px solid var(--line); font-size: 14px; }
+  .ck-list a:first-child { border-top: 0; padding-top: 0; }
+  .ck-list a svg { width: 16px; height: 16px; color: var(--muted); }
+  .ck-list a.done svg:first-child { color: var(--accent-text); }
+  .ck-list a.done span { color: var(--muted); text-decoration: line-through; }
+  .ck-list small { display: block; font-size: 12.5px; color: var(--muted); }
+  @media (max-width: 1100px) { .paths { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body class="app" data-page="app" data-nav="" data-rtab="code" data-repo="hallelx2/my-project" data-empty="1">
+<div data-slot="appbar"></div>
+<div data-slot="repo"></div>
+
+<main id="main" class="wrap page">
+  <div class="split-r">
+    <div style="min-width:0">
+      <section class="hero" data-od-id="empty-hero">
+        <h1>This repository is empty</h1>
+        <p>Push from any git client. Lorx is plain git, so nothing on your machine has to change.</p>
+        <div class="urlrow"><div class="seg2" role="tablist" aria-label="Protocol" data-proto><button role="tab" aria-selected="true" data-p="https">HTTPS</button><button role="tab" aria-selected="false" data-p="ssh">SSH</button></div>
+          <input class="inp mono" readonly data-url aria-label="Repository URL" /><button class="btn btn-ghost btn-s" data-copy-from="[data-url]"><svg><use href="#d-copy"/></svg>Copy</button></div>
+        <div class="waiting" data-wait role="status"><svg><use href="#d-run"/></svg><span>Waiting for your first push. This page updates on its own.</span></div>
+      </section>
+
+      <div class="paths" data-od-id="setup-paths">
+        <section class="path"><span class="ic"><svg><use href="#i-terminal"/></svg></span><h2>Start on your machine</h2><p>A new project. Anything bit doesn't know goes straight to git, so these are the usual commands.</p>
+          <div class="term2"><span class="p">$ </span>bit init
+<span class="p">$ </span>bit remote add origin <span data-url-t2></span>
+<span class="p">$ </span>bit push -u origin main<button class="icon-btn sm" data-copy-t aria-label="Copy commands"><svg><use href="#d-copy"/></svg></button></div></section>
+        <section class="path"><span class="ic"><svg><use href="#i-branch"/></svg></span><h2>Push an existing repository</h2><p>Everything, with every branch and tag. Works with plain git.</p>
+          <div class="term2"><span class="p">$ </span>git remote add lorx <span data-url-t></span>
+<span class="p">$ </span>git push --mirror lorx<button class="icon-btn sm" data-copy-t aria-label="Copy commands"><svg><use href="#d-copy"/></svg></button></div></section>
+        <section class="path"><span class="ic"><svg><use href="#i-mirror"/></svg></span><h2>Import from another forge</h2><p>Code and full history. Then bring your CI with <code>bit ci import</code>.</p>
+          <input class="inp mono" placeholder="https://github.com/you/project.git" data-imp aria-label="Repository to import" style="height:38px;font-size:12.5px" /><button class="btn btn-dark btn-xs" style="justify-self:start" data-import>Import</button></section>
+      </div>
+
+      <section class="box" style="margin-top:20px" data-od-id="ci-start">
+        <div class="box-h">Start CI with a template<a href="workflows.html#templates" class="more">All templates</a></div>
+        <div class="box-b"><div class="tpl-row"><a href="workflows.html#templates" class="btn btn-ghost btn-s">Rust</a><a href="workflows.html#templates" class="btn btn-ghost btn-s">Node with pnpm</a><a href="workflows.html#templates" class="btn btn-ghost btn-s">Go</a><a href="workflows.html#templates" class="btn btn-ghost btn-s">Python with uv</a><a href="workflows.html#templates" class="btn btn-ghost btn-s">Container image</a><a href="workflows.html#import" class="btn btn-ghost btn-s">Import from GitHub Actions</a></div></div>
+      </section>
+    </div>
+
+    <aside class="sticky" data-od-id="setup-checklist">
+      <section class="box"><div class="box-h">Set it up<span class="count" data-ck-n></span></div>
+        <div class="box-b"><div class="ck-list" data-ck>
+          <a href="#" class="done" data-k="create"><svg><use href="#d-okc"/></svg><span>Create the repository</span><svg><use href="#d-chev-r"/></svg></a>
+          <a href="#" data-k="push"><svg><use href="#d-wait"/></svg><span>Push your code<small>Branches, tags and history</small></span><svg><use href="#d-chev-r"/></svg></a>
+          <a href="workflows.html" data-k="ci"><svg><use href="#d-wait"/></svg><span>Add .lorx/ci.yml<small>Checks on every push</small></span><svg><use href="#d-chev-r"/></svg></a>
+          <a href="settings-rules.html" data-k="rules"><svg><use href="#d-wait"/></svg><span>Protect main<small>Change requests and checks</small></span><svg><use href="#d-chev-r"/></svg></a>
+          <a href="settings-rules.html#review" data-k="review"><svg><use href="#d-wait"/></svg><span>Turn on lorx review<small>Findings before anyone opens the change</small></span><svg><use href="#d-chev-r"/></svg></a>
+          <a href="settings-access.html" data-k="people"><svg><use href="#d-wait"/></svg><span>Invite people or agents</span><svg><use href="#d-chev-r"/></svg></a>
+        </div></div></section>
+    </aside>
+  </div>
+</main>
+
+<script src="js/lorx.js"></script>
+<script src="js/app.js"></script>
+<script>
+(() => {
+  const { $, $$, esc, toast, copy } = LorxApp;
+  const full = new URLSearchParams(location.search).get('repo') || document.body.dataset.repo;
+  const [, name] = full.split('/'); document.title = `${full} · Lorx`;
+  const URLS = { https: `https://lorx.dev/${full}.git`, ssh: `git@lorx.dev:${full}.git` };
+  let p = 'https';
+  const fill = () => { $('[data-url]').value = URLS[p]; $('[data-url-t]').textContent = URLS[p]; $('[data-url-t2]').textContent = URLS[p]; };
+  $$('[data-proto] button').forEach(b => b.addEventListener('click', () => { $$('[data-proto] button').forEach(x => x.setAttribute('aria-selected', x === b)); p = b.dataset.p; fill(); }));
+  document.addEventListener('click', e => {
+    const c = e.target.closest('[data-copy-t]'); if (c) copy(c.parentElement.textContent.replace(/\$ /g, '').trim(), 'Commands copied.');
+    if (e.target.closest('[data-import]')) { const u = $('[data-imp]').value.trim(); if (!/^https:\/\/\S+/.test(u)) { $('[data-imp]').setAttribute('aria-invalid', 'true'); $('[data-imp]').focus(); return; } $('[data-imp]').removeAttribute('aria-invalid'); toast(`Importing ${u.replace(/^https:\/\//, '')}. You'll get a notification when the history is in.`); arrived('Imported'); }
+  });
+  const sync = () => $('[data-ck-n]').textContent = `${$$('[data-ck] a.done').length} of 6`;
+  const arrived = how => { const w = $('[data-wait]'); w.classList.add('ok'); $('use', w).setAttribute('href', '#d-okc'); $('span', w).innerHTML = `${how} to <code>main</code>. <a href="repo.html?repo=${encodeURIComponent(full)}" style="text-decoration:underline;text-underline-offset:3px">Open the code</a>`; const k = $('[data-k="push"]'); k.classList.add('done'); $('use', k).setAttribute('href', '#d-okc'); sync(); };
+  fill(); sync();
+  setTimeout(() => { if (!$('[data-wait]').classList.contains('ok')) arrived('First push arrived: 3 commits'); }, 9000);
+})();
+</script>
+</body>
+</html>

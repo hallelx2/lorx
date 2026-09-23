@@ -19,7 +19,7 @@ export function PricingView() {
       </div>
       <main id="main">
         {"\n  "}
-        <header className="page-head container" style={{ paddingBottom: "70px" } as React.CSSProperties}>
+        <header className="page-head container" data-od-id="pricing-head" style={{ paddingBottom: "70px" } as React.CSSProperties}>
           {"\n    "}
           <nav className="crumbs" aria-label="Breadcrumb">
             <Link href="/">
@@ -43,11 +43,11 @@ export function PricingView() {
           {"\n  "}
         </header>
         {"\n\n  "}
-        <section className="container">
+        <section className="container" data-od-id="plans">
           {"\n    "}
           <div className="plans">
             {"\n      "}
-            <div className="plan dark">
+            <div className="plan dark" data-od-id="plan-card-self">
               <svg className="rings" aria-hidden="true" viewBox="0 0 400 400">
                 <use href="#i-rings"></use>
               </svg>
@@ -108,7 +108,7 @@ export function PricingView() {
               {"\n      "}
             </div>
             {"\n      "}
-            <div className="plan violet">
+            <div className="plan violet" data-od-id="plan-card-cloud">
               <svg className="rings" aria-hidden="true" viewBox="0 0 400 400">
                 <use href="#i-rings"></use>
               </svg>
@@ -169,7 +169,7 @@ export function PricingView() {
               {"\n      "}
             </div>
             {"\n      "}
-            <div className="plan light">
+            <div className="plan light" data-od-id="plan-card-hybrid">
               <svg className="rings" aria-hidden="true" viewBox="0 0 400 400">
                 <use href="#i-rings"></use>
               </svg>
@@ -232,7 +232,7 @@ export function PricingView() {
           {"\n  "}
         </section>
         {"\n\n  "}
-        <section className="section container" id="compare">
+        <section className="section container" id="compare" data-od-id="compare">
           {"\n    "}
           <div className="sec-head center">
             <span className="tag">
@@ -625,7 +625,7 @@ export function PricingView() {
           {"\n  "}
         </section>
         {"\n\n  "}
-        <section className="section tint">
+        <section className="section tint" data-od-id="included">
           {"\n    "}
           <div className="container">
             {"\n      "}
@@ -707,7 +707,7 @@ export function PricingView() {
           {"\n  "}
         </section>
         {"\n\n  "}
-        <section className="section container">
+        <section className="section container" data-od-id="billing-faq">
           {"\n    "}
           <div className="split" style={{ alignItems: "start" } as React.CSSProperties}>
             {"\n      "}
@@ -793,7 +793,7 @@ export function PricingView() {
           {"\n  "}
         </section>
         {"\n\n  "}
-        <section className="container">
+        <section className="container" data-od-id="pricing-cta">
           {"\n    "}
           <div className="cta-panel">
             <svg className="rings" aria-hidden="true" viewBox="0 0 400 400">

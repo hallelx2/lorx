@@ -11,7 +11,7 @@ const COLUMNS: [string, [string, string][]][] = [
 /** Ported from the footer template in design-source/site/js/lorx.js. The newsletter form is wired by behaviors/site.ts. */
 export function Footer() {
   return (
-    <footer className="footer">
+    <footer className="footer" data-od-id="footer">
       <div className="container">
         <div className="foot-top">
           <div className="foot-about">

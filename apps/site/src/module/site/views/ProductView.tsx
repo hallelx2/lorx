@@ -19,7 +19,7 @@ export function ProductView() {
       </div>
       <main id="main">
         {"\n  "}
-        <header className="page-head container">
+        <header className="page-head container" data-od-id="product-head">
           {"\n    "}
           <nav className="crumbs" aria-label="Breadcrumb">
             <Link href="/">
@@ -52,7 +52,7 @@ export function ProductView() {
           {"\n  "}
         </header>
         {"\n\n  "}
-        <section className="container" style={{ position: "relative", zIndex: "1" } as React.CSSProperties}>
+        <section className="container" data-od-id="product-overview" style={{ position: "relative", zIndex: "1" } as React.CSSProperties}>
           {"\n    "}
           <div className="tabs-bar">
             <div className="seg" role="tablist" aria-label="Audience" data-tabs="">
@@ -326,7 +326,7 @@ export function ProductView() {
           {"\n  "}
         </section>
         {"\n\n  "}
-        <section className="detail container" id="hosting">
+        <section className="detail container" id="hosting" data-od-id="product-hosting">
           {"\n    "}
           <div className="split">
             {"\n      "}
@@ -429,7 +429,7 @@ export function ProductView() {
           {"\n  "}
         </section>
         {"\n\n  "}
-        <section className="detail flip container" id="actions">
+        <section className="detail flip container" id="actions" data-od-id="product-actions">
           {"\n    "}
           <div className="split">
             {"\n      "}
@@ -549,7 +549,7 @@ export function ProductView() {
                       {"waiting on test"}
                     </small>
                   </span>
-                  <button className="btn btn-sm btn-ghost" data-toast="Run 318 queued again with the same inputs.">
+                  <button className="btn btn-sm btn-ghost" data-onclick-toast="Run 318 queued again with the same inputs.">
                     {"Re-run"}
                   </button>
                 </div>
@@ -562,7 +562,7 @@ export function ProductView() {
           {"\n  "}
         </section>
         {"\n\n  "}
-        <section className="detail container" id="review">
+        <section className="detail container" id="review" data-od-id="product-review">
           {"\n    "}
           <div className="split">
             {"\n      "}
@@ -603,7 +603,7 @@ export function ProductView() {
                 {"\n          "}
                 <div className="card-ctrl">
                   {"Block merge on high "}
-                  <button className="switch" role="switch" aria-checked="true" aria-label="Block merge on high findings" data-action="toggle-checked" data-toast-on="High findings now block merging." data-toast-off="High findings no longer block merging."></button>
+                  <button className="switch" role="switch" aria-checked="true" aria-label="Block merge on high findings" data-onclick="toggle-checked" data-onclick-toast-on="High findings now block merging." data-onclick-toast-off="High findings no longer block merging."></button>
                 </div>
                 {"\n        "}
               </div>
@@ -668,7 +668,7 @@ export function ProductView() {
           {"\n  "}
         </section>
         {"\n\n  "}
-        <section className="detail flip container" id="bit">
+        <section className="detail flip container" id="bit" data-od-id="product-bit">
           {"\n    "}
           <div className="split">
             {"\n      "}
@@ -806,7 +806,7 @@ export function ProductView() {
           {"\n  "}
         </section>
         {"\n\n  "}
-        <section className="detail container" id="teams">
+        <section className="detail container" id="teams" data-od-id="product-teams">
           {"\n    "}
           <span id="requests" className="sr-only"></span>
           <span id="runners" className="sr-only"></span>
@@ -827,10 +827,10 @@ export function ProductView() {
                     </small>
                   </div>
                   <div className="acts">
-                    <button className="btn btn-sm btn-ghost" data-toast="Changes requested on CR #44.">
+                    <button className="btn btn-sm btn-ghost" data-onclick-toast="Changes requested on CR #44.">
                       {"Request changes"}
                     </button>
-                    <button className="btn btn-sm btn-accent" data-action="approve" data-toast="CR #44 approved.">
+                    <button className="btn btn-sm btn-accent" data-onclick="approve" data-onclick-toast="CR #44 approved.">
                       {"Approve"}
                     </button>
                   </div>
@@ -863,7 +863,7 @@ export function ProductView() {
                     </small>
                   </div>
                   <div className="acts">
-                    <button className="btn btn-sm btn-accent" data-action="approve" data-toast="Runner gpu-box registered.">
+                    <button className="btn btn-sm btn-accent" data-onclick="approve" data-onclick-toast="Runner gpu-box registered.">
                       {"Register"}
                     </button>
                   </div>
@@ -929,7 +929,7 @@ export function ProductView() {
           {"\n  "}
         </section>
         {"\n\n  "}
-        <section className="detail flip container" id="projects">
+        <section className="detail flip container" id="projects" data-od-id="product-projects">
           {"\n    "}
           <div className="split">
             {"\n      "}
@@ -1027,7 +1027,7 @@ export function ProductView() {
           {"\n  "}
         </section>
         {"\n\n  "}
-        <section className="detail container" id="agents">
+        <section className="detail container" id="agents" data-od-id="product-agents">
           {"\n    "}
           <div className="split">
             {"\n      "}
@@ -1098,7 +1098,7 @@ export function ProductView() {
                       {"12 snapshots · every step undoable"}
                     </small>
                   </span>
-                  <button className="btn btn-sm btn-ghost" data-toast="Rolled the workspace back one step.">
+                  <button className="btn btn-sm btn-ghost" data-onclick-toast="Rolled the workspace back one step.">
                     {"Undo"}
                   </button>
                 </div>
@@ -1155,7 +1155,7 @@ export function ProductView() {
           {"\n  "}
         </section>
         {"\n\n  "}
-        <section className="container">
+        <section className="container" data-od-id="product-cta">
           {"\n    "}
           <div className="cta-panel">
             <svg className="rings" aria-hidden="true" viewBox="0 0 400 400">

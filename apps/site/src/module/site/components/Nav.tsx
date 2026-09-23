@@ -65,7 +65,7 @@ export function Nav() {
       <a className="skip" href="#main">
         Skip to content
       </a>
-      <header className={`nav${scrolled ? " scrolled" : ""}${menuOpen ? " menu-open" : ""}`}>
+      <header className={`nav${scrolled ? " scrolled" : ""}${menuOpen ? " menu-open" : ""}`} data-od-id="topnav">
         <div className="container nav-row">
           <Link href="/" className="brand" aria-label="Lorx home">
             <BrandMark />
@@ -83,6 +83,7 @@ export function Nav() {
               className="theme-btn"
               type="button"
               data-theme-toggle=""
+              data-od-id="theme-toggle"
               aria-label={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
               onClick={() => apply(currentTheme() === "dark" ? "light" : "dark", true)}
             >
@@ -99,7 +100,7 @@ export function Nav() {
             <Link href="/register#signin" className="signin">
               Sign in
             </Link>
-            <Link href="/register" className="btn btn-accent btn-sm">
+            <Link href="/register" className="btn btn-accent btn-sm" data-od-id="nav-register">
               Get started
             </Link>
             <button

@@ -104,10 +104,9 @@ export const LorxTerm = {
         b.append(out);
         for (const ln of sc.lines) {
           if (me !== token) return false;
-          const tag = ln.i && ln.i.length > 2;
           out.insertAdjacentHTML(
             "beforeend",
-            `<div class="tl ${ln.k || ""}"><span class="i${tag ? " tag" : ""}">${tesc(ln.i || "")}</span><span class="l">${tmd(ln.l || "")}</span><span class="r">${tesc(ln.r || "")}</span></div>`,
+            `<div class="tl ${ln.k || ""}"><span class="i">${tesc(ln.i || "")}</span><span class="l">${tmd(ln.l || "")}</span><span class="r">${tesc(ln.r || "")}</span></div>`,
           );
           fit();
           await wait(ln.d || 170);
@@ -116,7 +115,7 @@ export const LorxTerm = {
       const [k, txt] = sc.status || ["ok", "done"];
       const st = b.querySelector(".tb-status")!;
       st.className = "tb-status " + k;
-      st.innerHTML = `${k === "ok" ? "✓" : k === "err" ? "✕" : "!"} ${tesc(txt)}${sc.dur ? ` <span class="tb-dur">${tesc(sc.dur)}</span>` : ""}`;
+      st.innerHTML = `${tesc(txt)}${sc.dur ? ` <span class="tb-dur">${tesc(sc.dur)}</span>` : ""}`;
       b.classList.remove("running");
       return true;
     }
@@ -141,7 +140,7 @@ export const LorxTerm = {
             k = (sc.status || ["ok"])[0];
           body.insertAdjacentHTML(
             "beforeend",
-            `<div class="tb"><div class="tb-head">${head(sc)}<span class="tb-status ${k}">${k === "ok" ? "✓" : "!"} ${tesc((sc.status || [0, "done"])[1])}${sc.dur ? ` <span class="tb-dur">${tesc(sc.dur)}</span>` : ""}</span></div><div class="tb-cmd">${tesc(sc.cmd)}</div>${sc.lines?.length ? `<div class="tb-out">${sc.lines.map((ln) => `<div class="tl ${ln.k || ""}"><span class="i${ln.i && ln.i.length > 2 ? " tag" : ""}">${tesc(ln.i || "")}</span><span class="l">${tmd(ln.l || "")}</span><span class="r">${tesc(ln.r || "")}</span></div>`).join("")}</div>` : ""}</div>`,
+            `<div class="tb"><div class="tb-head">${head(sc)}<span class="tb-status ${k}">${tesc((sc.status || [0, "done"])[1])}${sc.dur ? ` <span class="tb-dur">${tesc(sc.dur)}</span>` : ""}</span></div><div class="tb-cmd">${tesc(sc.cmd)}</div>${sc.lines?.length ? `<div class="tb-out">${sc.lines.map((ln) => `<div class="tl ${ln.k || ""}"><span class="i">${tesc(ln.i || "")}</span><span class="l">${tmd(ln.l || "")}</span><span class="r">${tesc(ln.r || "")}</span></div>`).join("")}</div>` : ""}</div>`,
           );
         });
         idle();
@@ -230,21 +229,21 @@ export function initSite() {
   });
 
   /* inline handlers from the handoff, converted to data attributes by scripts/convert.mjs */
-  qsa("[data-action='toggle-checked']").forEach((b) =>
+  qsa("[data-onclick='toggle-checked']").forEach((b) =>
     b.addEventListener("click", () => {
       const on = b.getAttribute("aria-checked") !== "true";
       b.setAttribute("aria-checked", String(on));
-      toast((on ? b.dataset.toastOn : b.dataset.toastOff) ?? "");
+      toast((on ? b.dataset.onclickToastOn : b.dataset.onclickToastOff) ?? "");
     }),
   );
-  qsa("[data-action='approve']").forEach((b) =>
+  qsa("[data-onclick='approve']").forEach((b) =>
     b.addEventListener("click", () => {
       const box = b.closest<HTMLElement>(".approve");
       if (box) box.dataset.state = "approved";
-      toast(b.dataset.toast ?? "");
+      toast(b.dataset.onclickToast ?? "");
     }),
   );
-  qsa("[data-toast]:not([data-action])").forEach((b) => b.addEventListener("click", () => toast(b.dataset.toast ?? "")));
+  qsa("[data-onclick-toast]:not([data-onclick])").forEach((b) => b.addEventListener("click", () => toast(b.dataset.onclickToast ?? "")));
 
   /* reveal on scroll */
   const io =

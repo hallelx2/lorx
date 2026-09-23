@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Agent sessions · Lorx</title>
+<script>(function(){try{var q=new URLSearchParams(location.search).get("theme"),t=(q==="dark"||q==="light")?q:localStorage.getItem("lorx-theme");if(t!=="dark"&&t!=="light")t=matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light";document.documentElement.dataset.theme=t}catch(e){}})()</script>
+<meta name="color-scheme" content="light dark" />
+<link rel="stylesheet" href="css/lorx.css" />
+<link rel="stylesheet" href="css/app.css" />
+<style>
+  .ag-grid { display: grid; grid-template-columns: 320px minmax(0, 1fr); gap: 28px; align-items: start; }
+  .sess { display: grid; grid-template-columns: 34px minmax(0, 1fr); gap: 12px; padding: 14px 16px; cursor: pointer; transition: background .15s; }
+  .sess:hover { background: var(--sub); }
+  .sess[aria-current="true"] { background: var(--sub); box-shadow: inset 3px 0 0 var(--fg); }
+  .sess .ic { width: 34px; height: 34px; border-radius: 11px; display: grid; place-items: center; background: var(--tint-2); color: var(--ink-2); }
+  .sess .ic svg { width: 17px; height: 17px; }
+  .sess b { display: block; font-size: 14.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .sess small { display: flex; align-items: center; gap: 6px; margin-top: 3px; font-size: 12.5px; color: var(--muted); }
+  .sess small.you { color: var(--fg); font-weight: 600; }
+  .dh { display: flex; align-items: flex-start; gap: 14px; flex-wrap: wrap; margin-bottom: 18px; }
+  .dh h2 { font-size: 24px; font-weight: 650; letter-spacing: -0.02em; }
+  .dh p { margin-top: 4px; font-size: 14px; color: var(--muted); }
+  .dh .acts { margin-left: auto; display: flex; gap: 8px; flex-wrap: wrap; }
+  .facts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .facts div { padding: 14px 18px; border-left: 1px solid var(--line); font-size: 12.5px; color: var(--muted); min-width: 0; }
+  .facts div:first-child { border-left: 0; }
+  .facts b { display: block; margin-top: 3px; font-size: 14.5px; color: var(--fg); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .oplog { display: grid; }
+  .op { display: grid; grid-template-columns: 54px 18px minmax(0, 1fr) auto; gap: 12px; align-items: baseline; padding: 9px 20px; font-size: 13.5px; animation: evin .3s ease both; }
+  @keyframes evin { from { opacity: 0; transform: translateY(4px); } }
+  .op time { font: 400 12px var(--mono); color: var(--muted); }
+  .op svg { width: 15px; height: 15px; color: var(--muted); transform: translateY(2px); }
+  .op svg.ok { color: var(--accent-text); } .op svg.bad { color: var(--bad); }
+  .op code { font-size: 12.5px; }
+  .op .r { font-size: 12px; color: var(--muted); white-space: nowrap; }
+  .op.snap { background: var(--sub); }
+  .snaps { display: flex; gap: 8px; flex-wrap: wrap; }
+  .snap-b { display: grid; gap: 2px; padding: 10px 12px; border-radius: 12px; box-shadow: inset 0 0 0 1px var(--line); font-size: 12.5px; text-align: left; min-width: 120px; }
+  .snap-b:hover { box-shadow: inset 0 0 0 1px var(--muted); }
+  .snap-b b { font: 600 12.5px var(--mono); }
+  .snap-b span { color: var(--muted); }
+  .scopes { display: flex; gap: 6px; flex-wrap: wrap; }
+  .scopes code { font-size: 12px; padding: 2px 8px; border-radius: 6px; background: var(--sub); }
+  .live { display: inline-flex; align-items: center; gap: 7px; font-size: 13px; font-weight: 600; }
+  .cmdline { display: flex; align-items: center; gap: 6px; padding: 6px 6px 6px 12px; border-radius: 12px; background: var(--sub); font: 500 12.5px var(--mono); }
+  .cmdline span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  @media (max-width: 1100px) { .ag-grid { grid-template-columns: 1fr; } .facts { grid-template-columns: repeat(2, minmax(0, 1fr)); } .facts div:nth-child(3) { border-left: 0; } }
+</style>
+</head>
+<body class="app" data-page="app" data-nav="">
+<div data-slot="appbar"></div>
+
+<main id="main" class="wrap wide page">
+  <div class="ph"><div><h1>Agent sessions</h1><p>Every agent works in its own copy-on-write workspace with a scoped token. Every step it takes is logged and ends up as provenance on the change.</p></div>
+    <div class="acts"><a href="settings-access.html#agents" class="btn btn-ghost btn-s"><svg><use href="#d-key"/></svg>Agent access</a><button class="btn btn-dark btn-s" data-new><svg><use href="#d-plus"/></svg>Start a session</button></div></div>
+
+  <div class="ag-grid">
+    <section class="box rows sticky" data-list data-od-id="session-list"></section>
+    <section style="min-width:0" data-detail data-od-id="session-detail"></section>
+  </div>
+</main>
+
+<dialog class="modal" id="new" aria-labelledby="ns-t" style="width:min(620px,calc(100% - 32px))">
+  <form method="dialog" data-ns novalidate>
+    <div class="modal-h"><h2 id="ns-t">Start an agent session</h2><button type="button" class="icon-btn sm" data-close aria-label="Close"><svg><use href="#d-x"/></svg></button></div>
+    <div class="modal-b">
+      <div class="field"><label for="ns-i">Issue</label><select id="ns-i" class="sel" data-ns-issue><option value="LX-138">LX-138 · Review: suggest fixes as applyable diffs</option><option value="LX-140">LX-140 · Show step cache hits in the run summary</option><option value="LX-142">LX-142 · Import GitHub Actions matrix include/exclude</option></select><span class="hint">The issue body becomes the task. It moves to In Progress when the agent pushes.</span></div>
+      <div class="field"><label for="ns-x">Extra instructions <span class="muted" style="font-weight:400">optional</span></label><textarea id="ns-x" class="ta" rows="3" style="min-height:80px" placeholder="Keep the change under 300 lines. Add tests."></textarea></div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
+        <div class="field"><label for="ns-b">Start from</label><select id="ns-b" class="sel"><option>main</option><option>feat/dag</option></select></div>
+        <div class="field"><label for="ns-l">Stop after</label><select id="ns-l" class="sel"><option>2 hours</option><option selected>6 hours</option><option>24 hours</option></select></div>
+      </div>
+      <div class="field"><span class="lbl">It can</span>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px"><label class="check"><input type="checkbox" checked disabled />Push to agent/lx-*</label><label class="check"><input type="checkbox" checked />Run ci</label><label class="check"><input type="checkbox" checked />Open a change request</label><label class="check"><input type="checkbox" />Read allowed secrets</label></div></div>
+    </div>
+    <div class="modal-f"><button type="button" class="btn btn-ghost btn-s" data-close>Cancel</button><button class="btn btn-dark btn-s">Start session</button></div>
+  </form>
+</dialog>
+
+<script src="js/lorx.js"></script>
+<script src="js/app.js"></script>
+<script>
+(() => {
+  const { $, $$, esc, I, toast, copy } = LorxApp;
+  const O = (t, ic, txt, r = '', cls = '') => ({ t, ic, txt, r, cls });
+  const S = [
+    { id: '7f3b', title: 'Path-aware triggering', issue: 'LX-134', st: 'working', who: 'you', started: '1d ago', branch: 'agent/lx-134-path-triggers', base: 'main@b41e0d9', size: '38 MB of changes', exp: 'in 6 hours', scopes: ['push agent/lx-134-*', 'run ci', 'cr'],
+      snaps: [['s7', 'after ci passed', '09:41'], ['s6', 'matcher works', '09:32'], ['s5', 'before refactor', '09:10']],
+      ops: [O('09:02', 'i-branch', 'Workspace created from <code>main@b41e0d9</code> (copy-on-write, 0.3s)'), O('09:03', 'd-file', 'Read <code>crates/lorx-actions/src/planner.rs</code>, <code>matrix.rs</code>, <code>.lorx/ci.yml</code>'), O('09:10', 'd-history', 'Snapshot <b>s5</b>: before refactor', '', 'snap'), O('09:18', 'd-edit', 'Edited <code>crates/lorx-actions/src/paths.rs</code>', '+112 −0'), O('09:24', 'i-actions', '<code>bit run ci</code>: test failed, 1 of 214', '48s', 'bad'), O('09:29', 'd-edit', 'Edited <code>paths.rs</code>: globs match directories too', '+6 −2'), O('09:32', 'd-history', 'Snapshot <b>s6</b>: matcher works', '', 'snap'), O('09:40', 'i-actions', '<code>bit run ci</code>: 5 of 5 passed', '31s', 'ok'), O('09:41', 'd-history', 'Snapshot <b>s7</b>: after ci passed', '', 'snap'), O('09:44', 'i-review', '<code>bit review</code>: no findings', '6s', 'ok')] },
+    { id: '7f3a', title: 'Retry failed leases with backoff', issue: 'LX-131', st: 'waiting', who: 'anna', started: '3h ago', branch: 'fix/lease-retry', base: 'main@8f3a2c1', size: '9 MB of changes', exp: 'in 3 hours', scopes: ['push fix/*', 'run ci', 'cr'], cr: 45,
+      snaps: [['s3', 'ready for review', '11:02'], ['s2', 'backoff added', '10:40']],
+      ops: [O('10:12', 'i-branch', 'Workspace created from <code>main@8f3a2c1</code>'), O('10:40', 'd-history', 'Snapshot <b>s2</b>: backoff added', '', 'snap'), O('10:52', 'i-actions', '<code>bit run ci</code>: 5 of 5 passed', '29s', 'ok'), O('10:58', 'i-review', '<code>bit review</code>: no findings', '7s', 'ok'), O('11:02', 'd-history', 'Snapshot <b>s3</b>: ready for review', '', 'snap'), O('11:03', 'i-cr', 'Pushed and opened <a href="change-request.html" style="font-weight:600">#45</a>. Waiting for a human approval.', '', 'ok')] },
+    { id: '6c10', title: 'Bump gix to 0.66', issue: 'dependency-bot', st: 'done', who: 'dependency-bot', started: '4d ago', branch: 'deps/gix-0.66', base: 'main@44ab0e1', size: 'merged', exp: 'ended', scopes: ['push deps/*', 'run ci', 'cr'],
+      snaps: [], ops: [O('Mon', 'i-cr', 'Opened #38 · merged by abrar', '', 'ok')] },
+    { id: '5a02', title: 'Rewrite scheduler in one pass', issue: 'LX-101', st: 'stopped', who: 'tomi', started: '1w ago', branch: 'agent/lx-101', base: 'main@0d1e9f2', size: 'discarded', exp: 'ended', scopes: ['push agent/lx-101-*'],
+      snaps: [], ops: [O('Tue', 'd-stop', 'Stopped by tomi: “too broad, splitting into three issues”', '', 'bad')] },
+  ];
+  const STL = { working: ['Working', 'live'], waiting: ['Waiting on you', 'you'], done: ['Finished', ''], stopped: ['Stopped', ''] };
+  let cur = new URLSearchParams(location.search).get('s') || '7f3b', live;
+  const list = () => $('[data-list]').innerHTML = S.map(s => `<div class="sess" data-s="${s.id}" aria-current="${s.id === cur}" tabindex="0" role="button"><span class="ic">${I(s.st === 'done' ? 'd-okc' : s.st === 'stopped' ? 'd-stop' : 'd-bot')}</span>
+    <div style="min-width:0"><b>${esc(s.title)}</b><small class="${s.st === 'waiting' ? 'you' : ''}">${s.st === 'working' ? '<span class="st-dot run"></span>' : ''}${STL[s.st][0]} · ${esc(s.issue)} · ${esc(s.started)}</small></div></div>`).join('');
+  const detail = () => {
+    const s = S.find(x => x.id === cur); clearInterval(live);
+    $('[data-detail]').innerHTML = `<div class="dh"><div><span class="lb">session ${esc(s.id)}</span><h2 style="margin-top:8px">${esc(s.title)}</h2><p>${s.issue.startsWith('LX') ? `<a href="issue.html" style="text-decoration:underline;text-underline-offset:3px">${esc(s.issue)}</a>` : esc(s.issue)} · started by ${esc(s.who)} ${esc(s.started)}</p></div>
+      <div class="acts">${s.st === 'working' ? `<button class="btn btn-ghost btn-s" data-pause>${I('d-stop')}Pause</button><button class="btn btn-ghost btn-s" data-attach>${I('i-terminal')}Take over</button><button class="btn btn-danger btn-s" data-stop>Stop and discard</button>`
+        : s.st === 'waiting' ? `<a href="change-request.html" class="btn btn-dark btn-s">${I('i-cr')}Review #${s.cr}</a><button class="btn btn-ghost btn-s" data-attach>${I('i-terminal')}Take over</button>` : ''}</div></div>
+      <section class="box facts"><div>Status<b>${s.st === 'working' ? '<span class="live"><span class="st-dot run"></span>Working</span>' : STL[s.st][0]}</b></div><div>Branch<b><code style="font-size:13px">${esc(s.branch)}</code></b></div><div>Forked from<b><code style="font-size:13px">${esc(s.base)}</code></b></div><div>Token expires<b>${esc(s.exp)}</b></div></section>
+      ${s.snaps.length ? `<section class="box"><div class="box-h">Snapshots<span class="more">Restore the workspace to any point. Nothing is lost.</span></div><div class="box-b"><div class="snaps">${s.snaps.map(([n, d, t]) => `<button class="snap-b" data-restore="${n}"><b>${n}</b><span>${esc(d)} · ${t}</span></button>`).join('')}</div></div></section>` : ''}
+      <section class="box"><div class="box-h">Operation log<span class="count">${s.ops.length}</span><span class="more">${s.st === 'working' ? '<span class="live" style="font-weight:500"><span class="st-dot run"></span>Live</span>' : 'Complete'}</span></div><div class="oplog rows" data-ops>${s.ops.map(opHTML).join('')}</div></section>
+      <section class="box"><div class="box-h">Scope<button class="btn btn-ghost btn-xs r" data-revoke>Revoke token</button></div><div class="box-b" style="display:grid;gap:12px"><div class="scopes">${s.scopes.map(x => `<code>${esc(x)}</code>`).join('')}</div>
+        <div class="cmdline"><span>bit agent attach ${esc(s.id)}</span><button class="icon-btn sm" data-copy="bit agent attach ${esc(s.id)}" data-copy-msg="Command copied." aria-label="Copy">${I('d-copy')}</button></div><p class="muted" style="font-size:12.5px">Attaching checks out the workspace on your machine and pauses the agent until you hand it back.</p></div></section>`;
+    if (s.st === 'working') {
+      const next = [O('09:47', 'd-edit', 'Edited <code>docs/ci.md</code>: document <code>paths</code>', '+18 −0'), O('09:49', 'i-actions', '<code>bit run ci</code>: 5 of 5 passed', '30s', 'ok'), O('09:50', 'i-cr', 'Pushed <code>agent/lx-134-path-triggers</code> and opened <a href="change-request.html" style="font-weight:600">#48</a>', '', 'ok')];
+      let k = 0; live = setInterval(() => { if (k >= next.length) { clearInterval(live); s.st = 'waiting'; s.cr = 48; list(); toast('Agent opened #48 for LX-134. It needs your approval.'); return; } s.ops.push(next[k++]); const box = $('[data-ops]'); if (box) box.insertAdjacentHTML('beforeend', opHTML(s.ops[s.ops.length - 1])); }, 5000);
+    }
+  };
+  const opHTML = o => `<div class="op ${o.cls === 'snap' ? 'snap' : ''}"><time>${esc(o.t)}</time>${I(o.ic, o.cls === 'ok' ? 'ok' : o.cls === 'bad' ? 'bad' : '')}<span>${o.txt}</span><span class="r">${esc(o.r)}</span></div>`;
+  document.addEventListener('click', e => {
+    const s = e.target.closest('[data-s]'); if (s) { cur = s.dataset.s; history.replaceState(null, '', '?s=' + cur); list(); detail(); }
+    const r = e.target.closest('[data-restore]'); if (r) toast(`Workspace restored to ${r.dataset.restore}. Later snapshots are kept.`);
+    if (e.target.closest('[data-pause]')) { clearInterval(live); toast('Paused. The workspace and token stay as they are.'); }
+    if (e.target.closest('[data-attach]')) copy(`bit agent attach ${cur}`, 'Copied bit agent attach. The agent pauses when you attach.');
+    if (e.target.closest('[data-stop]')) { clearInterval(live); const x = S.find(y => y.id === cur); x.st = 'stopped'; x.exp = 'ended'; list(); detail(); toast('Stopped. The workspace is discarded after 7 days.'); }
+    if (e.target.closest('[data-revoke]')) toast('Token revoked. The agent can no longer push.');
+    if (e.target.closest('[data-new]')) $('#new').showModal();
+  });
+  document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.matches('[data-s]')) e.target.click(); });
+  $('[data-ns]').addEventListener('submit', () => { const iss = $('[data-ns-issue]').value; const t = $('[data-ns-issue]').selectedOptions[0].textContent.split(' · ')[1];
+    S.unshift({ id: '8a' + Math.floor(Math.random() * 90 + 10), title: t, issue: iss, st: 'working', who: 'you', started: 'now', branch: `agent/${iss.toLowerCase()}`, base: 'main@b41e0d9', size: '', exp: 'in 6 hours', scopes: [`push agent/${iss.toLowerCase()}-*`, 'run ci', 'cr'], snaps: [], ops: [O('now', 'i-branch', 'Workspace created from <code>main@b41e0d9</code> (copy-on-write, 0.3s)')] });
+    cur = S[0].id; list(); detail(); toast(`Session started on ${iss}.`); });
+  list(); detail();
+  if (new URLSearchParams(location.search).has('new')) $('#new').showModal();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Webhooks · lorx/lorx · Lorx</title>
+<script>(function(){try{var q=new URLSearchParams(location.search).get("theme"),t=(q==="dark"||q==="light")?q:localStorage.getItem("lorx-theme");if(t!=="dark"&&t!=="light")t=matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light";document.documentElement.dataset.theme=t}catch(e){}})()</script>
+<meta name="color-scheme" content="light dark" />
+<link rel="stylesheet" href="css/lorx.css" />
+<link rel="stylesheet" href="css/app.css" />
+<style>
+  .hook { display: grid; grid-template-columns: 18px minmax(0, 1fr) auto; gap: 14px; align-items: center; padding: 16px 20px; cursor: pointer; transition: background .15s; }
+  .hook:hover { background: var(--sub); }
+  .hook[aria-current="true"] { background: var(--sub); box-shadow: inset 3px 0 0 var(--fg); }
+  .hook > svg { width: 17px; height: 17px; color: var(--muted); }
+  .hook b { display: block; font: 600 13.5px var(--mono); overflow-wrap: anywhere; }
+  .hook small { display: block; margin-top: 3px; font-size: 12.5px; color: var(--muted); }
+  .hook .res { font-size: 13px; white-space: nowrap; display: inline-flex; align-items: center; gap: 7px; }
+  .dl { display: grid; grid-template-columns: 58px minmax(0, 1fr) 90px 80px; gap: 14px; align-items: center; padding: 11px 20px; font-size: 13.5px; cursor: pointer; }
+  .dl:hover, .dl[aria-expanded="true"] { background: var(--sub); }
+  .dl .code { font: 600 12.5px var(--mono); }
+  .dl .code.bad { color: var(--bad); }
+  .dl code { font-size: 12.5px; }
+  .dl span.m { color: var(--muted); font-size: 12.5px; text-align: right; font-variant-numeric: tabular-nums; }
+  .payload { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; padding: 4px 20px 16px; background: var(--sub); }
+  .payload > div { min-width: 0; }
+  .payload h4 { font-size: 12px; font-weight: 650; color: var(--muted); margin: 8px 0 6px; }
+  .payload pre { margin: 0; padding: 12px 14px; border-radius: 12px; background: var(--surface); box-shadow: inset 0 0 0 1px var(--line); font-size: 12px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .payload .acts { grid-column: 1 / -1; display: flex; gap: 8px; }
+  .events { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  @media (max-width: 980px) { .payload, .events { grid-template-columns: 1fr; } .dl { grid-template-columns: 50px minmax(0, 1fr) 70px; } .dl span.m:last-child { display: none; } }
+</style>
+</head>
+<body class="app" data-page="app" data-nav="" data-rtab="settings" data-set="hooks">
+<div data-slot="appbar"></div>
+<div data-slot="repo"></div>
+
+<main id="main" class="wrap page">
+  <div class="split-l">
+    <nav data-slot="settings-nav"></nav>
+    <div style="min-width:0">
+      <div class="ph"><div><h1>Webhooks</h1><p>Lorx sends a signed POST when something happens in lorx/lorx. Each request carries <code>X-Lorx-Signature</code>, an HMAC of the body with your secret.</p></div>
+        <div class="acts"><button class="btn btn-dark btn-s" data-add><svg><use href="#d-plus"/></svg>Add webhook</button></div></div>
+
+      <section class="box rows" data-hooks data-od-id="hook-list"></section>
+
+      <section class="box" data-od-id="deliveries">
+        <div class="box-h">Recent deliveries<span class="count" data-dl-for></span><span class="more">Kept for 14 days</span></div>
+        <div class="rows" data-dls></div>
+      </section>
+    </div>
+  </div>
+</main>
+
+<dialog class="modal" id="hook" aria-labelledby="hk-t" style="width:min(620px,calc(100% - 32px))">
+  <form method="dialog" data-hk novalidate>
+    <div class="modal-h"><h2 id="hk-t">Add webhook</h2><button type="button" class="icon-btn sm" data-close aria-label="Close"><svg><use href="#d-x"/></svg></button></div>
+    <div class="modal-b">
+      <div class="field"><label for="hk-u">Payload URL</label><input id="hk-u" class="inp mono" placeholder="https://example.com/lorx" data-hk-url /><span class="err-t" data-hk-err hidden>Use an https:// URL.</span></div>
+      <div class="field"><label for="hk-s">Secret</label><div style="display:flex;gap:8px"><input id="hk-s" class="inp mono" data-hk-secret /><button type="button" class="btn btn-ghost btn-s" data-gen>Generate</button></div><span class="hint">Store it where your receiver can read it. Lorx never shows it again.</span></div>
+      <div class="field"><span class="lbl">Events</span>
+        <div class="events" data-ev>
+          <label class="check"><input type="checkbox" value="push" checked /><span>push<small>Branches and tags</small></span></label>
+          <label class="check"><input type="checkbox" value="change_request" checked /><span>change_request<small>Opened, updated, merged, closed</small></span></label>
+          <label class="check"><input type="checkbox" value="review" /><span>review<small>lorx review and human reviews</small></span></label>
+          <label class="check"><input type="checkbox" value="run" /><span>run<small>Queued, started, finished</small></span></label>
+          <label class="check"><input type="checkbox" value="issue" /><span>issue<small>Created and moved</small></span></label>
+          <label class="check"><input type="checkbox" value="release" /><span>release<small>Tagged and deployed</small></span></label>
+        </div></div>
+    </div>
+    <div class="modal-f"><button type="button" class="btn btn-ghost btn-s" data-close>Cancel</button><button class="btn btn-dark btn-s">Add and send a ping</button></div>
+  </form>
+</dialog>
+
+<script src="js/lorx.js"></script>
+<script src="js/app.js"></script>
+<script>
+(() => {
+  const { $, $$, esc, I, toast } = LorxApp;
+  const HOOKS = [
+    { url: 'https://deploy.lorx.dev/hooks/lorx', ev: ['push', 'release'], ok: true, last: '200 · 2h ago', dls: [
+      { c: 200, ev: 'push', ref: 'main · b41e0d9', t: '2h ago', ms: 84 }, { c: 200, ev: 'push', ref: 'main · 8f3a2c1', t: '2h ago', ms: 91 }, { c: 200, ev: 'release', ref: 'v0.0.1', t: 'yesterday', ms: 142 }] },
+    { url: 'https://hooks.slack.com/services/T0…/B0…', ev: ['change_request', 'review', 'run'], ok: false, last: '500 · 34m ago', dls: [
+      { c: 500, ev: 'run', ref: 'ci #317 failed', t: '34m ago', ms: 3012 }, { c: 200, ev: 'review', ref: '#42 · 2 findings', t: '11m ago', ms: 210 }, { c: 200, ev: 'change_request', ref: '#42 opened', t: '12m ago', ms: 188 }] },
+  ];
+  let cur = 1, open = -1;
+  const renderH = () => {
+    $('[data-hooks]').innerHTML = HOOKS.map((h, i) => `<div class="hook" data-h="${i}" aria-current="${i === cur}" tabindex="0" role="button">${I('d-webhook')}<div><b>${esc(h.url)}</b><small>${h.ev.map(esc).join(', ')}</small></div>
+      <span class="res ${h.ok ? '' : 'bad-t'}"><span class="st-dot ${h.ok ? 'ok' : 'bad'}"></span>${esc(h.last)}</span></div>`).join('') || '<div class="empty"><b>No webhooks yet</b>Add one to hear about pushes, change requests and runs.</div>';
+    renderD();
+  };
+  const body = d => JSON.stringify({ event: d.ev, repository: 'lorx/lorx', ...(d.ev === 'push' ? { ref: 'refs/heads/main', after: d.ref.split(' · ')[1] || 'b41e0d9' } : d.ev === 'run' ? { run: 317, workflow: 'ci', conclusion: 'failure', failed_jobs: ['test (macos)'] } : d.ev === 'review' ? { change_request: 42, findings: { high: 1, low: 1 } } : d.ev === 'release' ? { tag: 'v0.0.1' } : { change_request: 42, action: 'opened', author: 'anna' }), sender: d.ev === 'review' ? 'lorx review' : 'anna' }, null, 2);
+  const renderD = () => {
+    const h = HOOKS[cur]; if (!h) { $('[data-dls]').innerHTML = ''; return; }
+    $('[data-dl-for]').textContent = h.url.replace(/^https:\/\//, '').split('/')[0];
+    $('[data-dls]').innerHTML = h.dls.map((d, i) => `<div><div class="dl" data-d="${i}" aria-expanded="${i === open}" role="button" tabindex="0"><span class="code ${d.c >= 400 ? 'bad' : ''}">${d.c}</span><span><code>${esc(d.ev)}</code> <span class="muted">${esc(d.ref)}</span></span><span class="m">${esc(d.t)}</span><span class="m">${d.ms} ms</span></div>
+      ${i === open ? `<div class="payload"><div><h4>Request</h4><pre><code>POST ${esc(h.url)}
+X-Lorx-Event: ${esc(d.ev)}
+X-Lorx-Signature: sha256=9c1f…e07a
+
+${esc(body(d))}</code></pre></div><div><h4>Response · ${d.c}</h4><pre><code>${d.c >= 400 ? 'HTTP/1.1 500 Internal Server Error\n\nno_service' : 'HTTP/1.1 200 OK\n\nok'}</code></pre></div>
+        <div class="acts"><button class="btn btn-dark btn-xs" data-redeliver="${i}">${I('d-rerun')}Redeliver</button></div></div>` : ''}</div>`).join('');
+  };
+  document.addEventListener('click', e => {
+    const h = e.target.closest('[data-h]'); if (h) { cur = +h.dataset.h; open = -1; renderH(); }
+    const d = e.target.closest('[data-d]'); if (d) { open = open === +d.dataset.d ? -1 : +d.dataset.d; renderD(); }
+    const r = e.target.closest('[data-redeliver]'); if (r) { const src = HOOKS[cur].dls[+r.dataset.redeliver]; HOOKS[cur].dls.unshift({ ...src, c: 200, t: 'now', ms: 196 }); HOOKS[cur].ok = true; HOOKS[cur].last = '200 · now'; open = 0; renderH(); toast('Redelivered. The receiver answered 200.'); }
+    if (e.target.closest('[data-add]')) { $('[data-hk]').reset(); $('[data-hk-err]').hidden = true; $('#hook').showModal(); $('[data-hk-url]').focus(); }
+    if (e.target.closest('[data-gen]')) $('[data-hk-secret]').value = Array.from(crypto.getRandomValues(new Uint8Array(20)), b => b.toString(16).padStart(2, '0')).join('');
+  });
+  document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.matches('[data-h], [data-d]')) e.target.click(); });
+  $('[data-hk]').addEventListener('submit', e => {
+    const u = $('[data-hk-url]').value.trim(), ok = /^https:\/\/\S+\.\S+/.test(u); $('[data-hk-err]').hidden = ok; $('[data-hk-url]').setAttribute('aria-invalid', !ok);
+    if (!ok) { e.preventDefault(); return; }
+    const ev = $$('[data-ev] input:checked').map(c => c.value);
+    HOOKS.push({ url: u, ev: ev.length ? ev : ['push'], ok: true, last: '200 · now', dls: [{ c: 200, ev: 'ping', ref: 'hello from Lorx', t: 'now', ms: 120 }] }); cur = HOOKS.length - 1; open = 0; renderH(); toast('Webhook added. The ping came back 200.');
+  });
+  renderH();
+})();
+</script>
+</body>
+</html>

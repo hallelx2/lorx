@@ -14,6 +14,7 @@ import pixelmatch from "pixelmatch";
 import { spawn } from "node:child_process";
 import { createServer } from "node:http";
 import { readFile, mkdir, writeFile } from "node:fs/promises";
+import { readFileSync } from "node:fs";
 import { join, extname } from "node:path";
 
 const ROOT = new URL("..", import.meta.url).pathname;
@@ -21,10 +22,29 @@ const OUT = join(ROOT, "verify-out");
 const DESIGN_PORT = 4043, SITE_PORT = 4044;
 const THRESHOLD = Number(process.env.MAX_DIFF ?? 0.1); // percent of pixels allowed to differ
 
-const ALL = { home: ["index.html", "/"], product: ["product.html", "/product"], pricing: ["pricing.html", "/pricing"], docs: ["docs.html", "/docs"], about: ["about.html", "/about"], company: ["company.html", "/company"], register: ["register.html", "/register"] };
-const pages = (process.env.PAGES?.split(",") ?? Object.keys(ALL)).map((k) => [k, ...ALL[k]]);
+// Every screen the handoff defines: the marketing pages, plus the app screens listed in design-source/app.html.
+const SITE = { home: ["index.html", "/"], product: ["product.html", "/product"], pricing: ["pricing.html", "/pricing"], docs: ["docs.html", "/docs"], about: ["about.html", "/about"], company: ["company.html", "/company"], register: ["register.html", "/register"] };
+const ROUTES = Object.fromEntries(
+  [...readFileSync(join(ROOT, "src/module/app/routes.ts"), "utf8").matchAll(/^  "?([a-z-]+)"?: "(\/[^"]*)",?$/gm)].map((m) => [m[1], m[2]]),
+);
+const APP = Object.fromEntries(
+  [...readFileSync(join(ROOT, "design-source/app.html"), "utf8").matchAll(/\['([a-z-]+)\.html([^']*)', '([^']+)'/g)].map(([, file, rest, title]) => {
+    const key = `app:${file}${rest}`.replace(/[?#=&/.]+/g, "-").replace(/-$/, "");
+    return [key, [`${file}.html${rest}`, `${ROUTES[file]}${rest}`, title]];
+  }),
+);
+const ALL = { ...SITE, ...APP };
+const pages = (process.env.PAGES?.split(",") ?? Object.keys(ALL)).flatMap((k) => (k === "app" ? Object.keys(APP) : k === "site" ? Object.keys(SITE) : [k])).map((k) => {
+  if (!ALL[k]) throw new Error(`unknown page ${k}; known: ${Object.keys(ALL).join(", ")}`);
+  return [k, ...ALL[k]];
+});
 const widths = (process.env.WIDTHS ?? "1440,1024,768,390").split(",").map(Number);
 const themes = (process.env.THEMES ?? "light,dark").split(",");
+// Adds ?shot&theme= before any #hash, as the design's showcase does.
+const withParams = (u, theme) => {
+  const [p, h] = u.split("#");
+  return `${p}${p.includes("?") ? "&" : "?"}shot&theme=${theme}${h ? "#" + h : ""}`;
+};
 
 const TYPES = { ".html": "text/html", ".css": "text/css", ".js": "text/javascript", ".svg": "image/svg+xml", ".woff2": "font/woff2", ".jpg": "image/jpeg", ".png": "image/png", ".md": "text/markdown" };
 const design = createServer(async (req, res) => {
@@ -37,11 +57,11 @@ const design = createServer(async (req, res) => {
 }).listen(DESIGN_PORT);
 
 // SITE_URL=https://lorx.hallelx2.com bun run verify checks a deployment instead of a local build.
-const SITE = process.env.SITE_URL ?? `http://localhost:${SITE_PORT}`;
+const SITE_BASE = process.env.SITE_URL ?? `http://localhost:${SITE_PORT}`;
 const site = process.env.SITE_URL ? null : spawn("bunx", ["next", "start", "-p", String(SITE_PORT)], { cwd: ROOT, stdio: "ignore" });
 for (let i = 0; ; i++) {
   try {
-    if ((await fetch(`${SITE}/`)).ok) break;
+    if ((await fetch(`${SITE_BASE}/`)).ok) break;
   } catch {}
   if (i > 60) throw new Error("site did not start");
   await new Promise((r) => setTimeout(r, 500));
@@ -56,9 +76,21 @@ async function shoot(ctx, url, errors) {
   const page = await ctx.newPage();
   page.on("console", (m) => m.type() === "error" && errors?.push(m.text()));
   page.on("pageerror", (e) => errors?.push(String(e)));
+  // Random IDs (request IDs, one-time tokens) come from crypto.getRandomValues: make them the same on both sides.
+  await page.addInitScript(() => {
+    crypto.getRandomValues = (arr) => {
+      for (let i = 0; i < arr.length; i++) arr[i] = (i * 37 + 11) & 255;
+      return arr;
+    };
+  });
+  // Freeze time so clocks, greetings and ticking durations render identically on both sides.
+  await page.clock.install({ time: new Date("2026-09-23T10:00:00") });
   await page.goto(url, { waitUntil: "networkidle" });
   await page.evaluate(() => document.fonts.ready);
-  await page.waitForTimeout(400);
+  await page.clock.runFor(3000);
+  await page.waitForTimeout(300);
+  // SMIL spinners are not stopped by the CSS animation switch; pause them at t=0.
+  await page.evaluate(() => document.querySelectorAll("svg").forEach((s) => { s.pauseAnimations?.(); s.setCurrentTime?.(0); }));
   const text = await page.evaluate(() => document.querySelector("main")?.innerText.replace(/\s+/g, " ").trim());
   const png = await page.screenshot({ fullPage: true, animations: "disabled" });
   await page.close();
@@ -70,8 +102,8 @@ for (const [key, file, route] of pages) {
     for (const theme of themes) {
       const ctx = await browser.newContext({ viewport: { width, height: 900 }, deviceScaleFactor: 1, reducedMotion: "reduce" });
       const errors = [];
-      const d = await shoot(ctx, `http://localhost:${DESIGN_PORT}/site/${file}?shot&theme=${theme}`);
-      const p = await shoot(ctx, `${SITE}${route}?shot&theme=${theme}`, errors);
+      const d = await shoot(ctx, `http://localhost:${DESIGN_PORT}/site/${withParams(file, theme)}`);
+      const p = await shoot(ctx, `${SITE_BASE}${withParams(route, theme)}`, errors);
       await ctx.close();
 
       const a = PNG.sync.read(d.png), b = PNG.sync.read(p.png);
@@ -85,7 +117,7 @@ for (const [key, file, route] of pages) {
       const pa = pad(a), pb = pad(b), diff = new PNG({ width: w, height: h });
       const px = pixelmatch(pa.data, pb.data, diff.data, w, h, { threshold: 0.1 });
       const pct = (px / (w * h)) * 100;
-      const name = `${key}-${width}-${theme}`;
+      const name = `${key.replace(":", "-")}-${width}-${theme}`;
       await writeFile(join(OUT, `${name}-design.png`), d.png);
       await writeFile(join(OUT, `${name}-port.png`), p.png);
       await writeFile(join(OUT, `${name}-diff.png`), PNG.sync.write(diff));

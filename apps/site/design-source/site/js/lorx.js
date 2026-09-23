@@ -202,21 +202,20 @@
           const out = document.createElement('div'); out.className = 'tb-out'; b.append(out);
           for (const ln of sc.lines) {
             if (me !== token) return false;
-            const tag = ln.i && ln.i.length > 2;
-            out.insertAdjacentHTML('beforeend', `<div class="tl ${ln.k || ''}"><span class="i${tag ? ' tag' : ''}">${tesc(ln.i || '')}</span><span class="l">${tmd(ln.l || '')}</span><span class="r">${tesc(ln.r || '')}</span></div>`);
+            out.insertAdjacentHTML('beforeend', `<div class="tl ${ln.k || ''}"><span class="i">${tesc(ln.i || '')}</span><span class="l">${tmd(ln.l || '')}</span><span class="r">${tesc(ln.r || '')}</span></div>`);
             fit(); await wait(ln.d || 170);
           }
         }
         const [k, txt] = sc.status || ['ok', 'done'];
         const st = b.querySelector('.tb-status'); st.className = 'tb-status ' + k;
-        st.innerHTML = `${k === 'ok' ? '✓' : k === 'err' ? '✕' : '!'} ${tesc(txt)}${sc.dur ? ` <span class="tb-dur">${tesc(sc.dur)}</span>` : ''}`;
+        st.innerHTML = `${tesc(txt)}${sc.dur ? ` <span class="tb-dur">${tesc(sc.dur)}</span>` : ''}`;
         b.classList.remove('running');
         return true;
       }
       const api = {
         async play(i) { const me = ++token; if (await run(o.scenes[i], me)) idle(); },
         async queue(list, gap = 900) { const me = ++token; for (const i of list) { if (!(await run(o.scenes[i], me))) return; await wait(gap); } idle(); },
-        render(list) { token++; body.innerHTML = ''; list.forEach(i => { const sc = o.scenes[i], k = (sc.status || ['ok'])[0]; body.insertAdjacentHTML('beforeend', `<div class="tb"><div class="tb-head"><span class="tb-path">${tesc(sc.cwd || cwd)}</span>${sc.branch ? `<span class="tb-branch">${branchIco}${tesc(sc.branch)}</span>` : ''}<span class="tb-status ${k}">${k === 'ok' ? '✓' : '!'} ${tesc((sc.status || [0, 'done'])[1])}${sc.dur ? ` <span class="tb-dur">${tesc(sc.dur)}</span>` : ''}</span></div><div class="tb-cmd">${tesc(sc.cmd)}</div>${sc.lines?.length ? `<div class="tb-out">${sc.lines.map(ln => `<div class="tl ${ln.k || ''}"><span class="i${ln.i && ln.i.length > 2 ? ' tag' : ''}">${tesc(ln.i || '')}</span><span class="l">${tmd(ln.l || '')}</span><span class="r">${tesc(ln.r || '')}</span></div>`).join('')}</div>` : ''}</div>`); }); idle(); },
+        render(list) { token++; body.innerHTML = ''; list.forEach(i => { const sc = o.scenes[i], k = (sc.status || ['ok'])[0]; body.insertAdjacentHTML('beforeend', `<div class="tb"><div class="tb-head"><span class="tb-path">${tesc(sc.cwd || cwd)}</span>${sc.branch ? `<span class="tb-branch">${branchIco}${tesc(sc.branch)}</span>` : ''}<span class="tb-status ${k}">${tesc((sc.status || [0, 'done'])[1])}${sc.dur ? ` <span class="tb-dur">${tesc(sc.dur)}</span>` : ''}</span></div><div class="tb-cmd">${tesc(sc.cmd)}</div>${sc.lines?.length ? `<div class="tb-out">${sc.lines.map(ln => `<div class="tl ${ln.k || ''}"><span class="i">${tesc(ln.i || '')}</span><span class="l">${tmd(ln.l || '')}</span><span class="r">${tesc(ln.r || '')}</span></div>`).join('')}</div>` : ''}</div>`); }); idle(); },
       };
       return api;
     },

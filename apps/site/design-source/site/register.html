@@ -132,7 +132,7 @@
         <span class="ico"><svg><use href="#i-check"/></svg></span>
         <h2>Welcome to Lorx, <span data-name></span></h2>
         <p class="body" style="margin-top:12px">Your <b data-plan-name></b> account is ready. Add Lorx as a remote and push your first repository.</p>
-        <div style="margin-top:30px;display:flex;gap:12px;justify-content:center;flex-wrap:wrap"><a href="index.html#app" class="btn btn-dark btn-lg">Get the app</a><a href="index.html" class="btn btn-ghost btn-lg">Back to home</a></div>
+        <div style="margin-top:30px;display:flex;gap:12px;justify-content:center;flex-wrap:wrap"><a href="dashboard.html" class="btn btn-dark btn-lg">Open your dashboard</a><a href="index.html#bit" class="btn btn-ghost btn-lg">Install bit</a></div>
       </div>
     </div>
 
@@ -232,7 +232,7 @@
   resend.addEventListener('click', () => { lorxToast('A new code is on its way.'); startTimer(); });
 
   // sign in / reset
-  $('#signin-form').addEventListener('submit', e => { e.preventDefault(); if (lorxValidate(e.target)) lorxToast(`Signed in as ${$('#s-email').value.trim()} (prototype).`); });
+  $('#signin-form').addEventListener('submit', e => { e.preventDefault(); if (lorxValidate(e.target)) { lorxToast(`Signed in as ${$('#s-email').value.trim()}.`); setTimeout(() => location.href = 'dashboard.html', 700); } });
   $('[data-forgot]').addEventListener('click', () => { $('[data-signin-view]').hidden = true; $('[data-reset-view]').hidden = false; $('#rs-email').value = $('#s-email').value; $('#rs-email').focus(); });
   $('[data-back-signin]').addEventListener('click', () => { $('[data-reset-view]').hidden = true; $('[data-signin-view]').hidden = false; });
   $('#reset-form').addEventListener('submit', e => { e.preventDefault(); if (lorxValidate(e.target)) { lorxToast(`Reset link sent to ${$('#rs-email').value.trim()}.`); $('[data-back-signin]').click(); } });

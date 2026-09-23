@@ -269,16 +269,16 @@
         <div class="ph-actions"><button><svg><use href="#i-review"/></svg>Review</button><button><svg><use href="#i-merge"/></svg>Merge</button><button><svg><use href="#i-actions"/></svg>Runs</button></div>
         <div class="ph-sub"><span>My Repositories</span><a href="product.html#hosting">See all</a></div>
         <div class="ph-card"><div class="bank-card c-violet"><span class="chip repo-chip"><svg><use href="#i-repo"/></svg></span><span class="pan">lorx / lorx</span><div class="row"><span>Rust · Apache-2.0</span><span class="num">main</span></div></div></div>
-        <div class="ph-tx"><div class="tx-row"><img src="../assets/people/women-68.jpg" width="128" height="128" alt="" /><span class="who"><b>CR #42</b><span>anna · feat/dag</span></span><span class="amt num">5/5<span class="up">checks ✓</span></span></div></div>
+        <div class="ph-tx"><div class="tx-row"><img src="../assets/people/women-68.jpg" width="128" height="128" alt="" /><span class="who"><b>CR #42</b><span>anna · feat/dag</span></span><span class="amt num">5/5<span class="up">checks passed</span></span></div></div>
       </div>
 
       <div class="float s-list">
-        <div class="tx-row"><img src="../assets/people/women-68.jpg" width="128" height="128" alt="" /><span class="who"><b>anna</b><span>Approved · CR #42</span></span><span class="amt">✓<span class="up">approved</span></span></div>
-        <div class="tx-row"><img src="../assets/people/men-75.jpg" width="128" height="128" alt="" /><span class="who"><b>lorx review</b><span>2 findings · lease.rs</span></span><span class="amt">!<span class="down">1 high</span></span></div>
-        <div class="tx-row"><img src="../assets/people/women-21.jpg" width="128" height="128" alt="" /><span class="who"><b>aliva</b><span>Merged · CR #39</span></span><span class="amt">✓<span class="up">merged</span></span></div>
+        <div class="tx-row"><img src="../assets/people/women-68.jpg" width="128" height="128" alt="" /><span class="who"><b>anna</b><span>Approved · CR #42</span></span><span class="amt">5/5<span class="up">checks</span></span></div>
+        <div class="tx-row"><img src="../assets/people/men-75.jpg" width="128" height="128" alt="" /><span class="who"><b>lorx review</b><span>2 findings · lease.rs</span></span><span class="amt">2<span class="down">1 high</span></span></div>
+        <div class="tx-row"><img src="../assets/people/women-21.jpg" width="128" height="128" alt="" /><span class="who"><b>aliva</b><span>Merged · CR #39</span></span><span class="amt">+214<span class="up">−38</span></span></div>
       </div>
       <div class="float s-recv"><span class="check-disc"><svg><use href="#i-check"/></svg></span><div><small>ci · run #318</small><b class="num">5 of 5 passed</b></div></div>
-      <div class="term mini s-card" aria-hidden="true"><div class="term-bar"><span class="term-dots"><i></i><i></i><i></i></span><span class="term-title">~/lorx</span><span></span></div><div class="term-body"><div class="tb"><div class="tb-head"><span class="tb-path">~/lorx</span><span class="tb-status ok">✓ 5/5 <span class="tb-dur">31s</span></span></div><div class="tb-cmd">bit run ci</div></div></div></div>
+      <div class="term mini s-card" aria-hidden="true"><div class="term-bar"><span class="term-dots"><i></i><i></i><i></i></span><span class="term-title">~/lorx</span><span></span></div><div class="term-body"><div class="tb"><div class="tb-head"><span class="tb-path">~/lorx</span><span class="tb-status ok">exit 0 <span class="tb-dur">31s</span></span></div><div class="tb-cmd">bit run ci</div></div></div></div>
     </div>
   </section>
 
@@ -448,29 +448,30 @@
 <script>
   // Terminal demos — shared LorxTerm component (js/lorx.js)
   const SCENES = [
-    { cmd: 'bit status', branch: 'feat/dag', status: ['ok', 'git'], dur: '12ms', lines: [
-      { k: 'dim', i: '·', l: 'On branch **feat/dag** · 2 files changed' },
-      { k: 'mod', i: 'M', l: 'crates/lorx-actions/src/planner.rs', r: '+38 −4' },
-      { k: 'mod', i: 'M', l: 'crates/lorx-runner/src/lease.rs', r: '+9 −1' },
-      { k: 'dim', i: '↳', l: 'not a bit command, so git ran it' } ] },
-    { cmd: 'bit run ci', branch: 'feat/dag', status: ['ok', '5/5 passed'], dur: '31.2s', lines: [
-      { k: 'dim', i: '·', l: 'planning `.lorx/ci.yml` · 5 jobs · 3 levels' },
-      { k: 'ok', i: '✓', l: '**fmt**', r: 'cached' },
-      { k: 'ok', i: '✓', l: '**clippy**', r: '4.1s' },
-      { k: 'ok', i: '✓', l: '**test** · linux', r: '24.8s' },
-      { k: 'warn', i: '–', l: '**test** · macos — no local runner', r: 'skipped' },
-      { k: 'ok', i: '✓', l: '**build-bit**', r: '2.3s' } ] },
+    { cmd: 'bit status', branch: 'feat/dag', status: ['ok', 'via git'], dur: '12ms', lines: [
+      { k: 'dim', l: 'On branch **feat/dag**, 2 files changed' },
+      { i: 'modified', l: 'crates/lorx-actions/src/planner.rs', r: '+38 −4' },
+      { i: 'modified', l: 'crates/lorx-runner/src/lease.rs', r: '+9 −1' },
+      { k: 'sub', l: 'not a bit command, so git ran it' } ] },
+    { cmd: 'bit run ci', branch: 'feat/dag', status: ['ok', 'exit 0'], dur: '31.2s', lines: [
+      { k: 'dim', i: 'Planning', l: '`.lorx/ci.yml`, 5 jobs in 3 levels' },
+      { k: 'ok', i: 'Cached', l: 'fmt' },
+      { k: 'ok', i: 'Passed', l: 'clippy', r: '4.1s' },
+      { k: 'ok', i: 'Passed', l: 'test (linux)', r: '24.8s' },
+      { k: 'warn', i: 'Skipped', l: 'test (macos), no local runner' },
+      { k: 'ok', i: 'Passed', l: 'build-bit', r: '2.3s' },
+      { i: 'Finished', l: '4 passed, 1 skipped', r: '31.2s' } ] },
     { cmd: 'bit review', branch: 'feat/dag', status: ['warn', '2 findings'], dur: '8.4s', lines: [
-      { k: 'dim', i: '·', l: 'reviewing 3 files against `.lorx/review.yml`' },
-      { k: 'err', i: 'HIGH', l: '**lease.rs:20** token written to job log' },
+      { k: 'dim', i: 'Reviewing', l: '3 files against `.lorx/review.yml`' },
+      { k: 'err', i: 'high', l: '**lease.rs:20** token written to job log' },
       { k: 'sub', l: 'fix: log the lease id instead' },
-      { k: 'info', i: 'LOW', l: '**planner.rs:5** doc comment out of date' },
-      { k: 'dim', i: '↳', l: 'nothing pushed' } ] },
-    { cmd: 'bit cr create', branch: 'feat/dag', status: ['ok', 'CR #42'], dur: '1.1s', lines: [
-      { k: 'dim', i: '·', l: 'pushing **feat/dag** → lorx.dev/lorx/lorx' },
-      { k: 'ok', i: '✓', l: 'opened change request **#42**' },
-      { k: 'info', i: '→', l: '**LX-123** moved to In Review' },
-      { k: 'dim', i: '·', l: 'checks queued: `ci` · `lorx review`' } ] },
+      { k: 'warn', i: 'low', l: '**planner.rs:5** doc comment out of date' },
+      { i: 'Finished', l: 'nothing pushed' } ] },
+    { cmd: 'bit cr create', branch: 'feat/dag', status: ['ok', 'exit 0'], dur: '1.1s', lines: [
+      { k: 'dim', i: 'Pushing', l: '**feat/dag** to lorx.dev/lorx/lorx' },
+      { k: 'ok', i: 'Opened', l: 'change request **#42**' },
+      { i: 'Moved', l: '**LX-123** to In Review' },
+      { k: 'dim', i: 'Queued', l: '`ci`, `lorx review`' } ] },
   ];
   const tabs = [...document.querySelectorAll('.bit-cmds button')];
   const tryT = LorxTerm.mount(document.getElementById('try-term'), { scenes: SCENES, keep: 1 });

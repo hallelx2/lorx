@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Runners · lorx/lorx · Lorx</title>
+<script>(function(){try{var q=new URLSearchParams(location.search).get("theme"),t=(q==="dark"||q==="light")?q:localStorage.getItem("lorx-theme");if(t!=="dark"&&t!=="light")t=matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light";document.documentElement.dataset.theme=t}catch(e){}})()</script>
+<meta name="color-scheme" content="light dark" />
+<link rel="stylesheet" href="css/lorx.css" />
+<link rel="stylesheet" href="css/app.css" />
+<style>
+  .pool { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .pool > div { padding: 16px 20px; border-left: 1px solid var(--line); font-size: 13px; color: var(--muted); }
+  .pool > div:first-child { border-left: 0; }
+  .pool b { display: block; margin-top: 4px; font-size: 22px; font-weight: 650; color: var(--fg); letter-spacing: -0.01em; }
+  .warm { display: flex; gap: 3px; margin-top: 8px; }
+  .warm i { width: 10px; height: 10px; border-radius: 3px; background: var(--tint-2); }
+  .warm i.on { background: var(--fg); }
+  .rn { display: flex; align-items: center; gap: 10px; }
+  .rn > svg { width: 18px; height: 18px; color: var(--muted); flex: none; }
+  .rn code { font-size: 13.5px; font-weight: 600; }
+  .rn small { display: block; font-size: 12px; color: var(--muted); }
+  .st { display: inline-flex; align-items: center; gap: 7px; font-size: 13px; white-space: nowrap; }
+  .st.off { color: var(--muted); }
+  .tags { display: flex; gap: 5px; flex-wrap: wrap; }
+  .tags code { font-size: 11.5px; padding: 2px 7px; border-radius: 6px; background: var(--sub); }
+  .route { display: grid; grid-template-columns: minmax(0, 1fr) 24px minmax(0, 1fr); gap: 12px; align-items: center; padding: 12px 20px; font-size: 14px; }
+  .route svg { width: 16px; height: 16px; color: var(--muted); }
+  .route code { font-size: 12.5px; padding: 2px 8px; border-radius: 8px; background: var(--sub); }
+  .img { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 16px; align-items: center; padding: 12px 20px; font-size: 14px; }
+  .img code { font-size: 13px; font-weight: 600; }
+  .img small { display: block; font-size: 12.5px; color: var(--muted); font-family: var(--font); font-weight: 400; }
+  .steps { display: grid; gap: 16px; counter-reset: s; }
+  .steps > div { display: grid; grid-template-columns: 26px minmax(0, 1fr); gap: 12px; }
+  .steps > div::before { counter-increment: s; content: counter(s); width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; background: var(--tint-2); font-size: 12.5px; font-weight: 700; }
+  .cmd { display: flex; gap: 6px; align-items: center; margin-top: 6px; padding: 8px 8px 8px 12px; border-radius: 12px; background: var(--log-bg); color: var(--log-fg); font: 400 12.5px/1.6 var(--mono); }
+  .cmd span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .cmd .icon-btn { color: var(--log-dim); } .cmd .icon-btn:hover { background: oklch(1 0 0 / .08); color: var(--log-fg); }
+  .wait { display: flex; align-items: center; gap: 10px; padding: 12px 14px; border-radius: 12px; box-shadow: inset 0 0 0 1px var(--line); font-size: 13.5px; }
+  .wait svg { width: 16px; height: 16px; }
+  .wait.ok { box-shadow: inset 0 0 0 1.5px var(--accent); }
+  .wait.ok svg { color: var(--accent-text); }
+  @media (max-width: 980px) { .pool { grid-template-columns: repeat(2, minmax(0, 1fr)); } .pool > div:nth-child(3) { border-left: 0; } .hide-m { display: none; } }
+</style>
+</head>
+<body class="app" data-page="app" data-nav="" data-rtab="settings" data-set="runners">
+<div data-slot="appbar"></div>
+<div data-slot="repo"></div>
+
+<main id="main" class="wrap page">
+  <div class="split-l">
+    <nav data-slot="settings-nav"></nav>
+    <div style="min-width:0">
+      <div class="ph"><div><h1>Runners</h1><p>Where jobs run. Hosted runners are warm Firecracker microVMs next to your git storage. Your own machines join the same queue.</p></div>
+        <div class="acts"><button class="btn btn-dark btn-s" data-reg-open><svg><use href="#d-plus"/></svg>Register a runner</button></div></div>
+
+      <section class="box" data-od-id="hosted-pool">
+        <div class="box-h">Hosted pool<span class="more">Linux x86_64 · 4 vCPU · 8 GB</span></div>
+        <div class="pool">
+          <div>Warm right now<b data-warm-n>6 of 8</b><div class="warm" data-warm></div></div>
+          <div>Median start<b>0.4s</b>last 7 days</div>
+          <div>Busy<b data-busy>2</b>ci #319 · ci #320</div>
+          <div>Minutes this month<b>3,214</b>of the plan allowance</div>
+        </div>
+      </section>
+
+      <section class="box" data-od-id="own-runners">
+        <div class="box-h">Your runners<span class="count" data-rn-n></span><span class="more">Free on every plan</span></div>
+        <table class="tbl"><thead><tr><th>Runner</th><th>Labels</th><th>Status</th><th class="hide-m">Version</th><th></th></tr></thead><tbody data-runners></tbody></table>
+      </section>
+
+      <section class="box" data-od-id="routing">
+        <div class="box-h">Routing<span class="more">From <code>runner:</code> in .lorx/ci.yml</span></div>
+        <div class="rows">
+          <div class="route"><span>Jobs with no <code>runner</code></span><svg><use href="#i-right"/></svg><span>Hosted pool, then any idle Linux runner</span></div>
+          <div class="route"><span><code>runner: macos</code></span><svg><use href="#i-right"/></svg><span>anna-mbp · 1 runner</span></div>
+          <div class="route"><span><code>runner: gpu</code></span><svg><use href="#i-right"/></svg><span class="bad-t">gpu-box · offline, jobs will wait</span></div>
+        </div>
+      </section>
+
+      <section class="box" data-od-id="images">
+        <div class="box-h">MicroVM images<span class="more">Snapshotted after boot, so jobs start warm</span></div>
+        <div class="rows">
+          <div class="img"><code>rust-1.82<small>Rust, clang, mold, sccache · 1.3 GB</small></code><span class="lb dot" style="color:var(--accent-text)">warm</span><button class="btn btn-ghost btn-xs" data-img="rust-1.82">Rebuild</button></div>
+          <div class="img"><code>node-22<small>Node 22, pnpm 9, Playwright browsers · 2.1 GB</small></code><span class="lb dot" style="color:var(--accent-text)">warm</span><button class="btn btn-ghost btn-xs" data-img="node-22">Rebuild</button></div>
+          <div class="img"><code>firecracker-v1.9<small>Base image for your own Linux runners · 1.1 GB</small></code><span class="lb dot bad-t">checksum mismatch</span><button class="btn btn-dark btn-xs" data-img="firecracker-v1.9">Republish</button></div>
+        </div>
+      </section>
+    </div>
+  </div>
+</main>
+
+<dialog class="modal" id="reg" aria-labelledby="rg-t" style="width:min(620px,calc(100% - 32px))">
+  <div class="modal-h"><h2 id="rg-t">Register a runner</h2><button type="button" class="icon-btn sm" data-close aria-label="Close"><svg><use href="#d-x"/></svg></button></div>
+  <div class="modal-b">
+    <div class="seg2" role="tablist" aria-label="Operating system" data-os><button role="tab" aria-selected="true" data-o="linux">Linux</button><button role="tab" aria-selected="false" data-o="macos">macOS</button><button role="tab" aria-selected="false" data-o="windows">Windows</button></div>
+    <div class="steps">
+      <div><span><b>Install the runner</b><div class="cmd"><span data-c1></span><button class="icon-btn sm" data-copy-cmd="1" aria-label="Copy"><svg><use href="#d-copy"/></svg></button></div></span></div>
+      <div><span><b>Register it with this one-time token</b> <span class="muted" style="font-size:13px">· expires in 1 hour</span><div class="cmd"><span data-c2></span><button class="icon-btn sm" data-copy-cmd="2" aria-label="Copy"><svg><use href="#d-copy"/></svg></button></div></span></div>
+      <div><span><b>Start it</b><div class="cmd"><span data-c3>lorx runner start</span><button class="icon-btn sm" data-copy-cmd="3" aria-label="Copy"><svg><use href="#d-copy"/></svg></button></div></span></div>
+    </div>
+    <div class="wait" data-wait><svg><use href="#d-run"/></svg><span data-wait-t>Waiting for the runner to connect…</span></div>
+  </div>
+  <div class="modal-f"><button type="button" class="btn btn-ghost btn-s" data-close>Close</button></div>
+</dialog>
+
+<script src="js/lorx.js"></script>
+<script src="js/app.js"></script>
+<script>
+(() => {
+  const { $, $$, esc, I, toast, copy } = LorxApp;
+  let RUNNERS = [
+    { n: 'anna-mbp', who: 'anna', tags: ['macos', 'arm64'], st: 'busy', job: 'ci #318 · test (macos)', v: '0.3.1' },
+    { n: 'lorx-ci-01', who: 'hallelx2', tags: ['linux', 'x86_64', 'large'], st: 'idle', v: '0.3.1' },
+    { n: 'gpu-box', who: 'tomi', tags: ['linux', 'gpu', 'cuda-12'], st: 'off', seen: '3h ago', v: '0.2.9' },
+  ];
+  const renderR = () => {
+    $('[data-runners]').innerHTML = RUNNERS.map((r, i) => `<tr><td><div class="rn">${I('i-runner')}<div><code>${esc(r.n)}</code><small>added by ${esc(r.who)}</small></div></div></td>
+      <td><div class="tags">${r.tags.map(t => `<code>${esc(t)}</code>`).join('')}</div></td>
+      <td><span class="st ${r.st === 'off' ? 'off' : ''}"><span class="st-dot ${r.st === 'busy' ? 'run' : r.st === 'idle' ? 'ok' : ''}"></span>${r.st === 'busy' ? esc(r.job) : r.st === 'idle' ? 'Idle' : r.st === 'drain' ? 'Draining' : 'Offline ' + esc(r.seen || '')}</span></td>
+      <td class="hide-m"><code style="font-size:12.5px">${esc(r.v)}</code>${r.v !== '0.3.1' ? ' <span class="muted" style="font-size:12px">update</span>' : ''}</td>
+      <td class="r"><div class="dd" style="display:inline-block"><button class="icon-btn sm" data-dd="rn-${i}" aria-label="Actions for ${esc(r.n)}">${I('d-dots')}</button><div class="menu" id="rn-${i}" hidden>
+        <button class="mi" data-drain="${i}">${I('d-stop')}${r.st === 'drain' ? 'Resume' : 'Drain'}<small style="margin-left:auto">${r.st === 'drain' ? '' : 'finish, take no more'}</small></button>
+        <button class="mi" data-rm="${i}">${I('d-trash')}Remove</button></div></div></td></tr>`).join('');
+    $('[data-rn-n]').textContent = RUNNERS.length;
+  };
+  $('[data-warm]').innerHTML = Array.from({ length: 8 }, (_, i) => `<i class="${i < 6 ? 'on' : ''}"></i>`).join('');
+  document.addEventListener('click', e => {
+    const d = e.target.closest('[data-drain]'); if (d) { const r = RUNNERS[+d.dataset.drain]; r.st = r.st === 'drain' ? 'idle' : 'drain'; LorxApp.closeMenus(); renderR(); toast(r.st === 'drain' ? `${r.n} will finish its job and take no more.` : `${r.n} is taking jobs again.`); }
+    const rm = e.target.closest('[data-rm]'); if (rm) { const r = RUNNERS.splice(+rm.dataset.rm, 1)[0]; LorxApp.closeMenus(); renderR(); toast(`Removed ${r.n}. Its token no longer works.`); }
+    const im = e.target.closest('[data-img]'); if (im) toast(im.textContent === 'Republish' ? `Republishing ${im.dataset.img} with a fresh manifest. LX-136 will close when it's done.` : `Rebuilding ${im.dataset.img}. Runs keep using the current snapshot until it's ready.`);
+  });
+
+  // register flow
+  const OS = {
+    linux: ['curl -fsSL https://lorx.dev/runner/install.sh | sh', 'linux,x86_64'],
+    macos: ['brew install lorx/tap/lorx-runner', 'macos,arm64'],
+    windows: ['winget install Lorx.Runner', 'windows,x86_64'],
+  };
+  let os = 'linux', token = '', timer;
+  const fill = () => { $('[data-c1]').textContent = OS[os][0]; $('[data-c2]').textContent = `lorx runner register --url https://lorx.dev/lorx/lorx --token ${token} --labels ${OS[os][1]}`; };
+  const openReg = () => {
+    token = 'lxr_' + Array.from(crypto.getRandomValues(new Uint8Array(10)), b => b.toString(16).padStart(2, '0')).join('');
+    fill(); const w = $('[data-wait]'); w.classList.remove('ok'); $('use', w).setAttribute('href', '#d-run'); $('[data-wait-t]').textContent = 'Waiting for the runner to connect…';
+    $('#reg').showModal(); clearTimeout(timer);
+    timer = setTimeout(() => { if (!$('#reg').open) return; w.classList.add('ok'); $('use', w).setAttribute('href', '#d-okc'); $('[data-wait-t]').textContent = `Connected: hallelx2-${os} (${OS[os][1].replace(',', ', ')}). It will pick up the next matching job.`;
+      RUNNERS.push({ n: `hallelx2-${os}`, who: 'hallelx2', tags: OS[os][1].split(','), st: 'idle', v: '0.3.1' }); renderR(); }, 6000);
+  };
+  $$('[data-os] button').forEach(b => b.addEventListener('click', () => { $$('[data-os] button').forEach(x => x.setAttribute('aria-selected', x === b)); os = b.dataset.o; fill(); }));
+  document.addEventListener('click', e => { if (e.target.closest('[data-reg-open]')) openReg(); const c = e.target.closest('[data-copy-cmd]'); if (c) copy($(`[data-c${c.dataset.copyCmd}]`).textContent, 'Command copied.'); });
+  renderR();
+  if (new URLSearchParams(location.search).has('register')) openReg();
+})();
+</script>
+</body>
+</html>
