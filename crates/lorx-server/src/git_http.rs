@@ -26,11 +26,10 @@ use axum::{
     routing::{get, post},
 };
 use base64::Engine as _;
-use futures_util::TryStreamExt;
 use lorx_core::Repo;
 use serde::Deserialize;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
-use tokio_util::io::{ReaderStream, StreamReader};
+use tokio_util::io::ReaderStream;
 
 use crate::{
     auth::context::RequestContext,
@@ -243,8 +242,80 @@ async fn rpc(
     run_backend(&state, &ctx, &repo, &principal, service.name(), "", req).await
 }
 
+/// Limits on git requests running at once: a server-wide pool of process slots, and a cap per
+/// client (an account, or an address for anonymous callers), so one client cannot take them all.
+pub struct GitSlots {
+    global: std::sync::Arc<tokio::sync::Semaphore>,
+    per_client: std::sync::Mutex<std::collections::HashMap<String, usize>>,
+}
+
+/// One running git request's hold on the limits; released when dropped.
+pub struct GitSlot {
+    _global: tokio::sync::OwnedSemaphorePermit,
+    key: String,
+    slots: std::sync::Arc<GitSlots>,
+}
+
+impl Drop for GitSlot {
+    fn drop(&mut self) {
+        let mut map = self.slots.per_client.lock().expect("git slots lock");
+        if let Some(n) = map.get_mut(&self.key) {
+            *n -= 1;
+            if *n == 0 {
+                map.remove(&self.key);
+            }
+        }
+    }
+}
+
+impl GitSlots {
+    pub fn new(max: usize) -> Self {
+        Self {
+            global: std::sync::Arc::new(tokio::sync::Semaphore::new(max.max(1))),
+            per_client: std::sync::Mutex::new(std::collections::HashMap::new()),
+        }
+    }
+
+    /// A slot for `key`, if both limits allow one now.
+    fn take(self: &std::sync::Arc<Self>, key: &str, per_client: usize) -> Option<GitSlot> {
+        let global = self.global.clone().try_acquire_owned().ok()?;
+        let mut map = self.per_client.lock().expect("git slots lock");
+        let n = map.entry(key.to_owned()).or_insert(0);
+        if *n >= per_client.max(1) {
+            return None;
+        }
+        *n += 1;
+        Some(GitSlot {
+            _global: global,
+            key: key.to_owned(),
+            slots: self.clone(),
+        })
+    }
+}
+
+fn busy() -> Response {
+    let mut res = plain(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "Too many git requests at once; try again shortly.",
+    );
+    res.headers_mut()
+        .insert(header::RETRY_AFTER, HeaderValue::from_static("5"));
+    res
+}
+
+/// Stops a git request's whole process tree: `git` runs the backend, which runs upload-pack
+/// or receive-pack, and each is put in its own process group so none is left behind.
+fn kill_group(pid: Option<u32>) {
+    if let Some(pid) = pid.and_then(|p| i32::try_from(p).ok()) {
+        let _ = nix::sys::signal::killpg(
+            nix::unistd::Pid::from_raw(pid),
+            nix::sys::signal::Signal::SIGKILL,
+        );
+    }
+}
+
 /// Runs `git http-backend` as a CGI program for one request: streams the body in and the
-/// answer out.
+/// answer out, within the size, idle-time and duration limits.
 async fn run_backend(
     state: &AppState,
     ctx: &RequestContext,
@@ -254,6 +325,17 @@ async fn run_backend(
     query: &str,
     req: Request,
 ) -> Response {
+    let limits = &state.config.git;
+    let client_key = match principal.user() {
+        Some(u) => format!("user:{}", u.id),
+        None => format!(
+            "ip:{}",
+            crate::auth::context::limit_key_for_ip(ctx.ip.as_deref())
+        ),
+    };
+    let Some(slot) = state.git_slots.take(&client_key, limits.max_per_client) else {
+        return busy();
+    };
     let (parts, body) = req.into_parts();
     let header = |name: &str| {
         parts
@@ -269,7 +351,7 @@ async fn run_backend(
         .map(|u| noreply_email(state, &u.username))
         .unwrap_or_default();
 
-    let max = state.config.git.max_request_bytes;
+    let max = limits.max_request_bytes;
     let declared = parts
         .headers
         .get(header::CONTENT_LENGTH)
@@ -279,6 +361,17 @@ async fn run_backend(
         return too_large(max);
     }
 
+    // Settings for this request only. Lorx has already decided the caller may push; git then
+    // enforces the size limit on the decompressed pack (so gzip cannot inflate past it),
+    // checks every object, and refuses the costly sparse filters.
+    let max_s = max.to_string();
+    let settings: [(&str, &str); 5] = [
+        ("http.receivepack", "true"),
+        ("receive.maxInputSize", &max_s),
+        ("receive.fsckObjects", "true"),
+        ("uploadpack.allowFilter", "true"),
+        ("uploadpackfilter.sparse:oid.allow", "false"),
+    ];
     let mut cmd = git::command(None);
     cmd.arg("http-backend")
         .env("GIT_PROJECT_ROOT", state.data.repos())
@@ -294,22 +387,17 @@ async fn run_backend(
         .env("REMOTE_USER", &username)
         .env("GIT_COMMITTER_NAME", &username)
         .env("GIT_COMMITTER_EMAIL", &email)
-        // Lorx has already decided the caller may push: let receive-pack run for tokens, and
-        // allow partial clones.
-        .env("GIT_CONFIG_COUNT", "2")
-        .env("GIT_CONFIG_KEY_0", "http.receivepack")
-        .env("GIT_CONFIG_VALUE_0", "true")
-        .env("GIT_CONFIG_KEY_1", "uploadpack.allowFilter")
-        .env("GIT_CONFIG_VALUE_1", "true")
+        .env("GIT_CONFIG_COUNT", settings.len().to_string())
+        .process_group(0)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    if let Some(len) = parts
-        .headers
-        .get(header::CONTENT_LENGTH)
-        .and_then(|v| v.to_str().ok())
-    {
-        cmd.env("CONTENT_LENGTH", len);
+    for (i, (k, v)) in settings.iter().enumerate() {
+        cmd.env(format!("GIT_CONFIG_KEY_{i}"), k)
+            .env(format!("GIT_CONFIG_VALUE_{i}"), v);
+    }
+    if let Some(len) = declared {
+        cmd.env("CONTENT_LENGTH", len.to_string());
     }
     let mut child = match cmd.spawn() {
         Ok(c) => c,
@@ -321,44 +409,72 @@ async fn run_backend(
             );
         }
     };
+    let pid = child.id();
 
-    // Request body → git, with a size cap, in the background. Going over the cap sets
-    // `over`, stops git, and makes the answer end in an error, so the connection is aborted and
-    // the client stops sending instead of blocking on a server that has stopped reading.
+    // Request body → git. Over the size limit, or silent for the idle timeout, the request is
+    // stopped: `stop` kills git, and the answer ends in an error so the connection is aborted
+    // rather than finished.
     let mut stdin = child.stdin.take().expect("piped stdin");
     let over = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let (abort_tx, abort_rx) = tokio::sync::oneshot::channel::<()>();
-    let reader = StreamReader::new(body.into_data_stream().map_err(std::io::Error::other));
+    let (stop_tx, stop_rx) = tokio::sync::oneshot::channel::<&'static str>();
+    let idle = Duration::from_secs(limits.idle_timeout_secs.max(1));
     let feeder_over = over.clone();
     let feeder = tokio::spawn(async move {
-        let mut limited = reader.take(max.saturating_add(1));
-        let copied = tokio::io::copy(&mut limited, &mut stdin).await;
-        let result = match copied {
-            Ok(n) if n > max => {
-                feeder_over.store(true, std::sync::atomic::Ordering::SeqCst);
-                let _ = abort_tx.send(());
-                Err(format!("request larger than {max} bytes"))
+        use futures_util::StreamExt;
+        let mut stream = body.into_data_stream();
+        let mut sent: u64 = 0;
+        let result = loop {
+            match tokio::time::timeout(idle, stream.next()).await {
+                Err(_) => break Err("the client stopped sending"),
+                Ok(None) => break Ok(()),
+                Ok(Some(Err(_))) => break Err("the request body failed"),
+                Ok(Some(Ok(chunk))) => {
+                    sent += chunk.len() as u64;
+                    if sent > max {
+                        break Err("the request is too large");
+                    }
+                    if stdin.write_all(&chunk).await.is_err() {
+                        // git stopped reading: it has its answer (or failed); let it finish.
+                        break Ok(());
+                    }
+                }
             }
-            Ok(_) => Ok(()),
-            Err(e) => Err(e.to_string()),
         };
         let _ = stdin.shutdown().await;
+        if let Err(why) = result {
+            if why == "the request is too large" {
+                feeder_over.store(true, std::sync::atomic::Ordering::SeqCst);
+            }
+            let _ = stop_tx.send(why);
+        }
         result
     });
 
+    // Supervision: reap git, stop it on request, and never let it outlive the deadline.
     let mut stderr = child.stderr.take().expect("piped stderr");
     let mut out = BufReader::new(child.stdout.take().expect("piped stdout"));
     let repo_id = repo.id.clone();
+    let deadline = Duration::from_secs(limits.max_duration_secs.max(1));
+    let over_in_output = over.clone();
     tokio::spawn(async move {
+        let _slot = slot;
         let log = tokio::spawn(async move {
-            let mut log = String::new();
-            let _ = stderr.read_to_string(&mut log).await;
-            log
+            // Bounded: git's diagnostics, not a place to store a flood.
+            let mut buf = Vec::new();
+            let _ = (&mut stderr).take(64 * 1024).read_to_end(&mut buf).await;
+            let _ = tokio::io::copy(&mut stderr, &mut tokio::io::sink()).await;
+            String::from_utf8_lossy(&buf).into_owned()
         });
-        let status = tokio::select! {
-            s = child.wait() => s,
-            Ok(()) = abort_rx => {
-                let _ = child.kill().await;
+        let stopped = tokio::select! {
+            s = child.wait() => Ok(s),
+            Ok(why) = stop_rx => Err(why),
+            () = tokio::time::sleep(deadline) => Err("the request ran too long"),
+        };
+        let status = match stopped {
+            Ok(s) => s,
+            Err(why) => {
+                tracing::warn!(repo = %repo_id, reason = why, "stopping git http-backend");
+                kill_group(pid);
                 child.wait().await
             }
         };
@@ -374,7 +490,7 @@ async fn run_backend(
     let mut builder = Response::builder().status(StatusCode::OK);
     loop {
         let mut line = String::new();
-        match tokio::time::timeout(Duration::from_secs(120), out.read_line(&mut line)).await {
+        match tokio::time::timeout(idle, out.read_line(&mut line)).await {
             Ok(Ok(0)) if over.load(std::sync::atomic::Ordering::SeqCst) => return too_large(max),
             Ok(Ok(0)) => {
                 return plain(
@@ -417,10 +533,10 @@ async fn run_backend(
             builder = builder.header(n, v);
         }
     }
-    // The answer as git writes it; if the request went over the cap, end in an error so the
+    // The answer as git writes it; if the request was stopped for size, end in an error so the
     // connection is aborted rather than finished.
     let tail = futures_util::stream::once(async move {
-        if over.load(std::sync::atomic::Ordering::SeqCst) {
+        if over_in_output.load(std::sync::atomic::Ordering::SeqCst) {
             Err(std::io::Error::other("request too large"))
         } else {
             Ok(axum::body::Bytes::new())

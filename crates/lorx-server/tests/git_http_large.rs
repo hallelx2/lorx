@@ -34,20 +34,29 @@ async fn a_hundred_megabyte_push_streams_through() {
 
     let work = Git::new(server.scratch().join("big"));
     work.run(&["init", "-q", "-b", "main"]);
-    // Random bytes do not compress, so the pack is as large as the file.
-    let mut data = vec![0u8; 100 << 20];
-    let mut x: u64 = 0x9E37_79B9_7F4A_7C15;
-    for chunk in data.chunks_mut(8) {
-        x ^= x << 13;
-        x ^= x >> 7;
-        x ^= x << 17;
-        chunk.copy_from_slice(&x.to_le_bytes()[..chunk.len()]);
+    // Random bytes do not compress, so the pack is as large as the file. Written a megabyte at
+    // a time, so the test itself never holds it in memory.
+    {
+        use std::io::Write;
+        let mut file =
+            std::io::BufWriter::new(std::fs::File::create(work.dir().join("blob.bin")).unwrap());
+        let mut x: u64 = 0x9E37_79B9_7F4A_7C15;
+        let mut chunk = vec![0u8; 1 << 20];
+        for _ in 0..100 {
+            for b in chunk.chunks_mut(8) {
+                x ^= x << 13;
+                x ^= x >> 7;
+                x ^= x << 17;
+                b.copy_from_slice(&x.to_le_bytes()[..b.len()]);
+            }
+            file.write_all(&chunk).unwrap();
+        }
     }
-    std::fs::write(work.dir().join("blob.bin"), &data).unwrap();
-    drop(data);
     work.run(&["add", "."]);
     work.run(&["commit", "-qm", "big"]);
 
+    // Reset the peak so it measures the push alone (Linux: "5" clears VmHWM).
+    let reset = std::fs::write("/proc/self/clear_refs", "5").is_ok();
     let before = peak_rss();
     let url = server
         .base_url()
@@ -55,6 +64,10 @@ async fn a_hundred_megabyte_push_streams_through() {
         + "/anna/big.git";
     work.run(&["-c", "http.postBuffer=1048576", "push", "-q", &url, "main"]);
     let after = peak_rss();
+    assert!(
+        reset && before.is_some(),
+        "this test needs Linux's /proc to measure memory"
+    );
     if let (Some(b), Some(a)) = (before, after) {
         assert!(
             a.saturating_sub(b) < 48 << 20,

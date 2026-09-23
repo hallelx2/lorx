@@ -389,3 +389,218 @@ async fn a_push_over_the_size_limit_is_refused() {
         "nothing landed"
     );
 }
+
+// ---- the review's findings --------------------------------------------------------------
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_streamed_push_over_the_limit_is_cut_off() {
+    require_git();
+    let server = TestServer::builder()
+        .configure(|c| c.git.max_request_bytes = 64 * 1024)
+        .start()
+        .await;
+    let anna = server.sign_up("anna").await;
+    repo(&anna, "small", "private", false).await;
+    let write = token(&anna, json!("all_mine"), "write").await;
+    let work = Git::new(server.scratch().join("small"));
+    work.run(&["init", "-q", "-b", "main"]);
+    let mut x: u64 = 0x2545_F491_4F6C_DD1D;
+    let noise: Vec<u8> = (0..512 * 1024)
+        .map(|_| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            x as u8
+        })
+        .collect();
+    std::fs::write(work.dir().join("blob.bin"), noise).unwrap();
+    work.run(&["add", "."]);
+    work.run(&["commit", "-qm", "too big"]);
+    // A small post buffer makes git stream the pack in chunks, with no declared length.
+    let started = std::time::Instant::now();
+    let out = work.output(&[
+        "-c",
+        "http.postBuffer=8192",
+        "push",
+        &url(&server, "/anna/small.git", Some(&write)),
+        "main",
+    ]);
+    assert!(!out.status.success(), "{}", stderr(&out));
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(20),
+        "refused promptly"
+    );
+    let refs = Git::new(server.scratch())
+        .output(&["ls-remote", &url(&server, "/anna/small.git", Some(&write))]);
+    assert!(
+        String::from_utf8_lossy(&refs.stdout).trim().is_empty(),
+        "nothing landed"
+    );
+}
+
+fn pkt_line(s: &str) -> Vec<u8> {
+    format!("{:04x}{s}", s.len() + 4).into_bytes()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_gzip_encoded_push_cannot_inflate_past_the_limit() {
+    use std::io::Write;
+    require_git();
+    let server = TestServer::builder()
+        .configure(|c| c.git.max_request_bytes = 64 * 1024)
+        .start()
+        .await;
+    let anna = server.sign_up("anna").await;
+    repo(&anna, "bomb", "private", false).await;
+    let write = token(&anna, json!("all_mine"), "write").await;
+
+    // 8 MB of zeros, packed without compression, then gzipped: tiny on the wire.
+    let work = Git::new(server.scratch().join("bomb"));
+    work.run(&["init", "-q", "-b", "main"]);
+    std::fs::write(work.dir().join("zeros.bin"), vec![0u8; 8 << 20]).unwrap();
+    work.run(&["add", "."]);
+    work.run(&["commit", "-qm", "zeros"]);
+    let head = work.run(&["rev-parse", "HEAD"]);
+    let pack = std::process::Command::new("git")
+        .args([
+            "-c",
+            "pack.compression=0",
+            "pack-objects",
+            "--stdout",
+            "--revs",
+        ])
+        .current_dir(work.dir())
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .and_then(|mut c| {
+            c.stdin
+                .take()
+                .unwrap()
+                .write_all(format!("{head}\n").as_bytes())?;
+            c.wait_with_output()
+        })
+        .unwrap()
+        .stdout;
+    assert!(pack.len() > 8 << 20, "an uncompressed pack");
+    let mut body = pkt_line(&format!(
+        "{} {head} refs/heads/main\0report-status\n",
+        "0".repeat(40)
+    ));
+    body.extend_from_slice(b"0000");
+    body.extend_from_slice(&pack);
+    let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::best());
+    gz.write_all(&body).unwrap();
+    let gz = gz.finish().unwrap();
+    assert!(gz.len() < 64 * 1024, "small on the wire: {}", gz.len());
+
+    let res = reqwest::Client::new()
+        .post(server.url("/anna/bomb.git/git-receive-pack"))
+        .bearer_auth(&write)
+        .header("content-type", "application/x-git-receive-pack-request")
+        .header("content-encoding", "gzip")
+        .body(gz)
+        .send()
+        .await
+        .unwrap();
+    let answer = res.text().await.unwrap_or_default();
+    assert!(!answer.contains("unpack ok"), "{answer}");
+    let refs = Git::new(server.scratch())
+        .output(&["ls-remote", &url(&server, "/anna/bomb.git", Some(&write))]);
+    assert!(
+        String::from_utf8_lossy(&refs.stdout).trim().is_empty(),
+        "nothing landed"
+    );
+}
+
+/// A request body that sends `first` and then nothing, forever.
+fn stalling_body(first: &'static [u8]) -> reqwest::Body {
+    let stream = futures_util::StreamExt::chain(
+        futures_util::stream::once(async move { Ok::<_, std::io::Error>(axum_bytes(first)) }),
+        futures_util::stream::pending(),
+    );
+    reqwest::Body::wrap_stream(stream)
+}
+
+fn axum_bytes(b: &'static [u8]) -> Vec<u8> {
+    b.to_vec()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_stalled_upload_is_cut_off_at_the_idle_timeout() {
+    let server = TestServer::builder()
+        .configure(|c| c.git.idle_timeout_secs = 1)
+        .start()
+        .await;
+    let anna = server.sign_up("anna").await;
+    repo(&anna, "app", "public", true).await;
+    let started = std::time::Instant::now();
+    let res = tokio::time::timeout(
+        std::time::Duration::from_secs(15),
+        reqwest::Client::new()
+            .post(server.url("/anna/app.git/git-upload-pack"))
+            .header("content-type", "application/x-git-upload-pack-request")
+            .body(stalling_body(b"0014command=ls-refs\n"))
+            .send(),
+    )
+    .await
+    .expect("the server ends a stalled request instead of waiting forever");
+    if let Ok(res) = res {
+        let _ = tokio::time::timeout(std::time::Duration::from_secs(10), res.bytes())
+            .await
+            .expect("and its answer ends too");
+    }
+    assert!(started.elapsed() < std::time::Duration::from_secs(15));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn one_client_cannot_take_every_git_slot() {
+    let server = TestServer::builder()
+        .configure(|c| {
+            c.git.max_per_client = 1;
+            c.git.idle_timeout_secs = 5;
+        })
+        .start()
+        .await;
+    let anna = server.sign_up("anna").await;
+    repo(&anna, "app", "public", true).await;
+    let write = token(&anna, json!("all_mine"), "write").await;
+    // Hold one slot with a stalled upload.
+    let held = {
+        let url = server.url("/anna/app.git/git-upload-pack");
+        let write = write.clone();
+        tokio::spawn(async move {
+            let r = reqwest::Client::new()
+                .post(url)
+                .bearer_auth(write)
+                .header("content-type", "application/x-git-upload-pack-request")
+                .body(stalling_body(b"0014command=ls-refs\n"))
+                .send()
+                .await;
+            // Keep the connection open: dropping it would end the request and free its slot.
+            let _open = r;
+            futures_util::future::pending::<()>().await;
+        })
+    };
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    let (status, _) = info_refs(
+        &server,
+        "/anna/app.git/info/refs?service=git-upload-pack",
+        Some(&format!("Bearer {write}")),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::SERVICE_UNAVAILABLE,
+        "the same client's second request waits its turn"
+    );
+    // Someone else is unaffected.
+    let (status, _) = info_refs(
+        &server,
+        "/anna/app.git/info/refs?service=git-upload-pack",
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    held.abort();
+}

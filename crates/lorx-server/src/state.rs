@@ -19,6 +19,8 @@ pub struct AppState {
     pub http: reqwest::Client,
     /// Signs device cookies. From `secret_key` or `<data_dir>/secret.key`.
     pub secret: Arc<[u8]>,
+    /// How many git requests run at once, overall and per client.
+    pub git_slots: Arc<crate::git_http::GitSlots>,
 }
 
 impl AppState {
@@ -31,6 +33,7 @@ impl AppState {
         secret: Vec<u8>,
     ) -> Self {
         Self {
+            git_slots: Arc::new(crate::git_http::GitSlots::new(config.git.max_concurrent)),
             config: Arc::new(config),
             store,
             data,
