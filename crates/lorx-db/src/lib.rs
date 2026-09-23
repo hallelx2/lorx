@@ -1,0 +1,23 @@
+//! Lorx's database: one schema, one set of migrations and one data-access layer that run on
+//! SQLite (the `lorx serve` default for self-hosting) and on Postgres (managed Lorx).
+//!
+//! Handlers talk to [`Store`] and get `lorx_core` types back; SeaORM stays inside this crate.
+//! Conventions every table follows:
+//! - primary keys are ULIDs stored as text, so ids sort by creation time and look the same on
+//!   both backends;
+//! - timestamps are stored in UTC (the UI renders relative times, the database keeps real ones);
+//! - records the design lets people restore (repositories: 30 days) carry `deleted_at`;
+//! - "who did it" columns store an actor reference (`user:…`, `agent:…`, `review`, `system`).
+
+pub mod admin;
+mod entity;
+mod migration;
+mod store;
+
+pub use migration::Migrator;
+pub use store::{Backend, Error, Store};
+
+/// A new primary key: a ULID as 26 characters of Crockford base32, sortable by creation time.
+pub fn new_id() -> String {
+    ulid::Ulid::generate().to_string()
+}

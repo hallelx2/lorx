@@ -1,8 +1,13 @@
 [package]
 name = "lorx-core"
+description = "Types shared by every Lorx component."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 
 [dependencies]
+chrono.workspace = true
 serde.workspace = true
+
+[lints]
+workspace = true

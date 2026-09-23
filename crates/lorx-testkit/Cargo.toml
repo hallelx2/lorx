@@ -1,0 +1,22 @@
+[package]
+name = "lorx-testkit"
+description = "Boots a real Lorx server on throwaway storage for integration tests."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+lorx-db.workspace = true
+lorx-server.workspace = true
+anyhow.workspace = true
+axum.workspace = true
+reqwest.workspace = true
+tempfile.workspace = true
+tokio.workspace = true
+tracing-subscriber.workspace = true
+
+[lints]
+workspace = true
+
+[dev-dependencies]

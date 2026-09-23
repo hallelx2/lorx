@@ -1,0 +1,100 @@
+//! HAL-1474: migrations run on SQLite and Postgres, a second run is a no-op, and every `down`
+//! works. The Postgres half runs when LORX_TEST_PG_URL points at an admin connection.
+
+use lorx_db::{Backend, Store, admin};
+
+async fn exercise(store: &Store) {
+    store.migrate().await.unwrap();
+    let applied = store.applied_migrations().await.unwrap();
+    assert!(!applied.is_empty());
+    store.migrate().await.unwrap();
+    assert_eq!(
+        store.applied_migrations().await.unwrap(),
+        applied,
+        "second run is a no-op"
+    );
+
+    let first = store.instance().await.unwrap();
+    assert_eq!(
+        store.instance().await.unwrap(),
+        first,
+        "instance is created once"
+    );
+
+    store.migrate_down_all().await.unwrap();
+    assert!(
+        store.applied_migrations().await.unwrap().is_empty(),
+        "every migration rolls back"
+    );
+    store.migrate().await.unwrap();
+    assert_eq!(
+        store.applied_migrations().await.unwrap(),
+        applied,
+        "and applies again"
+    );
+    store.ping().await.unwrap();
+}
+
+#[tokio::test]
+async fn sqlite_migrations_are_idempotent_and_reversible() {
+    let dir = tempfile::tempdir().unwrap();
+    let url = format!("sqlite://{}?mode=rwc", dir.path().join("t.db").display());
+    let store = Store::connect(&url).await.unwrap();
+    assert_eq!(store.backend(), Backend::Sqlite);
+    exercise(&store).await;
+}
+
+#[tokio::test]
+async fn postgres_migrations_are_idempotent_and_reversible() {
+    let Some(admin_url) = std::env::var("LORX_TEST_PG_URL")
+        .ok()
+        .filter(|s| !s.is_empty())
+    else {
+        // CI sets LORX_REQUIRE_PG so the Postgres half can never be skipped by accident there.
+        assert!(
+            std::env::var_os("LORX_REQUIRE_PG").is_none(),
+            "LORX_REQUIRE_PG is set but LORX_TEST_PG_URL is not"
+        );
+        eprintln!(
+            "skipping: LORX_TEST_PG_URL not set (CI sets it; see .github/workflows/rust.yml)"
+        );
+        return;
+    };
+    let name = format!("lorx_test_{}", lorx_db::new_id().to_lowercase());
+    admin::create_database(&admin_url, &name).await.unwrap();
+    let store = Store::connect(&admin::database_url(&admin_url, &name))
+        .await
+        .unwrap();
+    assert_eq!(store.backend(), Backend::Postgres);
+    exercise(&store).await;
+    drop(store);
+    admin::drop_database(&admin_url, &name).await.unwrap();
+}
+
+#[tokio::test]
+async fn unsupported_urls_are_refused() {
+    let err = Store::connect("mysql://x").await.unwrap_err();
+    assert!(err.to_string().contains("unsupported database url"));
+    for url in ["sqlite::memory:", "sqlite://file.db?mode=memory"] {
+        let err = Store::connect(url).await.unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("in-memory SQLite is not supported"),
+            "{url}: {err}"
+        );
+    }
+}
+
+/// Two servers starting against one database at the same moment end up with one instance.
+#[tokio::test]
+async fn concurrent_first_starts_share_one_instance() {
+    let dir = tempfile::tempdir().unwrap();
+    let url = format!("sqlite://{}?mode=rwc", dir.path().join("t.db").display());
+    let a = Store::connect(&url).await.unwrap();
+    a.migrate().await.unwrap();
+    let b = Store::connect(&url).await.unwrap();
+    for _ in 0..3 {
+        let (x, y) = tokio::join!(a.instance(), b.instance());
+        assert_eq!(x.unwrap(), y.unwrap());
+    }
+}
