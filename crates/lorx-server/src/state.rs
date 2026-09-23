@@ -17,6 +17,8 @@ pub struct AppState {
     pub limits: Arc<RateLimiter>,
     /// For outgoing calls (mail provider, breached-password check).
     pub http: reqwest::Client,
+    /// Signs device cookies. From `secret_key` or `<data_dir>/secret.key`.
+    pub secret: Arc<[u8]>,
 }
 
 impl AppState {
@@ -26,6 +28,7 @@ impl AppState {
         data: DataDir,
         mailer: Arc<dyn Mailer>,
         http: reqwest::Client,
+        secret: Vec<u8>,
     ) -> Self {
         Self {
             config: Arc::new(config),
@@ -35,6 +38,7 @@ impl AppState {
             started: Instant::now(),
             limits: Arc::new(RateLimiter::default()),
             http,
+            secret: secret.into(),
         }
     }
 }

@@ -53,6 +53,7 @@ enum EmailCodes {
     UserId,
     EmailId,
     CodeHash,
+    NonceHash,
     Purpose,
     Attempts,
     CreatedAt,
@@ -236,6 +237,13 @@ impl MigrationTrait for Migration {
                 )
                 .col(
                     ColumnDef::new(EmailCodes::CodeHash)
+                        .string_len(64)
+                        .not_null(),
+                )
+                // The code only works together with a nonce held by the browser that asked for
+                // it, so a code alone cannot pull someone into another person's account.
+                .col(
+                    ColumnDef::new(EmailCodes::NonceHash)
                         .string_len(64)
                         .not_null(),
                 )

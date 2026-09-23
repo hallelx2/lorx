@@ -57,6 +57,7 @@ pub struct EmailCode {
     pub id: String,
     pub email_id: String,
     pub code_hash: String,
+    pub nonce_hash: String,
     pub attempts: i32,
     pub created_at: DateTime<Utc>,
     pub expires_at: DateTime<Utc>,
@@ -257,6 +258,28 @@ impl Store {
         Ok(())
     }
 
+    /// Deletes an account that never verified its email (everything cascades). Does nothing to
+    /// a verified account. Returns whether it deleted.
+    pub async fn delete_unverified_user(&self, user_id: &str) -> Result<bool, Error> {
+        let res = users::Entity::delete_many()
+            .filter(users::Column::Id.eq(user_id))
+            .filter(users::Column::VerifiedAt.is_null())
+            .exec(&self.db)
+            .await?;
+        Ok(res.rows_affected == 1)
+    }
+
+    /// Deletes accounts created before `before` that never verified, so abandoned sign-ups do not
+    /// hold usernames and addresses. Returns how many.
+    pub async fn delete_unverified_before(&self, before: DateTime<Utc>) -> Result<u64, Error> {
+        Ok(users::Entity::delete_many()
+            .filter(users::Column::VerifiedAt.is_null())
+            .filter(users::Column::CreatedAt.lt(before))
+            .exec(&self.db)
+            .await?
+            .rows_affected)
+    }
+
     // ---- passwords -------------------------------------------------------------------------
 
     pub async fn password_hash(&self, user_id: &str) -> Result<Option<String>, Error> {
@@ -296,6 +319,7 @@ impl Store {
         email_id: &str,
         purpose: &str,
         code_hash: &str,
+        nonce_hash: &str,
         ttl: Duration,
     ) -> Result<(), Error> {
         let now = Utc::now();
@@ -312,6 +336,7 @@ impl Store {
             user_id: Set(user_id.to_owned()),
             email_id: Set(email_id.to_owned()),
             code_hash: Set(code_hash.to_owned()),
+            nonce_hash: Set(nonce_hash.to_owned()),
             purpose: Set(purpose.to_owned()),
             attempts: Set(0),
             created_at: Set(now),
@@ -342,6 +367,7 @@ impl Store {
                 id: m.id,
                 email_id: m.email_id,
                 code_hash: m.code_hash,
+                nonce_hash: m.nonce_hash,
                 attempts: m.attempts,
                 created_at: m.created_at,
                 expires_at: m.expires_at,
@@ -449,6 +475,18 @@ impl Store {
             .exec(&self.db)
             .await?;
         Ok((res.rows_affected == 1).then_some(row.user_id))
+    }
+
+    /// Retires every unused reset link of a user (after a successful reset, the others must
+    /// stop working). Returns how many.
+    pub async fn retire_password_resets(&self, user_id: &str) -> Result<u64, Error> {
+        Ok(password_resets::Entity::update_many()
+            .col_expr(password_resets::Column::UsedAt, Expr::value(Utc::now()))
+            .filter(password_resets::Column::UserId.eq(user_id))
+            .filter(password_resets::Column::UsedAt.is_null())
+            .exec(&self.db)
+            .await?
+            .rows_affected)
     }
 
     // ---- sessions --------------------------------------------------------------------------

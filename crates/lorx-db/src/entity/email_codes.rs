@@ -8,6 +8,7 @@ pub struct Model {
     pub user_id: String,
     pub email_id: String,
     pub code_hash: String,
+    pub nonce_hash: String,
     pub purpose: String,
     pub attempts: i32,
     pub created_at: DateTimeUtc,

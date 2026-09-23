@@ -160,16 +160,26 @@ Built in Step 1a (HAL-1478, HAL-1482).
 
 **Not revealing who has an account.**
 - An unknown account and a wrong password get the same 401. A dummy argon2 verification runs when there is no user, so response time does not differ.
-- Signing up with a registered address answers like success and emails the owner instead.
-- Forgot-password always answers 202, and sends its mail in the background.
+- Signing up with a verified address answers like success and emails the owner instead, at most once an hour per address.
+- Resend-code and forgot-password always answer 202, send their mail in the background, and set the same cookies whichever branch ran.
+- Verify-email gives one answer to every request whose browser nonce does not match (see below), so it reveals nothing about an address.
+
+**Codes are bound to a browser.** An emailed code works only together with a nonce cookie set in the browser that asked for it: by sign-up, resend-code, or a sign-in to an unverified account. This closes account pre-hijacking. Without it, someone could register your address with a password they know, and you would verify their account from your inbox and step into an account they can still sign in to. On top of that:
+- signing up again with an address held only by an unverified account replaces that account;
+- unverified accounts are deleted after `auth.unverified_ttl_days` (7).
 
 **Codes and reset links.**
-- A code attempt is counted atomically before it is checked, so parallel guesses cannot beat the 5-attempt cap.
+- A code attempt is counted atomically, once the nonce matches, so parallel guesses cannot beat the 5-attempt cap, and nobody without the nonce can burn someone else's code.
 - A reset token is claimed by a conditional update, so it works once. The new password is checked against the policy before the link is used up.
-- A reset revokes every session.
+- A completed reset retires every other outstanding link and revokes every session.
+- Forgot-password sends at most one email per address per minute, quietly: nobody can block a reset with a 429.
 
-**Rate limits** are fixed windows per IP and per account, in memory. `X-Forwarded-For` is only believed when `auth.trust_forwarded_for` is on.
+**Rate limits.**
+- **Per IP:** fixed windows, in memory, swept once a minute.
+- **The client IP:** the connection's address. Behind `auth.proxy_hops` trusted proxies, it is instead the `X-Forwarded-For` entry those proxies appended (counted from the right), validated as an IP. Entries further left are whatever the client sent, and are ignored.
+- **Per account:** the wrong-password lockout keys on the account itself, whichever name was typed. Browsers holding a signed known-device cookie for that account are exempt, so an attacker hammering an account slows themselves down but cannot lock its owner out.
+- **The signing secret:** `secret_key`, or `<data_dir>/secret.key` generated on first start.
 
-**Audit.** Every auth endpoint writes exactly one row to `audit_events` through `audit::record`, carrying the request id. The table is append-only; a background job deletes rows older than `auth.audit_retention_days` (365 by default). You can read your own events at `GET /api/v1/user/security-events`.
+**Audit.** Every auth request writes exactly one row to `audit_events`, carrying the request id: the handler's own event, or `auth.<endpoint>_rejected` (with the status and error code) from `audit::fallback` when the request was refused first (rate limit, CSRF, validation). The table is append-only; a background job deletes rows older than `auth.audit_retention_days` (365 by default). You can read your own events at `GET /api/v1/user/security-events`.
 
 **Mail.** `mail.provider` is `log` (the default for self-hosting) or `resend` (`mail.resend_api_key`, `mail.from`). Links in emails point at `web_url`.

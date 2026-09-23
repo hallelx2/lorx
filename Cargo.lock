@@ -1883,6 +1883,7 @@ dependencies = [
  "cookie",
  "figment",
  "hex",
+ "hmac",
  "lorx-core",
  "lorx-db",
  "lorx-testkit",

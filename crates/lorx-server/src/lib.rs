@@ -70,7 +70,19 @@ pub async fn build(config: Config, opts: BuildOptions) -> anyhow::Result<App> {
             }
         },
     };
-    let state = AppState::new(config, store, data, mailer, http);
+    let secret = match &config.secret_key {
+        Some(hex_key) => {
+            let key = hex::decode(hex_key.trim())
+                .map_err(|e| anyhow::anyhow!("secret_key is not hex: {e}"))?;
+            anyhow::ensure!(
+                key.len() >= 32,
+                "secret_key must be at least 32 bytes (64 hex characters)"
+            );
+            key
+        }
+        None => data.secret_key().await?,
+    };
+    let state = AppState::new(config, store, data, mailer, http, secret);
     audit::spawn_retention(state.clone());
     let router = api::router(state.clone(), opts.extra_api_routes, opts.extra_routes);
     Ok(App { state, router })

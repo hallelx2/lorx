@@ -1,6 +1,6 @@
 //! Who is asking, from where: recorded on sessions and audit events.
 
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 
 use axum::{
     extract::{ConnectInfo, FromRequestParts},
@@ -23,39 +23,60 @@ impl FromRequestParts<AppState> for RequestContext {
         parts: &mut Parts,
         state: &AppState,
     ) -> Result<Self, Self::Rejection> {
-        // X-Forwarded-For is only believed behind a proxy the operator vouches for.
-        let forwarded = state
-            .config
-            .auth
-            .trust_forwarded_for
-            .then(|| {
-                parts
-                    .headers
-                    .get("x-forwarded-for")
-                    .and_then(|v| v.to_str().ok())
-            })
-            .flatten()
-            .and_then(|v| v.split(',').next())
-            .map(|s| s.trim().to_owned())
-            .filter(|s| !s.is_empty());
+        Ok(Self::from_parts(parts, state))
+    }
+}
+
+/// The client's address: the connection's peer, or, behind `proxy_hops` trusted proxies, the
+/// entry those proxies appended to `X-Forwarded-For`. Entries further left are whatever the
+/// client sent and are never believed. Anything that does not parse as an IP falls back to the
+/// peer.
+pub fn client_ip(
+    forwarded_for: Option<&str>,
+    peer: Option<IpAddr>,
+    proxy_hops: usize,
+) -> Option<IpAddr> {
+    if proxy_hops == 0 {
+        return peer;
+    }
+    let mut chain: Vec<&str> = forwarded_for
+        .unwrap_or("")
+        .split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect();
+    peer?;
+    // The last proxy connected to us: its address is the peer, the client's is before it.
+    chain.push("peer");
+    let idx = chain.len().checked_sub(1 + proxy_hops);
+    match idx.and_then(|i| chain.get(i)) {
+        Some(&entry) => entry.parse::<IpAddr>().ok().or(peer),
+        None => peer,
+    }
+}
+
+impl RequestContext {
+    pub fn from_parts(parts: &Parts, state: &AppState) -> Self {
+        let forwarded = parts
+            .headers
+            .get("x-forwarded-for")
+            .and_then(|v| v.to_str().ok());
         let peer = parts
             .extensions
             .get::<ConnectInfo<SocketAddr>>()
-            .map(|c| c.0.ip().to_string());
+            .map(|c| c.0.ip());
         let user_agent = parts
             .headers
             .get(header::USER_AGENT)
             .and_then(|v| v.to_str().ok())
             .map(|s| s.chars().take(400).collect());
-        Ok(Self {
-            ip: forwarded.or(peer),
+        Self {
+            ip: client_ip(forwarded, peer, state.config.auth.proxy_hops).map(|ip| ip.to_string()),
             user_agent,
             request_id: current_request_id(),
-        })
+        }
     }
-}
 
-impl RequestContext {
     /// "Firefox on Linux", "bit 0.3.1 on macOS", from the user agent; good enough to recognise
     /// a session in the list, not a fingerprint.
     pub fn device_name(&self) -> String {
@@ -114,6 +135,32 @@ mod tests {
             request_id: String::new(),
         }
         .device_name()
+    }
+
+    #[test]
+    fn client_ip_ignores_what_the_client_sends() {
+        use super::client_ip;
+        let peer = Some("10.0.0.2".parse().unwrap());
+        // No trusted proxies: the header is ignored.
+        assert_eq!(client_ip(Some("6.6.6.6"), peer, 0), peer);
+        // One proxy: it appended the real client last; spoofed entries to the left are ignored.
+        assert_eq!(
+            client_ip(Some("6.6.6.6, 203.0.113.9"), peer, 1),
+            Some("203.0.113.9".parse().unwrap())
+        );
+        assert_eq!(
+            client_ip(Some("203.0.113.9"), peer, 1),
+            Some("203.0.113.9".parse().unwrap())
+        );
+        // Two proxies.
+        assert_eq!(
+            client_ip(Some("6.6.6.6, 203.0.113.9, 10.0.0.1"), peer, 2),
+            Some("203.0.113.9".parse().unwrap())
+        );
+        // Garbage, or fewer hops than configured: fall back to the peer.
+        assert_eq!(client_ip(Some("x".repeat(500).as_str()), peer, 1), peer);
+        assert_eq!(client_ip(None, peer, 1), peer);
+        assert_eq!(client_ip(Some("203.0.113.9"), peer, 3), peer);
     }
 
     #[test]

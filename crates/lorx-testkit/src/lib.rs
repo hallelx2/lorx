@@ -52,6 +52,7 @@ pub struct Builder {
     extra_routes: Option<Router<AppState>>,
     request_timeout_ms: Option<u64>,
     configure: Vec<Box<dyn FnOnce(&mut Config) + Send>>,
+    mailer: Option<std::sync::Arc<dyn lorx_server::mail::Mailer>>,
 }
 
 impl Builder {
@@ -64,6 +65,12 @@ impl Builder {
     /// Adds routes at the root, outside `/api/v1` (no request timeout).
     pub fn routes(mut self, routes: Router<AppState>) -> Self {
         self.extra_routes = Some(routes);
+        self
+    }
+
+    /// Sends the server's mail somewhere else than `TestServer::mail` (e.g. a failing mailer).
+    pub fn mailer(mut self, m: std::sync::Arc<dyn lorx_server::mail::Mailer>) -> Self {
+        self.mailer = Some(m);
         self
     }
 
@@ -104,7 +111,10 @@ impl Builder {
         let app = lorx_server::build(
             config,
             BuildOptions {
-                mailer: Some(std::sync::Arc::new(mail.clone())),
+                mailer: Some(
+                    self.mailer
+                        .unwrap_or_else(|| std::sync::Arc::new(mail.clone())),
+                ),
                 extra_api_routes: self.extra_api_routes,
                 extra_routes: self.extra_routes,
             },

@@ -3,6 +3,7 @@
 
 pub mod context;
 pub mod csrf;
+pub mod device;
 pub mod password;
 pub mod ratelimit;
 pub mod session;

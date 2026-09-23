@@ -63,6 +63,7 @@ pub fn router(
             state.clone(),
             crate::auth::csrf::enforce,
         ))
+        .layer(from_fn_with_state(state.clone(), crate::audit::fallback))
         .layer(from_fn_with_state(limit, timeout));
 
     let state_for_cors = state.clone();

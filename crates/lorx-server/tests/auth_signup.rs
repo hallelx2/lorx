@@ -737,3 +737,384 @@ async fn closed_sign_up_refuses_new_accounts() {
         (StatusCode::FORBIDDEN, "signup_closed".into())
     );
 }
+
+// ---- the security review's findings, each pinned by a test ------------------------------------
+
+#[tokio::test]
+async fn a_squatter_cannot_pre_hijack_an_address() {
+    let server = TestServer::start().await;
+    // The squatter registers the victim's address with a password they know, and never verifies.
+    let squatter = server.web();
+    assert_eq!(
+        signup(&squatter, "squatter", "victim@lorx.test")
+            .await
+            .status(),
+        202
+    );
+    let squatter_code = latest_code(&server, "victim@lorx.test").await;
+
+    // The victim, in their own browser, uses the code from their inbox: it is not theirs to use,
+    // because the code only works with the squatter's browser nonce.
+    let victim = server.web();
+    let res = victim
+        .post(
+            "/api/v1/auth/verify-email",
+            json!({ "email": "victim@lorx.test", "code": squatter_code }),
+        )
+        .await;
+    assert_eq!(
+        error_code(res).await,
+        (StatusCode::BAD_REQUEST, "invalid_code".into()),
+        "no one is pulled into the squatter's account"
+    );
+
+    // The victim signs up for real: the unverified squat is replaced, not honoured.
+    let res = victim
+        .post(
+            "/api/v1/auth/signup",
+            json!({ "kind": "personal", "name": "Victim", "username": "victim", "email": "victim@lorx.test",
+                    "password": "the victim's own passphrase", "plan": "self", "accept_terms": true }),
+        )
+        .await;
+    assert_eq!(res.status(), 202);
+    let code = server
+        .mail
+        .wait_for("victim@lorx.test", Duration::from_secs(3), |m| {
+            m.subject.contains("is your Lorx code") && code_in(&m.subject) != squatter_code
+        })
+        .await
+        .map(|m| code_in(&m.subject))
+        .expect("a new code for the victim");
+    let res = victim
+        .post(
+            "/api/v1/auth/verify-email",
+            json!({ "email": "victim@lorx.test", "code": code }),
+        )
+        .await;
+    assert_eq!(res.status(), 200);
+    let me: Value = res.json().await.unwrap();
+    assert_eq!(me["username"], "victim");
+
+    // The squatter's password opens nothing, and their code is dead.
+    let res = squatter
+        .post(
+            "/api/v1/auth/signin",
+            json!({ "username_or_email": "squatter", "password": PASSWORD }),
+        )
+        .await;
+    assert_eq!(res.status(), 401);
+    let res = squatter
+        .post(
+            "/api/v1/auth/verify-email",
+            json!({ "email": "victim@lorx.test", "code": squatter_code }),
+        )
+        .await;
+    assert_eq!(res.status(), 400);
+}
+
+#[tokio::test]
+async fn guessing_codes_without_the_browser_nonce_reveals_and_burns_nothing() {
+    let server = TestServer::start().await;
+    let owner = server.web();
+    signup(&owner, "anna", "anna@lorx.test").await;
+    let code = latest_code(&server, "anna@lorx.test").await;
+    let attacker = server.web();
+    for guess in 0..8 {
+        let res = attacker
+            .post(
+                "/api/v1/auth/verify-email",
+                json!({ "email": "anna@lorx.test", "code": format!("{guess:06}") }),
+            )
+            .await;
+        assert_eq!(
+            error_code(res).await,
+            (StatusCode::BAD_REQUEST, "invalid_code".into())
+        );
+    }
+    // An address with no account answers exactly the same.
+    let res = attacker
+        .post(
+            "/api/v1/auth/verify-email",
+            json!({ "email": "ghost@lorx.test", "code": "123456" }),
+        )
+        .await;
+    assert_eq!(
+        error_code(res).await,
+        (StatusCode::BAD_REQUEST, "invalid_code".into())
+    );
+    // The owner's code still works.
+    let res = owner
+        .post(
+            "/api/v1/auth/verify-email",
+            json!({ "email": "anna@lorx.test", "code": code }),
+        )
+        .await;
+    assert_eq!(res.status(), 200);
+}
+
+#[tokio::test]
+async fn a_spoofed_forwarded_for_neither_dodges_limits_nor_breaks_anything() {
+    let server = TestServer::builder()
+        .configure(|c| c.auth.proxy_hops = 1)
+        .start()
+        .await;
+    let web = server.web();
+    // The proxy appended the real client (203.0.113.7); the client sent a fresh fake each time.
+    for i in 0..10 {
+        let res = web
+            .post_with(
+                "/api/v1/auth/password/forgot",
+                json!({ "email": "ghost@lorx.test" }),
+                &[("x-forwarded-for", format!("198.51.100.{i}, 203.0.113.7"))],
+            )
+            .await;
+        assert_eq!(res.status(), 202);
+    }
+    let res = web
+        .post_with(
+            "/api/v1/auth/password/forgot",
+            json!({ "email": "ghost@lorx.test" }),
+            &[("x-forwarded-for", "1.1.1.1, 203.0.113.7".into())],
+        )
+        .await;
+    assert_eq!(
+        res.status(),
+        429,
+        "the limit follows the real client, not the spoofed entry"
+    );
+
+    // Junk in the header falls back to the connection's address instead of failing.
+    let res = web
+        .post_with(
+            "/api/v1/auth/password/forgot",
+            json!({ "email": "ghost@lorx.test" }),
+            &[("x-forwarded-for", "x".repeat(300))],
+        )
+        .await;
+    assert_eq!(res.status(), 202);
+    let id = rid(&res);
+    let events = server.state.store.audit_by_request(&id).await.unwrap();
+    assert_eq!(events[0].ip.as_deref(), Some("127.0.0.1"));
+}
+
+#[tokio::test]
+async fn completing_a_reset_retires_every_other_link() {
+    let server = TestServer::builder().start().await;
+    verified(&server, "anna", "anna@lorx.test").await;
+    let web = server.web();
+    web.post(
+        "/api/v1/auth/password/forgot",
+        json!({ "email": "anna@lorx.test" }),
+    )
+    .await;
+    let first = reset_link(&server, "anna@lorx.test").await;
+    // A second request within the minute sends nothing more (quietly); after the store has a
+    // second link from another path, using one must kill the other. Make a second link directly.
+    let second_token = "second-token-for-this-test";
+    let user = server
+        .state
+        .store
+        .user_by_login("anna")
+        .await
+        .unwrap()
+        .unwrap();
+    server
+        .state
+        .store
+        .create_password_reset(
+            &user.id,
+            &lorx_server::auth::tokens::sha256_hex(second_token),
+            chrono::Duration::minutes(30),
+            None,
+        )
+        .await
+        .unwrap();
+    let res = web
+        .post(
+            "/api/v1/auth/password/reset",
+            json!({ "token": second_token, "password": "a brand new passphrase" }),
+        )
+        .await;
+    assert_eq!(res.status(), 204);
+    let res = web
+        .post(
+            "/api/v1/auth/password/reset",
+            json!({ "token": first, "password": "an attacker's passphrase" }),
+        )
+        .await;
+    assert_eq!(
+        error_code(res).await,
+        (StatusCode::BAD_REQUEST, "invalid_token".into())
+    );
+}
+
+#[tokio::test]
+async fn forgot_password_sends_at_most_one_email_a_minute_without_blocking_anyone() {
+    let server = TestServer::start().await;
+    verified(&server, "anna", "anna@lorx.test").await;
+    let web = server.web();
+    for _ in 0..4 {
+        assert_eq!(
+            web.post(
+                "/api/v1/auth/password/forgot",
+                json!({ "email": "anna@lorx.test" })
+            )
+            .await
+            .status(),
+            202
+        );
+    }
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    let resets = server
+        .mail
+        .sent()
+        .into_iter()
+        .filter(|m| m.subject.contains("Reset your Lorx password"))
+        .count();
+    assert_eq!(resets, 1);
+}
+
+#[tokio::test]
+async fn existing_owners_get_at_most_one_sign_up_notice_an_hour() {
+    let server = TestServer::start().await;
+    verified(&server, "anna", "anna@lorx.test").await;
+    for i in 0..3 {
+        assert_eq!(
+            signup(&server.web(), &format!("other{i}"), "anna@lorx.test")
+                .await
+                .status(),
+            202
+        );
+    }
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    let notices = server
+        .mail
+        .sent()
+        .into_iter()
+        .filter(|m| m.subject.contains("tried to sign up"))
+        .count();
+    assert_eq!(notices, 1);
+}
+
+#[tokio::test]
+async fn the_owners_browser_is_not_locked_out_by_someone_elses_guesses() {
+    let server = TestServer::start().await;
+    let owner = verified(&server, "anna", "anna@lorx.test").await;
+    let attacker = server.web();
+    for _ in 0..10 {
+        attacker
+            .post(
+                "/api/v1/auth/signin",
+                json!({ "username_or_email": "anna", "password": "guess" }),
+            )
+            .await;
+    }
+    // Guessing through the email counts against the same account.
+    let res = attacker
+        .post(
+            "/api/v1/auth/signin",
+            json!({ "username_or_email": "anna@lorx.test", "password": "guess" }),
+        )
+        .await;
+    assert_eq!(res.status(), 429);
+    // The owner's browser, which has signed in before, still gets in.
+    let res = owner
+        .post(
+            "/api/v1/auth/signin",
+            json!({ "username_or_email": "anna", "password": PASSWORD }),
+        )
+        .await;
+    assert_eq!(res.status(), 200);
+}
+
+struct FailingMailer;
+
+#[async_trait::async_trait]
+impl lorx_server::mail::Mailer for FailingMailer {
+    async fn send(&self, _: lorx_server::mail::Email) -> anyhow::Result<()> {
+        anyhow::bail!("provider down")
+    }
+}
+
+#[tokio::test]
+async fn a_mail_outage_at_sign_up_is_reported_and_audited() {
+    let server = TestServer::builder()
+        .mailer(std::sync::Arc::new(FailingMailer))
+        .start()
+        .await;
+    let res = signup(&server.web(), "anna", "anna@lorx.test").await;
+    let id = rid(&res);
+    assert_eq!(
+        error_code(res).await,
+        (StatusCode::BAD_GATEWAY, "mail_failed".into())
+    );
+    let events = server.state.store.audit_by_request(&id).await.unwrap();
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].action, "auth.signup");
+    assert_eq!(events[0].details["mail"], "failed");
+}
+
+#[tokio::test]
+async fn refused_requests_are_audited_too() {
+    let server = TestServer::start().await;
+    let web = server.web();
+    let invalid = web
+        .post("/api/v1/auth/signup", json!({ "kind": "personal", "name": "", "username": "-", "email": "x", "password": "x", "plan": "self", "accept_terms": false }))
+        .await;
+    let forged = web
+        .post_without_csrf(
+            "/api/v1/auth/signin",
+            json!({ "username_or_email": "a", "password": "b" }),
+        )
+        .await;
+    let mut last = None;
+    for _ in 0..31 {
+        last = Some(
+            web.post(
+                "/api/v1/auth/signin",
+                json!({ "username_or_email": "a", "password": "b" }),
+            )
+            .await,
+        );
+    }
+    let limited = last.unwrap();
+    assert_eq!(limited.status(), 429);
+    for (res, action, code) in [
+        (invalid, "auth.signup_rejected", "validation_failed"),
+        (forged, "auth.signin_rejected", "csrf_failed"),
+        (limited, "auth.signin_rejected", "rate_limited"),
+    ] {
+        let events = server
+            .state
+            .store
+            .audit_by_request(&rid(&res))
+            .await
+            .unwrap();
+        assert_eq!(events.len(), 1, "{action}");
+        assert_eq!(events[0].action, action);
+        assert_eq!(events[0].details["code"], code);
+    }
+}
+
+#[tokio::test]
+async fn accounts_that_never_verify_are_cleaned_up() {
+    let server = TestServer::start().await;
+    signup(&server.web(), "abandoned", "abandoned@lorx.test").await;
+    verified(&server, "anna", "anna@lorx.test").await;
+    let removed = server
+        .state
+        .store
+        .delete_unverified_before(chrono::Utc::now() + chrono::Duration::seconds(1))
+        .await
+        .unwrap();
+    assert_eq!(removed, 1);
+    assert!(
+        !server
+            .state
+            .store
+            .username_exists("abandoned")
+            .await
+            .unwrap()
+    );
+    assert!(server.state.store.username_exists("anna").await.unwrap());
+}

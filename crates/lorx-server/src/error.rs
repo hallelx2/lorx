@@ -27,6 +27,10 @@ pub fn current_request_id() -> String {
     REQUEST_ID.try_with(Clone::clone).unwrap_or_default()
 }
 
+/// The error code of an error response, for middleware (the audit fallback reads it).
+#[derive(Debug, Clone)]
+pub struct ErrorCode(pub String);
+
 #[derive(Debug)]
 pub struct ApiError {
     status: StatusCode,
@@ -157,6 +161,7 @@ impl ApiError {
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
         let retry_after = self.retry_after;
+        let code = ErrorCode(self.code.to_string());
         let body = ErrorBody {
             error: ErrorDetail {
                 code: self.code.into_owned(),
@@ -167,6 +172,7 @@ impl IntoResponse for ApiError {
             },
         };
         let mut res = (self.status, Json(body)).into_response();
+        res.extensions_mut().insert(code);
         if let Some(secs) = retry_after
             && let Ok(v) = axum::http::HeaderValue::from_str(&secs.to_string())
         {

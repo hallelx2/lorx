@@ -39,7 +39,7 @@
         "tags": [
           "auth"
         ],
-        "summary": "Emails a single-use reset link if the address has a verified account. Always answers 202,\nin the same time either way (the email is sent in the background).",
+        "summary": "Emails a single-use reset link if the address has a verified account. Always answers 202,\nin the same time either way (the email is sent in the background). At most one email per\naddress per minute; asking again sooner quietly sends nothing.",
         "operationId": "password_forgot",
         "requestBody": {
           "content": {
@@ -70,7 +70,7 @@
         "tags": [
           "auth"
         ],
-        "summary": "Sets a new password with a reset link's token. The link works once; every session is\nsigned out.",
+        "summary": "Sets a new password with a reset link's token. The link works once, every other reset link\nof the account stops working, and every session is signed out.",
         "operationId": "password_reset",
         "requestBody": {
           "content": {
@@ -120,7 +120,7 @@
         "tags": [
           "auth"
         ],
-        "summary": "Emails a new code if the address belongs to an unverified account. Always answers 202.",
+        "summary": "Emails a new code if the address belongs to an unverified account; the code works in this\nbrowser. Always answers 202 and sets the same cookie either way.",
         "operationId": "resend_code",
         "requestBody": {
           "content": {
@@ -185,7 +185,7 @@
             }
           },
           "403": {
-            "description": "`email_not_verified`: a new code was emailed",
+            "description": "`email_not_verified`: a new code was emailed, for this browser",
             "content": {
               "application/json": {
                 "schema": {
@@ -195,6 +195,7 @@
             }
           },
           "429": {
+            "description": "Too many attempts from this address, or too many wrong passwords on this account from browsers it has not signed in on",
             "content": {
               "application/json": {
                 "schema": {
@@ -223,7 +224,7 @@
         "tags": [
           "auth"
         ],
-        "summary": "Creates an unverified account and emails a 6-digit code. An address that already has an\naccount gets the same answer (its owner is emailed instead), so sign-up does not reveal\nwhich emails are registered.",
+        "summary": "Creates an unverified account and emails a 6-digit code, which works only in this browser.\nAn address that already has a verified account gets the same answer (its owner is emailed\ninstead); an address held only by an unverified account is taken over by this sign-up.",
         "operationId": "signup",
         "requestBody": {
           "content": {
@@ -263,6 +264,16 @@
                 }
               }
             }
+          },
+          "502": {
+            "description": "`mail_failed`: the account exists but the code could not be sent; use resend-code",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           }
         }
       }
@@ -272,7 +283,7 @@
         "tags": [
           "auth"
         ],
-        "summary": "Confirms the emailed code, verifies the account and signs it in.",
+        "summary": "Confirms the emailed code, verifies the account and signs it in. Works only in the browser\nthat received the code (it holds the matching nonce cookie).",
         "operationId": "verify_email",
         "requestBody": {
           "content": {
@@ -296,7 +307,7 @@
             }
           },
           "400": {
-            "description": "`invalid_code`, or `code_expired` (request a new one)",
+            "description": "`invalid_code`, or `code_expired` after too many wrong tries (request a new one)",
             "content": {
               "application/json": {
                 "schema": {

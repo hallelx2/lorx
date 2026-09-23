@@ -43,6 +43,9 @@ pub struct Config {
     pub request_timeout_ms: u64,
     /// The web app's URL, for links in emails (password reset). Defaults to `public_url`.
     pub web_url: Option<String>,
+    /// 32+ random bytes, hex-encoded, that sign device cookies. Unset: generated once and kept in
+    /// `<data_dir>/secret.key`. Set it explicitly when several servers share one database.
+    pub secret_key: Option<String>,
     /// Browser origins allowed to call the API with credentials, when the web app is served
     /// from a different origin than the API (e.g. `https://lorx.example.com`). Empty: same
     /// origin only.
@@ -71,8 +74,13 @@ pub struct AuthConfig {
     pub reset_ttl_secs: i64,
     /// Refuse passwords found in known breaches (Have I Been Pwned, k-anonymity).
     pub breach_check: bool,
-    /// Believe `X-Forwarded-For` for the client IP. Only behind a proxy you control.
-    pub trust_forwarded_for: bool,
+    /// How many reverse proxies you run in front of Lorx (e.g. 1 for nginx or a Cloudflare
+    /// tunnel). The client IP is then read from `X-Forwarded-For` that many hops from the right,
+    /// the entries your proxies appended; anything further left is client-supplied and ignored.
+    /// 0 (the default) ignores the header and uses the connection's address.
+    pub proxy_hops: usize,
+    /// Accounts that never verify their email are deleted after this many days.
+    pub unverified_ttl_days: i64,
     pub audit_retention_days: i64,
 }
 
@@ -106,7 +114,8 @@ impl Default for AuthConfig {
             resend_cooldown_secs: 30,
             reset_ttl_secs: 30 * 60,
             breach_check: true,
-            trust_forwarded_for: false,
+            proxy_hops: 0,
+            unverified_ttl_days: 7,
             audit_retention_days: 365,
         }
     }
@@ -148,6 +157,7 @@ impl Default for Config {
             otlp_endpoint: None,
             request_timeout_ms: 30_000,
             web_url: None,
+            secret_key: None,
             cors_origins: Vec::new(),
             log: LogConfig::default(),
             auth: AuthConfig::default(),

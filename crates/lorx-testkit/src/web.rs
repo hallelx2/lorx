@@ -78,6 +78,20 @@ impl WebClient {
         req.send().await.expect("request")
     }
 
+    /// POST with extra headers (e.g. X-Forwarded-For as a proxy would add it).
+    pub async fn post_with(&self, path: &str, body: Value, headers: &[(&str, String)]) -> Response {
+        let token = self.csrf_token().await;
+        let mut req = self
+            .http
+            .post(self.url(path))
+            .header("x-csrf-token", token)
+            .json(&body);
+        for (k, v) in headers {
+            req = req.header(*k, v);
+        }
+        req.send().await.expect("request")
+    }
+
     pub async fn post(&self, path: &str, body: Value) -> Response {
         self.send(Method::POST, path, Some(body)).await
     }
