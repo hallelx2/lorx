@@ -277,3 +277,23 @@ Built for Step 2 (HAL-1429) with token authentication (HAL-1431).
 - A deleted repository is gone for git: no token can read or push it.
 
 **Isolation.** git runs with the server's controlled environment (no system or global config, no prompts), against `<data>/repos/<id>.git` by id. The pusher's username is the reflog identity, with a `users.noreply` address.
+
+## Device sign-in
+
+Built in Step 1a (HAL-1480): how `bit auth login` and the phone app sign in, by RFC 8628.
+
+**The flow.**
+1. The device calls `POST /oauth/device/code` with its client id (`bit` or `lorx-mobile`) and what it is (`bit 0.3.1`, host, OS, architecture). It gets a secret `device_code` to poll with and a `user_code` like `WDJB-MJHT` to show, valid for 15 minutes.
+2. The person opens `/device`, signed in, and sees the request: the client, where it came from, what approving grants and what it can never do. Approving needs step-up. The device may offer its SSH public key, which is validated and added to the account for signing commits.
+3. The device polls `POST /oauth/token`. Until then it gets `authorization_pending`; faster than the interval, `slow_down` (and the interval grows by 5 seconds); after a denial, `access_denied`; after 15 minutes, `expired_token`. Once approved, one poll receives the tokens and the code is spent.
+
+**Codes.** User codes are 8 letters from 20 consonants (no vowels, so no words), typed with or without the dash, in any case. Looking one up needs a signed-in session and is limited to 20 per account per 15 minutes, against guessing.
+
+**Tokens and sessions.** Approval creates a named session ("bit 0.3.1 on hallelx2-mbp", method `device_code`), which Step 1b's device list shows and revokes.
+- The access token (`lorx_at_`, an hour) is a `tokens` row tied to the session: it dies with the session.
+- The refresh token (`lorx_rt_`) keeps the device signed in for 30 days from its last use. It rotates on every use and belongs to a family; presenting a used one revokes the family and the session, so a stolen token dies the moment either party uses it after the other.
+- `POST /oauth/revoke` (RFC 7009) signs the device out; a password reset signs out every device with every other session.
+
+**What a device may do:** push and pull code, open and update change requests, run reviews and ci and read their logs, read issues and releases. It sees the whole profile at `/me`, as the person at that machine. It can never change settings, secrets or access, manage tokens, create or delete repositories, or step up: those need a browser session.
+
+**The OAuth endpoints** take form-encoded bodies (as RFC 6749 specifies) or JSON, need no CSRF header (they read no cookies), and answer errors in the RFC's own shape, `{ "error", "error_description" }`, which OAuth clients expect.

@@ -157,12 +157,24 @@ pub enum RepoScope {
 pub enum TokenKind {
     /// A personal access token (`lorx_pat_`).
     Pat,
+    /// A short-lived access token a device received through the device flow (`lorx_at_`),
+    /// tied to that device's session.
+    Access,
 }
 
 impl TokenKind {
     pub fn as_str(&self) -> &'static str {
         match self {
             TokenKind::Pat => "pat",
+            TokenKind::Access => "access",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "pat" => Some(TokenKind::Pat),
+            "access" => Some(TokenKind::Access),
+            _ => None,
         }
     }
 }
@@ -185,6 +197,8 @@ pub struct Token {
     pub last_used_at: Option<DateTime<Utc>>,
     pub last_used_ip: Option<String>,
     pub revoked_at: Option<DateTime<Utc>>,
+    /// For an access token: the device session it belongs to. It dies with that session.
+    pub session_id: Option<String>,
 }
 
 impl Token {

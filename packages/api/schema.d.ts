@@ -183,6 +183,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/device/{user_code}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A device waiting for approval, by the code shown on it. */
+        get: operations["show"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/device/{user_code}/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Approves a waiting device (needs step-up). Optionally adds its SSH key for signing. */
+        post: operations["approve"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/device/{user_code}/deny": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Denies a waiting device: its code stops working at once. */
+        post: operations["deny"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/health": {
         parameters: {
             query?: never;
@@ -214,6 +265,60 @@ export interface paths {
         get: operations["me"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/oauth/device/code": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Starts a device sign-in (RFC 8628 §3.1). */
+        post: operations["device_code"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/oauth/revoke": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Signs a device out (RFC 7009): revokes the session the token belongs to, with all its
+         *     tokens. Always answers 200, as the RFC asks, so it reveals nothing about the token.
+         */
+        post: operations["revoke"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/oauth/token": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Exchanges a device code (RFC 8628 §3.4) or a refresh token (RFC 6749 §6) for tokens. */
+        post: operations["token"];
         delete?: never;
         options?: never;
         head?: never;
@@ -379,6 +484,10 @@ export interface components {
     schemas: {
         /** @enum {string} */
         AccessLevel: "none" | "read" | "write";
+        ApproveRequest: {
+            /** @description The device's public SSH key (`ssh-ed25519 AAAA… comment`), to add for signing commits. */
+            ssh_signing_key?: string | null;
+        };
         Check: {
             /** @description For the database: `sqlite` or `postgres`. */
             backend?: string | null;
@@ -386,6 +495,13 @@ export interface components {
             latency_ms: number;
             /** @description `ok` or `failing`. Causes are logged, not returned. */
             status: string;
+        };
+        ClientInfo: {
+            arch?: string;
+            host?: string;
+            name?: string;
+            os?: string;
+            version?: string;
         };
         CloneUrls: {
             /** @description `https://<host>/{owner}/{repo}.git` */
@@ -399,6 +515,64 @@ export interface components {
         CsrfToken: {
             /** @description Send this in the `x-csrf-token` header on every POST, PUT, PATCH and DELETE. */
             token: string;
+        };
+        DeviceClientOut: {
+            arch: string;
+            host: string;
+            id: string;
+            name: string;
+            os: string;
+            version: string;
+        };
+        DeviceCodeRequest: {
+            client?: components["schemas"]["ClientInfo"] | null;
+            client_arch?: string | null;
+            client_host?: string | null;
+            /** @description `bit` or `lorx-mobile`. */
+            client_id: string;
+            /** @description Form-encoded equivalents of `client`. */
+            client_name?: string | null;
+            client_os?: string | null;
+            client_version?: string | null;
+            /**
+             * @description Space-separated scopes requested. Informational: a device always receives the device
+             *     capabilities (see the module docs).
+             */
+            scope?: string | null;
+        };
+        DeviceCodeResponse: {
+            /** @description Secret: keep it on the device and poll with it. */
+            device_code: string;
+            /** Format: int64 */
+            expires_in: number;
+            /**
+             * Format: int32
+             * @description Poll no more often than this many seconds.
+             */
+            interval: number;
+            /** @description Show this: `WDJB-MJHT`. */
+            user_code: string;
+            verification_uri: string;
+            /** @description The same page with the code filled in. */
+            verification_uri_complete: string;
+        };
+        DeviceRequestOut: {
+            /** Format: date-time */
+            asked_at: string;
+            /** @description What it can never do: `settings`, `secrets`, `access`. */
+            cannot: string[];
+            client: components["schemas"]["DeviceClientOut"];
+            /** Format: date-time */
+            expires_at: string;
+            /** @description The address the request came from. */
+            ip?: string | null;
+            /**
+             * @description What approving grants: `code:write`, `change_requests:write`, `review`, `runs:write`,
+             *     `ssh_signing_key`.
+             */
+            requested_capabilities: string[];
+            /** @description `WDJB-MJHT` */
+            user_code: string;
         };
         EmailRequest: {
             email: string;
@@ -551,6 +725,10 @@ export interface components {
             password: string;
             token: string;
         };
+        RevokeRequest: {
+            /** @description An access or refresh token of this device. */
+            token: string;
+        };
         /** @enum {string} */
         ScopeWord: "all_mine";
         SecurityEvent: {
@@ -650,6 +828,29 @@ export interface components {
              * @default none
              */
             runs: components["schemas"]["AccessLevel"];
+        };
+        TokenRequest: {
+            client_id?: string | null;
+            device_code?: string | null;
+            /** @description `urn:ietf:params:oauth:grant-type:device_code` or `refresh_token`. */
+            grant_type: string;
+            refresh_token?: string | null;
+        };
+        TokenResponse: {
+            /** @description `lorx_at_…`, for `Authorization: Bearer` and as the git password. */
+            access_token: string;
+            /** Format: int64 */
+            expires_in: number;
+            /**
+             * @description `lorx_rt_…`: exchange it for a new pair before or after the access token expires.
+             *     Single use.
+             */
+            refresh_token: string;
+            scope: string;
+            /** @description Whether the device's SSH key was added for signing at approval. */
+            ssh_key_added: boolean;
+            /** @description `Bearer` */
+            token_type: string;
         };
         TokenScope: {
             /** @description `all_mine`, `repo` or `org` */
@@ -997,6 +1198,144 @@ export interface operations {
             };
         };
     };
+    show: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                user_code: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeviceRequestOut"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description `code_expired` */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    approve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                user_code: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ApproveRequest"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description `step_up_required` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The SSH key is not usable */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    deny: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                user_code: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     health: {
         parameters: {
             query?: never;
@@ -1052,6 +1391,87 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
+            };
+        };
+    };
+    device_code: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeviceCodeRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeviceCodeResponse"];
+                };
+            };
+            /** @description RFC 6749 error: `invalid_client`, `invalid_request` */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    revoke: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RevokeRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    token: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TokenRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TokenResponse"];
+                };
+            };
+            /** @description RFC 6749/8628 error: `authorization_pending`, `slow_down`, `access_denied`, `expired_token`, `invalid_grant`, `unsupported_grant_type` */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

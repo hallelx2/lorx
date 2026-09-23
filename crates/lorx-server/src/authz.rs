@@ -12,7 +12,7 @@ use axum::{
     extract::FromRequestParts,
     http::{StatusCode, request::Parts},
 };
-use lorx_core::{Level, Repo, RepoScope, Session, Token, User, Visibility};
+use lorx_core::{Level, Repo, RepoScope, Session, Token, TokenKind, User, Visibility};
 
 use crate::{
     auth::{
@@ -66,14 +66,27 @@ impl Principal {
         secret: &str,
         ip: Option<&str>,
     ) -> Result<Option<Principal>, ApiError> {
-        if parse_secret(secret) != Some(SecretKind::Pat) {
-            return Ok(None);
-        }
+        let kind = match parse_secret(secret) {
+            Some(SecretKind::Pat) => TokenKind::Pat,
+            Some(SecretKind::Access) => TokenKind::Access,
+            // Refresh tokens only ever go to the token endpoint.
+            _ => return Ok(None),
+        };
         let Some(token) = state.store.token_by_hash(&sha256_hex(secret)).await? else {
             return Ok(None);
         };
-        if !token.live_at(chrono::Utc::now()) {
+        if token.kind != kind || !token.live_at(chrono::Utc::now()) {
             return Ok(None);
+        }
+        // A device's access token lives only as long as its session: signing the device out
+        // (or a password reset) stops it at once.
+        if kind == TokenKind::Access {
+            let Some(session_id) = token.session_id.as_deref() else {
+                return Ok(None);
+            };
+            if state.store.live_session(session_id).await?.is_none() {
+                return Ok(None);
+            }
         }
         let Some(user) = state
             .store
@@ -382,6 +395,7 @@ mod tests {
                 last_used_at: None,
                 last_used_ip: None,
                 revoked_at: None,
+                session_id: None,
             },
         }
     }

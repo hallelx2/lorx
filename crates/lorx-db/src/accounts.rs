@@ -124,6 +124,10 @@ fn email(m: emails::Model) -> Email {
     }
 }
 
+pub(crate) fn session_model(m: sessions::Model) -> Session {
+    session(m)
+}
+
 fn session(m: sessions::Model) -> Session {
     Session {
         id: m.id,

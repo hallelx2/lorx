@@ -11,6 +11,7 @@
 
 mod accounts;
 pub mod admin;
+mod devices;
 mod entity;
 mod migration;
 mod repos;
@@ -19,6 +20,10 @@ mod tokens;
 
 pub use accounts::{
     NewAuditEvent, NewPendingSignup, NewSession, PendingSignup, key as normalise_key,
+};
+pub use devices::{
+    DeviceAuthorization, DeviceClient, DeviceStatus, NewDeviceAuthorization, NewSshKey, Poll,
+    Refresh,
 };
 pub use migration::Migrator;
 pub use repos::NewRepo;

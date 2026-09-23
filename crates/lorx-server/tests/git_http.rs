@@ -339,6 +339,7 @@ async fn an_expired_token_is_refused_by_git() {
             },
             ttl: chrono::Duration::seconds(-1),
             max_lifetime: chrono::Duration::days(365),
+            session_id: None,
         })
         .await
         .unwrap();

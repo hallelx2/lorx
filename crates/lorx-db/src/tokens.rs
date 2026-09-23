@@ -18,6 +18,8 @@ pub struct NewToken<'a> {
     pub permissions: Permissions,
     pub ttl: Duration,
     pub max_lifetime: Duration,
+    /// For an access token: its device session.
+    pub session_id: Option<&'a str>,
 }
 
 fn token(m: tokens::Model) -> Token {
@@ -29,7 +31,7 @@ fn token(m: tokens::Model) -> Token {
     Token {
         id: m.id,
         user_id: m.user_id,
-        kind: TokenKind::Pat,
+        kind: TokenKind::parse(&m.kind).unwrap_or(TokenKind::Pat),
         name: m.name,
         last4: m.last4,
         repo_scope,
@@ -41,6 +43,7 @@ fn token(m: tokens::Model) -> Token {
         last_used_at: m.last_used_at,
         last_used_ip: m.last_used_ip,
         revoked_at: m.revoked_at,
+        session_id: m.session_id,
     }
 }
 
@@ -69,6 +72,7 @@ impl Store {
             last_used_at: Set(None),
             last_used_ip: Set(None),
             revoked_at: Set(None),
+            session_id: Set(t.session_id.map(str::to_owned)),
         }
         .insert(&self.db)
         .await?;
@@ -85,19 +89,22 @@ impl Store {
             .map(token))
     }
 
-    /// One of `user_id`'s tokens.
+    /// One of `user_id`'s personal access tokens.
     pub async fn token_of(&self, user_id: &str, id: &str) -> Result<Option<Token>, Error> {
         Ok(tokens::Entity::find_by_id(id.to_owned())
             .filter(tokens::Column::UserId.eq(user_id))
+            .filter(tokens::Column::Kind.eq(TokenKind::Pat.as_str()))
             .one(&self.db)
             .await?
             .map(token))
     }
 
-    /// Every token of `user_id`, newest first.
+    /// Every personal access token of `user_id`, newest first (device access tokens belong to
+    /// their sessions and are not listed).
     pub async fn tokens_of(&self, user_id: &str) -> Result<Vec<Token>, Error> {
         Ok(tokens::Entity::find()
             .filter(tokens::Column::UserId.eq(user_id))
+            .filter(tokens::Column::Kind.eq(TokenKind::Pat.as_str()))
             .order_by_desc(tokens::Column::Id)
             .all(&self.db)
             .await?

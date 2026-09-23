@@ -52,7 +52,10 @@ pub fn new_token() -> String {
 pub async fn enforce(State(state): State<AppState>, req: Request, next: Next) -> Response {
     let unsafe_method = !matches!(*req.method(), Method::GET | Method::HEAD | Method::OPTIONS);
     let bearer = crate::auth::session::bearer_token(req.headers()).is_some();
-    if unsafe_method && !bearer {
+    // The OAuth endpoints never read cookies (devices authenticate with codes and tokens in
+    // the body), so there is no ambient credential to forge.
+    let oauth = req.uri().path().starts_with("/api/v1/oauth/");
+    if unsafe_method && !bearer && !oauth {
         let jar = CookieJar::from_headers(req.headers());
         let cookie = token_from(&jar, &state);
         let header = req

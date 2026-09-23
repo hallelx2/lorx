@@ -1,11 +1,14 @@
 pub mod audit_events;
+pub mod device_authorizations;
 pub mod emails;
 pub mod instance;
 pub mod password_credentials;
 pub mod password_resets;
 pub mod pending_signups;
+pub mod refresh_tokens;
 pub mod repos;
 pub mod sessions;
+pub mod ssh_keys;
 pub mod step_ups;
 pub mod tokens;
 pub mod users;
