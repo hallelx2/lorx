@@ -32,7 +32,7 @@ use axum::{
 use axum_extra::extract::cookie::{Cookie, CookieJar, SameSite};
 use chrono::Duration as ChronoDuration;
 use lorx_core::{Actor, SignInMethod, User};
-use lorx_db::{Error as DbError, NewPendingSignup, NewSession};
+use lorx_db::{Error as DbError, NewPendingSignup, NewSession, PendingSignup};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use utoipa::ToSchema;
@@ -51,9 +51,11 @@ use crate::{
     state::AppState,
 };
 
-/// Sign-in attempts per account per 15 minutes from browsers not known to the account.
-const ACCOUNT_ATTEMPTS: u32 = 10;
-const ACCOUNT_WINDOW: Duration = Duration::from_secs(900);
+/// Sign-in attempts per login name per 15 minutes from browsers not known to the account.
+const LOGIN_ATTEMPTS: u32 = 10;
+const LOGIN_WINDOW: Duration = Duration::from_secs(900);
+/// Sign-up codes mailed to one address per hour, across every pending sign-up for it.
+const CODE_MAILS_PER_ADDRESS: u32 = 5;
 
 /// Names that cannot be usernames because routes or roles use them.
 const RESERVED: &[&str] = &[
@@ -105,19 +107,22 @@ const RESERVED: &[&str] = &[
     "www",
 ];
 
+/// A per-IP limit. These fail open when the limiter is saturated (see `auth::ratelimit`): the
+/// per-login and per-address limits behind them still hold.
 fn limit(state: &AppState, key: String, max: u32, window_secs: u64) -> Result<(), ApiError> {
     state
         .limits
-        .hit(&key, max, Duration::from_secs(window_secs))
+        .hit_or_pass(&key, max, Duration::from_secs(window_secs))
         .map_err(ApiError::rate_limited)
 }
 
-/// Whether a silent, per-address throttle allows another email now (never an error: telling
-/// the caller would reveal whether the address has an account).
-fn mail_allowed(state: &AppState, key: String, window_secs: u64) -> bool {
+/// Whether a silent throttle allows another email now (never an error: telling the caller
+/// would reveal whether the address has an account). Fails closed: a saturated limiter sends
+/// nothing rather than anything.
+fn mail_allowed(state: &AppState, key: String, max: u32, window_secs: u64) -> bool {
     state
         .limits
-        .hit(&key, 1, Duration::from_secs(window_secs))
+        .hit(&key, max, Duration::from_secs(window_secs))
         .is_ok()
 }
 
@@ -370,38 +375,18 @@ pub async fn signup(
         .await
         .map_err(ApiError::internal)?;
     let nonce = random_token();
-    let accepted = Json(SignupAccepted {
-        pending_verification: true,
-        email: email.clone(),
-    });
-
-    if let Some((owner, _)) = state.store.user_by_email(&email).await? {
-        // At most one "someone tried to sign up" notice per address per hour.
-        let notify = mail_allowed(&state, format!("exists-mail:{}", owner.id), 3600);
-        if notify {
-            send_later(
-                &state,
-                templates::account_exists(&email, &state.config.web_base()),
-            );
-        }
-        audit::record(
-            &state,
-            &ctx,
-            Actor::Anonymous,
-            "auth.signup_existing_email",
-            Some(&owner.id),
-            json!({ "notified": notify }),
-        )
-        .await?;
-        return Ok((
-            StatusCode::ACCEPTED,
-            jar.add(nonce_cookie(&state, nonce)),
-            accepted,
-        ));
-    }
-
     let code = six_digit_code();
     let ttl = state.config.auth.code_ttl_secs;
+
+    // Both branches write the same row, set the same cookie and give the same answer. For an
+    // address that already has an account the row can never complete, and its code is never
+    // mailed: the owner is told someone tried instead. Everything verify and resend do with it
+    // (counting guesses, expiring, cooldowns) is identical, so neither reveals the difference.
+    let existing = state
+        .store
+        .user_by_email(&email)
+        .await?
+        .map(|(owner, _)| owner);
     let pending = state
         .store
         .create_pending_signup(NewPendingSignup {
@@ -414,28 +399,78 @@ pub async fn signup(
             password_hash: &hash,
             nonce_hash: &sha256_hex(&nonce),
             code_hash: &sha256_hex(&code),
+            existing_user_id: existing.as_ref().map(|o| o.id.as_str()),
             code_ttl: ChronoDuration::seconds(ttl),
             lifetime: ChronoDuration::hours(state.config.auth.signup_ttl_hours),
         })
         .await?;
-    send_later(
-        &state,
-        templates::signup_code(&email, name, &code, ttl / 60),
-    );
-    audit::record(
-        &state,
-        &ctx,
-        Actor::Anonymous,
-        "auth.signup",
-        None,
-        json!({ "pending": pending.id, "kind": req.kind, "plan": req.plan }),
-    )
-    .await?;
+    let sent = mail_pending(&state, &pending, &code);
+    match &existing {
+        Some(owner) => {
+            audit::record(
+                &state,
+                &ctx,
+                Actor::Anonymous,
+                "auth.signup_existing_email",
+                Some(&owner.id),
+                json!({ "pending": pending.id, "notified": sent }),
+            )
+            .await?
+        }
+        None => {
+            audit::record(
+                &state,
+                &ctx,
+                Actor::Anonymous,
+                "auth.signup",
+                None,
+                json!({ "pending": pending.id, "kind": req.kind, "plan": req.plan, "sent": sent }),
+            )
+            .await?
+        }
+    }
     Ok((
         StatusCode::ACCEPTED,
         jar.add(nonce_cookie(&state, nonce)),
-        accepted,
+        Json(SignupAccepted {
+            pending_verification: true,
+            email,
+        }),
     ))
+}
+
+/// Mails what a pending sign-up's address should get, behind silent per-address throttles:
+/// the code, or, when the address already has an account, a notice to its owner. Returns
+/// whether anything was sent.
+fn mail_pending(state: &AppState, pending: &PendingSignup, code: &str) -> bool {
+    match &pending.existing_user_id {
+        Some(owner) => {
+            let ok = mail_allowed(state, format!("mail:exists:{owner}"), 1, 3600);
+            if ok {
+                send_later(
+                    state,
+                    templates::account_exists(&pending.email, &state.config.web_base()),
+                );
+            }
+            ok
+        }
+        None => {
+            let key = format!("mail:code:{}", lorx_db::normalise_key(&pending.email));
+            let ok = mail_allowed(state, key, CODE_MAILS_PER_ADDRESS, 3600);
+            if ok {
+                send_later(
+                    state,
+                    templates::signup_code(
+                        &pending.email,
+                        &pending.name,
+                        code,
+                        state.config.auth.code_ttl_secs / 60,
+                    ),
+                );
+            }
+            ok
+        }
+    }
 }
 
 // ---- verify email ----------------------------------------------------------------------------
@@ -458,6 +493,7 @@ pub struct VerifyEmailRequest {
         (status = 200, description = "The account is created and signed in; the session cookie is set", body = Me),
         (status = 400, description = "`invalid_code`, or `code_expired` after too many wrong tries (ask for a new one)", body = ErrorBody),
         (status = 409, description = "`username_taken` or `email_taken`: someone else verified first", body = ErrorBody),
+        (status = 503, description = "`account_created`: the account exists but the session could not start; sign in", body = ErrorBody),
         (status = 429, body = ErrorBody),
     )
 )]
@@ -518,7 +554,11 @@ pub async fn verify_email(
             "Too many wrong tries. Ask for a new code.",
         ));
     }
-    if !constant_time_eq(&sha256_hex(req.code.trim()), &pending.code_hash) {
+    // A sign-up for an address that already had an account never completes; its code was never
+    // sent, and it answers exactly like a wrong guess.
+    if !constant_time_eq(&sha256_hex(req.code.trim()), &pending.code_hash)
+        || pending.existing_user_id.is_some()
+    {
         audit::record(
             &state,
             &ctx,
@@ -578,11 +618,12 @@ pub async fn verify_email(
         }
         Err(e) => return Err(e.into()),
     };
-    if pending.plan == "cloud" {
-        state.store.join_waitlist(&pending.email, "cloud").await?;
-    }
-    let [session, known] =
-        start_session(&state, &ctx, &user, SignInMethod::EmailCode, false).await?;
+    // The account now exists (and a cloud sign-up is on the waitlist). If starting the session
+    // fails, say so plainly: the code is used up, and the way on is to sign in.
+    let [session, known] = start_session(&state, &ctx, &user, SignInMethod::EmailCode, false).await.map_err(|e| {
+        tracing::error!(error = ?e, user = %user.id, "account created but the session could not start");
+        ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "account_created", "Your account is ready, but we couldn't sign you in. Sign in to continue.")
+    })?;
     audit::record(
         &state,
         &ctx,
@@ -629,7 +670,7 @@ pub async fn resend_code(
     if let Some(p) = &pending {
         let a = &state.config.auth;
         let code = six_digit_code();
-        sent = state
+        let reissued = state
             .store
             .reissue_pending_code(
                 &p.id,
@@ -639,12 +680,7 @@ pub async fn resend_code(
                 a.max_code_sends,
             )
             .await?;
-        if sent {
-            send_later(
-                &state,
-                templates::signup_code(&p.email, &p.name, &code, a.code_ttl_secs / 60),
-            );
-        }
+        sent = reissued && mail_pending(&state, p, &code);
     }
     let details = json!({ "pending": pending.as_ref().map(|p| p.id.clone()), "sent": sent });
     audit::record(
@@ -698,24 +734,23 @@ pub async fn signin(
     };
 
     let user = state.store.user_by_login(&req.username_or_email).await?;
-    // The lockout belongs to the account, however it is named (username or any email). Every
-    // attempt is counted before the password is checked, so a parallel burst cannot exceed it.
-    // Browsers that have signed in to the account before are exempt, so an attacker cannot lock
-    // the owner out.
+    // The lockout belongs to the login name as typed (normalised), counted before the password
+    // is checked so a parallel burst cannot exceed it. Keying on the account instead would let
+    // anyone test whether an email and a username share an account (exhaust one, try the
+    // other). An account with n names therefore allows n × 10 guesses per window. Browsers that
+    // have signed in to the account before are exempt, so an attacker cannot lock the owner out
+    // of them. A saturated limiter refuses rather than switch the lockout off.
     let known = user
         .as_ref()
         .is_some_and(|u| device::is_known(&state, &jar, u));
     if !known {
-        let key = match &user {
-            Some(u) => format!("signin:acct:{}", u.id),
-            None => format!(
-                "signin:login:{}",
-                lorx_db::normalise_key(&req.username_or_email)
-            ),
-        };
+        let key = format!(
+            "signin:login:{}",
+            lorx_db::normalise_key(&req.username_or_email)
+        );
         state
             .limits
-            .hit(&key, ACCOUNT_ATTEMPTS, ACCOUNT_WINDOW)
+            .hit(&key, LOGIN_ATTEMPTS, LOGIN_WINDOW)
             .map_err(ApiError::rate_limited)?;
     }
 
@@ -823,7 +858,7 @@ pub async fn password_forgot(
     let mut sent = false;
     if let Some((user, addr)) = &target
         && user.disabled_at.is_none()
-        && mail_allowed(&state, format!("forgot-mail:{}", user.id), 60)
+        && mail_allowed(&state, format!("mail:forgot:{}", user.id), 1, 60)
     {
         let token = random_token();
         let ttl = state.config.auth.reset_ttl_secs;
@@ -863,7 +898,8 @@ pub struct ResetRequest {
 }
 
 /// Sets a new password with a reset link's token. The link works once; every other reset link,
-/// every session and every known-device cookie of the account stops working.
+/// every session and every known-device cookie of the account stops working, and this browser
+/// becomes the account's one known device (so the owner cannot be locked out of it).
 #[utoipa::path(
     post,
     path = "/auth/password/reset",
@@ -879,8 +915,9 @@ pub struct ResetRequest {
 pub async fn password_reset(
     State(state): State<AppState>,
     ctx: RequestContext,
+    jar: CookieJar,
     Json(req): Json<ResetRequest>,
-) -> ApiResult<StatusCode> {
+) -> ApiResult<(CookieJar, StatusCode)> {
     limit(&state, format!("reset:ip:{}", ip_key(&ctx)), 20, 3600)?;
     let invalid = || {
         ApiError::bad_request(
@@ -958,7 +995,7 @@ pub async fn password_reset(
         return Err(invalid());
     }
     state.store.set_password_hash(&user.id, &hash).await?;
-    state.store.rotate_security_stamp(&user.id).await?;
+    let stamp = state.store.rotate_security_stamp(&user.id).await?;
     let retired = state.store.retire_password_resets(&user.id).await?;
     let revoked = state.store.revoke_sessions(&user.id, None).await?;
     if let Some(p) = &primary {
@@ -976,7 +1013,14 @@ pub async fn password_reset(
         json!({ "sessions_revoked": revoked, "other_links_retired": retired }),
     )
     .await?;
-    Ok(StatusCode::NO_CONTENT)
+    let user = User {
+        security_stamp: stamp,
+        ..user
+    };
+    Ok((
+        jar.add(device::cookie(&state, &user)),
+        StatusCode::NO_CONTENT,
+    ))
 }
 
 #[cfg(test)]

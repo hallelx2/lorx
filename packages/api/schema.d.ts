@@ -57,7 +57,8 @@ export interface paths {
         put?: never;
         /**
          * Sets a new password with a reset link's token. The link works once; every other reset link,
-         *     every session and every known-device cookie of the account stops working.
+         *     every session and every known-device cookie of the account stops working, and this browser
+         *     becomes the account's one known device (so the owner cannot be locked out of it).
          */
         post: operations["password_reset"];
         delete?: never;
@@ -623,6 +624,15 @@ export interface operations {
                 };
             };
             429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description `account_created`: the account exists but the session could not start; sign in */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

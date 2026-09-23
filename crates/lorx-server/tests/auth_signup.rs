@@ -1056,14 +1056,13 @@ async fn the_owners_browser_is_not_locked_out_by_someone_elses_guesses() {
             )
             .await;
     }
-    // Guessing through the email counts against the same account.
     let res = attacker
         .post(
             "/api/v1/auth/signin",
-            json!({ "username_or_email": "anna@lorx.test", "password": "guess" }),
+            json!({ "username_or_email": "ANNA", "password": "guess" }),
         )
         .await;
-    assert_eq!(res.status(), 429);
+    assert_eq!(res.status(), 429, "the name is normalised");
     // The owner's browser, which has signed in before, still gets in.
     let res = owner
         .post(
@@ -1072,6 +1071,32 @@ async fn the_owners_browser_is_not_locked_out_by_someone_elses_guesses() {
         )
         .await;
     assert_eq!(res.status(), 200);
+}
+
+#[tokio::test]
+async fn the_lockout_does_not_link_an_email_to_a_username() {
+    let server = TestServer::start().await;
+    verified(&server, "anna", "anna@lorx.test").await;
+    let attacker = server.web();
+    for email in ["anna@lorx.test", "other@lorx.test"] {
+        for _ in 0..10 {
+            attacker
+                .post(
+                    "/api/v1/auth/signin",
+                    json!({ "username_or_email": email, "password": "guess" }),
+                )
+                .await;
+        }
+    }
+    // Exhausting the email changes nothing for the username, whether or not they share an
+    // account.
+    let res = attacker
+        .post(
+            "/api/v1/auth/signin",
+            json!({ "username_or_email": "anna", "password": "guess" }),
+        )
+        .await;
+    assert_eq!(res.status(), 401);
 }
 
 struct FailingMailer;
@@ -1238,24 +1263,24 @@ async fn a_strangers_resend_neither_mails_nor_burns_the_owners_code() {
     let owner = server.web();
     signup(&owner, "anna", "anna@lorx.test").await;
     let code = latest_code(&server, "anna@lorx.test").await;
-    let stranger = server.web();
+    // One stranger has no sign-up at all; another has their own pending sign-up for the very
+    // same address.
+    let bare = server.web();
+    let rival = server.web();
+    signup(&rival, "rival", "anna@lorx.test").await;
     for _ in 0..3 {
-        let res = stranger
-            .post(
-                "/api/v1/auth/resend-code",
-                json!({ "email": "anna@lorx.test" }),
-            )
-            .await;
-        assert_eq!(res.status(), 202);
+        for who in [&bare, &rival] {
+            let res = who
+                .post(
+                    "/api/v1/auth/resend-code",
+                    json!({ "email": "anna@lorx.test" }),
+                )
+                .await;
+            assert_eq!(res.status(), 202);
+        }
     }
     tokio::time::sleep(Duration::from_millis(300)).await;
-    let codes = server
-        .mail
-        .sent()
-        .into_iter()
-        .filter(|m| m.subject.contains("is your Lorx code"))
-        .count();
-    assert_eq!(codes, 1, "nothing was sent for the stranger");
+    // The owner's code is untouched: only the owner's browser could replace it.
     assert_eq!(verify(&owner, "anna@lorx.test", &code).await.status(), 200);
 }
 
@@ -1329,26 +1354,25 @@ async fn an_expired_code_can_be_replaced_while_the_sign_up_lives() {
 }
 
 #[tokio::test]
-async fn a_password_reset_retires_known_device_cookies() {
+async fn a_password_reset_moves_the_known_device_to_the_resetting_browser() {
     let server = TestServer::start().await;
-    // The owner's browser is known to the account (it verified there).
-    let owner = verified(&server, "anna", "anna@lorx.test").await;
-    owner
-        .post(
-            "/api/v1/auth/password/forgot",
-            json!({ "email": "anna@lorx.test" }),
-        )
-        .await;
+    // The old browser is known to the account (it verified there).
+    let old = verified(&server, "anna", "anna@lorx.test").await;
+    old.post(
+        "/api/v1/auth/password/forgot",
+        json!({ "email": "anna@lorx.test" }),
+    )
+    .await;
     let token = reset_link(&server, "anna@lorx.test").await;
-    let res = server
-        .web()
+    let resetting = server.web();
+    let res = resetting
         .post(
             "/api/v1/auth/password/reset",
             json!({ "token": token, "password": "a brand new passphrase" }),
         )
         .await;
     assert_eq!(res.status(), 204);
-    // Someone exhausts the account's attempts from elsewhere...
+    // Someone exhausts the login's attempts from elsewhere...
     let attacker = server.web();
     for _ in 0..10 {
         attacker
@@ -1358,15 +1382,19 @@ async fn a_password_reset_retires_known_device_cookies() {
             )
             .await;
     }
-    // ...and the old device cookie no longer exempts anyone: a copy of it taken before the reset
-    // is worth nothing.
-    let res = owner
-        .post(
-            "/api/v1/auth/signin",
-            json!({ "username_or_email": "anna", "password": "a brand new passphrase" }),
-        )
-        .await;
-    assert_eq!(res.status(), 429);
+    let signin = json!({ "username_or_email": "anna", "password": "a brand new passphrase" });
+    // ...a device cookie from before the reset (perhaps a stolen copy) exempts nobody...
+    assert_eq!(
+        old.post("/api/v1/auth/signin", signin.clone())
+            .await
+            .status(),
+        429
+    );
+    // ...and the browser that completed the reset still gets in.
+    assert_eq!(
+        resetting.post("/api/v1/auth/signin", signin).await.status(),
+        200
+    );
 }
 
 #[tokio::test]
@@ -1453,4 +1481,112 @@ async fn a_flood_of_refused_requests_writes_one_event_a_minute() {
         written += server.state.store.audit_by_request(id).await.unwrap().len();
     }
     assert_eq!(written, 1, "the first of the burst is kept");
+}
+
+#[tokio::test]
+async fn verify_and_resend_cannot_tell_a_registered_address_from_a_free_one() {
+    let server = TestServer::builder()
+        .configure(|c| c.auth.resend_cooldown_secs = 0)
+        .start()
+        .await;
+    verified(&server, "anna", "anna@lorx.test").await;
+    let mut answers = Vec::new();
+    for (name, email) in [("someone", "anna@lorx.test"), ("fresh", "free@lorx.test")] {
+        let web = server.web();
+        let res = signup(&web, name, email).await;
+        let cookies = cookie_names(&res);
+        let mut seen = vec![res.status().as_u16().to_string(), cookies.join(",")];
+        for _ in 0..6 {
+            let (status, code) = error_code(verify(&web, email, "000000").await).await;
+            seen.push(format!("{status}:{code}"));
+        }
+        let res = web.post("/api/v1/auth/resend-code", json!({})).await;
+        seen.push(res.status().as_u16().to_string());
+        let (status, code) = error_code(verify(&web, email, "000000").await).await;
+        seen.push(format!("{status}:{code}"));
+        answers.push(seen);
+    }
+    // "000000" could be the free address's real code, one time in a million.
+    if !answers[1].iter().any(|a| a.starts_with("200")) {
+        assert_eq!(answers[0], answers[1]);
+    }
+    assert_eq!(
+        answers[0][7], "400 Bad Request:code_expired",
+        "{:?}",
+        answers[0]
+    );
+}
+
+#[tokio::test]
+async fn a_registered_address_is_never_taken_over_by_a_second_sign_up() {
+    let server = TestServer::start().await;
+    verified(&server, "anna", "anna@lorx.test").await;
+    let web = server.web();
+    signup(&web, "someone", "anna@lorx.test").await;
+    // No code was ever mailed for this sign-up; even the right one would not complete it.
+    let pending = server.state.store.user_by_login("someone").await.unwrap();
+    assert!(pending.is_none());
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let codes = server
+        .mail
+        .sent()
+        .into_iter()
+        .filter(|m| m.subject.contains("is your Lorx code"))
+        .count();
+    assert_eq!(codes, 1, "only anna's own code, from her sign-up");
+}
+
+#[tokio::test]
+async fn one_address_gets_at_most_five_codes_an_hour() {
+    let server = TestServer::start().await;
+    for i in 0..7 {
+        signup(&server.web(), &format!("flood{i}"), "target@lorx.test").await;
+    }
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    let codes = server
+        .mail
+        .sent()
+        .into_iter()
+        .filter(|m| m.to == "target@lorx.test")
+        .count();
+    assert_eq!(codes, 5);
+}
+
+#[tokio::test]
+async fn sign_up_takes_as_long_for_a_registered_address_as_for_a_free_one() {
+    let server = TestServer::start().await;
+    verified(&server, "anna", "anna@lorx.test").await;
+    let mut taken = Vec::new();
+    let mut free = Vec::new();
+    // Four rounds: with the verified sign-up, nine sign-ups stay inside the per-IP limit of ten
+    // an hour.
+    for i in 0..4 {
+        let t = Instant::now();
+        assert_eq!(
+            signup(&server.web(), &format!("a{i}"), "anna@lorx.test")
+                .await
+                .status(),
+            202
+        );
+        taken.push(t.elapsed());
+        let t = Instant::now();
+        assert_eq!(
+            signup(
+                &server.web(),
+                &format!("b{i}"),
+                &format!("free{i}@lorx.test")
+            )
+            .await
+            .status(),
+            202
+        );
+        free.push(t.elapsed());
+    }
+    taken.sort();
+    free.sort();
+    let (a, b) = (taken[1].as_secs_f64(), free[1].as_secs_f64());
+    assert!(
+        a.max(b) / a.min(b) < 1.5,
+        "median registered {a:.3}s vs free {b:.3}s"
+    );
 }

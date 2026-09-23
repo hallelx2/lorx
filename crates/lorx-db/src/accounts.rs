@@ -31,6 +31,8 @@ pub struct NewPendingSignup<'a> {
     pub password_hash: &'a str,
     pub nonce_hash: &'a str,
     pub code_hash: &'a str,
+    /// The account that already holds this address, if any (see [`PendingSignup::existing_user_id`]).
+    pub existing_user_id: Option<&'a str>,
     /// How long the current code works.
     pub code_ttl: Duration,
     /// How long the sign-up itself lasts, however many codes are sent.
@@ -46,6 +48,10 @@ pub struct PendingSignup {
     pub name: String,
     pub plan: String,
     pub code_hash: String,
+    /// The account that already held this address at sign-up. Such a sign-up behaves like any
+    /// other (its code counts guesses, expires and can be resent) but never completes, so it
+    /// reveals nothing about the address.
+    pub existing_user_id: Option<String>,
     pub sends: i32,
     pub created_at: DateTime<Utc>,
     pub last_sent_at: DateTime<Utc>,
@@ -96,6 +102,7 @@ fn pending(m: pending_signups::Model) -> PendingSignup {
         name: m.name,
         plan: m.plan,
         code_hash: m.code_hash,
+        existing_user_id: m.existing_user_id,
         sends: m.sends,
         created_at: m.created_at,
         last_sent_at: m.last_sent_at,
@@ -175,6 +182,7 @@ impl Store {
             team_name: Set(p.team_name.map(str::to_owned)),
             plan: Set(p.plan.to_owned()),
             password_hash: Set(p.password_hash.to_owned()),
+            existing_user_id: Set(p.existing_user_id.map(str::to_owned)),
             nonce_hash: Set(p.nonce_hash.to_owned()),
             code_hash: Set(p.code_hash.to_owned()),
             attempts: Set(0),
@@ -264,25 +272,30 @@ impl Store {
     }
 
     /// Turns a proven sign-up into an account, atomically: the pending row is consumed and the
-    /// verified user, email and password are created, or nothing happens. Fails with
-    /// [`Error::UsernameTaken`] / [`Error::EmailTaken`] when someone else verified first, and
-    /// [`Error::PendingGone`] when this sign-up was already used.
+    /// verified user, email and password are created (and, for the cloud plan, the waitlist
+    /// joined), or nothing happens. Fails with [`Error::UsernameTaken`] / [`Error::EmailTaken`]
+    /// when someone else verified first, and [`Error::PendingGone`] when this sign-up was already
+    /// used or can never complete.
     pub async fn complete_pending_signup(&self, id: &str) -> Result<(User, Email), Error> {
         let now = Utc::now();
         let txn = self.db.begin().await?;
-        let row = pending_signups::Entity::find_by_id(id.to_owned())
-            .one(&txn)
-            .await?
-            .ok_or(Error::PendingGone)?;
+        // Write first: on SQLite a deferred transaction that reads before writing can fail with
+        // SQLITE_BUSY_SNAPSHOT when another verification commits in between; one that starts
+        // with a write takes the write lock up front (waiting out the busy timeout instead).
         let consumed = pending_signups::Entity::update_many()
             .col_expr(pending_signups::Column::ConsumedAt, Expr::value(now))
             .filter(pending_signups::Column::Id.eq(id))
             .filter(pending_signups::Column::ConsumedAt.is_null())
+            .filter(pending_signups::Column::ExistingUserId.is_null())
             .exec(&txn)
             .await?;
         if consumed.rows_affected != 1 {
             return Err(Error::PendingGone);
         }
+        let row = pending_signups::Entity::find_by_id(id.to_owned())
+            .one(&txn)
+            .await?
+            .ok_or(Error::PendingGone)?;
         let u = users::ActiveModel {
             id: Set(new_id()),
             username: Set(row.username.clone()),
@@ -330,6 +343,17 @@ impl Store {
         }
         .insert(&txn)
         .await?;
+        if row.plan == "cloud" {
+            waitlist_entries::Entity::insert(waitlist_entries::ActiveModel {
+                id: Set(new_id()),
+                email_key: Set(row.email_key.clone()),
+                plan: Set(row.plan.clone()),
+                created_at: Set(now),
+            })
+            .on_conflict_do_nothing_on([waitlist_entries::Column::EmailKey])
+            .exec(&txn)
+            .await?;
+        }
         txn.commit().await?;
         Ok((user(u), email(e)))
     }

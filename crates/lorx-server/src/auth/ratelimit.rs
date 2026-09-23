@@ -1,12 +1,19 @@
-//! Fixed-window rate limits, per key ("signin:ip:1.2.3.4", "signin:acct:<user id>"). In
-//! memory, per server process.
+//! Fixed-window rate limits, per key, in memory, per server process.
 //!
-//! Expired windows are swept at most once a minute, so a flood of distinct keys costs one
-//! sweep per minute rather than a scan on every request. Memory is bounded twice over: keys are
-//! capped in length (longer ones are hashed), and past `MAX_KEYS` live windows a new key is not
-//! tracked (it is let through and logged) rather than growing the map. Per-IP limits are checked
-//! first everywhere, and IPv6 clients are limited per /64, which caps how fast one client can
-//! create keys at all.
+//! A key is `<namespace>:<purpose>:<subject>`, e.g. `signin:ip:1.2.3.4` or
+//! `signin:login:anna`. Its first two segments name its namespace, and every namespace has its
+//! own map and its own cap, so junk in one (random logins, rotating IPv6 prefixes) can never
+//! push out another (an account's lockout counter).
+//!
+//! Memory is bounded three ways: keys are capped in length (longer ones are hashed), each
+//! namespace holds at most `MAX_KEYS_PER_NAMESPACE` live windows, and expired windows are swept
+//! at most once a minute (and at most once a second for a namespace that is full).
+//!
+//! **What happens when a namespace is full is the caller's choice.** [`RateLimiter::hit`] fails
+//! closed: the new key is refused until a window expires, because letting it through would switch
+//! the limit off exactly when someone is flooding it (the account lockout, mail throttles, the
+//! audit dedupe). [`RateLimiter::hit_or_pass`] fails open, for per-IP limits: refusing every new
+//! address would turn a flood into an outage, and the per-account limits behind them still hold.
 
 use std::{
     collections::HashMap,
@@ -14,8 +21,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// Live windows at most. Past this, new keys go untracked until the next sweep.
-const MAX_KEYS: usize = 200_000;
+/// Live windows per namespace at most.
+const MAX_KEYS_PER_NAMESPACE: usize = 100_000;
 /// Keys longer than this are replaced by their hash.
 const MAX_KEY_LEN: usize = 96;
 
@@ -37,94 +44,188 @@ fn bounded(key: &str) -> std::borrow::Cow<'_, str> {
     .into()
 }
 
+/// The first two `:`-separated segments of a key.
+fn namespace(key: &str) -> &str {
+    let mut ends = key.match_indices(':').map(|(i, _)| i);
+    match (ends.next(), ends.next()) {
+        (Some(_), Some(second)) => &key[..second],
+        _ => key,
+    }
+}
+
 struct Window {
     start: Instant,
     len: Duration,
     count: u32,
 }
 
+impl Window {
+    fn live(&self, now: Instant) -> bool {
+        now.duration_since(self.start) < self.len
+    }
+
+    fn remaining(&self, now: Instant) -> Duration {
+        self.len.saturating_sub(now.duration_since(self.start))
+    }
+}
+
+#[derive(Default)]
+struct Namespace {
+    windows: HashMap<String, Window>,
+    last_full_sweep: Option<Instant>,
+}
+
 pub struct RateLimiter {
     inner: Mutex<Inner>,
+    cap: usize,
 }
 
 struct Inner {
-    windows: HashMap<String, Window>,
+    namespaces: HashMap<String, Namespace>,
     last_sweep: Instant,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum WhenFull {
+    Refuse,
+    Pass,
 }
 
 impl Default for RateLimiter {
     fn default() -> Self {
-        Self {
-            inner: Mutex::new(Inner {
-                windows: HashMap::new(),
-                last_sweep: Instant::now(),
-            }),
-        }
+        Self::with_cap(MAX_KEYS_PER_NAMESPACE)
     }
 }
 
 impl RateLimiter {
-    fn with<R>(&self, f: impl FnOnce(&mut HashMap<String, Window>, Instant) -> R) -> R {
-        let now = Instant::now();
+    fn with_cap(cap: usize) -> Self {
+        Self {
+            inner: Mutex::new(Inner {
+                namespaces: HashMap::new(),
+                last_sweep: Instant::now(),
+            }),
+            cap,
+        }
+    }
+
+    fn inner(&self, now: Instant) -> std::sync::MutexGuard<'_, Inner> {
         let mut inner = self.inner.lock().expect("rate limiter lock");
         if now.duration_since(inner.last_sweep) >= Duration::from_secs(60) {
-            inner
-                .windows
-                .retain(|_, w| now.duration_since(w.start) < w.len);
+            for ns in inner.namespaces.values_mut() {
+                ns.windows.retain(|_, w| w.live(now));
+            }
+            inner.namespaces.retain(|_, ns| !ns.windows.is_empty());
             inner.last_sweep = now;
         }
-        f(&mut inner.windows, now)
+        inner
     }
 
     /// Counts one hit on `key`. Errs with the time until the window reopens once `max` hits
-    /// happened within `window`.
+    /// happened within `window`. If the key's namespace is full, a new key is refused too (with
+    /// the time until the soonest window there expires).
     pub fn hit(&self, key: &str, max: u32, window: Duration) -> Result<(), Duration> {
+        self.count(key, max, window, WhenFull::Refuse)
+    }
+
+    /// As [`hit`](Self::hit), but a new key in a full namespace is let through untracked.
+    pub fn hit_or_pass(&self, key: &str, max: u32, window: Duration) -> Result<(), Duration> {
+        self.count(key, max, window, WhenFull::Pass)
+    }
+
+    fn count(
+        &self,
+        key: &str,
+        max: u32,
+        window: Duration,
+        when_full: WhenFull,
+    ) -> Result<(), Duration> {
         let key = bounded(key);
-        self.with(|map, now| {
-            if !map.contains_key(key.as_ref()) && map.len() >= MAX_KEYS {
-                // Full even after this minute's sweep: sweep again now, and if every window is
-                // still live, let this one through untracked rather than grow without bound.
-                map.retain(|_, w| now.duration_since(w.start) < w.len);
-                if map.len() >= MAX_KEYS {
-                    tracing::warn!(keys = map.len(), "rate limiter full; request not tracked");
-                    return Ok(());
-                }
+        let now = Instant::now();
+        let cap = self.cap;
+        let mut inner = self.inner(now);
+        let ns = inner
+            .namespaces
+            .entry(namespace(&key).to_owned())
+            .or_default();
+        if !ns.windows.contains_key(key.as_ref()) && ns.windows.len() >= cap {
+            // Full: sweep this namespace now, but at most once a second, so a flood does not
+            // turn every request into a scan.
+            if ns
+                .last_full_sweep
+                .is_none_or(|t| now.duration_since(t) >= Duration::from_secs(1))
+            {
+                ns.windows.retain(|_, w| w.live(now));
+                ns.last_full_sweep = Some(now);
             }
-            let w = map.entry(key.into_owned()).or_insert(Window {
+            if ns.windows.len() >= cap {
+                let ns_name = namespace(&key);
+                return match when_full {
+                    WhenFull::Pass => {
+                        tracing::warn!(
+                            namespace = ns_name,
+                            "rate limiter namespace full; request let through untracked"
+                        );
+                        Ok(())
+                    }
+                    WhenFull::Refuse => {
+                        tracing::error!(
+                            namespace = ns_name,
+                            "rate limiter namespace full; request refused"
+                        );
+                        let soonest = ns
+                            .windows
+                            .values()
+                            .map(|w| w.remaining(now))
+                            .min()
+                            .unwrap_or(window);
+                        Err(soonest.max(Duration::from_secs(1)))
+                    }
+                };
+            }
+        }
+        let w = ns.windows.entry(key.into_owned()).or_insert(Window {
+            start: now,
+            len: window,
+            count: 0,
+        });
+        if !w.live(now) {
+            *w = Window {
                 start: now,
                 len: window,
                 count: 0,
-            });
-            if now.duration_since(w.start) >= w.len {
-                *w = Window {
-                    start: now,
-                    len: window,
-                    count: 0,
-                };
-            }
-            if w.count >= max {
-                return Err(w.len.saturating_sub(now.duration_since(w.start)));
-            }
-            w.count += 1;
-            Ok(())
-        })
+            };
+        }
+        if w.count >= max {
+            return Err(w.remaining(now));
+        }
+        w.count += 1;
+        Ok(())
     }
 
-    /// Whether `key` is over its limit, without counting a hit (for limits that only count
-    /// failures, such as wrong passwords).
+    /// Whether `key` is over its limit, without counting a hit.
     pub fn check(&self, key: &str, max: u32) -> Result<(), Duration> {
         let key = bounded(key);
-        self.with(|map, now| match map.get(key.as_ref()) {
-            Some(w) if now.duration_since(w.start) < w.len && w.count >= max => {
-                Err(w.len.saturating_sub(now.duration_since(w.start)))
-            }
+        let now = Instant::now();
+        let inner = self.inner(now);
+        match inner
+            .namespaces
+            .get(namespace(&key))
+            .and_then(|ns| ns.windows.get(key.as_ref()))
+        {
+            Some(w) if w.live(now) && w.count >= max => Err(w.remaining(now)),
             _ => Ok(()),
-        })
+        }
     }
 
     #[cfg(test)]
     fn len(&self) -> usize {
-        self.inner.lock().unwrap().windows.len()
+        self.inner
+            .lock()
+            .unwrap()
+            .namespaces
+            .values()
+            .map(|n| n.windows.len())
+            .sum()
     }
 
     #[cfg(test)]
@@ -180,36 +281,57 @@ mod tests {
             rl.inner
                 .lock()
                 .unwrap()
-                .windows
-                .keys()
+                .namespaces
+                .values()
+                .flat_map(|n| n.windows.keys())
                 .all(|k| k.len() <= 32 + 1 + 64)
         );
     }
 
     #[test]
-    fn a_full_limiter_sweeps_then_stops_tracking() {
-        let rl = RateLimiter::default();
-        {
-            let mut inner = rl.inner.lock().unwrap();
-            let now = Instant::now();
-            for i in 0..MAX_KEYS {
-                inner.windows.insert(
-                    format!("k{i}"),
-                    Window {
-                        start: now,
-                        len: Duration::from_secs(60),
-                        count: 1,
-                    },
-                );
-            }
+    fn namespaces_are_the_first_two_segments() {
+        assert_eq!(namespace("signin:ip:2001:db8::/64"), "signin:ip");
+        assert_eq!(namespace("signin:login:anna"), "signin:login");
+        assert_eq!(namespace("odd"), "odd");
+    }
+
+    #[test]
+    fn a_full_namespace_refuses_new_keys_but_keeps_counting_old_ones() {
+        let rl = RateLimiter::with_cap(3);
+        for i in 0..3 {
+            rl.hit(&format!("signin:login:k{i}"), 1, Duration::from_secs(60))
+                .unwrap();
         }
-        // Every window is live: the new key is let through and not stored.
+        let wait = rl
+            .hit("signin:login:target", 1, Duration::from_secs(60))
+            .unwrap_err();
+        assert!(
+            wait > Duration::from_secs(50),
+            "refused until a window frees up"
+        );
+        assert!(
+            rl.hit("signin:login:k0", 1, Duration::from_secs(60))
+                .is_err(),
+            "still counted"
+        );
+        // Other namespaces are untouched by the flood.
+        rl.hit("signin:acct:anna", 1, Duration::from_secs(60))
+            .unwrap();
+        // Lenient callers pass untracked.
         for _ in 0..3 {
-            rl.hit("new", 1, Duration::from_secs(60)).unwrap();
+            rl.hit_or_pass("signin:login:other", 1, Duration::from_secs(60))
+                .unwrap();
         }
-        assert_eq!(rl.len(), MAX_KEYS);
-        // An existing key is still counted.
-        assert!(rl.hit("k0", 1, Duration::from_secs(60)).is_err());
+        assert_eq!(rl.len(), 4);
+    }
+
+    #[test]
+    fn a_full_namespace_frees_up_as_windows_expire() {
+        let rl = RateLimiter::with_cap(2);
+        rl.hit("a:b:1", 1, Duration::from_millis(10)).unwrap();
+        rl.hit("a:b:2", 1, Duration::from_millis(10)).unwrap();
+        std::thread::sleep(Duration::from_millis(15));
+        rl.hit("a:b:3", 1, Duration::from_secs(60)).unwrap();
     }
 
     #[test]

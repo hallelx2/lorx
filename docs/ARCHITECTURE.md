@@ -160,7 +160,7 @@ Built in Step 1a (HAL-1478, HAL-1482).
 
 **Not revealing who has an account.**
 - An unknown account and a wrong password get the same 401. A dummy argon2 verification runs when there is no user, so response time does not differ.
-- Signing up with a registered address answers like success (the same body and cookies) and emails the owner instead, at most once an hour per address.
+- Signing up with a registered address does everything a new sign-up does (the same body, cookie, stored row and so timing), except that its code is never mailed and it can never complete. Verify and resend then behave identically for both, down to the guess limit and expiry. The owner is emailed instead, at most once an hour.
 - Sign-up, resend-code and forgot-password answer 202 whichever branch ran, send their mail in the background, and set the same cookies.
 - Verify-email gives one answer to every request whose browser nonce names no live sign-up, so it reveals nothing about an address.
 
@@ -169,6 +169,7 @@ Built in Step 1a (HAL-1478, HAL-1482).
 - **No pre-hijacking.** Registering your address with a password someone else knows gets them nothing. The code in your inbox is useless without their browser's nonce, so you cannot verify their account by accident, and their pending sign-up dies the moment you verify your own.
 - **Nobody can touch your pending sign-up.** Verify and resend act only on the sign-up the browser's nonce names, so a stranger can neither burn your code with guesses nor replace it with a resend.
 - **Lifetimes.** A code works for `auth.code_ttl_secs` (15 minutes) and 5 guesses. Resend replaces it, at most once per `auth.resend_cooldown_secs` and `auth.max_code_sends` times in all; a refused resend leaves the current code working. The sign-up itself lapses after `auth.signup_ttl_hours` (24), and used or lapsed rows are deleted hourly.
+- **Mail is throttled per address,** silently: at most 5 codes an hour to one address across all sign-ups for it, so nobody can flood a stranger's inbox.
 - **Mail outages are invisible.** Codes are sent in the background, so a provider failure answers the same as success; the user resends once it recovers.
 - **Cloud plans** join the waitlist at verification, never on an unproven address.
 
@@ -181,9 +182,9 @@ Built in Step 1a (HAL-1478, HAL-1482).
 **Rate limits.**
 - **Per IP:** fixed windows, in memory, swept once a minute.
 - **The client IP:** the connection's address. Behind `auth.proxy_hops` trusted proxies, it is instead the `X-Forwarded-For` entry those proxies appended (counted from the right), validated as an IP. Entries further left are whatever the client sent, and are ignored.
-- **Per account:** the wrong-password lockout (10 attempts per 15 minutes) keys on the account itself, whichever name was typed. Every attempt is counted atomically before the password is checked, so parallel guesses cannot exceed it. Browsers holding a known-device cookie for the account are exempt, so an attacker hammering an account slows themselves down but cannot lock its owner out.
-- **Known-device cookies** are HMAC-signed over the account id, its *security stamp* and the issue time, and expire after a year. A password reset rotates the stamp, so a device cookie copied before the reset stops exempting anyone.
-- **Bounded memory:** keys longer than 96 bytes are hashed, IPv6 clients are limited per /64, and past 200,000 live windows a new key goes untracked (and logged) instead of growing the map.
+- **Per login name:** the wrong-password lockout (10 attempts per 15 minutes) keys on the name typed, normalised. Keying it on the account would let anyone test whether an email and a username belong to the same account, so an account with n names allows n × 10 guesses per window. Every attempt is counted atomically before the password is checked, so parallel guesses cannot exceed it. Browsers holding a known-device cookie for the account are exempt, so an attacker hammering a name slows themselves down but cannot lock the owner out of browsers they have signed in on.
+- **Known-device cookies** are HMAC-signed over the account id, its *security stamp* and the issue time, and expire after a year. A password reset rotates the stamp, so a device cookie copied before the reset stops exempting anyone, and the browser that completed the reset receives the new one.
+- **Bounded memory:** keys longer than 96 bytes are hashed, and IPv6 clients are limited per /64. Each key namespace (`signin:login`, `signin:ip`, `mail:code`, ...) has its own map capped at 100,000 live windows, so a flood of junk in one cannot evict another. When a namespace is full, security limits (logins, mail throttles, audit dedupe) refuse new keys until a window expires, instead of switching off; only the per-IP limits let new keys through untracked, since refusing every new address would turn a flood into an outage.
 - **`X-Forwarded-For`** is read across every header line, joined in order, so a proxy that adds its own line is still counted from the right.
 - **The signing secret:** `secret_key`, or `<data_dir>/secret.key` generated on first start (mode 0600). The server refuses to start with a key under 32 bytes.
 

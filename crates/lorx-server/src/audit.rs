@@ -72,7 +72,7 @@ pub async fn fallback(State(state): State<AppState>, req: Request, next: Next) -
         // event per endpoint, source and error code per minute. The first of a burst is kept,
         // which is what an investigation needs.
         let dedupe = format!(
-            "audit-fallback:{endpoint}:{}:{}",
+            "audit:fallback:{endpoint}:{}:{}",
             crate::auth::context::limit_key_for_ip(ctx.ip.as_deref()),
             code.as_deref().unwrap_or("-")
         );

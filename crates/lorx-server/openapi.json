@@ -70,7 +70,7 @@
         "tags": [
           "auth"
         ],
-        "summary": "Sets a new password with a reset link's token. The link works once; every other reset link,\nevery session and every known-device cookie of the account stops working.",
+        "summary": "Sets a new password with a reset link's token. The link works once; every other reset link,\nevery session and every known-device cookie of the account stops working, and this browser\nbecomes the account's one known device (so the owner cannot be locked out of it).",
         "operationId": "password_reset",
         "requestBody": {
           "content": {
@@ -297,6 +297,16 @@
             }
           },
           "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`account_created`: the account exists but the session could not start; sign in",
             "content": {
               "application/json": {
                 "schema": {

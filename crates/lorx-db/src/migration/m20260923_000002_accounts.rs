@@ -65,6 +65,7 @@ enum PendingSignups {
     TeamName,
     Plan,
     PasswordHash,
+    ExistingUserId,
     NonceHash,
     CodeHash,
     Attempts,
@@ -298,6 +299,11 @@ impl MigrationTrait for Migration {
                     ColumnDef::new(PendingSignups::PasswordHash)
                         .text()
                         .not_null(),
+                )
+                .col(
+                    ColumnDef::new(PendingSignups::ExistingUserId)
+                        .string_len(26)
+                        .null(),
                 )
                 .col(s64(PendingSignups::NonceHash).unique_key().to_owned())
                 .col(s64(PendingSignups::CodeHash))

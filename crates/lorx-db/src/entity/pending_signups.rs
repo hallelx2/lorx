@@ -15,6 +15,9 @@ pub struct Model {
     pub plan: String,
     #[sea_orm(column_type = "Text")]
     pub password_hash: String,
+    /// Set when the address already had an account at sign-up: the row exists so this sign-up
+    /// behaves exactly like any other, but it can never complete.
+    pub existing_user_id: Option<String>,
     pub nonce_hash: String,
     pub code_hash: String,
     pub attempts: i32,
