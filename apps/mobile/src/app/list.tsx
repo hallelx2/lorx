@@ -32,7 +32,7 @@ export default function List() {
   let issues = ISSUES.filter((x) => issueMatch(x, f) && (!query || text(x).includes(query)));
   if (sort === "new") {
     crs = [...crs].sort((a, b) => b.n - a.n);
-    issues = [...issues].sort((a, b) => b.n.localeCompare(a.n));
+    issues = [...issues].sort((a, b) => b.n.localeCompare(a.n, undefined, { numeric: true }));
   }
   if (sort === "prio") issues = [...issues].sort((a, b) => a.p - b.p);
   const n = kind === "cr" ? crs.length : issues.length;

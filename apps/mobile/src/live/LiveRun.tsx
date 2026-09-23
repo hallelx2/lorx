@@ -27,7 +27,7 @@ export function activityFor(progress: number, startedAt: number): RunActivity {
 }
 
 export function LiveRun() {
-  const { run, progress, markRunDone, dismissRun } = useApp();
+  const { run, progress, markRunDone, dismissRun, cr, setCr } = useApp();
   const toast = useToast();
   const ready = useRef<Promise<boolean> | null>(null);
   const last = useRef({ at: 0, pct: -1, job: -1 });
@@ -48,7 +48,11 @@ export function LiveRun() {
     if (a.done) {
       if (!run.done) {
         markRunDone();
-        toast("ci #319 passed on feat/dag. #42 is ready to merge.", "d-okc");
+        // armed auto-merge merges now, on whatever screen you are on; otherwise the design's nudge
+        if (cr.autoMerge && !cr.merged) {
+          setCr((s) => ({ ...s, merged: true, autoMerge: false }));
+          toast("ci #319 passed. Merged #42 into main.", "i-merge");
+        } else if (!cr.merged) toast("ci #319 passed on feat/dag. #42 is ready to merge.", "d-okc");
         ready.current?.then((ok) => ok && adapter.finish(a, LINGER_MS));
       }
       return;
@@ -61,7 +65,7 @@ export function LiveRun() {
       last.current = { at: now, pct: a.pct, job };
       ready.current?.then((ok) => ok && adapter.show(a));
     }
-  }, [live, progress, run.start, run.done, markRunDone, toast]);
+  }, [live, progress, run.start, run.done, markRunDone, toast, cr.autoMerge, cr.merged, setCr]);
 
   // the design lets the passed island linger 7 s, then dismisses the run
   useEffect(() => {

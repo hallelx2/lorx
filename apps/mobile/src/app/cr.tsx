@@ -42,13 +42,7 @@ export default function ChangeRequest() {
   const done = progress >= 1;
   const cancelled = run.cancelled != null;
 
-  // Auto-merge is one piece of state: armed once, merged once, when ci #319 passes.
-  useEffect(() => {
-    if (cr.autoMerge && done && !cr.merged) {
-      setCr((s) => ({ ...s, merged: true, autoMerge: false }));
-      toast("ci #319 passed. Merged #42 into main.", "i-merge");
-    }
-  }, [cr.autoMerge, done, cr.merged, setCr, toast]);
+  // Auto-merge itself fires app-wide when ci #319 passes (src/live/LiveRun.tsx), wherever you are.
 
   const resolve = (id: string, applied: boolean) => {
     setCr((s) => ({ ...s, resolved: [...s.resolved, id], applied: applied ? [...s.applied, id] : s.applied }));
@@ -513,14 +507,16 @@ function MergeSheet({ open, onClose, onMerged }: { open: boolean; onClose: () =>
   const confirm = async () => {
     setStage("scan");
     let ok = true;
-    try {
-      const [hardware, enrolled] = await Promise.all([LocalAuthentication.hasHardwareAsync(), LocalAuthentication.isEnrolledAsync()]);
-      // the real biometric prompt when the phone has one set up; the design's scan otherwise
-      if (hardware && enrolled) ok = (await LocalAuthentication.authenticateAsync({ promptMessage: "Merge #42 into main" })).success;
-      else await new Promise((r) => setTimeout(r, 1100));
-    } catch {
-      await new Promise((r) => setTimeout(r, 1100));
-    }
+    // the real biometric prompt when the phone has one set up; the design's scan otherwise
+    const biometric = await Promise.all([LocalAuthentication.hasHardwareAsync(), LocalAuthentication.isEnrolledAsync()])
+      .then(([hardware, enrolled]) => hardware && enrolled)
+      .catch(() => false);
+    if (biometric) {
+      // a prompt that errors is a prompt that did not pass: never merge on an exception
+      ok = await LocalAuthentication.authenticateAsync({ promptMessage: "Merge #42 into main" })
+        .then((r) => r.success)
+        .catch(() => false);
+    } else await new Promise((r) => setTimeout(r, 1100));
     if (!ok) {
       setStage("slide");
       x.set(withTiming(0, { duration: 350 }));

@@ -40,7 +40,8 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
   const progress = run.cancelled ?? Math.min(1, (now - run.start) / RUN_DURATION);
   // stable actions: the value object changes every tick, these must not (timers depend on them)
   const restartRun = useCallback(() => setRun({ start: Date.now(), done: false, cancelled: null, dismissed: false }), []);
-  const cancelRun = useCallback(() => setRun((r) => ({ ...r, cancelled: Math.min(1, (Date.now() - r.start) / RUN_DURATION), dismissed: true })), []);
+  // a run that already finished stays passed: the cancel sheet can outlive the last job
+  const cancelRun = useCallback(() => setRun((r) => (r.done || Date.now() - r.start >= RUN_DURATION ? r : { ...r, cancelled: (Date.now() - r.start) / RUN_DURATION, dismissed: true })), []);
   const markRunDone = useCallback(() => setRun((r) => ({ ...r, done: true })), []);
   const dismissRun = useCallback(() => setRun((r) => ({ ...r, dismissed: true })), []);
   const setCr = useCallback((f: (c: Cr42) => Cr42) => setCrState(f), []);

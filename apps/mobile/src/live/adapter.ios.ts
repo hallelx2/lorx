@@ -4,11 +4,18 @@ import CiRunActivity from "./CiRunActivity";
 import type { LiveAdapter, RunActivity } from "./types";
 
 let current: LiveActivity<RunActivity> | null = null;
+/** Activities we ended. An ended one stays in getInstances() while it lingers on screen,
+ *  and updates to it are ignored, so a quick re-run must not adopt it. */
+const ended = new Set<string>();
 
-/** The one ci #319 activity: this process's, or one that outlived the last launch. */
+/** The one live ci #319 activity: this process's, or one that outlived the last launch. */
 function instance() {
-  if (!current) current = CiRunActivity.getInstances()[0] ?? null;
+  if (!current) current = CiRunActivity.getInstances().find((a) => !ended.has(a.getId())) ?? null;
   return current;
+}
+function endCurrent(live: LiveActivity<RunActivity>) {
+  ended.add(live.getId());
+  current = null;
 }
 
 export const adapter: LiveAdapter = {
@@ -28,13 +35,13 @@ export const adapter: LiveAdapter = {
   finish(a, lingerMs) {
     const live = instance();
     if (!live) return;
+    endCurrent(live);
     live.end(after(new Date(Date.now() + lingerMs)), a, new Date()).catch(() => {});
-    current = null;
   },
   clear() {
     const live = instance();
     if (!live) return;
+    endCurrent(live);
     live.end("immediate").catch(() => {});
-    current = null;
   },
 };

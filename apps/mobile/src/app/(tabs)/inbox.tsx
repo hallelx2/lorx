@@ -183,7 +183,7 @@ function SwipeRow({ item: i, index, first, unread, saved, clearing, onOpen, onDo
 
   useEffect(() => {
     if (clearing) {
-      const t = setTimeout(() => (x.set(withTiming(-420, { duration: 350, easing: EASE })), index * 45));
+      const t = setTimeout(() => x.set(withTiming(-420, { duration: 350, easing: EASE })), index * 45);
       return () => clearTimeout(t);
     }
   }, [clearing, index, x]);

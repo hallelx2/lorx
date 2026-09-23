@@ -308,7 +308,7 @@ export default function Agent() {
               const cur = i === snaps.length - 1;
               return (
                 <Cell
-                  key={o.w}
+                  key={`s${i + 1}`}
                   first={i === 0}
                   left={
                     <View style={{ width: 36, height: 36, borderRadius: 10, backgroundColor: cur ? c.fg : c.fill2, alignItems: "center", justifyContent: "center" }}>

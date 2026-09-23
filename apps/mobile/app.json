@@ -10,7 +10,6 @@
       "supportsTablet": false,
       "bundleIdentifier": "com.hallelx2.lorx",
       "infoPlist": {
-        "NSSupportsLiveActivitiesFrequentUpdates": true,
         "ITSAppUsesNonExemptEncryption": false
       }
     },
@@ -54,7 +53,12 @@
           "faceIDPermission": "Lorx uses Face ID to confirm merges and approvals."
         }
       ],
-      "expo-widgets"
+      [
+        "expo-widgets",
+        {
+          "frequentUpdates": true
+        }
+      ]
     ],
     "scheme": "lorx",
     "newArchEnabled": true,
