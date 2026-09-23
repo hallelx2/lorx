@@ -15,12 +15,12 @@ type Props = {
 /** Wires lorx.js and app.js behaviour, then the page's own script, as the design loads them. */
 export function AppPageBehaviors({ page, body = {} }: Props) {
   const router = useRouter();
-  useWiredPage(page, () => {
+  useWiredPage(page, (timers) => {
     const set = Object.entries(body);
     set.forEach(([k, v]) => (document.body.dataset[k] = v));
     const disposeSite = initSite();
     initApp((href) => router.push(href));
-    pageInits[page]?.();
+    pageInits[page]?.(timers);
     return () => {
       disposeSite();
       set.forEach(([k]) => delete document.body.dataset[k]);
