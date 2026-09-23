@@ -1203,12 +1203,11 @@
           "id",
           "username",
           "name",
-          "email",
           "emails",
-          "has_password",
           "second_factors",
           "identities",
-          "created_at"
+          "created_at",
+          "limited"
         ],
         "properties": {
           "created_at": {
@@ -1216,17 +1215,25 @@
             "format": "date-time"
           },
           "email": {
-            "type": "string",
-            "description": "The primary email address."
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The primary email address. Absent for a personal access token (see `limited`)."
           },
           "emails": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/MeEmail"
-            }
+            },
+            "description": "Empty for a personal access token."
           },
           "has_password": {
-            "type": "boolean"
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Absent for a personal access token."
           },
           "id": {
             "type": "string"
@@ -1237,6 +1244,10 @@
               "type": "string"
             },
             "description": "Connected sign-in identities, e.g. `github`."
+          },
+          "limited": {
+            "type": "boolean",
+            "description": "True when called with a personal access token: only the public profile is shown. A\ntoken is scoped to repositories, never to the account, so it does not see email\naddresses or sign-in methods."
           },
           "name": {
             "type": "string",

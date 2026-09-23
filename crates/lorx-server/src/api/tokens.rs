@@ -32,6 +32,11 @@ use crate::{
 };
 
 const CREATES_PER_HOUR: u32 = 30;
+
+/// Unicode bidirectional formatting characters, which can make text display in another order.
+fn is_bidi_control(c: char) -> bool {
+    matches!(c, '\u{061C}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
+}
 /// Renewal adds this much, up to a year after creation.
 const RENEW_BY_DAYS: i64 = 30;
 const MAX_LIFETIME_DAYS: i64 = 365;
@@ -267,6 +272,10 @@ pub async fn create(
     let name = req.name.trim();
     if name.is_empty() || name.chars().count() > 100 {
         fields.insert("name".into(), "Name it (up to 100 characters).".into());
+    } else if name.chars().any(|c| c.is_control() || is_bidi_control(c)) {
+        // Names appear in emails and lists: no line breaks or direction overrides that could
+        // make one read as something else.
+        fields.insert("name".into(), "Use printable characters only.".into());
     }
     if ![7, 30, 90, 365].contains(&req.expires_in_days) {
         fields.insert(

@@ -138,6 +138,8 @@ impl Store {
             .filter(tokens::Column::RevokedAt.is_null())
             .filter(tokens::Column::ExpiresAt.gt(now))
             .filter(tokens::Column::MaxExpiresAt.gte(new_expiry))
+            // Never shortens: of two concurrent renewals, the later expiry stands.
+            .filter(tokens::Column::ExpiresAt.lt(new_expiry))
             .exec(&self.db)
             .await?;
         Ok(res.rows_affected == 1)

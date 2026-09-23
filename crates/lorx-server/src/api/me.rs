@@ -16,15 +16,21 @@ pub struct Me {
     pub username: String,
     #[schema(example = "Halleluyah Oludele")]
     pub name: String,
-    /// The primary email address.
-    pub email: String,
+    /// The primary email address. Absent for a personal access token (see `limited`).
+    pub email: Option<String>,
+    /// Empty for a personal access token.
     pub emails: Vec<MeEmail>,
-    pub has_password: bool,
+    /// Absent for a personal access token.
+    pub has_password: Option<bool>,
     /// Second factors turned on: `totp`, `passkey` (Step 1b). Empty until then.
     pub second_factors: Vec<String>,
     /// Connected sign-in identities, e.g. `github`.
     pub identities: Vec<String>,
     pub created_at: chrono::DateTime<chrono::Utc>,
+    /// True when called with a personal access token: only the public profile is shown. A
+    /// token is scoped to repositories, never to the account, so it does not see email
+    /// addresses or sign-in methods.
+    pub limited: bool,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -46,11 +52,7 @@ pub async fn me_for(state: &AppState, user_id: &str) -> ApiResult<Me> {
         id: user.id,
         username: user.username,
         name: user.name,
-        email: emails
-            .iter()
-            .find(|e| e.primary)
-            .map(|e| e.address.clone())
-            .unwrap_or_default(),
+        email: emails.iter().find(|e| e.primary).map(|e| e.address.clone()),
         emails: emails
             .into_iter()
             .map(|e| MeEmail {
@@ -59,10 +61,11 @@ pub async fn me_for(state: &AppState, user_id: &str) -> ApiResult<Me> {
                 verified: e.verified_at.is_some(),
             })
             .collect(),
-        has_password,
+        has_password: Some(has_password),
         second_factors: Vec::new(),
         identities: Vec::new(),
         created_at: user.created_at,
+        limited: false,
     })
 }
 
@@ -77,6 +80,20 @@ pub async fn me_for(state: &AppState, user_id: &str) -> ApiResult<Me> {
     )
 )]
 pub async fn me(State(state): State<AppState>, principal: Principal) -> ApiResult<Json<Me>> {
-    let user = principal.user().ok_or_else(ApiError::unauthenticated)?;
-    Ok(Json(me_for(&state, &user.id).await?))
+    match &principal {
+        Principal::Anonymous => Err(ApiError::unauthenticated()),
+        Principal::Session { user, .. } => Ok(Json(me_for(&state, &user.id).await?)),
+        Principal::Token { user, .. } => Ok(Json(Me {
+            id: user.id.clone(),
+            username: user.username.clone(),
+            name: user.name.clone(),
+            email: None,
+            emails: Vec::new(),
+            has_password: None,
+            second_factors: Vec::new(),
+            identities: Vec::new(),
+            created_at: user.created_at,
+            limited: true,
+        })),
+    }
 }

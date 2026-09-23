@@ -554,3 +554,215 @@ async fn a_password_reset_leaves_tokens_working_and_lists_them() {
         changed.text
     );
 }
+
+// ---- the review's findings --------------------------------------------------------------
+
+#[tokio::test]
+async fn signing_out_ends_the_cookie_session_whatever_else_is_sent() {
+    let server = TestServer::start().await;
+    let anna = server.sign_up("anna").await;
+    let res = anna
+        .send_with(
+            Method::POST,
+            "/api/v1/auth/signout",
+            Some(json!({})),
+            &[("authorization", "Bearer garbage".into())],
+        )
+        .await;
+    assert_eq!(res.status(), 204);
+    let user = server
+        .state
+        .store
+        .user_by_username("anna")
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(
+        server
+            .state
+            .store
+            .live_sessions(&user.id)
+            .await
+            .unwrap()
+            .is_empty(),
+        "the server-side session is gone"
+    );
+}
+
+#[tokio::test]
+async fn a_token_sees_only_the_public_profile() {
+    let server = TestServer::start().await;
+    let anna = server.sign_up("anna").await;
+    let (_, secret) = token(&anna, json!("all_mine"), json!({ "issues": "read" })).await;
+    let me: Value = bearer(&server, Method::GET, "/api/v1/me", &secret, None)
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(me["username"], "anna");
+    assert_eq!(me["limited"], true);
+    assert!(me["email"].is_null() && me["has_password"].is_null());
+    assert_eq!(me["emails"], json!([]));
+    let full: Value = anna.get("/api/v1/me").await.json().await.unwrap();
+    assert_eq!(
+        (full["limited"].as_bool(), full["email"].as_str()),
+        (Some(false), Some("anna@lorx.test"))
+    );
+}
+
+#[tokio::test]
+async fn the_bearer_scheme_is_case_insensitive() {
+    let server = TestServer::start().await;
+    let anna = server.sign_up("anna").await;
+    let (_, secret) = token(&anna, json!("all_mine"), all_code("read")).await;
+    for scheme in ["bearer", "BEARER", "Bearer"] {
+        let get = reqwest::Client::new()
+            .get(server.url("/api/v1/me"))
+            .header("authorization", format!("{scheme} {secret}"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(get.status(), 200, "{scheme}");
+        // An unsafe request with a token needs no CSRF header, whatever the scheme's case.
+        let post = reqwest::Client::new()
+            .post(server.url("/api/v1/repos"))
+            .header("authorization", format!("{scheme} {secret}"))
+            .json(&json!({ "name": "x", "visibility": "public" }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(
+            code(post).await,
+            (StatusCode::FORBIDDEN, "forbidden".into()),
+            "{scheme}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_valid_token_decides_even_with_someone_elses_cookie() {
+    let server = TestServer::start().await;
+    let anna = server.sign_up("anna").await;
+    let tomi = server.sign_up("tomi").await;
+    let (_, annas) = token(&anna, json!("all_mine"), all_code("read")).await;
+    let res = tomi
+        .send_with(
+            Method::GET,
+            "/api/v1/me",
+            None,
+            &[("authorization", format!("Bearer {annas}"))],
+        )
+        .await;
+    let me: Value = res.json().await.unwrap();
+    assert_eq!(me["username"], "anna");
+    assert_eq!(me["limited"], true);
+}
+
+#[tokio::test]
+async fn renewal_near_the_cap_stops_exactly_at_it() {
+    let server = TestServer::start().await;
+    let anna = server.sign_up("anna").await;
+    let user = server
+        .state
+        .store
+        .user_by_username("anna")
+        .await
+        .unwrap()
+        .unwrap();
+    let t = server
+        .state
+        .store
+        .create_token(lorx_db::NewToken {
+            user_id: &user.id,
+            kind: lorx_core::TokenKind::Pat,
+            name: "near",
+            secret_hash: &lorx_server::auth::tokens::sha256_hex("near-cap"),
+            last4: "xxxx",
+            repo_scope: &lorx_core::RepoScope::AllMine,
+            permissions: lorx_core::Permissions {
+                code: lorx_core::Level::Read,
+                ..Default::default()
+            },
+            ttl: chrono::Duration::days(30),
+            max_lifetime: chrono::Duration::days(40),
+        })
+        .await
+        .unwrap();
+    let res = anna
+        .post(&format!("/api/v1/user/tokens/{}/renew", t.id), json!({}))
+        .await;
+    assert_eq!(res.status(), 200);
+    let renewed: Value = res.json().await.unwrap();
+    assert_eq!(
+        renewed["expires_at"], renewed["max_expires_at"],
+        "capped at the one-year limit"
+    );
+    let again = anna
+        .post(&format!("/api/v1/user/tokens/{}/renew", t.id), json!({}))
+        .await;
+    assert_eq!(
+        code(again).await,
+        (StatusCode::CONFLICT, "max_lifetime".into())
+    );
+}
+
+#[tokio::test]
+async fn token_names_cannot_smuggle_text_into_emails() {
+    let server = TestServer::start().await;
+    let anna = server.sign_up("anna").await;
+    for bad in ["x\n\nNo action is needed.", "tab\there", "rtl\u{202E}txt"] {
+        let res = make_token(&anna, json!({ "name": bad, "expires_in_days": 7, "repo_scope": "all_mine", "permissions": all_code("read") })).await;
+        assert_eq!(res.status(), 422, "{bad:?}");
+    }
+}
+
+#[tokio::test]
+async fn listing_through_a_scoped_token_never_hands_out_a_hidden_cursor() {
+    let server = TestServer::start().await;
+    let anna = server.sign_up("anna").await;
+    for (name, visibility) in [
+        ("p1", "private"),
+        ("pub1", "public"),
+        ("p2", "private"),
+        ("scoped", "private"),
+        ("p3", "private"),
+        ("pub2", "public"),
+    ] {
+        repo(&anna, name, visibility).await;
+    }
+    let (_, secret) = token(&anna, json!({ "repo": "anna/scoped" }), all_code("read")).await;
+    let mut seen = Vec::new();
+    let mut cursor: Option<String> = None;
+    loop {
+        let path = match &cursor {
+            Some(c) => format!("/api/v1/users/anna/repos?limit=1&cursor={c}"),
+            None => "/api/v1/users/anna/repos?limit=1".to_owned(),
+        };
+        let page: Value = bearer(&server, Method::GET, &path, &secret, None)
+            .await
+            .json()
+            .await
+            .unwrap();
+        let items = page["items"].as_array().unwrap();
+        assert_eq!(items.len(), 1, "pages stay full");
+        let item = &items[0];
+        seen.push((
+            item["id"].as_str().unwrap().to_owned(),
+            item["name"].as_str().unwrap().to_owned(),
+        ));
+        match page["next_cursor"].as_str() {
+            Some(c) => {
+                assert_eq!(
+                    c,
+                    item["id"].as_str().unwrap(),
+                    "the cursor is a repository you were shown"
+                );
+                cursor = Some(c.to_owned());
+            }
+            None => break,
+        }
+    }
+    let mut names: Vec<String> = seen.into_iter().map(|(_, n)| n).collect();
+    names.sort();
+    assert_eq!(names, ["pub1", "pub2", "scoped"]);
+}

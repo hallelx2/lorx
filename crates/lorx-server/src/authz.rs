@@ -10,14 +10,14 @@
 
 use axum::{
     extract::FromRequestParts,
-    http::{StatusCode, header, request::Parts},
+    http::{StatusCode, request::Parts},
 };
 use lorx_core::{Level, Repo, RepoScope, Session, Token, User, Visibility};
 
 use crate::{
     auth::{
         context::RequestContext,
-        session::{CurrentUser, from_cookie, has_authorization},
+        session::{CurrentUser, bearer_token, from_cookie, has_authorization},
         tokens::{SecretKind, parse_secret, sha256_hex},
     },
     error::ApiError,
@@ -83,7 +83,14 @@ impl Principal {
         else {
             return Ok(None);
         };
-        state.store.touch_token(&token.id, ip).await?;
+        // Recorded at most once a minute, and never at the cost of the request: the in-memory
+        // check skips the write for a token used moments ago.
+        let stale = token
+            .last_used_at
+            .is_none_or(|t| chrono::Utc::now() - t >= chrono::Duration::seconds(60));
+        if stale && let Err(e) = state.store.touch_token(&token.id, ip).await {
+            tracing::warn!(error = %e, token = %token.id, "could not record a token's last use");
+        }
         Ok(Some(Principal::Token { user, token }))
     }
 }
@@ -105,12 +112,7 @@ impl FromRequestParts<AppState> for Principal {
         state: &AppState,
     ) -> Result<Self, Self::Rejection> {
         if has_authorization(parts) {
-            let value = parts
-                .headers
-                .get(header::AUTHORIZATION)
-                .and_then(|v| v.to_str().ok())
-                .unwrap_or("");
-            let Some(secret) = value.strip_prefix("Bearer ").map(str::trim) else {
+            let Some(secret) = bearer_token(&parts.headers) else {
                 return Err(ApiError::new(
                     StatusCode::UNAUTHORIZED,
                     "unauthenticated",

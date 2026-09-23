@@ -325,22 +325,35 @@ pub async fn list_for_user(
     let owner = owner.ok_or_else(|| ApiError::not_found("No such user."))?;
     let limit = page.limit.unwrap_or(30).clamp(1, 100);
     let mine = principal.user().is_some_and(|u| u.id == owner.id);
-    let mut rows = state
-        .store
-        .repos_of_owner(&owner.id, mine, page.cursor.as_deref(), limit + 1)
-        .await?;
-    let next_cursor = if rows.len() as u64 > limit {
-        rows.truncate(limit as usize);
-        rows.last().map(|r| r.id.clone())
+    // Rows are filtered by the same rule as a single read, and the cursor handed out is always
+    // the id of a row the caller was shown, so a hidden repository can never surface as a
+    // cursor. Filtering may skip rows, so fetch until the page is full or the rows run out.
+    let mut shown: Vec<Repo> = Vec::with_capacity(limit as usize + 1);
+    let mut scan = page.cursor.clone();
+    loop {
+        let rows = state
+            .store
+            .repos_of_owner(&owner.id, mine, scan.as_deref(), limit + 1)
+            .await?;
+        let exhausted = (rows.len() as u64) <= limit;
+        scan = rows.last().map(|r| r.id.clone());
+        shown.extend(
+            rows.into_iter()
+                .filter(|r| permit(&principal, Action::View, &Resource::Repo(r)).is_ok()),
+        );
+        if shown.len() as u64 > limit || exhausted {
+            break;
+        }
+    }
+    let next_cursor = if shown.len() as u64 > limit {
+        shown.truncate(limit as usize);
+        shown.last().map(|r| r.id.clone())
     } else {
         None
     };
-    let mut items = Vec::with_capacity(rows.len());
-    for r in rows {
-        // The same rule as a single read, so a list never shows what a read would hide.
-        if permit(&principal, Action::View, &Resource::Repo(&r)).is_ok() {
-            items.push(repo_out(&state, &principal, r).await);
-        }
+    let mut items = Vec::with_capacity(shown.len());
+    for r in shown {
+        items.push(repo_out(&state, &principal, r).await);
     }
     Ok(Json(RepoList { items, next_cursor }))
 }

@@ -43,7 +43,7 @@ use crate::{
     auth::{
         context::{RequestContext, limit_key_for_ip},
         csrf, device, password,
-        session::{MaybeUser, clear_session_cookie, session_cookie},
+        session::{CookieSession, clear_session_cookie, session_cookie},
         tokens::{constant_time_eq, random_token, sha256_hex, six_digit_code},
     },
     error::{ApiError, ApiResult, ErrorBody},
@@ -857,7 +857,7 @@ pub async fn signin(
 pub async fn signout(
     State(state): State<AppState>,
     ctx: RequestContext,
-    MaybeUser(current): MaybeUser,
+    CookieSession(current): CookieSession,
     jar: CookieJar,
 ) -> ApiResult<(CookieJar, StatusCode)> {
     match current {
@@ -1063,7 +1063,7 @@ pub async fn password_reset(
             .await?
             .into_iter()
             .filter(|t| t.live_at(now))
-            .map(|t| t.name)
+            .map(|t| format!("{} (lorx_pat_…{})", t.name, t.last4))
             .collect();
         send_later(
             &state,

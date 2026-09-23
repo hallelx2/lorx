@@ -451,13 +451,21 @@ export interface components {
         Me: {
             /** Format: date-time */
             created_at: string;
-            /** @description The primary email address. */
-            email: string;
+            /** @description The primary email address. Absent for a personal access token (see `limited`). */
+            email?: string | null;
+            /** @description Empty for a personal access token. */
             emails: components["schemas"]["MeEmail"][];
-            has_password: boolean;
+            /** @description Absent for a personal access token. */
+            has_password?: boolean | null;
             id: string;
             /** @description Connected sign-in identities, e.g. `github`. */
             identities: string[];
+            /**
+             * @description True when called with a personal access token: only the public profile is shown. A
+             *     token is scoped to repositories, never to the account, so it does not see email
+             *     addresses or sign-in methods.
+             */
+            limited: boolean;
             /** @example Halleluyah Oludele */
             name: string;
             /** @description Second factors turned on: `totp`, `passkey` (Step 1b). Empty until then. */

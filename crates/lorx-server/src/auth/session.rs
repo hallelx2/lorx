@@ -64,9 +64,6 @@ pub struct CurrentUser {
     pub session: Session,
 }
 
-/// The caller may or may not be signed in.
-pub struct MaybeUser(pub Option<CurrentUser>);
-
 pub(crate) async fn from_cookie(
     parts: &mut Parts,
     state: &AppState,
@@ -108,6 +105,33 @@ pub(crate) fn has_authorization(parts: &Parts) -> bool {
         .contains_key(axum::http::header::AUTHORIZATION)
 }
 
+/// The token in `Authorization: Bearer <token>`, with the scheme matched case-insensitively
+/// (RFC 7235). The one parser the CSRF check and the principal extractor share.
+pub fn bearer_token(headers: &axum::http::HeaderMap) -> Option<&str> {
+    let value = headers
+        .get(axum::http::header::AUTHORIZATION)?
+        .to_str()
+        .ok()?
+        .trim();
+    let (scheme, token) = value.split_once(' ')?;
+    scheme.eq_ignore_ascii_case("bearer").then(|| token.trim())
+}
+
+/// The browser session in the request's cookie, whatever else the request carries. Only for
+/// signing out: ending the session the cookie names is always safe.
+pub struct CookieSession(pub Option<CurrentUser>);
+
+impl FromRequestParts<AppState> for CookieSession {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &AppState,
+    ) -> Result<Self, Self::Rejection> {
+        Ok(Self(from_cookie(parts, state).await?))
+    }
+}
+
 pub fn session_required() -> ApiError {
     ApiError::forbidden(
         "session_required",
@@ -131,19 +155,5 @@ impl FromRequestParts<AppState> for CurrentUser {
         from_cookie(parts, state)
             .await?
             .ok_or_else(ApiError::unauthenticated)
-    }
-}
-
-impl FromRequestParts<AppState> for MaybeUser {
-    type Rejection = ApiError;
-
-    async fn from_request_parts(
-        parts: &mut Parts,
-        state: &AppState,
-    ) -> Result<Self, Self::Rejection> {
-        if has_authorization(parts) {
-            return Ok(Self(None));
-        }
-        Ok(Self(from_cookie(parts, state).await?))
     }
 }
