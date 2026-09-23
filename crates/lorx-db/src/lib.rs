@@ -15,6 +15,7 @@ mod entity;
 mod migration;
 mod repos;
 mod store;
+mod tokens;
 
 pub use accounts::{
     NewAuditEvent, NewPendingSignup, NewSession, PendingSignup, key as normalise_key,
@@ -22,6 +23,7 @@ pub use accounts::{
 pub use migration::Migrator;
 pub use repos::NewRepo;
 pub use store::{Backend, Error, Store};
+pub use tokens::NewToken;
 
 /// A new primary key: a ULID as 26 characters of Crockford base32, sortable by creation time.
 pub fn new_id() -> String {

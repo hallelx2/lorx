@@ -67,7 +67,10 @@ pub struct CurrentUser {
 /// The caller may or may not be signed in.
 pub struct MaybeUser(pub Option<CurrentUser>);
 
-async fn from_cookie(parts: &mut Parts, state: &AppState) -> Result<Option<CurrentUser>, ApiError> {
+pub(crate) async fn from_cookie(
+    parts: &mut Parts,
+    state: &AppState,
+) -> Result<Option<CurrentUser>, ApiError> {
     let jar = CookieJar::from_headers(&parts.headers);
     let name = session_cookie_name(state.config.cookies_secure());
     let Some(token) = jar
@@ -96,13 +99,35 @@ async fn from_cookie(parts: &mut Parts, state: &AppState) -> Result<Option<Curre
     Ok(Some(CurrentUser { user, session }))
 }
 
+/// Whether the request carries an `Authorization` header. Such a request is authenticated by
+/// that header alone: its cookies are ignored, so a token caller can never borrow a browser
+/// session that happens to ride along.
+pub(crate) fn has_authorization(parts: &Parts) -> bool {
+    parts
+        .headers
+        .contains_key(axum::http::header::AUTHORIZATION)
+}
+
+pub fn session_required() -> ApiError {
+    ApiError::forbidden(
+        "session_required",
+        "This needs a signed-in browser session, not a token.",
+    )
+}
+
 impl FromRequestParts<AppState> for CurrentUser {
     type Rejection = ApiError;
 
+    /// A browser session, required. A token caller gets 403 `session_required` (or 401 if the
+    /// token itself is bad).
     async fn from_request_parts(
         parts: &mut Parts,
         state: &AppState,
     ) -> Result<Self, Self::Rejection> {
+        if has_authorization(parts) {
+            crate::authz::Principal::from_request_parts(parts, state).await?;
+            return Err(session_required());
+        }
         from_cookie(parts, state)
             .await?
             .ok_or_else(ApiError::unauthenticated)
@@ -116,6 +141,9 @@ impl FromRequestParts<AppState> for MaybeUser {
         parts: &mut Parts,
         state: &AppState,
     ) -> Result<Self, Self::Rejection> {
+        if has_authorization(parts) {
+            return Ok(Self(None));
+        }
         Ok(Self(from_cookie(parts, state).await?))
     }
 }

@@ -189,21 +189,19 @@ pub async fn create(
     {
         None => me.clone(),
         Some(o) if o.eq_ignore_ascii_case(&me.username) => me.clone(),
-        Some(o) => {
-            let other = state
-                .store
-                .user_by_username(o)
-                .await?
-                .ok_or_else(|| ApiError::not_found("No such owner."))?;
-            permit(
-                &principal,
-                Action::CreateRepo,
-                &Resource::Account(&other.id),
-            )
-            .map_err(|d| d.into_error("that owner"))?;
-            other
-        }
+        Some(o) => state
+            .store
+            .user_by_username(o)
+            .await?
+            .ok_or_else(|| ApiError::not_found("No such owner."))?,
     };
+    // Every path asks, including creating under yourself: a token may not create repositories.
+    permit(
+        &principal,
+        Action::CreateRepo,
+        &Resource::Account(&owner.id),
+    )
+    .map_err(|d| d.into_error("that owner"))?;
     state
         .limits
         .hit(

@@ -10,6 +10,8 @@
 
 use axum::http::HeaderMap;
 
+use lorx_core::Session;
+
 use crate::{authz::Principal, error::ApiError, state::AppState};
 
 pub const HEADER: &str = "x-lorx-step-up";
@@ -36,6 +38,15 @@ pub async fn require(
             ),
         });
     };
+    require_session(state, session, headers).await
+}
+
+/// As [`require`], for a handler that already holds the caller's session.
+pub async fn require_session(
+    state: &AppState,
+    session: &Session,
+    headers: &HeaderMap,
+) -> Result<(), ApiError> {
     let grace = chrono::Duration::seconds(state.config.auth.step_up_grace_secs);
     if chrono::Utc::now() - session.created_at < grace {
         return Ok(());

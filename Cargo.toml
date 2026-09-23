@@ -22,6 +22,7 @@ axum-extra = { version = "0.12", features = ["cookie"] }
 base64 = "0.23"
 chrono = { version = "0.4", default-features = false, features = ["clock", "serde", "std"] }
 cookie = "0.18"
+crc32fast = "1.5"
 clap = { version = "4", features = ["derive", "env"] }
 figment = { version = "0.10.19", features = ["toml", "env"] }
 hex = "0.4"

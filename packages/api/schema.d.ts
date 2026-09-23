@@ -298,6 +298,64 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/user/tokens": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Your tokens, newest first, with when and where each was last used. */
+        get: operations["list"];
+        put?: never;
+        /** Creates a personal access token. Needs step-up. The secret is in this response only. */
+        post: operations["create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/user/tokens/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Revokes an active token (it stops working at once and stays listed as revoked), or removes
+         *     a revoked or expired one from the list.
+         */
+        delete: operations["delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/user/tokens/{id}/renew": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Extends a live token by 30 days, keeping its secret, up to a year after it was created.
+         *     Needs step-up.
+         */
+        post: operations["renew"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/users/{username}/repos": {
         parameters: {
             query?: never;
@@ -319,6 +377,8 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** @enum {string} */
+        AccessLevel: "none" | "read" | "write";
         Check: {
             /** @description For the database: `sqlite` or `postgres`. */
             backend?: string | null;
@@ -330,6 +390,11 @@ export interface components {
         CloneUrls: {
             /** @description `https://<host>/{owner}/{repo}.git` */
             https: string;
+        };
+        CreatedToken: {
+            /** @description Shown once. Store it now: it cannot be retrieved again. */
+            secret: string;
+            token: components["schemas"]["TokenOut"];
         };
         CsrfToken: {
             /** @description Send this in the `x-csrf-token` header on every POST, PUT, PATCH and DELETE. */
@@ -417,6 +482,16 @@ export interface components {
             /** @description `public` or `private` */
             visibility: string;
         };
+        NewTokenRequest: {
+            /**
+             * Format: int64
+             * @description 7, 30, 90 or 365.
+             */
+            expires_in_days: number;
+            name: string;
+            permissions: components["schemas"]["TokenPermissions"];
+            repo_scope: components["schemas"]["RepoScopeRequest"];
+        };
         RepoList: {
             items: components["schemas"]["RepoOut"][];
             next_cursor?: string | null;
@@ -451,6 +526,15 @@ export interface components {
             id: string;
             username: string;
         };
+        /**
+         * @description Which repositories the token reaches: `"all_mine"`, `{ "repo": "owner/name" }` or
+         *     `{ "org": "handle" }` (organisations arrive in Step 1c).
+         */
+        RepoScopeRequest: components["schemas"]["ScopeWord"] | {
+            repo: string;
+        } | {
+            org: string;
+        };
         RepoViewer: {
             /** @description What you may do: `read`, `push`, `admin`. */
             can: string[];
@@ -459,6 +543,8 @@ export interface components {
             password: string;
             token: string;
         };
+        /** @enum {string} */
+        ScopeWord: "all_mine";
         SecurityEvent: {
             /** @description `auth.signin`, `auth.password_reset`, … */
             action: string;
@@ -508,6 +594,60 @@ export interface components {
         };
         StepUpRequest: {
             password: string;
+        };
+        TokenList: {
+            items: components["schemas"]["TokenOut"][];
+        };
+        TokenOut: {
+            /** Format: date-time */
+            created_at: string;
+            /** @description `lorx_pat_…abcd`: enough to tell tokens apart, useless to anyone else. */
+            display: string;
+            /** Format: date-time */
+            expires_at: string;
+            id: string;
+            /** @description `pat` */
+            kind: string;
+            /** Format: date-time */
+            last_used_at?: string | null;
+            last_used_ip?: string | null;
+            /**
+             * Format: date-time
+             * @description Renewals stop here, a year after creation.
+             */
+            max_expires_at: string;
+            name: string;
+            permissions: components["schemas"]["TokenPermissions"];
+            repo_scope: components["schemas"]["TokenScope"];
+            /** Format: date-time */
+            revoked_at?: string | null;
+            /** @description `active`, `expired` or `revoked` */
+            status: string;
+        };
+        /** @description Permission per repository area. Missing areas are `none`. */
+        TokenPermissions: {
+            /** @default none */
+            change_requests: components["schemas"]["AccessLevel"];
+            /**
+             * @description Clone, fetch (read); push (write).
+             * @default none
+             */
+            code: components["schemas"]["AccessLevel"];
+            /** @default none */
+            issues: components["schemas"]["AccessLevel"];
+            /** @default none */
+            releases: components["schemas"]["AccessLevel"];
+            /**
+             * @description Runs and their artifacts.
+             * @default none
+             */
+            runs: components["schemas"]["AccessLevel"];
+        };
+        TokenScope: {
+            /** @description `all_mine`, `repo` or `org` */
+            kind: string;
+            /** @description `owner/name` for a repository scope (absent if that repository has since gone). */
+            repo?: string | null;
         };
         VerifyEmailRequest: {
             /** @example 482913 */
@@ -1118,6 +1258,181 @@ export interface operations {
                 };
             };
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    list: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TokenList"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description `session_required` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewTokenRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreatedToken"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description `step_up_required` or `session_required` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description `session_required` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    renew: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TokenOut"];
+                };
+            };
+            /** @description `step_up_required` or `session_required` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description `token_inactive` (revoked or expired) or `max_lifetime` (a year old) */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

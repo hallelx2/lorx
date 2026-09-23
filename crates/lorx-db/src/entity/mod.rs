@@ -7,5 +7,6 @@ pub mod pending_signups;
 pub mod repos;
 pub mod sessions;
 pub mod step_ups;
+pub mod tokens;
 pub mod users;
 pub mod waitlist_entries;

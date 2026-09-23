@@ -112,6 +112,87 @@ impl Repo {
     }
 }
 
+/// How much of one area a token may touch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Level {
+    #[default]
+    None,
+    Read,
+    Write,
+}
+
+/// A token's permission per repository area.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Permissions {
+    pub code: Level,
+    pub change_requests: Level,
+    pub issues: Level,
+    pub runs: Level,
+    pub releases: Level,
+}
+
+impl Permissions {
+    pub fn is_empty(&self) -> bool {
+        *self == Permissions::default()
+    }
+}
+
+/// Which repositories a token reaches.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RepoScope {
+    /// Every repository the token's owner owns.
+    AllMine,
+    /// One repository, by id.
+    Repo(String),
+    /// Every repository of an organisation, by id (Step 1c).
+    Org(String),
+}
+
+/// A credential that is not a browser session.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TokenKind {
+    /// A personal access token (`lorx_pat_`).
+    Pat,
+}
+
+impl TokenKind {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            TokenKind::Pat => "pat",
+        }
+    }
+}
+
+/// A token as stored: never its secret.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Token {
+    pub id: String,
+    pub user_id: String,
+    pub kind: TokenKind,
+    pub name: String,
+    /// The secret's last four characters, for telling tokens apart.
+    pub last4: String,
+    pub repo_scope: RepoScope,
+    pub permissions: Permissions,
+    pub created_at: DateTime<Utc>,
+    pub expires_at: DateTime<Utc>,
+    /// Renewals never extend past this (a year after creation).
+    pub max_expires_at: DateTime<Utc>,
+    pub last_used_at: Option<DateTime<Utc>>,
+    pub last_used_ip: Option<String>,
+    pub revoked_at: Option<DateTime<Utc>>,
+}
+
+impl Token {
+    pub fn live_at(&self, now: DateTime<Utc>) -> bool {
+        self.revoked_at.is_none() && self.expires_at > now
+    }
+}
+
 /// This Lorx installation: created on first start, stable for the life of the data.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Instance {

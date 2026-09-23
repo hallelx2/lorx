@@ -1056,9 +1056,18 @@ pub async fn password_reset(
     let retired = state.store.retire_password_resets(&user.id).await?;
     let revoked = state.store.revoke_sessions(&user.id, None).await?;
     if let Some(p) = &primary {
+        let now = chrono::Utc::now();
+        let tokens: Vec<String> = state
+            .store
+            .tokens_of(&user.id)
+            .await?
+            .into_iter()
+            .filter(|t| t.live_at(now))
+            .map(|t| t.name)
+            .collect();
         send_later(
             &state,
-            templates::password_changed(&p.address, &state.config.web_base()),
+            templates::password_changed(&p.address, &state.config.web_base(), &tokens),
         );
     }
     audit::record(

@@ -3,7 +3,7 @@ use serde::Serialize;
 use utoipa::ToSchema;
 
 use crate::{
-    auth::session::CurrentUser,
+    authz::Principal,
     error::{ApiError, ApiResult, ErrorBody},
     state::AppState,
 };
@@ -76,6 +76,7 @@ pub async fn me_for(state: &AppState, user_id: &str) -> ApiResult<Me> {
         (status = 401, description = "Not signed in", body = ErrorBody),
     )
 )]
-pub async fn me(State(state): State<AppState>, current: CurrentUser) -> ApiResult<Json<Me>> {
-    Ok(Json(me_for(&state, &current.user.id).await?))
+pub async fn me(State(state): State<AppState>, principal: Principal) -> ApiResult<Json<Me>> {
+    let user = principal.user().ok_or_else(ApiError::unauthenticated)?;
+    Ok(Json(me_for(&state, &user.id).await?))
 }
