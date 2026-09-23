@@ -2,6 +2,8 @@
 //! and review engines. `lorx serve` runs all of it in one process.
 
 pub mod api;
+pub mod audit;
+pub mod auth;
 pub mod config;
 pub mod data;
 pub mod error;
@@ -48,8 +50,40 @@ pub async fn build(config: Config, opts: BuildOptions) -> anyhow::Result<App> {
     store.migrate().await?;
     let instance = store.instance().await?;
     tracing::info!(instance = %instance.id, backend = store.backend().as_str(), data = %data.root().display(), "storage ready");
-    let mailer = opts.mailer.unwrap_or_else(|| Arc::new(mail::LogMailer));
-    let state = AppState::new(config, store, data, mailer);
+    let http = reqwest::Client::builder()
+        .user_agent(concat!("lorx/", env!("CARGO_PKG_VERSION")))
+        .timeout(std::time::Duration::from_secs(15))
+        .build()?;
+    let mailer: Arc<dyn Mailer> = match opts.mailer {
+        Some(m) => m,
+        None => match config.mail.provider {
+            config::MailProvider::Log => Arc::new(mail::LogMailer),
+            config::MailProvider::Resend => {
+                let key = config.mail.resend_api_key.clone().ok_or_else(|| {
+                    anyhow::anyhow!("mail.provider is resend but mail.resend_api_key is not set")
+                })?;
+                Arc::new(mail::ResendMailer::new(
+                    http.clone(),
+                    key,
+                    config.mail.from.clone(),
+                ))
+            }
+        },
+    };
+    let secret = match &config.secret_key {
+        Some(hex_key) => {
+            let key = hex::decode(hex_key.trim())
+                .map_err(|e| anyhow::anyhow!("secret_key is not hex: {e}"))?;
+            anyhow::ensure!(
+                key.len() >= 32,
+                "secret_key must be at least 32 bytes (64 hex characters)"
+            );
+            key
+        }
+        None => data.secret_key().await?,
+    };
+    let state = AppState::new(config, store, data, mailer, http, secret);
+    audit::spawn_retention(state.clone());
     let router = api::router(state.clone(), opts.extra_api_routes, opts.extra_routes);
     Ok(App { state, router })
 }
@@ -60,8 +94,13 @@ pub async fn serve(
     app: App,
     shutdown: impl Future<Output = ()> + Send + 'static,
 ) -> anyhow::Result<()> {
-    axum::serve(listener, app.router)
-        .with_graceful_shutdown(shutdown)
-        .await?;
+    // Connect info gives handlers the peer address (sessions and audit record the client IP).
+    axum::serve(
+        listener,
+        app.router
+            .into_make_service_with_connect_info::<std::net::SocketAddr>(),
+    )
+    .with_graceful_shutdown(shutdown)
+    .await?;
     Ok(())
 }

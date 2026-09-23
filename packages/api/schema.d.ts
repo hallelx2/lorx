@@ -5,6 +5,164 @@
  */
 
 export interface paths {
+    "/api/v1/auth/csrf": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A CSRF token for this browser. Also sets it as a cookie; call once before the first
+         *     unsafe request.
+         */
+        get: operations["csrf_token"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/password/forgot": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Emails a single-use reset link if the address has an account. Always answers 202, in the same
+         *     time either way (the email is sent in the background). At most one email per account per
+         *     minute; asking again sooner quietly sends nothing, so nobody can block a reset.
+         */
+        post: operations["password_forgot"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/password/reset": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Sets a new password with a reset link's token. The link works once; every other reset link,
+         *     every session and every known-device cookie of the account stops working, and this browser
+         *     becomes the account's one known device (so the owner cannot be locked out of it).
+         */
+        post: operations["password_reset"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/resend-code": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Emails a new code for this browser's pending sign-up (at most one every 30 seconds, and a
+         *     few in total). Always answers 202; the code already in the inbox keeps working until the new
+         *     one is sent.
+         */
+        post: operations["resend_code"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/signin": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Signs in with a password. */
+        post: operations["signin"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/signout": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Ends the current session. */
+        post: operations["signout"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/signup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Starts a sign-up: emails a 6-digit code that works in this browser. The account is created
+         *     when the code is confirmed. An address that already has an account gets the same answer (its
+         *     owner is emailed instead), so sign-up does not reveal which addresses are registered.
+         */
+        post: operations["signup"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/verify-email": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Confirms the emailed code, creates the account and signs it in. Works only in the browser
+         *     that started the sign-up.
+         */
+        post: operations["verify_email"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/health": {
         parameters: {
             query?: never;
@@ -42,6 +200,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/user/security-events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Security events on your account, newest first: sign-ins (and failed ones), password resets
+         *     and, from later steps, tokens, keys and factors.
+         */
+        get: operations["security_events"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -54,6 +232,13 @@ export interface components {
             /** @description `ok` or `failing`. Causes are logged, not returned. */
             status: string;
         };
+        CsrfToken: {
+            /** @description Send this in the `x-csrf-token` header on every POST, PUT, PATCH and DELETE. */
+            token: string;
+        };
+        EmailRequest: {
+            email: string;
+        };
         ErrorBody: {
             error: components["schemas"]["ErrorDetail"];
         };
@@ -63,6 +248,10 @@ export interface components {
              * @example not_found
              */
             code: string;
+            /** @description For `validation_failed`: a message per invalid field. */
+            fields?: {
+                [key: string]: string;
+            } | null;
             /** @description Human-readable explanation. */
             message: string;
             /**
@@ -70,6 +259,11 @@ export interface components {
              * @example req_3f9a1c0b7d2e
              */
             request_id: string;
+            /**
+             * Format: int64
+             * @description For `rate_limited`: seconds until trying again is worthwhile.
+             */
+            retry_after?: number | null;
         };
         Health: {
             database: components["schemas"]["Check"];
@@ -89,16 +283,78 @@ export interface components {
              */
             version: string;
         };
-        /**
-         * @description The signed-in account. Filled in by Step 1a (HAL-1478); until accounts exist every caller
-         *     is anonymous and gets 401.
-         */
+        /** @description The signed-in account. */
         Me: {
+            /** Format: date-time */
+            created_at: string;
+            /** @description The primary email address. */
+            email: string;
+            emails: components["schemas"]["MeEmail"][];
+            has_password: boolean;
             id: string;
+            /** @description Connected sign-in identities, e.g. `github`. */
+            identities: string[];
             /** @example Halleluyah Oludele */
             name: string;
+            /** @description Second factors turned on: `totp`, `passkey` (Step 1b). Empty until then. */
+            second_factors: string[];
             /** @example hallelx2 */
             username: string;
+        };
+        MeEmail: {
+            address: string;
+            primary: boolean;
+            verified: boolean;
+        };
+        ResetRequest: {
+            password: string;
+            token: string;
+        };
+        SecurityEvent: {
+            /** @description `auth.signin`, `auth.password_reset`, … */
+            action: string;
+            /** @description `user` (you), `anonymous` (e.g. a failed sign-in) or `system`. */
+            actor: string;
+            details: unknown;
+            id: string;
+            ip?: string | null;
+            /** Format: date-time */
+            occurred_at: string;
+            request_id: string;
+            user_agent?: string | null;
+        };
+        SecurityEvents: {
+            items: components["schemas"]["SecurityEvent"][];
+            next_cursor?: string | null;
+        };
+        SigninRequest: {
+            password: string;
+            /** @description "Keep me signed in": a 30-day session instead of one that ends with the browser. */
+            remember?: boolean;
+            username_or_email: string;
+        };
+        SignupAccepted: {
+            email: string;
+            /** @description Always true: a 6-digit code is on its way, and it works in this browser only. */
+            pending_verification: boolean;
+        };
+        SignupRequest: {
+            accept_terms: boolean;
+            email: string;
+            /** @description `personal` or `team`. */
+            kind: string;
+            name: string;
+            password: string;
+            /** @description `self` (self-hosted, free) or `cloud` (joins the waitlist once verified). */
+            plan: string;
+            /** @description Required for a team account. */
+            team_name?: string | null;
+            username: string;
+        };
+        VerifyEmailRequest: {
+            /** @example 482913 */
+            code: string;
+            email: string;
         };
     };
     responses: never;
@@ -109,6 +365,283 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    csrf_token: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CsrfToken"];
+                };
+            };
+        };
+    };
+    password_forgot: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EmailRequest"];
+            };
+        };
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    password_reset: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResetRequest"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description `invalid_token`: expired or already used */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    resend_code: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    signin: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SigninRequest"];
+            };
+        };
+        responses: {
+            /** @description Signed in; the session cookie is set */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Me"];
+                };
+            };
+            /** @description `invalid_credentials`: the same answer for an unknown account and a wrong password */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many attempts from this address, or on this account from browsers it has not signed in on */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    signout: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    signup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SignupRequest"];
+            };
+        };
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SignupAccepted"];
+                };
+            };
+            /** @description A field is invalid, or the username belongs to an account */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    verify_email: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VerifyEmailRequest"];
+            };
+        };
+        responses: {
+            /** @description The account is created and signed in; the session cookie is set */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Me"];
+                };
+            };
+            /** @description `invalid_code`, or `code_expired` after too many wrong tries (ask for a new one) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description `username_taken` or `email_taken`: someone else verified first */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description `account_created`: the account exists but the session could not start; sign in */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     health: {
         parameters: {
             query?: never;
@@ -157,6 +690,38 @@ export interface operations {
                 };
             };
             /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    security_events: {
+        parameters: {
+            query?: {
+                /** @description The `next_cursor` of the previous page. */
+                cursor?: string | null;
+                /** @description Up to 100; 50 by default. */
+                limit?: number | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SecurityEvents"];
+                };
+            };
             401: {
                 headers: {
                     [name: string]: unknown;

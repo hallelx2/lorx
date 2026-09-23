@@ -40,6 +40,34 @@ impl MemoryMailer {
         self.sent.lock().expect("mailer lock").clone()
     }
 
+    /// Waits up to `timeout` for a message to `to` that satisfies `pred` (mail sent in the
+    /// background arrives a moment after the response).
+    pub async fn wait_for(
+        &self,
+        to: &str,
+        timeout: std::time::Duration,
+        pred: impl Fn(&Email) -> bool,
+    ) -> Option<Email> {
+        let until = tokio::time::Instant::now() + timeout;
+        loop {
+            if let Some(m) = self
+                .sent
+                .lock()
+                .expect("mailer lock")
+                .iter()
+                .rev()
+                .find(|e| e.to == to && pred(e))
+                .cloned()
+            {
+                return Some(m);
+            }
+            if tokio::time::Instant::now() >= until {
+                return None;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    }
+
     /// The most recent message to `to`, if any.
     pub fn last_to(&self, to: &str) -> Option<Email> {
         self.sent
@@ -57,5 +85,143 @@ impl Mailer for MemoryMailer {
     async fn send(&self, email: Email) -> anyhow::Result<()> {
         self.sent.lock().expect("mailer lock").push(email);
         Ok(())
+    }
+}
+
+/// Sends through Resend's HTTP API.
+pub struct ResendMailer {
+    http: reqwest::Client,
+    api_key: String,
+    from: String,
+}
+
+impl ResendMailer {
+    pub fn new(http: reqwest::Client, api_key: String, from: String) -> Self {
+        Self {
+            http,
+            api_key,
+            from,
+        }
+    }
+}
+
+#[async_trait]
+impl Mailer for ResendMailer {
+    async fn send(&self, email: Email) -> anyhow::Result<()> {
+        let mut body = serde_json::json!({
+            "from": self.from,
+            "to": [email.to],
+            "subject": email.subject,
+            "text": email.text,
+        });
+        if let Some(html) = email.html {
+            body["html"] = serde_json::Value::String(html);
+        }
+        let res = self
+            .http
+            .post("https://api.resend.com/emails")
+            .bearer_auth(&self.api_key)
+            .json(&body)
+            .timeout(std::time::Duration::from_secs(10))
+            .send()
+            .await?;
+        if !res.status().is_success() {
+            let status = res.status();
+            let text = res.text().await.unwrap_or_default();
+            anyhow::bail!(
+                "resend answered {status}: {}",
+                text.chars().take(300).collect::<String>()
+            );
+        }
+        Ok(())
+    }
+}
+
+/// The messages Lorx sends. Plain text first (it is what most people read in a notification),
+/// with a simple branded HTML part.
+pub mod templates {
+    use super::Email;
+
+    fn html(title: &str, body: &str) -> String {
+        format!(
+            r#"<!doctype html><html><body style="margin:0;background:#f6f7f8;font-family:Geist,-apple-system,Segoe UI,Roboto,sans-serif;color:#1d1f21">
+<div style="max-width:480px;margin:32px auto;background:#fff;border:1px solid #e6e8ea;border-radius:16px;padding:28px">
+<div style="font-weight:700;font-size:18px;color:#1f8a5b;margin-bottom:18px">lorx</div>
+<h1 style="font-size:20px;margin:0 0 12px">{title}</h1>{body}
+<p style="color:#6b7280;font-size:13px;margin-top:24px">If you didn't expect this email, you can ignore it.</p>
+</div></body></html>"#
+        )
+    }
+
+    fn escape(s: &str) -> String {
+        s.replace('&', "&amp;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;")
+            .replace('"', "&quot;")
+    }
+
+    pub fn signup_code(to: &str, name: &str, code: &str, minutes: i64) -> Email {
+        Email {
+            to: to.into(),
+            subject: format!("{code} is your Lorx code"),
+            text: format!(
+                "Hi {name},\n\nYour code to finish creating your Lorx account is {code}. It works for {minutes} minutes.\n\nIf you didn't sign up, ignore this email.\n"
+            ),
+            html: Some(html(
+                "Finish creating your account",
+                &format!(
+                    r#"<p>Hi {},</p><p>Your code is</p><p style="font:600 28px ui-monospace,monospace;letter-spacing:6px;margin:8px 0">{code}</p><p>It works for {minutes} minutes.</p>"#,
+                    escape(name)
+                ),
+            )),
+        }
+    }
+
+    pub fn account_exists(to: &str, web: &str) -> Email {
+        Email {
+            to: to.into(),
+            subject: "Someone tried to sign up with your email".into(),
+            text: format!(
+                "Someone tried to create a Lorx account with this address, which already has one.\n\nIf it was you, sign in at {web}/signin, or reset your password at {web}/forgot-password.\nIf it wasn't, nothing has changed and you can ignore this email.\n"
+            ),
+            html: Some(html(
+                "You already have an account",
+                &format!(
+                    r#"<p>Someone tried to create a Lorx account with this address, which already has one.</p><p>If it was you, <a href="{web}/signin">sign in</a> or <a href="{web}/forgot-password">reset your password</a>.</p>"#
+                ),
+            )),
+        }
+    }
+
+    pub fn password_reset(to: &str, link: &str, minutes: i64) -> Email {
+        Email {
+            to: to.into(),
+            subject: "Reset your Lorx password".into(),
+            text: format!(
+                "Use this link to choose a new password. It works once, for {minutes} minutes:\n\n{link}\n\nResetting signs you out everywhere.\n"
+            ),
+            html: Some(html(
+                "Reset your password",
+                &format!(
+                    r#"<p><a href="{link}" style="display:inline-block;background:#1f8a5b;color:#fff;padding:10px 16px;border-radius:999px;text-decoration:none;font-weight:600">Choose a new password</a></p><p>The link works once, for {minutes} minutes. Resetting signs you out everywhere.</p>"#
+                ),
+            )),
+        }
+    }
+
+    pub fn password_changed(to: &str, web: &str) -> Email {
+        Email {
+            to: to.into(),
+            subject: "Your Lorx password was changed".into(),
+            text: format!(
+                "Your password was just changed and every session was signed out.\n\nIf this wasn't you, reset your password now at {web}/forgot-password and review your access tokens.\n"
+            ),
+            html: Some(html(
+                "Your password was changed",
+                &format!(
+                    r#"<p>Your password was just changed and every session was signed out.</p><p>If this wasn't you, <a href="{web}/forgot-password">reset it now</a> and review your access tokens.</p>"#
+                ),
+            )),
+        }
     }
 }

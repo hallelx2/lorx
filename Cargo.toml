@@ -15,12 +15,17 @@ lorx-server = { path = "crates/lorx-server" }
 lorx-testkit = { path = "crates/lorx-testkit" }
 
 anyhow = "1"
+argon2 = { version = "0.6", features = ["getrandom"] }
 async-trait = "0.1"
 axum = { version = "0.8.9", features = ["macros"] }
+axum-extra = { version = "0.12", features = ["cookie"] }
+base64 = "0.23"
 chrono = { version = "0.4", default-features = false, features = ["clock", "serde", "std"] }
+cookie = "0.18"
 clap = { version = "4", features = ["derive", "env"] }
 figment = { version = "0.10.19", features = ["toml", "env"] }
 hex = "0.4"
+hmac = "0.13"
 opentelemetry = "0.33"
 opentelemetry-otlp = { version = "0.33", features = ["grpc-tonic", "trace"] }
 opentelemetry_sdk = { version = "0.33", features = ["rt-tokio", "trace"] }
@@ -31,11 +36,14 @@ sea-orm-migration = { version = "2.0.3", default-features = false, features = ["
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 serde_yaml = "0.9"
+sha1 = "0.11"
+sha2 = "0.11"
+subtle = "2.6"
 tempfile = "3.27"
 thiserror = "2"
 tokio = { version = "1.53", features = ["full"] }
 tower = { version = "0.5", features = ["util"] }
-tower-http = { version = "0.7", features = ["catch-panic", "trace", "timeout"] }
+tower-http = { version = "0.7", features = ["catch-panic", "trace", "timeout", "cors"] }
 tracing = "0.1"
 tracing-opentelemetry = "0.34"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter", "json", "fmt"] }

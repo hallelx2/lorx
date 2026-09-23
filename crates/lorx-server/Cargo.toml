@@ -18,14 +18,24 @@ otel = ["dep:opentelemetry", "dep:opentelemetry-otlp", "dep:opentelemetry_sdk", 
 lorx-core.workspace = true
 lorx-db.workspace = true
 anyhow.workspace = true
+argon2.workspace = true
 async-trait.workspace = true
 axum.workspace = true
+axum-extra.workspace = true
+base64.workspace = true
+chrono.workspace = true
 clap.workspace = true
+cookie.workspace = true
 figment.workspace = true
 hex.workspace = true
+hmac.workspace = true
 rand.workspace = true
+reqwest.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+sha1.workspace = true
+sha2.workspace = true
+subtle.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 tower.workspace = true
@@ -40,6 +50,8 @@ opentelemetry_sdk = { workspace = true, optional = true }
 tracing-opentelemetry = { workspace = true, optional = true }
 
 [dev-dependencies]
+async-trait.workspace = true
+chrono.workspace = true
 lorx-testkit.workspace = true
 reqwest.workspace = true
 tempfile.workspace = true

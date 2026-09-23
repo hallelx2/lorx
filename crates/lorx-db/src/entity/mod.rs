@@ -1,1 +1,9 @@
+pub mod audit_events;
+pub mod emails;
 pub mod instance;
+pub mod password_credentials;
+pub mod password_resets;
+pub mod pending_signups;
+pub mod sessions;
+pub mod users;
+pub mod waitlist_entries;

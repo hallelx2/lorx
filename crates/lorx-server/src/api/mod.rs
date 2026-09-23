@@ -1,7 +1,9 @@
 //! The HTTP API, mounted at `/api/v1`, and the top-level router.
 
+mod auth;
 mod health;
-mod me;
+pub mod me;
+mod user;
 
 use std::time::Duration;
 
@@ -25,6 +27,15 @@ pub fn api_routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::with_openapi(ApiDoc::openapi())
         .routes(routes!(health::health))
         .routes(routes!(me::me))
+        .routes(routes!(auth::csrf_token))
+        .routes(routes!(auth::signup))
+        .routes(routes!(auth::verify_email))
+        .routes(routes!(auth::resend_code))
+        .routes(routes!(auth::signin))
+        .routes(routes!(auth::signout))
+        .routes(routes!(auth::password_forgot))
+        .routes(routes!(auth::password_reset))
+        .routes(routes!(user::security_events))
 }
 
 /// The whole app. Layer order, outermost first: request id, tracing, panic catcher, routes.
@@ -47,8 +58,15 @@ pub fn router(
     if let Some(extra_api) = extra_api {
         api = api.nest("/api/v1", extra_api);
     }
-    let api = api.layer(from_fn_with_state(limit, timeout));
+    let api = api
+        .layer(from_fn_with_state(
+            state.clone(),
+            crate::auth::csrf::enforce,
+        ))
+        .layer(from_fn_with_state(state.clone(), crate::audit::fallback))
+        .layer(from_fn_with_state(limit, timeout));
 
+    let state_for_cors = state.clone();
     let mut app = Router::new().merge(api);
     if let Some(extra) = extra {
         app = app.merge(extra);
@@ -64,4 +82,42 @@ pub fn router(
         tracing::info_span!("request", method = %req.method(), path = %req.uri().path(), request_id = %id)
     }))
     .layer(from_fn(request_id))
+    .layer(cors(&state_for_cors))
+}
+
+/// CORS for a web app on a different origin than the API: exact origins only, credentials
+/// allowed. With no configured origins the layer answers nothing and browsers keep the
+/// same-origin rule.
+fn cors(state: &AppState) -> tower_http::cors::CorsLayer {
+    use axum::http::{HeaderName, HeaderValue, Method, header};
+    use tower_http::cors::{AllowOrigin, CorsLayer};
+    let origins: Vec<HeaderValue> = state
+        .config
+        .cors_origins
+        .iter()
+        .filter_map(|o| HeaderValue::from_str(o.trim_end_matches('/')).ok())
+        .collect();
+    if origins.is_empty() {
+        return CorsLayer::new();
+    }
+    CorsLayer::new()
+        .allow_origin(AllowOrigin::list(origins))
+        .allow_credentials(true)
+        .allow_methods([
+            Method::GET,
+            Method::POST,
+            Method::PUT,
+            Method::PATCH,
+            Method::DELETE,
+        ])
+        .allow_headers([
+            header::CONTENT_TYPE,
+            header::AUTHORIZATION,
+            HeaderName::from_static(crate::auth::csrf::HEADER),
+            HeaderName::from_static("idempotency-key"),
+        ])
+        .expose_headers([HeaderName::from_static(
+            crate::middleware::REQUEST_ID_HEADER,
+        )])
+        .max_age(Duration::from_secs(600))
 }

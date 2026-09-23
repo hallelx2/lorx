@@ -141,3 +141,53 @@ Types-only is deliberate. The two apps pin different React versions (Next and Ex
 CI fails when `schema.d.ts` is stale, and typechecks both apps against it. Together with the server's own drift check, a response field renamed in Rust breaks the TypeScript build wherever that field is read.
 
 Screens move from mock data to the API one at a time. `usesApi(screen)` in each app reads a `LIVE` list, which a screen joins in the change that wires it, plus an env override for local testing (`NEXT_PUBLIC_LORX_API_SCREENS`, `EXPO_PUBLIC_LORX_API_SCREENS`).
+
+## Accounts and sessions
+
+Built in Step 1a (HAL-1478, HAL-1482).
+
+**Passwords and secrets.**
+- Passwords are hashed with argon2id, off the async threads.
+- Sign-up checks the policy (8 to 128 characters, not the username or email) and, by default, the Have I Been Pwned range API. Only 5 hex characters of the SHA-1 leave the server, and the check fails open if the service is unreachable.
+- Session tokens, email codes and reset tokens are 32-byte (or 6-digit) random values, stored only as SHA-256 hashes.
+
+**Sessions.**
+- Sessions are server-side rows, so each can be revoked on its own.
+- The cookie is `HttpOnly` and `SameSite=Lax`. When `public_url` is https it is also `Secure` and takes the `__Host-` prefix, so a subdomain cannot plant one.
+- Browser sessions slide (idle timeout, with a maximum age). "Keep me signed in" sessions last `remember_days`.
+
+**CSRF.** Double submit: unsafe requests carry `x-csrf-token` matching the CSRF cookie. `GET /api/v1/auth/csrf` also returns the token in its body, so a web app on another origin can send it. Bearer-token requests are exempt.
+
+**Not revealing who has an account.**
+- An unknown account and a wrong password get the same 401. A dummy argon2 verification runs when there is no user, so response time does not differ.
+- Signing up with a registered address does everything a new sign-up does (the same body, cookie, stored row and so timing), except that its code is never mailed and it can never complete. Verify and resend then behave identically for both, down to the guess limit and expiry. The owner is emailed instead, at most once an hour.
+- Sign-up, resend-code and forgot-password answer 202 whichever branch ran, send their mail in the background, and set the same cookies.
+- Verify-email gives one answer to every request whose browser nonce names no live sign-up, so it reveals nothing about an address.
+
+**An account exists only once its email is proven.** Sign-up writes a *pending sign-up* (`pending_signups`) holding the hashed password and code, and sets a nonce cookie in the browser that made it. Verify-email, with the emailed code and that nonce, creates the verified user, email and password in one transaction. Consequences:
+- **No squatting.** A pending sign-up reserves nothing. Two people can try the same username or address, and the first to verify wins; the other gets `409 username_taken` or `email_taken`.
+- **No pre-hijacking.** Registering your address with a password someone else knows gets them nothing. The code in your inbox is useless without their browser's nonce, so you cannot verify their account by accident, and their pending sign-up dies the moment you verify your own.
+- **Nobody can touch your pending sign-up.** Verify and resend act only on the sign-up the browser's nonce names, so a stranger can neither burn your code with guesses nor replace it with a resend.
+- **Lifetimes.** A code works for `auth.code_ttl_secs` (15 minutes) and 5 guesses. Resend replaces it, at most once per `auth.resend_cooldown_secs` and `auth.max_code_sends` times in all; a refused resend leaves the current code working. The sign-up itself lapses after `auth.signup_ttl_hours` (24), and used or lapsed rows are deleted hourly.
+- **Mail is budgeted per address,** silently, and the same way whether or not the address has an account: 5 mails an hour from one source, 50 from everywhere. One client cannot flood an inbox, nor block someone else's sign-up from elsewhere. Resend replaces the code only when the new one can go out, so a resend that sends nothing leaves the code in the inbox working.
+- **Mail outages are invisible.** Codes are sent in the background, so a provider failure answers the same as success; the user resends once it recovers.
+- **Cloud plans** join the waitlist at verification, never on an unproven address.
+
+**Codes and reset links.**
+- A code attempt is counted atomically, once the nonce matches, so parallel guesses cannot beat the 5-attempt cap, and nobody without the nonce can burn someone else's code.
+- A reset token is claimed by a conditional update, so it works once. The new password is checked against the policy before the link is used up.
+- A completed reset retires every other outstanding link and revokes every session.
+- Forgot-password sends at most one email per address per minute, quietly: nobody can block a reset with a 429.
+
+**Rate limits.**
+- **Per IP:** fixed windows, in memory, swept once a minute.
+- **The client IP:** the connection's address. Behind `auth.proxy_hops` trusted proxies, it is instead the `X-Forwarded-For` entry those proxies appended (counted from the right), validated as an IP. Entries further left are whatever the client sent, and are ignored.
+- **Per login name:** the wrong-password lockout (10 attempts per 15 minutes) keys on the name typed, normalised. Keying it on the account would let anyone test whether an email and a username belong to the same account, so an account with n names allows n × 10 guesses per window. Every attempt is counted atomically before the password is checked, so parallel guesses cannot exceed it. Browsers holding a known-device cookie for the account are exempt, so an attacker hammering a name slows themselves down but cannot lock the owner out of browsers they have signed in on.
+- **Known-device cookies** are HMAC-signed over the account id, its *security stamp* and the issue time, and expire after a year. A password reset rotates the stamp, so a device cookie copied before the reset stops exempting anyone, and the browser that completed the reset receives the new one.
+- **Bounded memory:** keys longer than 96 bytes are hashed, and IPv6 clients are limited per /64. Each key namespace (`signin:login`, `signin:ip`, `mail:addr`, ...) has its own map capped at 100,000 live windows, so a flood in one cannot touch another. A full namespace evicts junk, not limits: expired windows first, then a batch of the windows furthest from their limit. A window at half its limit or more is never evicted, so a lockout about to bite survives any flood. Only when every window is that close does the caller's policy apply: security limits refuse the new key, per-IP limits let it through untracked.
+- **`X-Forwarded-For`** is read across every header line, joined in order, so a proxy that adds its own line is still counted from the right.
+- **The signing secret:** `secret_key`, or `<data_dir>/secret.key` generated on first start (mode 0600). The server refuses to start with a key under 32 bytes.
+
+**Audit.** Every auth request is audited in `audit_events` with its request id. A handler writes exactly one event. A request refused before its handler ran (rate limit, CSRF, validation) gets `auth.<endpoint>_rejected` with the status and error code from `audit::fallback`, at most once per endpoint, source and error per minute, so a flood keeps its first row instead of filling the table. The table is append-only; a background job deletes rows older than `auth.audit_retention_days` (365 by default). You can read your own events at `GET /api/v1/user/security-events`.
+
+**Mail.** `mail.provider` is `log` (the default for self-hosting) or `resend` (`mail.resend_api_key`, `mail.from`). Links in emails point at `web_url`.

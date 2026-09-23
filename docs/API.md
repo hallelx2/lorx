@@ -140,11 +140,17 @@ Tables: `instance`.
 
 ## Step 1a: accounts, sessions and tokens
 
+**Built (HAL-1478, HAL-1482):**
+- `/auth/csrf`, `/auth/signup`, `/auth/verify-email`, `/auth/resend-code`, `/auth/signin`, `/auth/signout`, `/auth/password/forgot`, `/auth/password/reset`;
+- `/me`, `/user/security-events`.
+
+The OpenAPI document is the authority for their exact shapes. One addition to the table below: `GET /auth/csrf` → `{ token }`, the CSRF token for web clients (see docs/ARCHITECTURE.md, Accounts and sessions). GitHub sign-in, the device flow and tokens are still to come in this step.
+
 | Method | Path | Request → Response | Screens |
 |---|---|---|---|
-| POST | `/auth/signup` | `{ kind: personal\|team, name, username, team_name?, email, password, plan: self\|cloud, accept_terms }` → `{ pending_verification: true }` | register |
-| POST | `/auth/verify-email` | `{ email, code }` → `Me` and a session | register step 2 |
-| POST | `/auth/resend-code` | `{ email }` → 202 (30 s cooldown) | register |
+| POST | `/auth/signup` | `{ kind: personal\|team, name, username, team_name?, email, password, plan: self\|cloud, accept_terms }` → 202 `{ pending_verification: true, email }` and the sign-up nonce cookie. No account exists yet | register |
+| POST | `/auth/verify-email` | `{ email, code }` → `Me` and a session; creates the account. Works only in the browser that signed up. 409 `username_taken` / `email_taken` if someone verified first | register step 2 |
+| POST | `/auth/resend-code` | no body → 202 (30 s cooldown, 5 codes per sign-up). Acts on this browser's pending sign-up | register |
 | POST | `/auth/signin` | `{ username_or_email, password, remember }` → `Me` (Step 1b adds the `{ second_factor: [...] }` answer) | sign in |
 | POST | `/auth/signout` | → 204 | app bar |
 | POST | `/auth/password/forgot` | `{ email }` → 202 | sign in |
