@@ -78,7 +78,8 @@ pub async fn fallback(State(state): State<AppState>, req: Request, next: Next) -
             (res, RECORDED.with(Cell::get))
         })
         .await;
-    if !recorded && !endpoint.is_empty() && endpoint != "csrf" {
+    // Read-only lookups that never refuse anyone are not auth events.
+    if !recorded && !endpoint.is_empty() && !matches!(endpoint.as_str(), "csrf" | "providers") {
         let code = res
             .extensions()
             .get::<crate::error::ErrorCode>()

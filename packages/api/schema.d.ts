@@ -620,7 +620,7 @@ export interface components {
         CompleteRequest: {
             /** @description Your name; GitHub's by default. */
             name?: string | null;
-            /** @description The `token` from the `/signup/github` redirect. */
+            /** @description The `github_token` from the redirect to `/register`. */
             token: string;
             username: string;
         };
@@ -1118,6 +1118,11 @@ export interface operations {
                 intent?: string | null;
                 /** @description A path in the web app to come back to. */
                 return_to?: string | null;
+                /**
+                 * @description For `intent=link`: a step-up id from `POST /auth/step-up` (not needed right after
+                 *     signing in).
+                 */
+                step_up?: string | null;
             };
             header?: never;
             path?: never;

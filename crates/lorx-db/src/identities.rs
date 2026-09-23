@@ -4,8 +4,8 @@
 use chrono::{DateTime, Duration, Utc};
 use lorx_core::{Email, User};
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder, Set,
-    SqlErr, TransactionTrait, sea_query::Expr,
+    ActiveModelTrait, ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder,
+    QuerySelect, Set, SqlErr, TransactionTrait, sea_query::Expr,
 };
 use serde::{Deserialize, Serialize};
 
@@ -305,28 +305,35 @@ impl Store {
     /// has no such identity.
     pub async fn unlink_identity(&self, user_id: &str, identity_id: &str) -> Result<bool, Error> {
         let txn = self.db.begin().await?;
-        let Some(_) = identities::Entity::find_by_id(identity_id.to_owned())
+        // Two unlinks at once must not each see the other's identity still there and both
+        // succeed: lock the account's row (Postgres), and delete before counting what is left
+        // (the first write takes SQLite's write lock).
+        if self.backend() == crate::Backend::Postgres {
+            users::Entity::find_by_id(user_id.to_owned())
+                .lock_exclusive()
+                .one(&txn)
+                .await?;
+        }
+        let deleted = identities::Entity::delete_many()
+            .filter(identities::Column::Id.eq(identity_id))
             .filter(identities::Column::UserId.eq(user_id))
-            .one(&txn)
-            .await?
-        else {
+            .exec(&txn)
+            .await?;
+        if deleted.rows_affected == 0 {
             return Ok(false);
-        };
+        }
         let has_password = password_credentials::Entity::find_by_id(user_id.to_owned())
             .one(&txn)
             .await?
             .is_some();
-        let others = identities::Entity::find()
+        let left = identities::Entity::find()
             .filter(identities::Column::UserId.eq(user_id))
-            .filter(identities::Column::Id.ne(identity_id))
             .count(&txn)
             .await?;
-        if !has_password && others == 0 {
+        if !has_password && left == 0 {
+            // Dropping the transaction rolls the delete back.
             return Err(Error::LastSignInMethod);
         }
-        identities::Entity::delete_by_id(identity_id.to_owned())
-            .exec(&txn)
-            .await?;
         txn.commit().await?;
         Ok(true)
     }

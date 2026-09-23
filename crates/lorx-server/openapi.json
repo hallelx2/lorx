@@ -174,6 +174,18 @@
                 "null"
               ]
             }
+          },
+          {
+            "name": "step_up",
+            "in": "query",
+            "description": "For `intent=link`: a step-up id from `POST /auth/step-up` (not needed right after\nsigning in).",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
           }
         ],
         "responses": {
@@ -1616,7 +1628,7 @@
           },
           "token": {
             "type": "string",
-            "description": "The `token` from the `/signup/github` redirect."
+            "description": "The `github_token` from the redirect to `/register`."
           },
           "username": {
             "type": "string"

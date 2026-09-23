@@ -209,6 +209,25 @@ pub mod templates {
         }
     }
 
+    /// A new sign-in method was linked to the account (e.g. GitHub).
+    pub fn identity_linked(to: &str, provider: &str, login: &str, web: &str) -> Email {
+        Email {
+            to: to.into(),
+            subject: format!("{provider} was linked to your Lorx account"),
+            text: format!(
+                "The {provider} account {login} can now sign in to your Lorx account.\n\nIf this wasn't you, sign in, unlink it at {web}/settings/account, and change your password.\n"
+            ),
+            html: Some(html(
+                &format!("{provider} was linked"),
+                &format!(
+                    r#"<p>The {} account <b>{}</b> can now sign in to your Lorx account.</p><p>If this wasn't you, <a href="{web}/settings/account">unlink it</a> and change your password.</p>"#,
+                    escape(provider),
+                    escape(login)
+                ),
+            )),
+        }
+    }
+
     /// `tokens` are the names of the account's active access tokens: a password reset leaves
     /// them working, so the email lists them in case one was the way in.
     pub fn password_changed(to: &str, web: &str, tokens: &[String]) -> Email {

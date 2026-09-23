@@ -38,13 +38,14 @@ use crate::{
     },
     audit,
     auth::{
-        context::RequestContext,
+        context::{RequestContext, limit_key_for_ip},
         session::{CookieSession, CurrentUser},
         step_up,
         tokens::{random_token, sha256_hex},
     },
     config::GitHubConfig,
     error::{ApiError, ApiResult, ErrorBody},
+    mail::templates,
     state::AppState,
 };
 
@@ -101,18 +102,30 @@ fn safe_return(to: Option<&str>) -> String {
     }
 }
 
-fn to_web(state: &AppState, path: &str) -> Response {
-    Redirect::to(&format!("{}{path}", state.config.web_base())).into_response()
+/// The web page the browser should land on: `path` (a path on this site, perhaps with a query
+/// and a fragment) with `params` added to its query, before any fragment.
+fn web_url(state: &AppState, path: &str, params: &[(&str, &str)]) -> String {
+    let base = state.config.web_base();
+    match reqwest::Url::parse(&format!("{base}{path}")) {
+        Ok(mut url) => {
+            {
+                let mut q = url.query_pairs_mut();
+                for (k, v) in params {
+                    q.append_pair(k, v);
+                }
+            }
+            url.to_string()
+        }
+        Err(_) => format!("{base}/register"),
+    }
 }
 
-fn with_param(path: &str, key: &str, value: &str) -> String {
-    let sep = if path.contains('?') { '&' } else { '?' };
-    format!("{path}{sep}{key}={value}")
+fn to_web(state: &AppState, path: &str, params: &[(&str, &str)]) -> Response {
+    Redirect::to(&web_url(state, path, params)).into_response()
 }
 
-fn fail(state: &AppState, page: &str, code: &str) -> Response {
-    to_web(state, &with_param(page, "error", code))
-}
+/// The sign-in page, with a fragment that opens its sign-in tab.
+const SIGN_IN_PAGE: &str = "/register#signin";
 
 #[derive(Serialize, ToSchema)]
 pub struct Providers {
@@ -134,6 +147,9 @@ pub struct StartQuery {
     pub intent: Option<String>,
     /// A path in the web app to come back to.
     pub return_to: Option<String>,
+    /// For `intent=link`: a step-up id from `POST /auth/step-up` (not needed right after
+    /// signing in).
+    pub step_up: Option<String>,
 }
 
 /// Starts signing in (or linking, or stepping up) with GitHub: redirects to GitHub.
@@ -152,14 +168,45 @@ pub async fn start(
     Query(q): Query<StartQuery>,
 ) -> ApiResult<(CookieJar, Response)> {
     let gh = github(&state)?;
+    state
+        .limits
+        .hit_or_pass(
+            &format!("github:start:{}", limit_key_for_ip(ctx.ip.as_deref())),
+            30,
+            std::time::Duration::from_secs(600),
+        )
+        .map_err(ApiError::rate_limited)?;
     let intent = match q.intent.as_deref() {
         None | Some("signin") => FlowIntent::SignIn,
         Some("link") => FlowIntent::Link,
         Some("step_up") => FlowIntent::StepUp,
         Some(_) => return Err(ApiError::field("intent", "Use signin, link or step_up.")),
     };
-    if intent != FlowIntent::SignIn && current.is_none() {
-        return Err(ApiError::unauthenticated());
+    if intent != FlowIntent::SignIn {
+        let Some(c) = &current else {
+            return Err(ApiError::unauthenticated());
+        };
+        match intent {
+            // Linking mints a lasting way into the account: it needs step-up, like any new
+            // credential. The page passes the step-up id in the query (a navigation cannot set
+            // headers).
+            FlowIntent::Link => {
+                let mut headers = HeaderMap::new();
+                if let Some(id) = q.step_up.as_deref().and_then(|v| v.parse().ok()) {
+                    headers.insert(step_up::HEADER, id);
+                }
+                step_up::require_session(&state, &c.session, &headers).await?;
+            }
+            // GitHub as step-up is for accounts with no password to re-enter.
+            FlowIntent::StepUp if state.store.password_hash(&c.user.id).await?.is_some() => {
+                return Err(ApiError::new(
+                    StatusCode::CONFLICT,
+                    "use_password",
+                    "Confirm with your password instead.",
+                ));
+            }
+            _ => {}
+        }
     }
     let state_token = random_token();
     let verifier = random_token();
@@ -298,72 +345,71 @@ async fn fetch_profile(
 pub async fn callback(
     State(state): State<AppState>,
     ctx: RequestContext,
+    CookieSession(current): CookieSession,
     jar: CookieJar,
     Query(q): Query<CallbackQuery>,
 ) -> ApiResult<(CookieJar, Response)> {
     let gh = github(&state)?;
+    // Every way out is audited with its reason, then sends the browser back to `page`.
+    let fail = |page: String, user: Option<String>, reason: &'static str| {
+        let state = state.clone();
+        let ctx = ctx.clone();
+        async move {
+            let actor = user
+                .clone()
+                .map_or(Actor::Anonymous, |id| Actor::User { id });
+            audit::record_after(
+                &state,
+                &ctx,
+                actor,
+                "auth.github_failed",
+                user.as_deref(),
+                json!({ "reason": reason }),
+            )
+            .await;
+            to_web(&state, &page, &[("error", reason)])
+        }
+    };
     let (Some(state_token), Some(nonce)) = (q.state.as_deref(), browser_nonce(&state, &jar)) else {
-        audit::record_after(
-            &state,
-            &ctx,
-            Actor::Anonymous,
-            "auth.github_failed",
-            None,
-            json!({ "reason": "state" }),
-        )
-        .await;
-        return Ok((jar, fail(&state, "/signin", "github_state")));
+        return Ok((jar, fail(SIGN_IN_PAGE.into(), None, "github_state").await));
     };
     let Some(flow) = state
         .store
         .claim_oauth_flow(&sha256_hex(state_token), &sha256_hex(&nonce))
         .await?
     else {
-        audit::record_after(
-            &state,
-            &ctx,
-            Actor::Anonymous,
-            "auth.github_failed",
-            None,
-            json!({ "reason": "state" }),
-        )
-        .await;
-        return Ok((jar, fail(&state, "/signin", "github_state")));
+        return Ok((jar, fail(SIGN_IN_PAGE.into(), None, "github_state").await));
     };
     let page = if flow.intent == FlowIntent::SignIn {
-        "/signin".to_owned()
+        SIGN_IN_PAGE.to_owned()
     } else {
         flow.return_to.clone()
     };
+    // A link or step-up acts for the session that started it: it must still be live, still
+    // this browser's, and its account still enabled.
+    if flow.intent != FlowIntent::SignIn {
+        let still_here = match (&current, &flow.session_id, &flow.user_id) {
+            (Some(c), Some(sid), Some(uid)) => {
+                c.session.id == *sid && c.user.id == *uid && c.user.disabled_at.is_none()
+            }
+            _ => false,
+        };
+        if !still_here {
+            return Ok((
+                jar,
+                fail(page, flow.user_id.clone(), "github_session_changed").await,
+            ));
+        }
+    }
     if q.error.is_some() {
-        audit::record_after(
-            &state,
-            &ctx,
-            Actor::Anonymous,
-            "auth.github_failed",
-            flow.user_id.as_deref(),
-            json!({ "reason": "declined" }),
-        )
-        .await;
-        return Ok((jar, fail(&state, &page, "github_denied")));
+        return Ok((jar, fail(page, flow.user_id.clone(), "github_denied").await));
     }
     let Some(code) = q.code.as_deref() else {
-        return Ok((jar, fail(&state, &page, "github_failed")));
+        return Ok((jar, fail(page, flow.user_id.clone(), "github_failed").await));
     };
     let profile = match fetch_profile(&state, gh, code, &flow.code_verifier).await {
         Ok(p) => p,
-        Err(why) => {
-            audit::record_after(
-                &state,
-                &ctx,
-                Actor::Anonymous,
-                "auth.github_failed",
-                flow.user_id.as_deref(),
-                json!({ "reason": why }),
-            )
-            .await;
-            return Ok((jar, fail(&state, &page, why)));
-        }
+        Err(why) => return Ok((jar, fail(page, flow.user_id.clone(), why).await)),
     };
     let linked = state
         .store
@@ -373,52 +419,65 @@ pub async fn callback(
         FlowIntent::SignIn => sign_in(&state, &ctx, jar, &flow, profile, linked).await,
         FlowIntent::Link => {
             let user_id = flow.user_id.clone().unwrap_or_default();
-            let result = match &linked {
-                Some(i) if i.user_id == user_id => Ok(()),
-                Some(_) => Err("github_linked_elsewhere"),
+            match &linked {
+                Some(i) if i.user_id == user_id => {}
+                Some(_) => {
+                    return Ok((
+                        jar,
+                        fail(page, Some(user_id), "github_linked_elsewhere").await,
+                    ));
+                }
                 None => match state
                     .store
                     .link_identity(&user_id, PROVIDER, &profile)
                     .await
                 {
-                    Ok(_) => Ok(()),
-                    Err(DbError::IdentityTaken) => Err("github_linked_elsewhere"),
+                    Ok(_) => {}
+                    Err(DbError::IdentityTaken) => {
+                        return Ok((
+                            jar,
+                            fail(page, Some(user_id), "github_linked_elsewhere").await,
+                        ));
+                    }
                     Err(e) => return Err(e.into()),
                 },
-            };
-            match result {
-                Ok(()) => {
-                    audit::record_after(
-                        &state,
-                        &ctx,
-                        Actor::User {
-                            id: user_id.clone(),
-                        },
-                        "identity.link",
-                        Some(&user_id),
-                        json!({ "provider": PROVIDER, "login": profile.login }),
-                    )
-                    .await;
-                    Ok((
-                        jar,
-                        to_web(&state, &with_param(&flow.return_to, "linked", PROVIDER)),
-                    ))
-                }
-                Err(code) => {
-                    audit::record_after(
-                        &state,
-                        &ctx,
-                        Actor::User {
-                            id: user_id.clone(),
-                        },
-                        "auth.github_failed",
-                        Some(&user_id),
-                        json!({ "reason": code }),
-                    )
-                    .await;
-                    Ok((jar, fail(&state, &flow.return_to, code)))
-                }
             }
+            audit::record_after(
+                &state,
+                &ctx,
+                Actor::User {
+                    id: user_id.clone(),
+                },
+                "identity.link",
+                Some(&user_id),
+                json!({ "provider": PROVIDER, "login": profile.login }),
+            )
+            .await;
+            // A new way into the account: tell its owner, in case it was not them.
+            if let Some(primary) = state
+                .store
+                .emails_of(&user_id)
+                .await?
+                .into_iter()
+                .find(|e| e.primary)
+            {
+                let mailer = state.mailer.clone();
+                let mail = templates::identity_linked(
+                    &primary.address,
+                    "GitHub",
+                    &profile.login,
+                    &state.config.web_base(),
+                );
+                tokio::spawn(async move {
+                    if let Err(e) = mailer.send(mail).await {
+                        tracing::error!(error = %e, "sending mail failed");
+                    }
+                });
+            }
+            Ok((
+                jar,
+                to_web(&state, &flow.return_to, &[("linked", PROVIDER)]),
+            ))
         }
         FlowIntent::StepUp => {
             let user_id = flow.user_id.clone().unwrap_or_default();
@@ -426,18 +485,7 @@ pub async fn callback(
                 linked.filter(|i| i.user_id == user_id),
                 flow.session_id.clone(),
             ) else {
-                audit::record_after(
-                    &state,
-                    &ctx,
-                    Actor::User {
-                        id: user_id.clone(),
-                    },
-                    "auth.step_up_failed",
-                    Some(&user_id),
-                    json!({ "reason": "github_mismatch" }),
-                )
-                .await;
-                return Ok((jar, fail(&state, &flow.return_to, "github_mismatch")));
+                return Ok((jar, fail(page, Some(user_id), "github_mismatch").await));
             };
             state
                 .store
@@ -458,7 +506,7 @@ pub async fn callback(
             .await;
             Ok((
                 jar,
-                to_web(&state, &with_param(&flow.return_to, "step_up", &step_up_id)),
+                to_web(&state, &flow.return_to, &[("step_up", &step_up_id)]),
             ))
         }
     }
@@ -472,6 +520,18 @@ async fn sign_in(
     profile: ProviderProfile,
     linked: Option<lorx_db::Identity>,
 ) -> ApiResult<(CookieJar, Response)> {
+    let failed = |reason: &'static str| async move {
+        audit::record_after(
+            state,
+            ctx,
+            Actor::Anonymous,
+            "auth.github_failed",
+            None,
+            json!({ "reason": reason }),
+        )
+        .await;
+        to_web(state, SIGN_IN_PAGE, &[("error", reason)])
+    };
     if let Some(identity) = linked {
         let user = state
             .store
@@ -479,7 +539,7 @@ async fn sign_in(
             .await?
             .filter(|u| u.disabled_at.is_none());
         let Some(user) = user else {
-            return Ok((jar, fail(state, "/signin", "account_disabled")));
+            return Ok((jar, failed("account_disabled").await));
         };
         state
             .store
@@ -497,26 +557,20 @@ async fn sign_in(
             json!({ "method": PROVIDER }),
         )
         .await;
-        return Ok((jar.add(session).add(known), to_web(state, &flow.return_to)));
+        return Ok((
+            jar.add(session).add(known),
+            to_web(state, &flow.return_to, &[]),
+        ));
     }
     let Some(email) = profile.verified_email.clone() else {
-        return Ok((jar, fail(state, "/signin", "github_no_verified_email")));
+        return Ok((jar, failed("github_no_verified_email").await));
     };
     if state.store.user_by_email(&email).await?.is_some() {
         // Never link on a matching email: sign in to that account, then link from settings.
-        audit::record_after(
-            state,
-            ctx,
-            Actor::Anonymous,
-            "auth.github_failed",
-            None,
-            json!({ "reason": "email_exists" }),
-        )
-        .await;
-        return Ok((jar, fail(state, "/signin", "github_email_exists")));
+        return Ok((jar, failed("github_email_exists").await));
     }
     if !state.config.auth.signup_open {
-        return Ok((jar, fail(state, "/signin", "signup_closed")));
+        return Ok((jar, failed("signup_closed").await));
     }
     // A new person: keep the profile while they confirm a username.
     let token = random_token();
@@ -539,13 +593,38 @@ async fn sign_in(
         json!({ "login": profile.login }),
     )
     .await;
-    let mut url = reqwest::Url::parse(&format!("{}/signup/github", state.config.web_base()))
-        .map_err(ApiError::internal)?;
-    url.query_pairs_mut()
-        .append_pair("token", &token)
-        .append_pair("username", &suggested)
-        .append_pair("name", &profile.name);
-    Ok((jar, Redirect::to(url.as_str()).into_response()))
+    let page = format!(
+        "/register{}#create",
+        if flow.return_to == "/dashboard" {
+            String::new()
+        } else {
+            format!("?return={}", urlencode(&flow.return_to))
+        }
+    );
+    Ok((
+        jar,
+        to_web(
+            state,
+            &page,
+            &[
+                ("github_token", &token),
+                ("username", &suggested),
+                ("name", &profile.name),
+            ],
+        ),
+    ))
+}
+
+fn urlencode(s: &str) -> String {
+    s.bytes()
+        .map(|b| {
+            if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~' | b'/') {
+                (b as char).to_string()
+            } else {
+                format!("%{b:02X}")
+            }
+        })
+        .collect()
 }
 
 /// GitHub's login if it is a valid and free Lorx username, else a free variant of it.
@@ -581,7 +660,7 @@ async fn suggest_username(state: &AppState, login: &str) -> ApiResult<String> {
 
 #[derive(Deserialize, ToSchema)]
 pub struct CompleteRequest {
-    /// The `token` from the `/signup/github` redirect.
+    /// The `github_token` from the redirect to `/register`.
     pub token: String,
     pub username: String,
     /// Your name; GitHub's by default.
