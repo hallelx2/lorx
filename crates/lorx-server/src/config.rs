@@ -54,6 +54,7 @@ pub struct Config {
     pub auth: AuthConfig,
     pub mail: MailConfig,
     pub repos: RepoConfig,
+    pub git: GitConfig,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -91,6 +92,35 @@ pub struct AuthConfig {
     /// A session this fresh counts as stepped up already: someone who just signed in has just
     /// proven who they are.
     pub step_up_grace_secs: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct GitConfig {
+    /// The largest push git over HTTPS accepts, in bytes, counted both on the wire and after
+    /// decompression (git itself enforces the second, so a gzip-encoded push cannot grow past
+    /// it).
+    pub max_request_bytes: u64,
+    /// A git request whose body sends nothing for this long is aborted.
+    pub idle_timeout_secs: u64,
+    /// No git request runs longer than this.
+    pub max_duration_secs: u64,
+    /// Git processes serving requests at once, server-wide.
+    pub max_concurrent: usize,
+    /// Git requests at once from one account (or, anonymously, one address).
+    pub max_per_client: usize,
+}
+
+impl Default for GitConfig {
+    fn default() -> Self {
+        Self {
+            max_request_bytes: 4 << 30,
+            idle_timeout_secs: 60,
+            max_duration_secs: 3600,
+            max_concurrent: 64,
+            max_per_client: 8,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -194,6 +224,7 @@ impl Default for Config {
             auth: AuthConfig::default(),
             mail: MailConfig::default(),
             repos: RepoConfig::default(),
+            git: GitConfig::default(),
         }
     }
 }

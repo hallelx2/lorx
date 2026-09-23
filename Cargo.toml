@@ -25,13 +25,16 @@ cookie = "0.18"
 crc32fast = "1.5"
 clap = { version = "4", features = ["derive", "env"] }
 figment = { version = "0.10.19", features = ["toml", "env"] }
+flate2 = "1"
+futures-util = "0.3"
 hex = "0.4"
 hmac = "0.13"
+nix = { version = "0.31", default-features = false, features = ["signal"] }
 opentelemetry = "0.33"
 opentelemetry-otlp = { version = "0.33", features = ["grpc-tonic", "trace"] }
 opentelemetry_sdk = { version = "0.33", features = ["rt-tokio", "trace"] }
 rand = "0.10"
-reqwest = { version = "0.13", default-features = false, features = ["json", "rustls", "cookies"] }
+reqwest = { version = "0.13", default-features = false, features = ["json", "rustls", "cookies", "stream"] }
 sea-orm = { version = "2.0.3", default-features = false, features = ["macros", "runtime-tokio-rustls", "sqlx-sqlite", "sqlx-postgres", "with-chrono"] }
 sea-orm-migration = { version = "2.0.3", default-features = false, features = ["runtime-tokio-rustls", "sqlx-sqlite", "sqlx-postgres"] }
 serde = { version = "1", features = ["derive"] }
@@ -43,6 +46,7 @@ subtle = "2.6"
 tempfile = "3.27"
 thiserror = "2"
 tokio = { version = "1.53", features = ["full"] }
+tokio-util = { version = "0.7", features = ["io"] }
 tower = { version = "0.5", features = ["util"] }
 tower-http = { version = "0.7", features = ["catch-panic", "trace", "timeout", "cors"] }
 tracing = "0.1"
