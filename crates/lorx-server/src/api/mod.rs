@@ -5,6 +5,7 @@ mod health;
 pub mod me;
 mod repos;
 mod step_up;
+mod tokens;
 mod user;
 
 use std::time::Duration;
@@ -39,6 +40,9 @@ pub fn api_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(auth::password_reset))
         .routes(routes!(step_up::step_up))
         .routes(routes!(user::security_events))
+        .routes(routes!(tokens::list, tokens::create))
+        .routes(routes!(tokens::renew))
+        .routes(routes!(tokens::delete))
         .routes(routes!(repos::create))
         .routes(routes!(repos::get, repos::delete))
         .routes(routes!(repos::restore))

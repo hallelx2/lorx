@@ -10,7 +10,7 @@
 
 use axum::{
     extract::{Request, State},
-    http::{Method, StatusCode, header},
+    http::{Method, StatusCode},
     middleware::Next,
     response::{IntoResponse, Response},
 };
@@ -51,11 +51,7 @@ pub fn new_token() -> String {
 /// Rejects unsafe cookie-authenticated requests whose header does not match the cookie.
 pub async fn enforce(State(state): State<AppState>, req: Request, next: Next) -> Response {
     let unsafe_method = !matches!(*req.method(), Method::GET | Method::HEAD | Method::OPTIONS);
-    let bearer = req
-        .headers()
-        .get(header::AUTHORIZATION)
-        .and_then(|v| v.to_str().ok())
-        .is_some_and(|v| v.starts_with("Bearer "));
+    let bearer = crate::auth::session::bearer_token(req.headers()).is_some();
     if unsafe_method && !bearer {
         let jar = CookieJar::from_headers(req.headers());
         let cookie = token_from(&jar, &state);

@@ -8,11 +8,18 @@
 //! **A resource you may not see answers 404, never 403**, so its existence does not leak. 403
 //! means "you can see this, but not do that"; 401 means "sign in and try again".
 
-use axum::{extract::FromRequestParts, http::request::Parts};
-use lorx_core::{Repo, Session, User, Visibility};
+use axum::{
+    extract::FromRequestParts,
+    http::{StatusCode, request::Parts},
+};
+use lorx_core::{Level, Repo, RepoScope, Session, Token, User, Visibility};
 
 use crate::{
-    auth::session::{CurrentUser, MaybeUser},
+    auth::{
+        context::RequestContext,
+        session::{CurrentUser, bearer_token, from_cookie, has_authorization},
+        tokens::{SecretKind, parse_secret, sha256_hex},
+    },
     error::ApiError,
     state::AppState,
 };
@@ -29,22 +36,72 @@ pub enum Principal {
         user: User,
         session: Session,
     },
+    /// A personal access token: at most what its user may do, narrowed by the token.
+    Token {
+        user: User,
+        token: Token,
+    },
 }
 
 impl Principal {
     pub fn user(&self) -> Option<&User> {
         match self {
             Principal::Anonymous => None,
-            Principal::Session { user, .. } => Some(user),
+            Principal::Session { user, .. } | Principal::Token { user, .. } => Some(user),
         }
     }
 
     pub fn session(&self) -> Option<&Session> {
         match self {
             Principal::Session { session, .. } => Some(session),
-            Principal::Anonymous => None,
+            _ => None,
         }
     }
+
+    /// Authenticates a secret presented as a bearer token (or, from HAL-1431, as a git
+    /// password). Anything but a live token of a known kind, belonging to an enabled account,
+    /// is `None`.
+    pub async fn from_secret(
+        state: &AppState,
+        secret: &str,
+        ip: Option<&str>,
+    ) -> Result<Option<Principal>, ApiError> {
+        if parse_secret(secret) != Some(SecretKind::Pat) {
+            return Ok(None);
+        }
+        let Some(token) = state.store.token_by_hash(&sha256_hex(secret)).await? else {
+            return Ok(None);
+        };
+        if !token.live_at(chrono::Utc::now()) {
+            return Ok(None);
+        }
+        let Some(user) = state
+            .store
+            .user_by_id(&token.user_id)
+            .await?
+            .filter(|u| u.disabled_at.is_none())
+        else {
+            return Ok(None);
+        };
+        // Recorded at most once a minute, and never at the cost of the request: the in-memory
+        // check skips the write for a token used moments ago.
+        let stale = token
+            .last_used_at
+            .is_none_or(|t| chrono::Utc::now() - t >= chrono::Duration::seconds(60));
+        if stale && let Err(e) = state.store.touch_token(&token.id, ip).await {
+            tracing::warn!(error = %e, token = %token.id, "could not record a token's last use");
+        }
+        Ok(Some(Principal::Token { user, token }))
+    }
+}
+
+/// 401 for a bad token.
+pub fn invalid_token() -> ApiError {
+    ApiError::new(
+        StatusCode::UNAUTHORIZED,
+        "invalid_token",
+        "That token is not valid: it may be mistyped, expired or revoked.",
+    )
 }
 
 impl FromRequestParts<AppState> for Principal {
@@ -54,7 +111,20 @@ impl FromRequestParts<AppState> for Principal {
         parts: &mut Parts,
         state: &AppState,
     ) -> Result<Self, Self::Rejection> {
-        Ok(match MaybeUser::from_request_parts(parts, state).await?.0 {
+        if has_authorization(parts) {
+            let Some(secret) = bearer_token(&parts.headers) else {
+                return Err(ApiError::new(
+                    StatusCode::UNAUTHORIZED,
+                    "unauthenticated",
+                    "Send a token as `Authorization: Bearer <token>`.",
+                ));
+            };
+            let ip = RequestContext::from_parts(parts, state).ip;
+            return Principal::from_secret(state, secret, ip.as_deref())
+                .await?
+                .ok_or_else(invalid_token);
+        }
+        Ok(match from_cookie(parts, state).await? {
             Some(CurrentUser { user, session }) => Principal::Session { user, session },
             None => Principal::Anonymous,
         })
@@ -120,12 +190,26 @@ impl Denied {
     }
 }
 
+fn level(token: &Token, area: Area) -> Level {
+    let p = &token.permissions;
+    match area {
+        Area::Code => p.code,
+        Area::ChangeRequests => p.change_requests,
+        Area::Issues => p.issues,
+        Area::Runs => p.runs,
+        Area::Releases => p.releases,
+    }
+}
+
 /// Whether `principal` may do `action` to `resource`.
 pub fn permit(
     principal: &Principal,
     action: Action,
     resource: &Resource<'_>,
 ) -> Result<(), Denied> {
+    if let Principal::Token { user, token } = principal {
+        return permit_token(user, token, action, resource);
+    }
     let user = principal.user();
     match resource {
         Resource::Account(owner_id) => match (action, user) {
@@ -160,6 +244,57 @@ pub fn permit(
     }
 }
 
+/// A token may do at most what its user may, and only within its scope and permissions.
+/// Outside its scope it is no better than an anonymous caller; it never administers anything.
+fn permit_token(
+    user: &User,
+    token: &Token,
+    action: Action,
+    resource: &Resource<'_>,
+) -> Result<(), Denied> {
+    let Resource::Repo(repo) = resource else {
+        // Tokens cannot create repositories or act on accounts.
+        return Err(Denied::Forbidden);
+    };
+    let public = repo.deleted_at.is_none() && repo.visibility == Visibility::Public;
+    let owner = repo.owner_id == user.id && repo.deleted_at.is_none();
+    let in_scope = match &token.repo_scope {
+        RepoScope::AllMine => repo.owner_id == user.id,
+        RepoScope::Repo(id) => repo.id == *id,
+        RepoScope::Org(id) => repo.owner_id == *id,
+    };
+    let granted = |area| {
+        if in_scope {
+            level(token, area)
+        } else {
+            Level::None
+        }
+    };
+    // What this token can see: public repositories, and in-scope ones its user owns when it
+    // may read something there.
+    let sees = public
+        || (owner
+            && in_scope
+            && [
+                Area::Code,
+                Area::ChangeRequests,
+                Area::Issues,
+                Area::Runs,
+                Area::Releases,
+            ]
+            .into_iter()
+            .any(|a| granted(a) >= Level::Read));
+    if !sees {
+        return Err(Denied::NotFound);
+    }
+    match action {
+        Action::View => Ok(()),
+        Action::Read(area) if public || granted(area) >= Level::Read => Ok(()),
+        Action::Write(area) if owner && granted(area) == Level::Write => Ok(()),
+        _ => Err(Denied::Forbidden),
+    }
+}
+
 /// The "can" list for a repository, as the clients show it (`viewer.can`).
 pub fn capabilities(principal: &Principal, repo: &Repo) -> Vec<&'static str> {
     let r = Resource::Repo(repo);
@@ -183,7 +318,7 @@ pub fn capabilities(principal: &Principal, repo: &Repo) -> Vec<&'static str> {
 mod tests {
     use super::*;
     use chrono::Utc;
-    use lorx_core::SignInMethod;
+    use lorx_core::{Permissions, SignInMethod};
 
     fn user(id: &str) -> User {
         User {
@@ -227,6 +362,138 @@ mod tests {
             updated_at: Utc::now(),
             deleted_at: deleted.then(Utc::now),
             purge_after: None,
+        }
+    }
+
+    fn token(owner: &str, scope: RepoScope, permissions: Permissions) -> Principal {
+        Principal::Token {
+            user: user(owner),
+            token: Token {
+                id: "t".into(),
+                user_id: owner.into(),
+                kind: lorx_core::TokenKind::Pat,
+                name: String::new(),
+                last4: String::new(),
+                repo_scope: scope,
+                permissions,
+                created_at: Utc::now(),
+                expires_at: Utc::now(),
+                max_expires_at: Utc::now(),
+                last_used_at: None,
+                last_used_ip: None,
+                revoked_at: None,
+            },
+        }
+    }
+
+    #[test]
+    fn tokens_only_narrow() {
+        use Denied::*;
+        let read = Action::Read(Area::Code);
+        let push = Action::Write(Area::Code);
+        let code_read = Permissions {
+            code: Level::Read,
+            ..Default::default()
+        };
+        let code_write = Permissions {
+            code: Level::Write,
+            ..Default::default()
+        };
+        let issues_only = Permissions {
+            issues: Level::Write,
+            ..Default::default()
+        };
+        let mine_private = repo("anna", Visibility::Private, false);
+        let mut other_private = repo("anna", Visibility::Private, false);
+        other_private.id = "other".into();
+        let tomis = repo("tomi", Visibility::Public, false);
+        let deleted = repo("anna", Visibility::Private, true);
+        let cases: Vec<(Principal, Action, &Repo, Result<(), Denied>)> = vec![
+            // Read-only code: clone yes, push no.
+            (
+                token("anna", RepoScope::AllMine, code_read),
+                read,
+                &mine_private,
+                Ok(()),
+            ),
+            (
+                token("anna", RepoScope::AllMine, code_read),
+                push,
+                &mine_private,
+                Err(Forbidden),
+            ),
+            (
+                token("anna", RepoScope::AllMine, code_write),
+                push,
+                &mine_private,
+                Ok(()),
+            ),
+            // Scoped to one repository: another private one does not exist for it.
+            (
+                token("anna", RepoScope::Repo("r".into()), code_write),
+                push,
+                &mine_private,
+                Ok(()),
+            ),
+            (
+                token("anna", RepoScope::Repo("r".into()), code_write),
+                read,
+                &other_private,
+                Err(NotFound),
+            ),
+            (
+                token("anna", RepoScope::Repo("r".into()), code_write),
+                push,
+                &other_private,
+                Err(NotFound),
+            ),
+            // No code permission: the repository is visible (issues) but its code is not.
+            (
+                token("anna", RepoScope::AllMine, issues_only),
+                read,
+                &mine_private,
+                Err(Forbidden),
+            ),
+            (
+                token("anna", RepoScope::AllMine, Permissions::default()),
+                read,
+                &mine_private,
+                Err(NotFound),
+            ),
+            // Never more than the user: write on someone else's public repository is refused.
+            (
+                token("anna", RepoScope::AllMine, code_write),
+                read,
+                &tomis,
+                Ok(()),
+            ),
+            (
+                token("anna", RepoScope::AllMine, code_write),
+                push,
+                &tomis,
+                Err(Forbidden),
+            ),
+            // Never administration, even with every permission.
+            (
+                token("anna", RepoScope::AllMine, code_write),
+                Action::Admin,
+                &mine_private,
+                Err(Forbidden),
+            ),
+            // A deleted repository is gone for tokens.
+            (
+                token("anna", RepoScope::AllMine, code_write),
+                read,
+                &deleted,
+                Err(NotFound),
+            ),
+        ];
+        for (i, (p, action, r, want)) in cases.iter().enumerate() {
+            assert_eq!(
+                permit(p, *action, &Resource::Repo(r)),
+                *want,
+                "case {i}: {action:?}"
+            );
         }
     }
 
@@ -336,6 +603,21 @@ mod tests {
         assert_eq!(
             permit(&anna, Action::CreateRepo, &Resource::Account("anna")),
             Ok(())
+        );
+        assert_eq!(
+            permit(
+                &token(
+                    "anna",
+                    RepoScope::AllMine,
+                    Permissions {
+                        code: Level::Write,
+                        ..Default::default()
+                    }
+                ),
+                Action::CreateRepo,
+                &Resource::Account("anna")
+            ),
+            Err(Forbidden)
         );
         assert_eq!(
             permit(&anna, Action::CreateRepo, &Resource::Account("tomi")),

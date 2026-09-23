@@ -209,17 +209,37 @@ pub mod templates {
         }
     }
 
-    pub fn password_changed(to: &str, web: &str) -> Email {
+    /// `tokens` are the names of the account's active access tokens: a password reset leaves
+    /// them working, so the email lists them in case one was the way in.
+    pub fn password_changed(to: &str, web: &str, tokens: &[String]) -> Email {
+        let (text_tokens, html_tokens) = if tokens.is_empty() {
+            (String::new(), String::new())
+        } else {
+            let list: Vec<String> = tokens.iter().map(|t| format!("  - {t}")).collect();
+            let items: String = tokens
+                .iter()
+                .map(|t| format!("<li>{}</li>", escape(t)))
+                .collect();
+            (
+                format!(
+                    "\nThese access tokens still work, because a new password does not revoke them:\n{}\nRevoke any you don't recognise at {web}/settings/tokens.\n",
+                    list.join("\n")
+                ),
+                format!(
+                    r#"<p>These access tokens still work, because a new password does not revoke them:</p><ul>{items}</ul><p><a href="{web}/settings/tokens">Revoke any you don't recognise</a>.</p>"#
+                ),
+            )
+        };
         Email {
             to: to.into(),
             subject: "Your Lorx password was changed".into(),
             text: format!(
-                "Your password was just changed and every session was signed out.\n\nIf this wasn't you, reset your password now at {web}/forgot-password and review your access tokens.\n"
+                "Your password was just changed and every session was signed out.\n\nIf this wasn't you, reset your password now at {web}/forgot-password.\n{text_tokens}"
             ),
             html: Some(html(
                 "Your password was changed",
                 &format!(
-                    r#"<p>Your password was just changed and every session was signed out.</p><p>If this wasn't you, <a href="{web}/forgot-password">reset it now</a> and review your access tokens.</p>"#
+                    r#"<p>Your password was just changed and every session was signed out.</p><p>If this wasn't you, <a href="{web}/forgot-password">reset it now</a>.</p>{html_tokens}"#
                 ),
             )),
         }

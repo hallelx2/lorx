@@ -64,10 +64,10 @@ pub struct CurrentUser {
     pub session: Session,
 }
 
-/// The caller may or may not be signed in.
-pub struct MaybeUser(pub Option<CurrentUser>);
-
-async fn from_cookie(parts: &mut Parts, state: &AppState) -> Result<Option<CurrentUser>, ApiError> {
+pub(crate) async fn from_cookie(
+    parts: &mut Parts,
+    state: &AppState,
+) -> Result<Option<CurrentUser>, ApiError> {
     let jar = CookieJar::from_headers(&parts.headers);
     let name = session_cookie_name(state.config.cookies_secure());
     let Some(token) = jar
@@ -96,20 +96,32 @@ async fn from_cookie(parts: &mut Parts, state: &AppState) -> Result<Option<Curre
     Ok(Some(CurrentUser { user, session }))
 }
 
-impl FromRequestParts<AppState> for CurrentUser {
-    type Rejection = ApiError;
-
-    async fn from_request_parts(
-        parts: &mut Parts,
-        state: &AppState,
-    ) -> Result<Self, Self::Rejection> {
-        from_cookie(parts, state)
-            .await?
-            .ok_or_else(ApiError::unauthenticated)
-    }
+/// Whether the request carries an `Authorization` header. Such a request is authenticated by
+/// that header alone: its cookies are ignored, so a token caller can never borrow a browser
+/// session that happens to ride along.
+pub(crate) fn has_authorization(parts: &Parts) -> bool {
+    parts
+        .headers
+        .contains_key(axum::http::header::AUTHORIZATION)
 }
 
-impl FromRequestParts<AppState> for MaybeUser {
+/// The token in `Authorization: Bearer <token>`, with the scheme matched case-insensitively
+/// (RFC 7235). The one parser the CSRF check and the principal extractor share.
+pub fn bearer_token(headers: &axum::http::HeaderMap) -> Option<&str> {
+    let value = headers
+        .get(axum::http::header::AUTHORIZATION)?
+        .to_str()
+        .ok()?
+        .trim();
+    let (scheme, token) = value.split_once(' ')?;
+    scheme.eq_ignore_ascii_case("bearer").then(|| token.trim())
+}
+
+/// The browser session in the request's cookie, whatever else the request carries. Only for
+/// signing out: ending the session the cookie names is always safe.
+pub struct CookieSession(pub Option<CurrentUser>);
+
+impl FromRequestParts<AppState> for CookieSession {
     type Rejection = ApiError;
 
     async fn from_request_parts(
@@ -117,5 +129,31 @@ impl FromRequestParts<AppState> for MaybeUser {
         state: &AppState,
     ) -> Result<Self, Self::Rejection> {
         Ok(Self(from_cookie(parts, state).await?))
+    }
+}
+
+pub fn session_required() -> ApiError {
+    ApiError::forbidden(
+        "session_required",
+        "This needs a signed-in browser session, not a token.",
+    )
+}
+
+impl FromRequestParts<AppState> for CurrentUser {
+    type Rejection = ApiError;
+
+    /// A browser session, required. A token caller gets 403 `session_required` (or 401 if the
+    /// token itself is bad).
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &AppState,
+    ) -> Result<Self, Self::Rejection> {
+        if has_authorization(parts) {
+            crate::authz::Principal::from_request_parts(parts, state).await?;
+            return Err(session_required());
+        }
+        from_cookie(parts, state)
+            .await?
+            .ok_or_else(ApiError::unauthenticated)
     }
 }

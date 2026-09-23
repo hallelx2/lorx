@@ -743,6 +743,210 @@
         }
       }
     },
+    "/api/v1/user/tokens": {
+      "get": {
+        "tags": [
+          "account"
+        ],
+        "summary": "Your tokens, newest first, with when and where each was last used.",
+        "operationId": "list",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TokenList"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`session_required`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "account"
+        ],
+        "summary": "Creates a personal access token. Needs step-up. The secret is in this response only.",
+        "operationId": "create",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewTokenRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreatedToken"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`step_up_required` or `session_required`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/user/tokens/{id}": {
+      "delete": {
+        "tags": [
+          "account"
+        ],
+        "summary": "Revokes an active token (it stops working at once and stays listed as revoked), or removes\na revoked or expired one from the list.",
+        "operationId": "delete",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "403": {
+            "description": "`session_required`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/user/tokens/{id}/renew": {
+      "post": {
+        "tags": [
+          "account"
+        ],
+        "summary": "Extends a live token by 30 days, keeping its secret, up to a year after it was created.\nNeeds step-up.",
+        "operationId": "renew",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TokenOut"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`step_up_required` or `session_required`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`token_inactive` (revoked or expired) or `max_lifetime` (a year old)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/users/{username}/repos": {
       "get": {
         "tags": [
@@ -811,6 +1015,14 @@
   },
   "components": {
     "schemas": {
+      "AccessLevel": {
+        "type": "string",
+        "enum": [
+          "none",
+          "read",
+          "write"
+        ]
+      },
       "Check": {
         "type": "object",
         "required": [
@@ -845,6 +1057,22 @@
           "https": {
             "type": "string",
             "description": "`https://<host>/{owner}/{repo}.git`"
+          }
+        }
+      },
+      "CreatedToken": {
+        "type": "object",
+        "required": [
+          "token",
+          "secret"
+        ],
+        "properties": {
+          "secret": {
+            "type": "string",
+            "description": "Shown once. Store it now: it cannot be retrieved again."
+          },
+          "token": {
+            "$ref": "#/components/schemas/TokenOut"
           }
         }
       },
@@ -975,12 +1203,11 @@
           "id",
           "username",
           "name",
-          "email",
           "emails",
-          "has_password",
           "second_factors",
           "identities",
-          "created_at"
+          "created_at",
+          "limited"
         ],
         "properties": {
           "created_at": {
@@ -988,17 +1215,25 @@
             "format": "date-time"
           },
           "email": {
-            "type": "string",
-            "description": "The primary email address."
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The primary email address. Absent for a personal access token (see `limited`)."
           },
           "emails": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/MeEmail"
-            }
+            },
+            "description": "Empty for a personal access token."
           },
           "has_password": {
-            "type": "boolean"
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Absent for a personal access token."
           },
           "id": {
             "type": "string"
@@ -1009,6 +1244,10 @@
               "type": "string"
             },
             "description": "Connected sign-in identities, e.g. `github`."
+          },
+          "limited": {
+            "type": "boolean",
+            "description": "True when called with a personal access token: only the public profile is shown. A\ntoken is scoped to repositories, never to the account, so it does not see email\naddresses or sign-in methods."
           },
           "name": {
             "type": "string",
@@ -1080,6 +1319,31 @@
           "visibility": {
             "type": "string",
             "description": "`public` or `private`"
+          }
+        }
+      },
+      "NewTokenRequest": {
+        "type": "object",
+        "required": [
+          "name",
+          "expires_in_days",
+          "repo_scope",
+          "permissions"
+        ],
+        "properties": {
+          "expires_in_days": {
+            "type": "integer",
+            "format": "int64",
+            "description": "7, 30, 90 or 365."
+          },
+          "name": {
+            "type": "string"
+          },
+          "permissions": {
+            "$ref": "#/components/schemas/TokenPermissions"
+          },
+          "repo_scope": {
+            "$ref": "#/components/schemas/RepoScopeRequest"
           }
         }
       },
@@ -1193,6 +1457,36 @@
           }
         }
       },
+      "RepoScopeRequest": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/ScopeWord"
+          },
+          {
+            "type": "object",
+            "required": [
+              "repo"
+            ],
+            "properties": {
+              "repo": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "org"
+            ],
+            "properties": {
+              "org": {
+                "type": "string"
+              }
+            }
+          }
+        ],
+        "description": "Which repositories the token reaches: `\"all_mine\"`, `{ \"repo\": \"owner/name\" }` or\n`{ \"org\": \"handle\" }` (organisations arrive in Step 1c)."
+      },
       "RepoViewer": {
         "type": "object",
         "required": [
@@ -1222,6 +1516,12 @@
             "type": "string"
           }
         }
+      },
+      "ScopeWord": {
+        "type": "string",
+        "enum": [
+          "all_mine"
+        ]
       },
       "SecurityEvent": {
         "type": "object",
@@ -1391,6 +1691,141 @@
         "properties": {
           "password": {
             "type": "string"
+          }
+        }
+      },
+      "TokenList": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TokenOut"
+            }
+          }
+        }
+      },
+      "TokenOut": {
+        "type": "object",
+        "required": [
+          "id",
+          "kind",
+          "name",
+          "display",
+          "repo_scope",
+          "permissions",
+          "status",
+          "created_at",
+          "expires_at",
+          "max_expires_at"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "display": {
+            "type": "string",
+            "description": "`lorx_pat_…abcd`: enough to tell tokens apart, useless to anyone else."
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "description": "`pat`"
+          },
+          "last_used_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "last_used_ip": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "max_expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Renewals stop here, a year after creation."
+          },
+          "name": {
+            "type": "string"
+          },
+          "permissions": {
+            "$ref": "#/components/schemas/TokenPermissions"
+          },
+          "repo_scope": {
+            "$ref": "#/components/schemas/TokenScope"
+          },
+          "revoked_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "status": {
+            "type": "string",
+            "description": "`active`, `expired` or `revoked`"
+          }
+        }
+      },
+      "TokenPermissions": {
+        "type": "object",
+        "description": "Permission per repository area. Missing areas are `none`.",
+        "properties": {
+          "change_requests": {
+            "$ref": "#/components/schemas/AccessLevel",
+            "default": "none"
+          },
+          "code": {
+            "$ref": "#/components/schemas/AccessLevel",
+            "description": "Clone, fetch (read); push (write).",
+            "default": "none"
+          },
+          "issues": {
+            "$ref": "#/components/schemas/AccessLevel",
+            "default": "none"
+          },
+          "releases": {
+            "$ref": "#/components/schemas/AccessLevel",
+            "default": "none"
+          },
+          "runs": {
+            "$ref": "#/components/schemas/AccessLevel",
+            "description": "Runs and their artifacts.",
+            "default": "none"
+          }
+        }
+      },
+      "TokenScope": {
+        "type": "object",
+        "required": [
+          "kind"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "description": "`all_mine`, `repo` or `org`"
+          },
+          "repo": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`owner/name` for a repository scope (absent if that repository has since gone)."
           }
         }
       },

@@ -225,3 +225,33 @@ Built for Step 2's first issue (HAL-1433), ahead of the rest of Step 2, because 
 - every attempt reserves a hit on its limit (5 per 15 minutes) and on the account's sign-in lockout before the password is checked, so a parallel burst cannot outrun either, and a stolen session gets no separate place to guess; a correct password gives both back, so only failures count; refused attempts reach the owner's security log at most once a minute;
 - tokens can never step up, so no token can perform a risky action;
 - passkeys replace the password here in Step 1b.
+
+## Access tokens
+
+Built in Step 1a (HAL-1481).
+
+**Format.** Every secret Lorx issues reads `lorx_<kind>_<30 random base62><6 checksum>`: `lorx_pat_` for personal access tokens, and `lorx_at_` and `lorx_rt_` for the device flow's access and refresh tokens (HAL-1480).
+- One secret-scanner rule (`lorx_[a-z]+_[0-9A-Za-z]{36}`) matches them all.
+- The CRC32 checksum rejects a typo or a truncated paste without touching the database.
+- Only the SHA-256 of a secret is stored, plus its last four characters for telling tokens apart.
+
+**Bearer authentication.**
+- A request with an `Authorization` header is authenticated by that header alone. Its cookies are ignored, so a token caller never borrows a browser session that rides along.
+- A bad, revoked or expired token is a 401 `invalid_token` on that very request, never a fall back to anonymous.
+- Bearer requests need no CSRF header.
+- The scheme is matched case-insensitively, by one parser shared with the CSRF check.
+- Last use (time and client address) is written at most once a minute per token, skipped in memory for a token used moments ago, and never fails the request.
+- Signing out ends the session the cookie names, whatever else the request carries.
+
+**What a token may do** is decided in `permit`, as the least of three things: what its user may do, its repository scope (`all_mine`, one repository, or an organisation from Step 1c), and its per-area permissions (code, change requests, issues, runs, releases: none, read or write).
+- Outside its scope a token is no better than an anonymous caller: public repositories are readable, and private ones do not exist.
+- A token never administers anything (settings, deletion, creating repositories) and never manages tokens or other account settings: those need a browser session (403 `session_required`).
+- Knowing a repository exists (its metadata) needs no area permission beyond seeing it; reading its code needs `code: read`.
+- `/me` answers a token with the public profile only (`limited: true`): no email addresses or sign-in methods, since a token is scoped to repositories, not the account.
+- Lists filter rows with the same rule as a single read and only ever hand out a cursor that names a row the caller was shown.
+
+**Lifecycle.**
+- Creating and renewing a token mint lasting access, so both need step-up and a browser session.
+- Renewal keeps the secret and adds 30 days, capped at a year after creation.
+- Deleting an active token revokes it (it stays listed as revoked); deleting a revoked or expired one removes it.
+- A password reset leaves tokens working, and the "password changed" email lists the active ones, each with its last four characters, so a compromised token can be found and revoked. Token names are printable text only (no line breaks or direction overrides), so a name cannot pass itself off as the email's own words.
