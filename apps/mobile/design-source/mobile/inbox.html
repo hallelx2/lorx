@@ -1,0 +1,202 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>Inbox · Lorx</title>
+<script>(function(){try{var q=new URLSearchParams(location.search).get("theme"),t=(q==="dark"||q==="light")?q:localStorage.getItem("lorx-theme");if(t!=="dark"&&t!=="light")t=matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light";document.documentElement.dataset.theme=t}catch(e){}})()</script>
+<meta name="color-scheme" content="light dark" />
+<link rel="stylesheet" href="mobile.css" />
+<style>
+  .day { padding: 22px 24px 8px; font-size: 13px; font-weight: 600; color: var(--muted); }
+  .list { margin: 0 16px; border-radius: 18px; overflow: hidden; background: var(--surface); }
+  html[data-theme="light"] .list { box-shadow: 0 0 0 .5px var(--line); }
+  .swipe { position: relative; overflow: hidden; transition: height .32s var(--ease), opacity .3s; }
+  .swipe + .swipe .row::before { content: ''; position: absolute; top: 0; left: 64px; right: 0; height: .5px; background: var(--line); }
+  .under { position: absolute; inset: 0; display: flex; justify-content: space-between; opacity: 0; }
+  .under button { display: flex; align-items: center; gap: 8px; padding: 0 26px; font-size: 15px; font-weight: 600; color: var(--on-fill); }
+  .under button svg { width: 22px; height: 22px; }
+  .under .save { background: var(--fg); color: var(--bg); flex: 1; justify-content: flex-start; }
+  .under .done { background: var(--accent); flex: 1; justify-content: flex-end; }
+  .row { position: relative; display: grid; grid-template-columns: 36px minmax(0, 1fr) auto; gap: 12px; padding: 13px 16px 13px 16px; background: var(--surface); touch-action: pan-y; user-select: none; -webkit-user-select: none; cursor: pointer; }
+  html[data-theme="dark"] .list, html[data-theme="dark"] .row { background: var(--surface); }
+  .row .who { position: relative; width: 36px; height: 36px; }
+  .row .who img { width: 36px; height: 36px; border-radius: 50%; object-fit: cover; pointer-events: none; }
+  .row .who .kind { position: absolute; right: -4px; bottom: -4px; width: 20px; height: 20px; border-radius: 50%; background: var(--surface); display: grid; place-items: center; box-shadow: 0 0 0 .5px var(--line); }
+  .row .who .kind svg { width: 13px; height: 13px; }
+  .row .who .sq { width: 36px; height: 36px; border-radius: 10px; background: var(--fill-2); display: grid; place-items: center; }
+  .row .who .sq svg { width: 19px; height: 19px; }
+  .row .ctx { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); }
+  .row .ctx .mono { font-size: 12.5px; }
+  .row b { display: block; margin-top: 1px; font-size: 15.5px; font-weight: 550; line-height: 1.3; letter-spacing: -0.015em; }
+  .row p { margin-top: 2px; font-size: 14px; color: var(--muted); line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .row .meta { display: grid; justify-items: end; align-content: start; gap: 8px; font-size: 12.5px; color: var(--muted); }
+  .row .ud { width: 9px; height: 9px; border-radius: 50%; background: var(--accent); }
+  .row:not(.unread) .ud { visibility: hidden; }
+  .row:not(.unread) b { font-weight: 450; }
+  .row .bm { width: 14px; height: 14px; color: var(--fg); }
+  .swipe:not(.saved) .bm { display: none; }
+  .hint { display: flex; align-items: center; justify-content: center; gap: 8px; padding: 18px 0 0; font-size: 13px; color: var(--muted); }
+  .hint svg { width: 15px; height: 15px; }
+  .zero { display: grid; justify-items: center; gap: 6px; padding: 90px 40px 0; text-align: center; }
+  .zero .big { width: 76px; height: 76px; border-radius: 24px; background: var(--fill-2); display: grid; place-items: center; margin-bottom: 10px; }
+  .zero .big svg { width: 36px; height: 36px; }
+  .zero h2 { font-size: 22px; font-weight: 650; letter-spacing: -0.02em; }
+  .zero p { font-size: 15px; color: var(--muted); }
+</style>
+</head>
+<body data-tab="inbox">
+<main class="view" data-ptr>
+  <header class="nav"><div class="nav-bar">
+    <button class="nbtn" data-sheet-open="opts" aria-label="Inbox options">${d-filter}</button>
+    <span class="title">Inbox</span><span class="sp"></span>
+    <button class="nbtn" data-all style="font-size:16px;padding:0 6px">Done all</button>
+  </div></header>
+  <div class="large"><h1>Inbox</h1><p data-sub>5 unread</p></div>
+  <div class="chips" data-single data-filters style="margin-top:4px">
+    <button class="chip" data-v="all" aria-pressed="true">All <span class="n" data-n="all"></span></button>
+    <button class="chip" data-v="review" aria-pressed="false">Review requests <span class="n" data-n="review"></span></button>
+    <button class="chip" data-v="assigned" aria-pressed="false">Assigned <span class="n" data-n="assigned"></span></button>
+    <button class="chip" data-v="mention" aria-pressed="false">Mentions <span class="n" data-n="mention"></span></button>
+    <button class="chip" data-v="ci" aria-pressed="false">Runs <span class="n" data-n="ci"></span></button>
+    <button class="chip" data-v="agent" aria-pressed="false">Agents <span class="n" data-n="agent"></span></button>
+    <button class="chip" data-v="saved" aria-pressed="false">Saved <span class="n" data-n="saved"></span></button>
+  </div>
+  <div data-list></div>
+  <p class="hint" data-hint>${d-swap}Swipe left for done, right to save</p>
+</main>
+
+<div class="sheet" id="opts">
+  <div class="sh-h"><h3>Inbox</h3><button class="xbtn" data-sheet-close aria-label="Close">${d-x}</button></div>
+  <div class="sh-b">
+    <p class="muted" style="font-size:13px;font-weight:600;padding:4px 14px 6px">Show</p>
+    <button class="opt" data-show="unread" aria-checked="false"><span class="tx"><b>Unread only</b></span>${m-tick:tick}</button>
+    <button class="opt" data-show="grouped" aria-checked="true"><span class="tx"><b>Group by day</b></span>${m-tick:tick}</button>
+    <p class="muted" style="font-size:13px;font-weight:600;padding:14px 14px 6px">Notify me on this phone</p>
+    <div class="group flush" style="background:var(--fill)">
+      <label class="cell"><span class="tx"><b>Review requests</b></span><input type="checkbox" class="tgl" checked /></label>
+      <label class="cell"><span class="tx"><b>Runs that fail</b><small>Only on branches you pushed</small></span><input type="checkbox" class="tgl" checked /></label>
+      <label class="cell"><span class="tx"><b>Agent approvals</b></span><input type="checkbox" class="tgl" checked /></label>
+      <label class="cell"><span class="tx"><b>Mentions and comments</b></span><input type="checkbox" class="tgl" /></label>
+    </div>
+  </div>
+</div>
+
+<script src="mobile.js"></script>
+<script>
+(() => {
+  const { $, $$, esc, I, toast, haptic, ss, view } = M;
+  const P = n => `../assets/people/${n}.jpg`;
+  const ITEMS = [
+    { id: 1, day: 'Today', k: 'review', who: P('women-68'), kind: 'i-cr', ctx: 'lorx/lorx #42', t: 'anna requested your review', p: 'Planner: run jobs as a DAG. 1 high finding from the review engine in planner.rs.', time: '9m', href: 'cr.html', unread: true },
+    { id: 2, day: 'Today', k: 'agent', sq: 'd-agent', ctx: 'Session 7f3b', t: 'Approve pushing fix/lx-127', p: 'The agent changed 4 files and all tests pass in its sandbox. It will open #48 when you approve.', time: '14m', href: 'agent.html', unread: true },
+    { id: 3, day: 'Today', k: 'assigned', who: P('men-75'), kind: 's-prog', ctx: 'LX-131 · urgent', t: 'abrar assigned you LX-131', p: 'Lease renewal drops the heartbeat under load.', time: '32m', href: 'issue.html?id=LX-131', unread: true },
+    { id: 4, day: 'Today', k: 'ci', sq: 'd-fail', ctx: 'ci #318 · main', t: 'test (macos) failed', p: 'queue::lease_renews_under_load timed out after 30s. 5 of 6 jobs passed.', time: '38m', href: 'run.html?fail', unread: true },
+    { id: 5, day: 'Today', k: 'mention', who: P('women-21'), kind: 'i-chat', ctx: 'LX-123', t: 'tomi mentioned you', p: '@hallelx2 can the graph collapse matrix jobs into one node? Screens attached.', time: '1h', href: 'issue.html', unread: true },
+    { id: 6, day: 'Yesterday', k: 'review', who: P('women-44'), kind: 'i-merge', ctx: 'lorx/lorx #45', t: 'aliva merged your change request', p: 'Cache warm runners by image digest.', time: 'Tue', href: 'cr.html', unread: false },
+    { id: 7, day: 'Yesterday', k: 'mention', who: P('men-11'), kind: 'd-tag', ctx: 'lorx/bit v0.9.0', t: 'tobi published a release you watch', p: 'bit stack, faster clone and signed pushes.', time: 'Tue', href: 'repo.html?repo=lorx/bit', unread: false },
+    { id: 8, day: 'Yesterday', k: 'ci', sq: 'd-okc', ctx: 'ci #317 · feat/dag', t: 'All checks passed', p: '6 jobs in 1m 31s on the warm pool.', time: 'Tue', href: 'run.html', unread: false },
+  ];
+  let state = ss.get('lorx-m-inbox', null) || { done: [], saved: [], read: [] };
+  const save = () => { ss.set('lorx-m-inbox', state); const u = live().filter(i => i.unread && !state.read.includes(i.id)).length; ss.set('lorx-m-unread', u); const pip = $('[data-pip]'); if (pip) { pip.textContent = u; pip.hidden = !u; } $('[data-sub]').textContent = u ? `${u} unread` : 'All caught up'; };
+  const live = () => ITEMS.filter(i => !state.done.includes(i.id));
+  let filter = 'all', unreadOnly = false, grouped = true;
+
+  const rowHTML = i => `<div class="swipe${state.saved.includes(i.id) ? ' saved' : ''}" data-id="${i.id}">
+      <div class="under"><button class="save" tabindex="-1">${I('m-bookmark')}<span data-sl>${state.saved.includes(i.id) ? 'Unsave' : 'Save'}</span></button><button class="done" data-done tabindex="-1"><span>Done</span>${I('m-archive')}</button></div>
+      <div class="row${i.unread && !state.read.includes(i.id) ? ' unread' : ''}" role="link" tabindex="0" data-href="${i.href}">
+        <span class="who">${i.who ? `<img src="${i.who}" alt="" /><span class="kind">${I(i.kind)}</span>` : `<span class="sq">${I(i.sq)}</span>`}</span>
+        <span><span class="ctx"><span class="mono">${esc(i.ctx)}</span></span><b>${esc(i.t)}</b><p>${esc(i.p)}</p></span>
+        <span class="meta"><span>${i.time}</span><span class="ud"></span>${I('m-bookmark', 'bm')}</span>
+      </div></div>`;
+
+  const render = () => {
+    let items = live();
+    if (filter === 'saved') items = items.filter(i => state.saved.includes(i.id));
+    else if (filter !== 'all') items = items.filter(i => i.k === filter);
+    if (unreadOnly) items = items.filter(i => i.unread && !state.read.includes(i.id));
+    $$('[data-n]').forEach(n => { const k = n.dataset.n; const c = k === 'all' ? live().length : k === 'saved' ? live().filter(i => state.saved.includes(i.id)).length : live().filter(i => i.k === k).length; n.textContent = c || ''; });
+    const L = $('[data-list]');
+    if (!items.length) {
+      L.innerHTML = `<div class="zero"><span class="big">${I(filter === 'saved' ? 'm-bookmark' : 'm-inbox')}</span><h2>${filter === 'saved' ? 'Nothing saved' : 'Inbox zero'}</h2><p>${filter === 'saved' ? 'Swipe right on anything to keep it here.' : 'You’re all caught up. We’ll tell you when something needs you.'}</p></div>`;
+      $('[data-hint]').hidden = true; return;
+    }
+    $('[data-hint]').hidden = false;
+    const days = grouped ? [...new Set(items.map(i => i.day))] : [null];
+    L.innerHTML = days.map(d => `${d ? `<p class="day">${d}</p>` : '<div style="height:16px"></div>'}<div class="list">${items.filter(i => !d || i.day === d).map(rowHTML).join('')}</div>`).join('');
+    bind();
+  };
+
+  const remove = (sw, how) => {
+    const id = +sw.dataset.id;
+    sw.style.height = sw.offsetHeight + 'px';
+    requestAnimationFrame(() => { sw.style.height = '0px'; sw.style.opacity = '0'; });
+    state.done.push(id); save();
+    haptic(14);
+    toast(how === 'all' ? 'Marked everything done' : 'Done. Find it in the web inbox under Done.', 'm-archive');
+    setTimeout(render, 340);
+  };
+
+  const bind = () => $$('.swipe').forEach(sw => {
+    const row = $('.row', sw);
+    let x0 = null, y0 = 0, dx = 0, lock = null, open = 0;
+    const set = (x, anim) => { row.style.transition = anim ? 'transform .35s var(--ease)' : 'none'; row.style.transform = x ? `translateX(${x}px)` : ''; $('.under', sw).style.opacity = x ? 1 : 0; };
+    set(0);
+    row.addEventListener('pointerdown', e => { x0 = e.clientX; y0 = e.clientY; dx = 0; lock = null; });
+    row.addEventListener('pointermove', e => {
+      if (x0 === null) return;
+      const mx = e.clientX - x0, my = e.clientY - y0;
+      if (!lock) { if (Math.abs(mx) < 8 && Math.abs(my) < 8) return; lock = Math.abs(mx) > Math.abs(my) ? 'x' : 'y'; if (lock === 'x') row.setPointerCapture(e.pointerId); }
+      if (lock !== 'x') return;
+      dx = open + mx;
+      const r = dx > 0 ? Math.min(dx, 120 + (dx - 120) * .3) : dx;
+      set(r);
+      const s = $('.save', sw), d = $('.done', sw);
+      s.style.visibility = dx > 0 ? 'visible' : 'hidden'; d.style.visibility = dx < 0 ? 'visible' : 'hidden';
+      if (dx < -150 && !sw.dataset.hit) { sw.dataset.hit = 1; haptic(10); } else if (dx > -150) delete sw.dataset.hit;
+    });
+    const end = () => {
+      if (x0 === null) return; x0 = null;
+      if (lock !== 'x') return;
+      if (dx < -150) { set(-420, true); remove(sw); return; }
+      if (dx < -56) { open = -96; set(open, true); return; }
+      if (dx > 72) {
+        const id = +sw.dataset.id, on = !state.saved.includes(id);
+        state.saved = on ? [...state.saved, id] : state.saved.filter(x => x !== id); save();
+        sw.classList.toggle('saved', on); $('[data-sl]', sw).textContent = on ? 'Unsave' : 'Save'; haptic(10);
+        toast(on ? 'Saved for later' : 'Removed from saved', 'm-bookmark');
+        if (filter === 'saved' && !on) setTimeout(render, 360);
+      }
+      open = 0; set(0, true);
+    };
+    row.addEventListener('pointerup', end); row.addEventListener('pointercancel', end);
+    row.addEventListener('click', e => {
+      if (lock === 'x') { e.preventDefault(); return; }
+      if (open) { open = 0; set(0, true); return; }
+      const id = +sw.dataset.id; if (!state.read.includes(id)) { state.read.push(id); save(); }
+      row.classList.remove('unread'); M.go(row.dataset.href);
+    });
+    row.addEventListener('keydown', e => { if (e.key === 'Enter') row.click(); if (e.key === 'e') remove(sw); });
+    $('[data-done]', sw).addEventListener('click', () => remove(sw));
+  });
+
+  document.addEventListener('chips:change', e => { filter = e.detail; render(); });
+  $('[data-all]').addEventListener('click', () => {
+    const rows = $$('.swipe'); if (!rows.length) return;
+    rows.forEach((sw, k) => setTimeout(() => { $('.row', sw).style.transition = 'transform .35s var(--ease)'; $('.under', sw).style.opacity = 1; $('.save', sw).style.visibility = 'hidden'; $('.row', sw).style.transform = 'translateX(-420px)'; }, k * 45));
+    setTimeout(() => { state.done.push(...rows.map(s => +s.dataset.id)); save(); render(); toast('Marked everything done', 'm-archive'); haptic(16); }, rows.length * 45 + 320);
+  });
+  $$('[data-show]').forEach(o => o.addEventListener('click', () => {
+    const on = o.getAttribute('aria-checked') !== 'true'; o.setAttribute('aria-checked', on);
+    if (o.dataset.show === 'unread') unreadOnly = on; else grouped = on;
+    render();
+  }));
+  view.addEventListener('ptr:refresh', () => {
+    if (state.done.length) { state = { done: [], saved: state.saved, read: state.read }; save(); render(); toast('Restored the demo inbox', 'd-history'); }
+    else toast('You’re up to date', 'd-okc');
+  });
+  render(); save();
+})();
+</script>
+</body>
+</html>

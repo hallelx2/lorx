@@ -1,0 +1,20 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'com.hallelx2.lorx'
+version = '1.0.0'
+
+android {
+  namespace "expo.modules.lorxlive"
+  defaultConfig {
+    versionCode 1
+    versionName '1.0.0'
+  }
+}
+
+dependencies {
+  // 1.17+ carries NotificationCompat.ProgressStyle, setRequestPromotedOngoing and setShortCriticalText (Android 16 Live Updates)
+  implementation "androidx.core:core-ktx:1.17.0"
+}
