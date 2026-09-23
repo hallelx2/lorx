@@ -8,6 +8,8 @@ fn client() -> Result<reqwest::blocking::Client> {
     Ok(reqwest::blocking::Client::builder()
         .user_agent(concat!("bit/", env!("CARGO_PKG_VERSION")))
         .timeout(std::time::Duration::from_secs(30))
+        // A redirect would re-send a form body (a refresh token) somewhere else.
+        .redirect(reqwest::redirect::Policy::none())
         .build()?)
 }
 

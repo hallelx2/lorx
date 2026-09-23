@@ -379,3 +379,80 @@ async fn logout_signs_the_device_out_on_the_server_too() {
         0
     );
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_plain_text_store_after_bit_never_receives_the_token() {
+    require_git();
+    let server = server().start().await;
+    let anna = server.sign_up("anna").await;
+    anna.post(
+        "/api/v1/repos",
+        json!({ "name": "app", "visibility": "private", "init_readme": true }),
+    )
+    .await;
+    let machine = Machine::new();
+    login(&machine, &server, &anna, &["--no-signing-key"]).await;
+    // Someone later turns on git's plain-text store for every host.
+    let mut c = Command::new("git");
+    machine.env(&mut c);
+    assert!(
+        c.args(["config", "--global", "credential.helper", "store"])
+            .status()
+            .unwrap()
+            .success()
+    );
+
+    let url = format!("{}/anna/app.git", server.base_url());
+    let out = machine.git(&machine.path("work"), &["ls-remote", &url]);
+    assert!(!out.status.success(), "bit refuses rather than leak");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("another credential helper"), "{stderr}");
+    let stored = std::fs::read_to_string(machine.path("home/.git-credentials")).unwrap_or_default();
+    no_secrets(&stored);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn concurrent_git_commands_refresh_once() {
+    require_git();
+    let server = TestServer::builder()
+        .configure(|c| {
+            c.auth.device_poll_interval_secs = 1;
+            c.auth.access_token_ttl_secs = 30;
+            c.auth.refresh_reuse_grace_secs = 0;
+        })
+        .start()
+        .await;
+    let anna = server.sign_up("anna").await;
+    anna.post(
+        "/api/v1/repos",
+        json!({ "name": "app", "visibility": "private", "init_readme": true }),
+    )
+    .await;
+    let machine = std::sync::Arc::new(Machine::new());
+    login(&machine, &server, &anna, &["--no-signing-key"]).await;
+    let url = format!("{}/anna/app.git", server.base_url());
+    // Every call refreshes (the token is always near expiry) and reuse counts as theft at once:
+    // without the lock, two at a time would sign the device out.
+    let mut handles = Vec::new();
+    for _ in 0..4 {
+        let (machine, url) = (machine.clone(), url.clone());
+        handles.push(tokio::task::spawn_blocking(move || {
+            machine
+                .git(&machine.path("work"), &["ls-remote", &url])
+                .status
+                .success()
+        }));
+    }
+    for h in handles {
+        assert!(
+            h.await.unwrap(),
+            "every concurrent git command got a working credential"
+        );
+    }
+    let status = machine.bit().args(["auth", "status"]).output().unwrap();
+    assert!(
+        status.status.success(),
+        "still signed in: {}",
+        String::from_utf8_lossy(&status.stdout)
+    );
+}

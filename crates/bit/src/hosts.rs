@@ -40,13 +40,25 @@ impl Hosts {
         }
     }
 
-    pub fn save(&self) -> Result<()> {
+    fn save(&self) -> Result<()> {
         let dir = config_dir()?;
-        std::fs::create_dir_all(&dir)?;
-        let tmp = dir.join("hosts.json.tmp");
+        let tmp = dir.join(format!("hosts.json.{}.tmp", std::process::id()));
         std::fs::write(&tmp, serde_json::to_vec_pretty(self)?)?;
         std::fs::rename(&tmp, path()?)?;
         Ok(())
+    }
+
+    /// Reads, changes and writes the hosts file under a lock, so two bits signing in at once
+    /// cannot lose each other's host.
+    pub fn update<R>(change: impl FnOnce(&mut Hosts) -> R) -> Result<R> {
+        let dir = config_dir()?;
+        std::fs::create_dir_all(&dir)?;
+        let lock = std::fs::File::create(dir.join("hosts.lock"))?;
+        lock.lock().context("waiting for another bit to finish")?;
+        let mut hosts = Hosts::load()?;
+        let out = change(&mut hosts);
+        hosts.save()?;
+        Ok(out)
     }
 }
 
@@ -62,13 +74,42 @@ pub fn normalise(host: &str) -> Result<String> {
     } else {
         format!("https://{host}")
     };
-    let rest = with_scheme.split_once("://").map(|(_, r)| r).unwrap_or("");
-    if rest.is_empty() || rest.contains('/') || rest.contains('@') {
+    let with_scheme = with_scheme.to_ascii_lowercase();
+    let (scheme, rest) = with_scheme.split_once("://").unwrap_or(("", ""));
+    if rest.is_empty()
+        || rest.contains('/')
+        || rest.contains('@')
+        || rest.chars().any(|c| c.is_control() || c.is_whitespace())
+    {
         bail!(
             "{host:?} is not a host: give a name like lorx.dev or a URL like http://localhost:4040"
         );
     }
-    Ok(with_scheme.to_ascii_lowercase())
+    // The scheme's default port is the same host: `lorx.dev:443` is `lorx.dev`.
+    let rest = match (scheme, rest.rsplit_once(':')) {
+        ("https", Some((h, "443"))) | ("http", Some((h, "80"))) => h,
+        _ => rest,
+    };
+    if scheme == "http" && !is_loopback(rest) && std::env::var_os("LORX_INSECURE_HTTP").is_none() {
+        bail!(
+            "{host:?} uses plain http, which would send your token unencrypted. Use https (or set LORX_INSECURE_HTTP=1 if you really mean it)"
+        );
+    }
+    Ok(format!("{scheme}://{rest}"))
+}
+
+/// localhost, 127.0.0.0/8 or ::1, with or without a port.
+fn is_loopback(authority: &str) -> bool {
+    let host = if let Some(rest) = authority.strip_prefix('[') {
+        rest.split(']').next().unwrap_or("")
+    } else {
+        authority.rsplit_once(':').map_or(authority, |(h, _)| h)
+    };
+    host == "localhost"
+        || host == "::1"
+        || host
+            .parse::<std::net::Ipv4Addr>()
+            .is_ok_and(|ip| ip.is_loopback())
 }
 
 /// The host to use: given, or `LORX_HOST`, or the default from `bit auth login`, or the local
@@ -99,6 +140,18 @@ mod tests {
         assert_eq!(
             normalise("http://localhost:4040").unwrap(),
             "http://localhost:4040"
+        );
+        assert_eq!(
+            normalise("http://127.0.0.1:9").unwrap(),
+            "http://127.0.0.1:9"
+        );
+        assert_eq!(
+            normalise("https://lorx.dev:443").unwrap(),
+            "https://lorx.dev"
+        );
+        assert!(
+            normalise("http://lorx.dev").is_err(),
+            "no plain http off this machine"
         );
         assert!(normalise("https://lorx.dev/anna/app").is_err());
         assert!(normalise("https://user@lorx.dev").is_err());
