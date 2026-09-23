@@ -18,7 +18,11 @@ The glow field runs emerald, teal, mint, peach and lime, in place of Bank W.'s v
 
 ## Type
 
-Urbanist for headlines and body (headlines at 560, body at 500), same as Bank W. A system monospace stack for commands, paths and code.
+- **Marketing site:** Urbanist for headlines and body (headlines at 560, body at 500), same as Bank W. JetBrains Mono for the terminal demos.
+- **The app** (dashboard, repositories, change requests, runs, settings): Geist at 400 for the interface, 600 for emphasis, with tabular numbers for counts, durations and tables. Geist Mono for code, diffs, logs, hashes, branch names and IDs. Both are SIL OFL 1.1 (`fonts/GEIST-OFL.txt`).
+- The Lorx wordmark stays in Urbanist everywhere, so the brand carries into the app.
+
+Why two families: Urbanist's round geometric shapes suit big marketing headlines, but in dense lists `l`, `I` and `1` and `0` and `O` get too close. A version-control UI is mostly short labels, IDs, hashes and numbers, so it needs a neutral grotesque with a matching mono.
 
 ## Logo
 

@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Lorx · Dashboard showcase</title>
+<style>
+  :root { --canvas: oklch(0.975 0.002 250); --fg: oklch(0.235 0 0); }
+  html[data-theme="dark"] { --canvas: oklch(0.12 0.01 215); --fg: oklch(0.955 0.006 200); }
+  html, body { margin: 0; height: 100%; background: var(--canvas); overflow: hidden; }
+  .stage { position: absolute; left: 50%; top: 50%; width: 1504px; height: 1128px; transform-origin: 0 0; overflow: hidden; background: var(--canvas); }
+  .frame { position: absolute; overflow: hidden; border-radius: 22px; background: var(--canvas); }
+  .frame iframe { position: absolute; top: 0; left: 0; border: 0; transform-origin: 0 0; pointer-events: none; }
+  /* back: a change request, offset to the right */
+  .back { left: 560px; top: 120px; width: 900px; height: 960px; box-shadow: 0 0 0 1px color-mix(in oklch, var(--fg) 10%, transparent), 0 40px 90px -40px color-mix(in oklch, var(--fg) 35%, transparent); }
+  .back iframe { width: 1440px; height: 1536px; transform: scale(.625); }
+  /* front: the dashboard */
+  .front { left: 44px; top: 48px; width: 980px; height: 1032px; box-shadow: 0 0 0 1px color-mix(in oklch, var(--fg) 12%, transparent), 0 50px 110px -40px color-mix(in oklch, var(--fg) 45%, transparent); }
+  .front iframe { width: 1500px; height: 1580px; transform: scale(.6533); }
+</style>
+<script>(function(){var q=new URLSearchParams(location.search).get('theme');document.documentElement.dataset.theme=q==='dark'?'dark':'light'})()</script>
+</head>
+<body>
+  <div class="stage" id="stage" data-od-id="dashboard-showcase">
+    <div class="frame back" data-od-id="frame-change-request"><iframe data-src="site/change-request.html" title="Change request #42" tabindex="-1"></iframe></div>
+    <div class="frame front" data-od-id="frame-dashboard"><iframe data-src="site/dashboard.html" title="Lorx dashboard"></iframe></div>
+  </div>
+<script>
+  const t = document.documentElement.dataset.theme;
+  document.querySelectorAll('iframe[data-src]').forEach(f => f.src = `${f.dataset.src}?theme=${t}`);
+  const stage = document.getElementById('stage');
+  const fit = () => { const s = Math.min(innerWidth / 1504, innerHeight / 1128); stage.style.transform = `scale(${s}) translate(-50%, -50%)`; };
+  addEventListener('resize', fit); fit();
+</script>
+</body>
+</html>

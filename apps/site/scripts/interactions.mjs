@@ -25,7 +25,8 @@ const errors = [];
 async function check(name, fn) {
   const page = await ctx.newPage();
   page.on("pageerror", (e) => errors.push(`${name}: ${e}`));
-  page.on("console", (m) => m.type() === "error" && errors.push(`${name}: ${m.text()}`));
+  // an intentional 404 makes the browser log the document's own status; that one is expected
+  page.on("console", (m) => m.type() === "error" && !(name.includes("404") && /status of 404/.test(m.text())) && errors.push(`${name}: ${m.text()}`));
   try {
     await fn(page);
     console.log(`PASS ${name}`);
@@ -98,11 +99,11 @@ await check("product: tabs, toggle, approve and toasts", async (page) => {
   await tab.click();
   expectEq(await page.locator("#panel-teams").isHidden(), false, "teams panel visible");
   expectEq(await page.locator("#panel-you").isHidden(), true, "you panel hidden");
-  const toggle = page.locator("[data-action='toggle-checked']").first();
+  const toggle = page.locator("[data-onclick='toggle-checked']").first();
   const before = await toggle.getAttribute("aria-checked");
   await toggle.click();
   expectEq(await toggle.getAttribute("aria-checked"), before === "true" ? "false" : "true", "toggle flipped");
-  await page.locator("[data-action='approve']").first().click();
+  await page.locator("[data-onclick='approve']").first().click();
   await page.locator(".approve[data-state='approved']").first().waitFor({ timeout: 2000 });
 });
 
@@ -134,6 +135,26 @@ await check("register: validation, stepper and deep links", async (page) => {
   expectEq(await page.locator("#tab-signin").getAttribute("aria-selected"), "true", "sign-in tab from #signin");
   await page.locator("#signin-form [type=submit]").click();
   if ((await page.locator("#signin-form [aria-invalid='true']").count()) === 0) throw new Error("sign-in empty submit not flagged");
+});
+
+await check("register: signing in opens the dashboard", async (page) => {
+  await page.goto(`${BASE}/register#signin`);
+  await ready(page);
+  await page.fill("#s-email", "hallelx2@example.com");
+  await page.fill("#s-pw", "correct horse battery");
+  await page.locator("#signin-form [type=submit]").click();
+  expectEq(await toastText(page), "Signed in as hallelx2@example.com.", "toast");
+  await page.waitForURL(`${BASE}/dashboard`, { timeout: 5000 });
+  await page.locator("#main[data-behaviors='ready']").waitFor({ state: "attached", timeout: 10000 });
+  expectEq(await page.evaluate(() => document.body.classList.contains("app")), true, "app shell after sign-in");
+});
+
+await check("unknown URLs get the design's 404 in the app shell", async (page) => {
+  const res = await page.goto(`${BASE}/lorx/lorx/blob/main/nope`);
+  expectEq(res.status(), 404, "status");
+  await ready(page);
+  expectEq(await page.evaluate(() => document.body.classList.contains("app")), true, "app shell");
+  expectEq(await page.locator(".code-big").textContent(), "404", "error code");
 });
 
 await check("company: role filter and contact form", async (page) => {

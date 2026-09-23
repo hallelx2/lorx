@@ -19,7 +19,7 @@ export function RegisterView() {
       </div>
       <main id="main" className="container auth">
         {"\n  "}
-        <div className="panel">
+        <div className="panel" data-od-id="auth-panel">
           {"\n    "}
           <div className="seg" role="tablist" aria-label="Account access" data-tabs="">
             {"\n      "}
@@ -303,11 +303,11 @@ export function RegisterView() {
               </p>
               {"\n        "}
               <div style={{ marginTop: "30px", display: "flex", gap: "12px", justifyContent: "center", flexWrap: "wrap" } as React.CSSProperties}>
-                <Link href="/#app" className="btn btn-dark btn-lg">
-                  {"Get the app"}
+                <Link href="/dashboard" className="btn btn-dark btn-lg">
+                  {"Open your dashboard"}
                 </Link>
-                <Link href="/" className="btn btn-ghost btn-lg">
-                  {"Back to home"}
+                <Link href="/#bit" className="btn btn-ghost btn-lg">
+                  {"Install bit"}
                 </Link>
               </div>
               {"\n      "}
@@ -376,13 +376,13 @@ export function RegisterView() {
                 </div>
                 {"\n          "}
                 <div className="alt">
-                  <button type="button" className="btn btn-ghost" data-toast="GitHub sign-in is not connected in this prototype.">
+                  <button type="button" className="btn btn-ghost" data-onclick-toast="GitHub sign-in is not connected in this prototype.">
                     <svg>
                       <use href="#i-github"></use>
                     </svg>
                     {"GitHub"}
                   </button>
-                  <button type="button" className="btn btn-ghost" data-toast="Passkey sign-in is not connected in this prototype.">
+                  <button type="button" className="btn btn-ghost" data-onclick-toast="Passkey sign-in is not connected in this prototype.">
                     <svg>
                       <use href="#i-key"></use>
                     </svg>
@@ -440,7 +440,7 @@ export function RegisterView() {
           {"\n  "}
         </div>
         {"\n\n  "}
-        <aside className="brand-panel" aria-label="Why Lorx">
+        <aside className="brand-panel" aria-label="Why Lorx" data-od-id="auth-brand">
           {"\n    "}
           <span className="blob" aria-hidden="true"></span>
           {"\n    "}

@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>LX-123 Plan jobs from needs · Lorx</title>
+<script>(function(){try{var q=new URLSearchParams(location.search).get("theme"),t=(q==="dark"||q==="light")?q:localStorage.getItem("lorx-theme");if(t!=="dark"&&t!=="light")t=matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light";document.documentElement.dataset.theme=t}catch(e){}})()</script>
+<meta name="color-scheme" content="light dark" />
+<link rel="stylesheet" href="css/lorx.css" />
+<link rel="stylesheet" href="css/app.css" />
+<style>
+  .ibc { display: flex; align-items: center; gap: 8px; font-size: 13.5px; color: var(--muted); margin-bottom: 14px; flex-wrap: wrap; }
+  .ibc a:hover { color: var(--fg); }
+  .ibc code { font-size: 12.5px; }
+  .ititle { font-size: 30px; line-height: 1.2; letter-spacing: -0.02em; font-weight: 650; outline: none; border-radius: 10px; }
+  .ititle:focus { box-shadow: 0 0 0 1.5px var(--fg); }
+  .ibody { margin-top: 16px; }
+  .life { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); margin: 28px 0 8px; }
+  .life div { position: relative; display: grid; justify-items: center; gap: 8px; font-size: 12.5px; color: var(--muted); text-align: center; }
+  .life div::before { content: ''; position: absolute; top: 7px; left: -50%; width: 100%; height: 2px; background: var(--line); }
+  .life div:first-child::before { display: none; }
+  .life i { position: relative; z-index: 1; width: 16px; height: 16px; border-radius: 50%; background: var(--bg); box-shadow: inset 0 0 0 2px var(--line); }
+  .life .past { color: var(--ink-2); } .life .past i { background: var(--fg); box-shadow: none; } .life .past::before { background: var(--fg); }
+  .life .now { color: var(--fg); font-weight: 650; } .life .now i { background: var(--accent); box-shadow: 0 0 0 4px var(--accent-ghost); } .life .now::before { background: var(--fg); }
+  .life small { display: block; font-size: 11.5px; font-weight: 400; color: var(--muted); }
+  .subs { margin-top: 28px; }
+  .subs .irow { display: grid; grid-template-columns: 16px 64px minmax(0, 1fr) auto; gap: 12px; align-items: center; height: 44px; padding: 0 16px; font-size: 14px; }
+  .subs .irow:hover { background: var(--sub); }
+  .subs code { font-size: 12.5px; color: var(--muted); }
+  .props { display: grid; gap: 2px; }
+  .prop { display: grid; grid-template-columns: 96px minmax(0, 1fr); align-items: center; gap: 10px; min-height: 36px; font-size: 14px; }
+  .prop > span:first-child { font-size: 13px; color: var(--muted); }
+  .prop .pv { display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 8px; margin-left: -8px; border-radius: 10px; min-width: 0; text-align: left; width: 100%; }
+  .prop .pv:hover { background: var(--tint); }
+  .prop .pv svg { width: 15px; height: 15px; flex: none; }
+  .prop .menu { min-width: 200px; }
+  .linked a { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; gap: 10px; align-items: center; padding: 10px 12px; border-radius: 14px; box-shadow: inset 0 0 0 1px var(--line); font-size: 13.5px; }
+  .linked a + a { margin-top: 8px; }
+  .linked a:hover { box-shadow: inset 0 0 0 1px var(--muted); }
+  .linked svg { width: 15px; height: 15px; }
+  .linked small { display: block; font-size: 12px; color: var(--muted); }
+  .brname { display: flex; gap: 6px; }
+  .brname input { height: 34px; font-size: 12px; }
+</style>
+</head>
+<body class="app" data-page="app" data-nav="issues" data-rtab="issues">
+<div data-slot="appbar"></div>
+<div data-slot="repo"></div>
+
+<main id="main" class="wrap page">
+  <div class="split-r">
+    <article style="min-width:0" data-od-id="issue-main">
+      <nav class="ibc" aria-label="Breadcrumb"><a href="projects.html">Actions engine</a><span>/</span><a href="issues.html">Cycle 14</a><span>/</span><code>LX-123</code><button class="icon-btn sm" data-copy="https://lorx.dev/lorx/lorx/issues/LX-123" data-copy-msg="Link copied." aria-label="Copy link" style="margin-left:2px"><svg><use href="#d-link"/></svg></button></nav>
+      <h1 class="ititle" contenteditable="true" spellcheck="false" data-title>Plan jobs from needs</h1>
+      <div class="prose ibody">
+        <p>Today every job in <code>.lorx/ci.yml</code> runs in the order it is declared. Jobs that don't depend on each other should start together.</p>
+        <p><b>Done when</b></p>
+        <ul>
+          <li>The planner turns <code>needs</code> into levels, and every job in a level starts at once.</li>
+          <li>A cycle in <code>needs</code> fails <code>bit ci check</code> with the jobs involved.</li>
+          <li>The run page draws the graph.</li>
+        </ul>
+      </div>
+
+      <div class="life" aria-label="Lifecycle: In Review" data-od-id="issue-lifecycle">
+        <div class="past"><i></i>Backlog<small>Sep 12</small></div>
+        <div class="past"><i></i>To do<small>Sep 15</small></div>
+        <div class="past"><i></i>In Progress<small>branch pushed</small></div>
+        <div class="now"><i></i>In Review<small>#42 opened</small></div>
+        <div><i></i>Done<small>on merge</small></div>
+        <div><i></i>Deployed<small>on release</small></div>
+      </div>
+      <p class="muted" style="font-size:13px">Lorx moves this issue on its own: a branch with <code>LX-123</code> in the name starts it, a change request puts it in review, a merge finishes it and a release deploys it.</p>
+
+      <section class="subs box" data-od-id="sub-issues">
+        <div class="box-h">Sub-issues <span class="count">2 of 3</span><div class="r" style="display:flex;align-items:center;gap:10px"><span class="bar" style="width:80px;height:6px;border-radius:6px;background:var(--tint-2);display:flex;overflow:hidden"><i style="display:block;width:66%;background:var(--accent)"></i></span><button class="icon-btn sm" aria-label="Add sub-issue" data-add-sub><svg><use href="#d-plus"/></svg></button></div></div>
+        <div class="rows" data-subs>
+          <div class="irow"><svg class="ring done"><use href="#s-done"/></svg><code>LX-124</code><span>Planner returns levels</span><img class="av-s" src="../assets/people/women-68.jpg" alt="anna" /></div>
+          <div class="irow"><svg class="ring done"><use href="#s-done"/></svg><code>LX-125</code><span>Reject cycles with the jobs named</span><img class="av-s" src="../assets/people/women-68.jpg" alt="anna" /></div>
+          <div class="irow"><svg class="ring"><use href="#s-todo"/></svg><code>LX-126</code><span>Draw the job graph on the run page</span><img class="av-s" src="../assets/people/men-32.jpg" alt="you" /></div>
+        </div>
+      </section>
+
+      <h2 class="h" style="margin:36px 0 8px">Activity</h2>
+      <div class="thread" data-thread>
+        <div class="tl-item"><div class="tl-av"><img src="../assets/people/men-32.jpg" alt="" /></div><div class="tl-ev"><b>you</b> created this issue in <b>Backlog</b><time>Sep 12</time></div></div>
+        <div class="tl-item"><div class="tl-av"><span class="sys"><svg><use href="#d-cycle"/></svg></span></div><div class="tl-ev"><b>you</b> added it to <b>Cycle 14</b> and assigned <b>anna</b><time>Sep 15</time></div></div>
+        <div class="tl-item"><div class="tl-av"><span class="sys"><svg><use href="#i-branch"/></svg></span></div><div class="tl-ev"><b>anna</b> pushed <code style="font-size:12.5px">anna/lx-123-plan-jobs</code>, so it moved to <b>In Progress</b><time>2 days ago</time></div></div>
+        <div class="tl-item"><div class="tl-av"><img src="../assets/people/women-68.jpg" alt="" /></div>
+          <div class="cmt"><div class="cmt-h"><b>anna</b> commented yesterday</div><div class="cmt-b"><p>Went with levels rather than a free-running scheduler. It keeps leases simple: the runner takes a whole level. Concurrency limits come in a stacked change.</p></div><div class="reacts"><button class="react">👍 2</button></div></div></div>
+        <div class="tl-item"><div class="tl-av"><span class="sys fill"><svg><use href="#i-cr"/></svg></span></div><div class="tl-ev"><b>anna</b> opened <a href="change-request.html">#42 actions: plan the job graph from needs</a>, so it moved to <b>In Review</b><time>12m</time></div></div>
+        <div data-new></div>
+      </div>
+      <div class="tl-item" style="margin-top:6px"><div class="tl-av"><img src="../assets/people/men-32.jpg" alt="" /></div>
+        <form class="composer" data-composer><label for="ic" class="sr-only">Comment</label><textarea id="ic" placeholder="Leave a comment"></textarea><div class="cf">Markdown and @mentions<div class="r"><button class="btn btn-dark btn-xs">Comment</button></div></div></form></div>
+    </article>
+
+    <aside class="sticky" data-od-id="issue-props" style="display:grid;gap:24px">
+      <section class="props">
+        <div class="prop"><span>Status</span><div class="dd"><button class="pv" data-dd="p-st" data-st-btn><svg class="ring rev"><use href="#s-rev"/></svg><span>In Review</span></button>
+          <div class="menu left" id="p-st" hidden>
+            <button class="mi" data-st="s-back|Backlog"><svg class="ring"><use href="#s-back"/></svg>Backlog</button><button class="mi" data-st="s-todo|To do"><svg class="ring"><use href="#s-todo"/></svg>To do</button><button class="mi" data-st="s-prog|In Progress"><svg class="ring"><use href="#s-prog"/></svg>In Progress</button><button class="mi" data-st="s-rev|In Review"><svg class="ring"><use href="#s-rev"/></svg>In Review</button><button class="mi" data-st="s-done|Done"><svg class="ring"><use href="#s-done"/></svg>Done</button>
+          </div></div></div>
+        <div class="prop"><span>Priority</span><div class="dd"><button class="pv" data-dd="p-pri"><svg viewBox="0 0 16 16"><rect x="2" y="10" width="3" height="4" rx="1" fill="currentColor"/><rect x="6.5" y="6.5" width="3" height="7.5" rx="1" fill="currentColor"/><rect x="11" y="3" width="3" height="11" rx="1" fill="currentColor"/></svg><span>High</span></button>
+          <div class="menu left" id="p-pri" hidden><button class="mi" data-pri>Urgent</button><button class="mi" data-pri>High</button><button class="mi" data-pri>Medium</button><button class="mi" data-pri>Low</button><button class="mi" data-pri>No priority</button></div></div></div>
+        <div class="prop"><span>Assignee</span><button class="pv"><img class="av-s" src="../assets/people/women-68.jpg" alt="" /><span>anna</span></button></div>
+        <div class="prop"><span>Labels</span><div style="display:flex;gap:6px;flex-wrap:wrap"><span class="lb">actions</span><span class="lb">planner</span></div></div>
+        <div class="prop"><span>Cycle</span><button class="pv"><svg><use href="#d-cycle"/></svg><span>Cycle 14</span></button></div>
+        <div class="prop"><span>Project</span><a class="pv" href="projects.html"><svg><use href="#i-doc"/></svg><span>Actions engine</span></a></div>
+        <div class="prop"><span>Milestone</span><button class="pv"><svg><use href="#d-milestone"/></svg><span>Jobs in parallel</span></button></div>
+        <div class="prop"><span>Estimate</span><button class="pv"><span>3 points</span></button></div>
+      </section>
+      <section>
+        <h3 class="h" style="font-size:13px;color:var(--muted);margin-bottom:8px">Change requests</h3>
+        <div class="linked">
+          <a href="change-request.html"><svg style="color:var(--accent-text)"><use href="#i-cr"/></svg><span>actions: plan the job graph from needs<small>#42 · ci passed · 1 high finding</small></span><img class="av-s" src="../assets/people/women-68.jpg" alt="" /></a>
+          <a href="change-request.html"><svg style="color:var(--accent-text)"><use href="#i-cr"/></svg><span>run each level with a concurrency limit<small>#43 · stacked on #42</small></span><img class="av-s" src="../assets/people/women-68.jpg" alt="" /></a>
+        </div>
+      </section>
+      <section>
+        <h3 class="h" style="font-size:13px;color:var(--muted);margin-bottom:8px">Branch name</h3>
+        <div class="brname"><input class="inp mono" readonly value="anna/lx-123-plan-jobs-from-needs" data-br aria-label="Branch name" /><button class="icon-btn sm" data-copy-from="[data-br]" aria-label="Copy branch name" style="box-shadow:inset 0 0 0 1px var(--line);width:34px;height:34px"><svg><use href="#d-copy"/></svg></button></div>
+        <p class="muted" style="font-size:12.5px;margin-top:6px">Or <code>bit switch -c LX-123</code></p>
+      </section>
+    </aside>
+  </div>
+</main>
+
+<script src="js/lorx.js"></script>
+<script src="js/app.js"></script>
+<script>
+(() => {
+  const { $, $$, esc, I, toast } = LorxApp;
+  const add = h => $('[data-new]').insertAdjacentHTML('beforeend', h);
+  document.addEventListener('click', e => {
+    const s = e.target.closest('[data-st]'); if (s) { const [ic, name] = s.dataset.st.split('|'), b = $('[data-st-btn]'); $('use', b).setAttribute('href', '#' + ic); $('svg', b).classList.toggle('rev', name === 'In Review'); $('span', b).textContent = name; LorxApp.closeMenus();
+      add(`<div class="tl-item"><div class="tl-av"><img src="../assets/people/men-32.jpg" alt="" /></div><div class="tl-ev"><b>you</b> moved this to <b>${esc(name)}</b><time>now</time></div></div>`); toast(`Moved to ${name}. Lorx will keep moving it as the change progresses.`); }
+    const p = e.target.closest('[data-pri]'); if (p) { $('[data-dd="p-pri"] span').textContent = p.textContent; LorxApp.closeMenus(); toast(`Priority set to ${p.textContent}.`); }
+    if (e.target.closest('[data-add-sub]')) { const n = $$('[data-subs] .irow').length + 124; $('[data-subs]').insertAdjacentHTML('beforeend', `<div class="irow"><svg class="ring"><use href="#s-todo"/></svg><code>LX-${n + 20}</code><span contenteditable="true" data-newsub>New sub-issue</span><span class="av-s" style="border:1px dashed var(--muted)"></span></div>`); const el = $$('[data-newsub]').pop(); el.focus(); document.getSelection().selectAllChildren(el); }
+  });
+  $('[data-title]').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); e.target.blur(); } });
+  $('[data-title]').addEventListener('blur', () => toast('Title saved.'));
+  $('[data-composer]').addEventListener('submit', e => { e.preventDefault(); const ta = $('#ic'), v = ta.value.trim(); if (!v) { ta.focus(); return; }
+    add(`<div class="tl-item"><div class="tl-av"><img src="../assets/people/men-32.jpg" alt="" /></div><div class="cmt"><div class="cmt-h"><b>you</b> commented just now</div><div class="cmt-b"><p>${esc(v)}</p></div></div></div>`); ta.value = ''; toast('Comment posted.'); });
+})();
+</script>
+</body>
+</html>

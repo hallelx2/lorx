@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Open a change request · lorx/lorx · Lorx</title>
+<script>(function(){try{var q=new URLSearchParams(location.search).get("theme"),t=(q==="dark"||q==="light")?q:localStorage.getItem("lorx-theme");if(t!=="dark"&&t!=="light")t=matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light";document.documentElement.dataset.theme=t}catch(e){}})()</script>
+<meta name="color-scheme" content="light dark" />
+<link rel="stylesheet" href="css/lorx.css" />
+<link rel="stylesheet" href="css/app.css" />
+<style>
+  .refs { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 14px 16px; border-radius: 16px; background: var(--surface); box-shadow: inset 0 0 0 1px var(--line); }
+  .refs > svg { width: 18px; height: 18px; color: var(--muted); }
+  .refs .ref { display: inline-flex; align-items: center; gap: 8px; }
+  .refs .ref span { font-size: 12.5px; color: var(--muted); }
+  .refs .sel { width: auto; min-width: 190px; height: 36px; font: 500 13px var(--mono); }
+  .refs .swap { margin: 0 2px; }
+  .refs .status { margin-left: auto; display: inline-flex; align-items: center; gap: 8px; font-size: 13.5px; }
+  .refs .status svg { width: 16px; height: 16px; }
+  .refs .status.ok svg { color: var(--accent-text); } .refs .status.bad { color: var(--bad); }
+  .cmp-grid { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 28px; align-items: start; margin-top: 22px; }
+  .formbox { padding: 20px; display: grid; gap: 16px; }
+  .formbox .inp.title { height: 46px; font-size: 16px; font-weight: 600; }
+  .formbox .ta { min-height: 170px; }
+  .formbox .ta-tabs { display: flex; gap: 14px; font-size: 13px; }
+  .formbox .ta-tabs button { position: relative; height: 30px; color: var(--muted); }
+  .formbox .ta-tabs [aria-selected="true"] { color: var(--fg); font-weight: 600; }
+  .formbox .ta-tabs [aria-selected="true"]::after { content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 2px; background: var(--fg); border-radius: 2px; }
+  .preview { min-height: 170px; padding: 12px 14px; border-radius: 12px; box-shadow: inset 0 0 0 1px var(--line); }
+  .open-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+  .open-row .r { margin-left: auto; display: flex; gap: 8px; }
+  .pre { display: grid; gap: 0; }
+  .pre-row { display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; gap: 12px; align-items: start; padding: 12px 16px; border-top: 1px solid var(--line); font-size: 13.5px; }
+  .pre-row:first-child { border-top: 0; }
+  .pre-row > svg { width: 17px; height: 17px; margin-top: 1px; color: var(--muted); }
+  .pre-row > svg.ok { color: var(--accent-text); } .pre-row > svg.bad { color: var(--bad); }
+  .pre-row b { display: block; font-weight: 600; font-size: 14px; }
+  .pre-row small { display: block; color: var(--muted); font-size: 12.5px; margin-top: 2px; }
+  .side-pick { display: grid; gap: 6px; }
+  .side-pick label { display: flex; align-items: center; gap: 10px; font-size: 14px; padding: 6px 8px; margin: 0 -8px; border-radius: 10px; cursor: pointer; }
+  .side-pick label:hover { background: var(--tint); }
+  .side-pick small { margin-left: auto; font-size: 12px; color: var(--muted); }
+  .side-pick input { accent-color: var(--fg); width: 16px; height: 16px; }
+  .crow { display: grid; grid-template-columns: 18px minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 12px 20px; font-size: 14px; }
+  .crow svg { width: 16px; height: 16px; color: var(--muted); }
+  .crow small { display: block; color: var(--muted); font-size: 12.5px; }
+  .crow code { font-size: 12.5px; }
+  .frow2 { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 11px 20px; font-size: 13.5px; }
+  .frow2 svg { width: 15px; height: 15px; color: var(--muted); }
+  .frow2 span.p { font: 500 13px var(--mono); overflow-wrap: anywhere; }
+  .frow2 .ch { font: 500 12.5px var(--mono); white-space: nowrap; }
+  .add { color: oklch(0.55 0.15 152); } html[data-theme="dark"] .add { color: oklch(0.75 0.15 152); }
+  .stackrow { display: flex; align-items: flex-start; gap: 10px; }
+  @media (max-width: 1100px) { .cmp-grid { grid-template-columns: 1fr; } .refs .status { margin-left: 0; } }
+</style>
+</head>
+<body class="app" data-page="app" data-nav="crs" data-rtab="crs">
+<div data-slot="appbar"></div>
+<div data-slot="repo"></div>
+
+<main id="main" class="wrap page">
+  <div class="ph"><div><h1>Open a change request</h1><p>Pick what to merge into what. Lorx checks the change before anyone else sees it.</p></div></div>
+
+  <div class="refs" data-od-id="ref-picker">
+    <svg aria-hidden="true"><use href="#i-branch"/></svg>
+    <label class="ref"><span>into</span><select class="sel" data-base aria-label="Base branch"><option>main</option><option>release/0.1</option><option>feat/dag</option></select></label>
+    <button class="icon-btn sm swap" data-swap aria-label="Swap branches"><svg><use href="#d-swap"/></svg></button>
+    <label class="ref"><span>from</span><select class="sel" data-head aria-label="Branch to merge"><option>agent/lx-134-path-triggers</option><option>feat/dag-limit</option><option>main</option></select></label>
+    <span class="status ok" data-status role="status"></span>
+  </div>
+
+  <div class="cmp-grid" data-body>
+    <div style="min-width:0">
+      <form class="box formbox" data-form novalidate data-od-id="cr-form">
+        <div class="field"><label for="t">Title</label><input id="t" class="inp title" data-title /><span class="err-t" data-t-err hidden>Give the change a title.</span></div>
+        <div class="field"><div class="ta-tabs" role="tablist"><button type="button" role="tab" aria-selected="true" data-w="write">Write</button><button type="button" role="tab" aria-selected="false" data-w="preview">Preview</button></div>
+          <textarea class="ta" data-desc aria-label="Description"></textarea><div class="preview prose" data-preview hidden></div>
+          <span class="hint">Markdown. <code>LX-134</code> links the issue and moves it to In Review when this opens.</span></div>
+        <div class="open-row">
+          <label class="check" style="font-size:13.5px"><input type="checkbox" data-stack />Open as a stack, one change per commit</label>
+          <div class="r"><button type="button" class="btn btn-ghost btn-s" data-draft>Open as draft</button><button class="btn btn-dark btn-s" data-open>Open change request</button></div>
+        </div>
+      </form>
+
+      <section class="box" data-od-id="preflight">
+        <div class="box-h">Before you open<span class="count">what reviewers will see</span><button class="btn btn-ghost btn-xs r" data-run-review><svg><use href="#i-play"/></svg>Run lorx review now</button></div>
+        <div class="pre" data-pre>
+          <div class="pre-row"><svg class="ok"><use href="#d-okc"/></svg><div><b>No conflicts with main</b><small>Merges cleanly at b41e0d9.</small></div><span></span></div>
+          <div class="pre-row"><svg class="ok"><use href="#d-okc"/></svg><div><b>ci passed on this branch</b><small>ci #321 · 5 of 5 · 30s. It runs again on the change when it opens.</small></div><a href="run.html" class="muted" style="font-size:12.5px">Run</a></div>
+          <div class="pre-row" data-review-row><svg><use href="#d-wait"/></svg><div><b>lorx review hasn't run yet</b><small>Run it now to fix findings before a teammate sees them.</small></div><span></span></div>
+        </div>
+      </section>
+
+      <div class="utabs" role="tablist" data-utabs style="margin-top:26px">
+        <button role="tab" aria-selected="true" aria-controls="p-commits"><svg><use href="#i-commit"/></svg>Commits <span class="n" data-cn></span></button>
+        <button role="tab" aria-selected="false" aria-controls="p-files"><svg><use href="#d-file"/></svg>Files changed <span class="n" data-fn></span></button>
+      </div>
+      <section id="p-commits" class="box rows" style="margin-top:14px" data-commits></section>
+      <section id="p-files" class="box rows" style="margin-top:14px" data-files hidden></section>
+    </div>
+
+    <aside class="meta-side sticky" data-od-id="cr-meta">
+      <section><h3>Reviewers</h3><div class="side-pick" data-reviewers>
+        <label><input type="checkbox" checked value="anna" /><img class="av-s" src="../assets/people/women-68.jpg" alt="" />anna<small>owns crates/lorx-actions</small></label>
+        <label><input type="checkbox" value="tomi" /><img class="av-s" src="../assets/people/women-21.jpg" alt="" />tomi<small>touched runner</small></label>
+        <label><input type="checkbox" value="abrar" /><img class="av-s" src="../assets/people/men-75.jpg" alt="" />abrar</label>
+      </div></section>
+      <section><h3>Issue</h3><ul><li><svg class="ring"><use href="#s-todo"/></svg><a href="issue.html"><code style="font-size:12.5px;color:var(--muted)">LX-134</code> Path-aware triggering</a></li></ul><p class="muted" style="font-size:12.5px;margin-top:6px">Found in the branch name.</p></section>
+      <section><h3>Labels</h3><div style="display:flex;gap:6px;flex-wrap:wrap"><span class="lb">actions</span><span class="lb">agent</span></div></section>
+      <section><h3>Provenance</h3><div style="display:grid;gap:6px;font-size:13px;color:var(--muted)"><div>Pushed by <b style="color:var(--fg);font-weight:600">agent session 7f3b</b></div><div>Started by you from LX-134</div><div>Needs a human approval to merge</div></div></section>
+    </aside>
+  </div>
+</main>
+
+<script src="js/lorx.js"></script>
+<script src="js/app.js"></script>
+<script>
+(() => {
+  const { $, $$, esc, I, toast } = LorxApp;
+  const BR = {
+    'agent/lx-134-path-triggers': { title: 'actions: run jobs only when their paths change', desc: 'Closes LX-134.\n\nJobs with `paths:` in .lorx/ci.yml now run only when a changed file matches.\n\n- Globs match directories as well as files\n- Jobs that are skipped show why on the run page\n- Documented in docs/ci.md',
+      commits: [['actions: match job paths against the changed files', '3a91f0c', '1 hour ago'], ['actions: globs match directories too', '8e22b47', '52 minutes ago'], ['docs: document paths in ci.md', 'c40d1aa', '47 minutes ago']],
+      files: [['crates/lorx-actions/src/paths.rs', 118, 0], ['crates/lorx-actions/src/planner.rs', 6, 2], ['crates/lorx-actions/tests/paths.rs', 64, 0], ['docs/ci.md', 18, 0]] },
+    'feat/dag-limit': { title: 'actions: run each level with a concurrency limit', desc: 'Stacked on #42.\n\nAdds `max_parallel` per level so a big level waits on the lease queue instead of failing.',
+      commits: [['actions: max_parallel per level', 'e19a0b2', '10 minutes ago']], files: [['crates/lorx-actions/src/planner.rs', 22, 3], ['crates/lorx-runner/src/queue.rs', 14, 1]] },
+  };
+  const base = $('[data-base]'), head = $('[data-head]');
+  const render = () => {
+    const b = BR[head.value], st = $('[data-status]'), same = head.value === base.value;
+    const body = $('[data-body]');
+    if (same || !b) {
+      st.className = 'status bad'; st.innerHTML = `${I('d-fail')}${same ? 'These are the same branch. Pick two different ones.' : 'Nothing to compare: main is already up to date.'}`;
+      body.style.opacity = .4; body.style.pointerEvents = 'none'; return;
+    }
+    body.style.opacity = 1; body.style.pointerEvents = '';
+    const add = b.files.reduce((s, f) => s + f[1], 0), del = b.files.reduce((s, f) => s + f[2], 0);
+    st.className = 'status ok'; st.innerHTML = `${I('d-okc')}Can merge · ${b.commits.length} commit${b.commits.length > 1 ? 's' : ''} · ${b.files.length} files · <span class="add mono">+${add}</span> <span class="bad-t mono">−${del}</span>`;
+    $('[data-title]').value = b.title; $('[data-desc]').value = b.desc;
+    $('[data-cn]').textContent = b.commits.length; $('[data-fn]').textContent = b.files.length;
+    $('[data-commits]').innerHTML = b.commits.map(([m, h, t]) => `<div class="crow">${I('i-commit')}<div><b style="font-weight:600">${esc(m)}</b><small>${esc(t)}</small></div><code>${h}</code></div>`).join('');
+    $('[data-files]').innerHTML = b.files.map(([p, a, d]) => `<div class="frow2">${I('d-file')}<span class="p">${esc(p)}</span><span class="ch"><span class="add">+${a}</span> <span class="bad-t">−${d}</span></span></div>`).join('');
+    $('[data-stack]').disabled = b.commits.length < 2; $('[data-stack]').closest('label').style.opacity = b.commits.length < 2 ? .5 : 1;
+  };
+  base.addEventListener('change', render); head.addEventListener('change', render);
+  $('[data-swap]').addEventListener('click', () => { const a = base.value, h = head.value; if (![...base.options].some(o => o.value === h) || ![...head.options].some(o => o.value === a)) return toast('Those branches can’t be swapped here.'); base.value = h; head.value = a; render(); });
+
+  // write / preview
+  const md = s => esc(s).split(/\n\n+/).map(p => /^- /m.test(p) ? `<ul>${p.split('\n').map(l => `<li>${l.replace(/^- /, '')}</li>`).join('')}</ul>` : `<p>${p.replace(/\n/g, '<br>')}</p>`).join('').replace(/`([^`]+)`/g, '<code>$1</code>').replace(/(LX-\d+)/g, '<a href="issue.html">$1</a>');
+  $$('[data-w]').forEach(t => t.addEventListener('click', () => { $$('[data-w]').forEach(x => x.setAttribute('aria-selected', x === t)); const pv = t.dataset.w === 'preview'; $('[data-desc]').hidden = pv; $('[data-preview]').hidden = !pv; if (pv) $('[data-preview]').innerHTML = md($('[data-desc]').value) || '<p class="muted">Nothing to preview.</p>'; }));
+
+  // preflight review
+  $('[data-run-review]').addEventListener('click', e => {
+    const row = $('[data-review-row]'), btn = e.currentTarget; btn.disabled = true;
+    row.innerHTML = `${I('d-run')}<div><b>lorx review is reading 4 files</b><small>Against 5 rules in .lorx/review.yml</small></div><span></span>`;
+    setTimeout(() => {
+      row.innerHTML = `${I('d-okc', 'ok')}<div><b>lorx review: no high findings</b><small>1 low: <code>paths.rs:88</code> a public function has no doc comment.</small></div><a href="#" class="muted" style="font-size:12.5px" data-fix>Fix it</a>`;
+      btn.disabled = false; btn.innerHTML = `${I('d-rerun')}Run again`;
+    }, 2200);
+  });
+  document.addEventListener('click', e => { if (e.target.closest('[data-fix]')) { e.preventDefault(); toast('Opened paths.rs:88 with the suggested doc comment. Commit it and the finding clears.'); } });
+
+  // open
+  const submit = draft => {
+    const t = $('[data-title]'), ok = t.value.trim().length > 0;
+    $('[data-t-err]').hidden = ok; t.setAttribute('aria-invalid', !ok); if (!ok) { t.focus(); return; }
+    const who = $$('[data-reviewers] input:checked').map(i => i.value), stack = $('[data-stack]').checked && !$('[data-stack]').disabled, n = BR[head.value].commits.length;
+    toast(`${stack ? `Opened a stack of ${n} change requests, #46 to #${45 + n}` : 'Opened #46'}${draft ? ' as a draft' : ''}.${who.length ? ` Asked ${who.join(' and ')} to review.` : ''} LX-134 moved to In Review.`);
+    setTimeout(() => location.href = 'change-request.html', 1400);
+  };
+  $('[data-form]').addEventListener('submit', e => { e.preventDefault(); submit(false); });
+  $('[data-draft]').addEventListener('click', () => submit(true));
+  render();
+})();
+</script>
+</body>
+</html>

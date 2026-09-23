@@ -22,7 +22,7 @@ Why not a new VCS: a forge lives or dies on adoption, and asking people to aband
 | `crates/lorx-actions` | Workflow parser, job DAG planner, scheduler, logs, artifacts, caches, secrets |
 | `crates/lorx-runner` | Runner agent: leases jobs, executes them in a sandbox, streams logs |
 | `crates/lorx-review` | Review engine: change-request event to inline, structured review comments |
-| `apps/web` | The web app |
+| `apps/site` | The web frontend (Next.js): the marketing site at `/` and the app at `/dashboard`, `/repo`, `/settings/*` and friends, ported from the OpenDesign handoff |
 
 ## Event flow
 
@@ -75,4 +75,13 @@ Planning that lives above repositories: Organisation > Initiatives > Projects > 
 - Runners deploy separately and can attach to any Lorx, including self-hosted runners attached to the managed cloud.
 - Review engine is bring-your-own-model on self-hosted (Anthropic, OpenAI, or a local model).
 - Managed Lorx is the same code in multi-tenant mode, plus replication, the microVM fleet and global edge. No features exist only in the managed product except operational ones.
-- Consequence for `apps/web`: it must build to static assets embedded in the Rust binary (a Vite single-page app with a local-first sync layer), not a Node server.
+- The web frontend is Next.js (`apps/site`), decided 2026-09-23 when the app design landed: the handoff targets Next.js and the marketing site already runs there. Every app route prerenders as static HTML today, so a self-hosted build can still ship the frontend as static files served by `lorx serve` (Next `output: "export"`), as long as app data arrives through the API on the client. Re-decide if a route needs server rendering.
+
+## Web frontend
+
+`apps/site` holds both surfaces, as two root layouts:
+
+- `(marketing)`: the public site. Urbanist, `lorx.css`.
+- `(app)`: the signed-in product. `<body class="app">`, Geist and Geist Mono, `lorx.css` plus `app.css`, the app bar, command palette and shortcuts.
+
+Pages, page CSS and page scripts are generated from the design handoff (`bun run sync`); the shell and shared behaviour are hand-ported. `bun run verify` pixel-diffs every screen against the handoff and `bun run test:app` replays interactions on both and diffs the state. Today the app renders the design's mock data; each screen moves to the API as lorx-server grows the endpoints it needs.

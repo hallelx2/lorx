@@ -10,7 +10,8 @@
     "convert": "node scripts/convert.mjs",
     "verify": "node scripts/verify.mjs",
     "sync": "scripts/sync-design.sh && node scripts/convert.mjs",
-    "test:interactions": "node scripts/interactions.mjs"
+    "test:interactions": "node scripts/interactions.mjs",
+    "test:app": "node scripts/interactions-app.mjs"
   },
   "dependencies": {
     "next": "16.3.6",

@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Search · Lorx</title>
+<script>(function(){try{var q=new URLSearchParams(location.search).get("theme"),t=(q==="dark"||q==="light")?q:localStorage.getItem("lorx-theme");if(t!=="dark"&&t!=="light")t=matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light";document.documentElement.dataset.theme=t}catch(e){}})()</script>
+<meta name="color-scheme" content="light dark" />
+<link rel="stylesheet" href="css/lorx.css" />
+<link rel="stylesheet" href="css/app.css" />
+<style>
+  .qbar { position: relative; margin-bottom: 14px; }
+  .qbar input { width: 100%; height: 52px; padding: 0 130px 0 46px; border: 0; border-radius: 16px; background: var(--surface); box-shadow: inset 0 0 0 1px var(--line); font: 400 16px var(--font); color: var(--fg); }
+  .qbar input:focus { outline: none; box-shadow: inset 0 0 0 1.5px var(--fg); }
+  .qbar > svg { position: absolute; left: 16px; top: 17px; width: 18px; height: 18px; color: var(--muted); pointer-events: none; }
+  .qbar .hintk { position: absolute; right: 10px; top: 10px; display: flex; gap: 6px; align-items: center; font-size: 12.5px; color: var(--muted); }
+  .quals { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 22px; }
+  .qual { height: 30px; padding: 0 12px; border-radius: 999px; box-shadow: inset 0 0 0 1px var(--line); background: var(--surface); font: 500 12.5px var(--mono); color: var(--ink-2); }
+  .qual:hover { box-shadow: inset 0 0 0 1px var(--fg); color: var(--fg); }
+  .qual[aria-pressed="true"] { background: var(--fg); color: var(--bg); box-shadow: none; }
+  .res-h { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; font-size: 14px; color: var(--muted); }
+  .res-h b { color: var(--fg); font-weight: 600; }
+  .res-h .r { margin-left: auto; }
+  .res-h .sel { width: auto; height: 34px; font-size: 13px; }
+  .hit { padding: 16px 20px; }
+  .hit + .hit { border-top: 1px solid var(--line); }
+  .hit-h { display: flex; align-items: center; gap: 10px; font-size: 14px; flex-wrap: wrap; }
+  .hit-h svg { width: 16px; height: 16px; color: var(--muted); flex: none; }
+  .hit-h a b { font-weight: 600; }
+  .hit-h a:hover { text-decoration: underline; text-underline-offset: 3px; }
+  .hit-h .path { font: 500 13px var(--mono); color: var(--ink-2); }
+  .hit-h .r { margin-left: auto; font-size: 12.5px; color: var(--muted); }
+  .snip { margin-top: 10px; border-radius: 12px; background: var(--sub); overflow: hidden; font: 400 12.5px/1.75 var(--mono); font-variant-ligatures: none; }
+  .snip div { display: grid; grid-template-columns: 48px minmax(0, 1fr); }
+  .snip span.n { padding-right: 12px; text-align: right; color: var(--muted); opacity: .7; user-select: none; }
+  .snip span.l { white-space: pre-wrap; overflow-wrap: anywhere; padding-right: 12px; }
+  .snip .on { background: color-mix(in srgb, var(--fg) 6%, transparent); }
+  mark { background: color-mix(in srgb, oklch(0.85 0.15 85) 45%, transparent); color: inherit; border-radius: 3px; padding: 0 1px; }
+  .hit p { margin-top: 4px; font-size: 13.5px; color: var(--muted); }
+  .hit .sub { margin-top: 6px; display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 12.5px; color: var(--muted); }
+  .tips { display: grid; gap: 10px; font-size: 13px; color: var(--muted); }
+  .tips code { padding: 2px 7px; border-radius: 6px; background: var(--sub); color: var(--fg); font-size: 12px; }
+  .recent a { display: flex; align-items: center; gap: 10px; height: 34px; padding: 0 8px; margin: 0 -8px; border-radius: 10px; font-size: 13.5px; }
+  .recent a:hover { background: var(--tint); }
+  .recent svg { width: 14px; height: 14px; color: var(--muted); }
+  @media (max-width: 980px) { .qbar .hintk { display: none; } .qbar input { padding-right: 16px; } }
+</style>
+</head>
+<body class="app" data-page="app" data-nav="">
+<div data-slot="appbar"></div>
+
+<main id="main" class="wrap page">
+  <form class="qbar" data-form role="search" data-od-id="search-bar">
+    <svg aria-hidden="true"><use href="#i-search"/></svg>
+    <label for="q" class="sr-only">Search Lorx</label>
+    <input id="q" data-q autocomplete="off" spellcheck="false" placeholder="Search code, repositories, change requests, issues, commits and runs" />
+    <span class="hintk"><kbd class="k">↵</kbd> search</span>
+  </form>
+  <div class="quals" data-quals aria-label="Filters you can add">
+    <button type="button" class="qual" data-qual="repo:lorx/lorx">repo:lorx/lorx</button>
+    <button type="button" class="qual" data-qual="lang:rust">lang:rust</button>
+    <button type="button" class="qual" data-qual="is:open">is:open</button>
+    <button type="button" class="qual" data-qual="author:anna">author:anna</button>
+    <button type="button" class="qual" data-qual="path:crates/">path:crates/</button>
+  </div>
+
+  <div class="split-l">
+    <nav class="snav sticky" aria-label="Result types" data-types data-od-id="result-types"></nav>
+
+    <div style="min-width:0">
+      <div class="res-h" data-od-id="result-summary"><span data-summary></span>
+        <label class="r"><span class="sr-only">Sort</span><select class="sel" data-sort><option value="best">Best match</option><option value="new">Most recent</option></select></label></div>
+      <section class="box" data-results data-od-id="results"></section>
+
+      <div class="split-r" style="margin-top:28px;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:20px" data-od-id="search-help">
+        <section class="box"><div class="box-h">Narrow it down</div><div class="box-b tips">
+          <div><code>repo:lorx/lorx</code> only this repository</div>
+          <div><code>lang:rust</code> <code>path:crates/</code> code in a language or folder</div>
+          <div><code>is:open</code> <code>is:merged</code> <code>author:anna</code> change requests and issues</div>
+          <div><code>"exact phrase"</code> <code>/regex/</code> for code</div></div></section>
+        <section class="box"><div class="box-h">Recent searches</div><div class="box-b recent" data-recent></div></section>
+      </div>
+    </div>
+  </div>
+</main>
+
+<script src="js/lorx.js"></script>
+<script src="js/app.js"></script>
+<script>
+(() => {
+  const { $, $$, esc, I } = LorxApp;
+  const TYPES = [['code', 'Code', 'i-code'], ['repos', 'Repositories', 'i-repo'], ['crs', 'Change requests', 'i-cr'], ['issues', 'Issues', 'd-issue'], ['commits', 'Commits', 'i-commit'], ['runs', 'Runs', 'i-actions']];
+  // every result carries a searchable text blob; qualifiers filter on repo/lang/state/author/path
+  const DATA = [
+    { k: 'code', repo: 'lorx/lorx', lang: 'rust', path: 'crates/lorx-runner/src/lease.rs', age: 0.1, lines: [[13, 'pub fn renew(&mut self, now: Instant) -> Result<(), LeaseError> {'], [14, '    if now > self.expires_at {'], [15, '        return Err(LeaseError::Expired { id: self.id });'], [20, '    tracing::info!(lease = %self.id, "renewing lease");']] },
+    { k: 'code', repo: 'lorx/lorx', lang: 'rust', path: 'crates/lorx-actions/src/planner.rs', age: 0.2, lines: [[5, '/// A job graph, split into levels. Every job in a level can start at once.'], [10, 'pub fn plan(jobs: &BTreeMap<String, Job>) -> Result<Plan, PlanError> {'], [23, '            return Err(PlanError::Cycle);']] },
+    { k: 'code', repo: 'lorx/lorx', lang: 'rust', path: 'crates/lorx-server/src/queue.rs', age: 3, lines: [[41, '/// Hands a whole level to one runner. The lease expires unless renewed.'], [42, 'pub async fn lease_level(&self, run: RunId, level: usize) -> Result<Lease> {']] },
+    { k: 'code', repo: 'lorx/docs', lang: 'mdx', path: 'docs/runners/leases.mdx', age: 9, lines: [[1, '# Leases'], [3, 'A runner holds a lease for each job it runs and renews it every 5 seconds.']] },
+    { k: 'repos', repo: 'lorx/lorx', lang: 'rust', t: 'lorx/lorx', d: 'The code forge that reviews before you push.', age: 0.1, meta: ['Rust', '212 stars', 'updated 2 hours ago'] },
+    { k: 'repos', repo: 'lorx/runner-images', lang: 'shell', t: 'lorx/runner-images', d: 'Firecracker images for hosted and self-hosted runners.', age: 0.5, meta: ['Shell', '9 stars', 'ci failing'] },
+    { k: 'crs', repo: 'lorx/lorx', state: 'open', author: 'agent', t: 'retry failed leases with backoff', n: 45, age: 1, meta: ['#45 · opened 1 hour ago by an agent', 'fix/lease-retry', 'LX-131'] },
+    { k: 'crs', repo: 'lorx/lorx', state: 'open', author: 'tomi', t: 'runner: heartbeat every 5s and drop stale leases', n: 44, age: 3, meta: ['#44 · opened 3 hours ago by tomi', 'feat/heartbeat', 'draft'] },
+    { k: 'crs', repo: 'lorx/lorx', state: 'merged', author: 'anna', t: 'actions: plan the job graph from needs', n: 42, age: 0.2, meta: ['#42 · merged by you', 'feat/dag', 'lease.rs finding resolved'] },
+    { k: 'issues', repo: 'lorx/lorx', state: 'open', author: 'hallelx2', t: 'LX-131 · Retry failed leases', age: 2, meta: ['In Review', 'Cycle 14', 'assigned to an agent'] },
+    { k: 'issues', repo: 'lorx/lorx', state: 'open', author: 'tomi', t: 'LX-129 · Runner heartbeat every 5s, drop stale leases', age: 4, meta: ['In Progress', 'Cycle 14', 'tomi'] },
+    { k: 'commits', repo: 'lorx/lorx', author: 'anna', t: 'runner: carry the lease id on errors', n: '7bd20f1', age: 0.3, meta: ['7bd20f1 · anna · 14 minutes ago', 'feat/dag'] },
+    { k: 'commits', repo: 'lorx/lorx', author: 'hallelx2', t: 'lease: applied suggestion from lorx review', n: '5c02e1d', age: 0.1, meta: ['5c02e1d · you · just now', 'feat/dag'] },
+    { k: 'runs', repo: 'lorx/lorx', state: 'open', t: 'ci #316 · retry failed leases with backoff', age: 1, meta: ['passed in 29s', 'fix/lease-retry', 'change request #45'] },
+  ];
+  const HREF = { code: r => `repo.html?path=${encodeURIComponent(r.path)}`, repos: () => 'repo.html', crs: () => 'change-request.html', issues: () => 'issue.html', commits: () => 'repo.html', runs: () => 'run.html' };
+  const qs = new URLSearchParams(location.search);
+  let q = qs.get('q') ?? 'lease', type = qs.get('type') || 'code', sort = 'best';
+  $('[data-q]').value = q;
+
+  const parse = s => {
+    const quals = {}, words = [];
+    s.replace(/"([^"]+)"|(\S+)/g, (_, ph, w) => { const t = ph || w; const m = !ph && t.match(/^(repo|lang|is|author|path):(.+)$/); m ? quals[m[1]] = m[2].toLowerCase() : words.push(t.toLowerCase()); });
+    return { quals, words };
+  };
+  const text = r => [r.path, r.t, r.d, ...(r.meta || []), ...(r.lines || []).map(l => l[1])].filter(Boolean).join(' ').toLowerCase();
+  const match = (r, { quals, words }) => (!quals.repo || r.repo === quals.repo) && (!quals.lang || r.lang === quals.lang) && (!quals.is || r.state === quals.is) && (!quals.author || r.author === quals.author) && (!quals.path || (r.path || '').startsWith(quals.path)) && words.every(w => text(r).includes(w));
+  const hl = (s, words) => { let out = esc(s); words.filter(w => w.length > 1).forEach(w => { out = out.replace(new RegExp(`(${w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')})`, 'gi'), '<mark>$1</mark>'); }); return out; };
+
+  const hitHTML = (r, words) => {
+    const h = HREF[r.k](r), ic = TYPES.find(t => t[0] === r.k)[2];
+    if (r.k === 'code') return `<article class="hit"><div class="hit-h">${I('d-file')}<a href="repo.html">${esc(r.repo)}</a><span class="muted">/</span><a class="path" href="${h}">${hl(r.path, words)}</a><span class="r">${r.lines.length} matches</span></div>
+      <div class="snip">${r.lines.map(([n, l]) => `<div class="${words.some(w => l.toLowerCase().includes(w)) ? 'on' : ''}"><span class="n">${n}</span><span class="l">${hl(l, words)}</span></div>`).join('')}</div></article>`;
+    return `<article class="hit"><div class="hit-h">${I(r.k === 'crs' && r.state === 'merged' ? 'i-merge' : ic)}<a href="${h}"><b>${hl(r.t, words)}</b></a>${r.k !== 'repos' ? `<span class="muted" style="font-size:13px">${esc(r.repo)}</span>` : ''}</div>${r.d ? `<p>${hl(r.d, words)}</p>` : ''}<div class="sub">${r.meta.map(m => `<span>${hl(m, words)}</span>`).join('')}</div></article>`;
+  };
+
+  const render = () => {
+    const p = parse(q), all = DATA.filter(r => match(r, p));
+    $('[data-types]').innerHTML = TYPES.map(([k, t, ic]) => `<a href="#" data-type="${k}"${k === type ? ' aria-current="page"' : ''}>${I(ic)}${t}<span class="n">${all.filter(r => r.k === k).length || ''}</span></a>`).join('');
+    let list = all.filter(r => r.k === type); if (sort === 'new') list = [...list].sort((a, b) => a.age - b.age);
+    const label = TYPES.find(t => t[0] === type)[1].toLowerCase();
+    $('[data-summary]').innerHTML = q.trim() ? `<b>${list.length}</b> ${list.length === 1 ? label.replace(/s$/, '').replace(/ie$/, 'y') : label} for <b>${esc(q)}</b>` : 'Type to search everything you can see.';
+    $('[data-results]').innerHTML = list.length ? list.map(r => hitHTML(r, p.words)).join('')
+      : `<div class="empty"><b>No ${esc(label)} match</b>${all.length ? `There are ${all.length} results in other types. Pick one on the left.` : 'Try fewer words, or remove a filter.'}</div>`;
+    $$('[data-qual]').forEach(b => b.setAttribute('aria-pressed', q.split(/\s+/).includes(b.dataset.qual)));
+    const u = new URLSearchParams(); if (q) u.set('q', q); if (type !== 'code') u.set('type', type); history.replaceState(null, '', '?' + u);
+  };
+
+  let t; $('[data-q]').addEventListener('input', e => { clearTimeout(t); t = setTimeout(() => { q = e.target.value; render(); }, 120); });
+  $('[data-form]').addEventListener('submit', e => { e.preventDefault(); q = $('[data-q]').value; remember(q); render(); });
+  $('[data-sort]').addEventListener('change', e => { sort = e.target.value; render(); });
+  document.addEventListener('click', e => {
+    const ty = e.target.closest('[data-type]'); if (ty) { e.preventDefault(); type = ty.dataset.type; render(); }
+    const ql = e.target.closest('[data-qual]'); if (ql) { const parts = q.split(/\s+/).filter(Boolean), v = ql.dataset.qual; q = (parts.includes(v) ? parts.filter(p => p !== v) : [...parts.filter(p => !p.startsWith(v.split(':')[0] + ':')), v]).join(' '); $('[data-q]').value = q; render(); $('[data-q]').focus(); }
+    const rc = e.target.closest('[data-recent-q]'); if (rc) { e.preventDefault(); q = rc.dataset.recentQ; $('[data-q]').value = q; render(); }
+  });
+
+  // recent searches, kept on this device
+  const KEY = 'lorx-recent-search';
+  const get = () => { try { return JSON.parse(localStorage.getItem(KEY)) || ['lease repo:lorx/lorx', 'is:open author:anna', 'planner lang:rust']; } catch (_) { return []; } };
+  const remember = v => { if (!v.trim()) return; const l = [v, ...get().filter(x => x !== v)].slice(0, 5); try { localStorage.setItem(KEY, JSON.stringify(l)); } catch (_) {} paintRecent(); };
+  const paintRecent = () => $('[data-recent]').innerHTML = get().map(r => `<a href="#" data-recent-q="${esc(r)}">${I('d-history')}<span class="mono" style="font-size:12.5px">${esc(r)}</span></a>`).join('');
+  paintRecent(); render();
+})();
+</script>
+</body>
+</html>

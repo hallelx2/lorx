@@ -9,7 +9,7 @@ Git-compatible code forge. Design record: `docs/ARCHITECTURE.md`.
 - Projects (all in this repo):
   - Lorx Server (P-HAL-89): `crates/lorx-server`, `crates/lorx-core`
   - Lorx CLI (P-HAL-90): `crates/bit`
-  - Lorx Web (P-HAL-91): `apps/web`
+  - Lorx Web (P-HAL-91): `apps/site` (Next.js: marketing site and the app)
   - Lorx Actions (P-HAL-92): `crates/lorx-actions`, `crates/lorx-runner`
   - Lorx Review (P-HAL-93): `crates/lorx-review`
   - Lorx Projects (P-HAL-94)

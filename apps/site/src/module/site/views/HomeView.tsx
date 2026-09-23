@@ -20,7 +20,7 @@ export function HomeView() {
       </div>
       <main id="main">
         {"\n  "}
-        <section className="hero container">
+        <section className="hero container" data-od-id="hero">
           {"\n    "}
           <span className="tag">
             <i>
@@ -31,7 +31,7 @@ export function HomeView() {
             {"New · Jobs that start in under a second"}
           </span>
           {"\n    "}
-          <h1 className="display">
+          <h1 className="display" data-od-id="hero-title">
             {"The code forge that reviews before you push"}
           </h1>
           {"\n    "}
@@ -41,7 +41,7 @@ export function HomeView() {
           {"\n    "}
           <div className="hero-actions">
             {"\n      "}
-            <Link href="/register" className="btn btn-accent btn-lg">
+            <Link href="/register" className="btn btn-accent btn-lg" data-od-id="hero-cta">
               {"Get started free"}
             </Link>
             {"\n      "}
@@ -51,7 +51,7 @@ export function HomeView() {
             {"\n    "}
           </div>
           {"\n    "}
-          <div className="proof">
+          <div className="proof" data-od-id="hero-proof">
             {"\n      "}
             <div className="avatars">
               <img src="/assets/people/women-44.jpg" width="128" height="128" alt="" />
@@ -71,7 +71,7 @@ export function HomeView() {
             {"\n    "}
           </div>
           {"\n\n    "}
-          <div className="stage" aria-label="Lorx app preview">
+          <div className="stage" data-od-id="hero-stage" aria-label="Lorx app preview">
             {"\n      "}
             <div className="float s-chart">
               {"\n        "}
@@ -219,7 +219,7 @@ export function HomeView() {
                   <span className="amt num">
                     {"5/5"}
                     <span className="up">
-                      {"checks ✓"}
+                      {"checks passed"}
                     </span>
                   </span>
                 </div>
@@ -240,9 +240,9 @@ export function HomeView() {
                   </span>
                 </span>
                 <span className="amt">
-                  {"✓"}
+                  {"5/5"}
                   <span className="up">
-                    {"approved"}
+                    {"checks"}
                   </span>
                 </span>
               </div>
@@ -258,7 +258,7 @@ export function HomeView() {
                   </span>
                 </span>
                 <span className="amt">
-                  {"!"}
+                  {"2"}
                   <span className="down">
                     {"1 high"}
                   </span>
@@ -276,9 +276,9 @@ export function HomeView() {
                   </span>
                 </span>
                 <span className="amt">
-                  {"✓"}
+                  {"+214"}
                   <span className="up">
-                    {"merged"}
+                    {"−38"}
                   </span>
                 </span>
               </div>
@@ -320,7 +320,7 @@ export function HomeView() {
                       {"~/lorx"}
                     </span>
                     <span className="tb-status ok">
-                      {"✓ 5/5 "}
+                      {"exit 0 "}
                       <span className="tb-dur">
                         {"31s"}
                       </span>
@@ -337,7 +337,7 @@ export function HomeView() {
           {"\n  "}
         </section>
         {"\n\n  "}
-        <section className="section container" id="tools">
+        <section className="section container" id="tools" data-od-id="tools">
           {"\n    "}
           <div className="sec-head">
             {"\n      "}
@@ -345,7 +345,7 @@ export function HomeView() {
               <span className="tag">
                 {"Tools"}
               </span>
-              <h2 className="h2">
+              <h2 className="h2" data-od-id="tools-title">
                 {"Everything Your Code Needs, Built In"}
               </h2>
             </div>
@@ -366,7 +366,7 @@ export function HomeView() {
           {"\n    "}
           <div className="bento">
             {"\n      "}
-            <Link href="/product#actions" className="feature dark reveal">
+            <Link href="/product#actions" className="feature dark reveal" data-od-id="feature-card-actions">
               {"\n        "}
               <span className="f-ico">
                 <svg>
@@ -391,7 +391,7 @@ export function HomeView() {
               {"\n      "}
             </Link>
             {"\n      "}
-            <Link href="/product#review" className="feature reveal">
+            <Link href="/product#review" className="feature reveal" data-od-id="feature-card-review">
               {"\n        "}
               <span className="f-ico">
                 <svg>
@@ -439,7 +439,7 @@ export function HomeView() {
               {"\n      "}
             </Link>
             {"\n      "}
-            <Link href="/product#requests" className="feature reveal">
+            <Link href="/product#requests" className="feature reveal" data-od-id="feature-card-requests">
               {"\n        "}
               <span className="f-ico">
                 <svg>
@@ -497,7 +497,7 @@ export function HomeView() {
               {"\n      "}
             </Link>
             {"\n      "}
-            <Link href="/product#hosting" className="feature wide reveal">
+            <Link href="/product#hosting" className="feature wide reveal" data-od-id="feature-card-hosting">
               {"\n        "}
               <span className="f-ico">
                 <svg>
@@ -562,7 +562,7 @@ export function HomeView() {
               {"\n      "}
             </Link>
             {"\n      "}
-            <Link href="/product#runners" className="feature dark reveal">
+            <Link href="/product#runners" className="feature dark reveal" data-od-id="feature-card-runners">
               {"\n        "}
               <span className="f-ico">
                 <svg>
@@ -606,7 +606,7 @@ export function HomeView() {
           {"\n  "}
         </section>
         {"\n\n  "}
-        <section className="section tint" id="how">
+        <section className="section tint" id="how" data-od-id="how-it-works">
           {"\n    "}
           <div className="container split">
             {"\n      "}
@@ -624,7 +624,7 @@ export function HomeView() {
                 {"One push starts CI and an automatic review at the same time, so feedback arrives before your teammates even open the change."}
               </p>
               {"\n        "}
-              <div className="steps" data-accordion="always">
+              <div className="steps" data-accordion="always" data-od-id="how-steps">
                 {"\n          "}
                 <div className="step open">
                   <button aria-expanded="true">
@@ -670,7 +670,7 @@ export function HomeView() {
               {"\n      "}
             </div>
             {"\n      "}
-            <div className="converter bitbox reveal">
+            <div className="converter bitbox reveal" data-od-id="try-bit">
               {"\n        "}
               <h3>
                 {"Try bit"}
@@ -757,7 +757,7 @@ export function HomeView() {
           {"\n  "}
         </section>
         {"\n\n  "}
-        <section className="section dark" id="security">
+        <section className="section dark" id="security" data-od-id="security">
           {"\n    "}
           <svg className="rings" aria-hidden="true" viewBox="0 0 400 400">
             <use href="#i-rings"></use>
@@ -853,7 +853,7 @@ export function HomeView() {
           {"\n  "}
         </section>
         {"\n\n  "}
-        <section className="section container" id="teams">
+        <section className="section container" id="teams" data-od-id="teams">
           {"\n    "}
           <div className="split">
             {"\n      "}
@@ -1028,7 +1028,7 @@ export function HomeView() {
           {"\n  "}
         </section>
         {"\n\n  "}
-        <section className="section tint" id="pricing">
+        <section className="section tint" id="pricing" data-od-id="pricing">
           {"\n    "}
           <div className="container">
             {"\n      "}
@@ -1059,7 +1059,7 @@ export function HomeView() {
             {"\n      "}
             <div className="plans">
               {"\n        "}
-              <div className="plan dark reveal">
+              <div className="plan dark reveal" data-od-id="plan-card-self">
                 <svg className="rings" aria-hidden="true" viewBox="0 0 400 400">
                   <use href="#i-rings"></use>
                 </svg>
@@ -1106,7 +1106,7 @@ export function HomeView() {
                 </a>
               </div>
               {"\n        "}
-              <div className="plan violet reveal">
+              <div className="plan violet reveal" data-od-id="plan-card-cloud">
                 <svg className="rings" aria-hidden="true" viewBox="0 0 400 400">
                   <use href="#i-rings"></use>
                 </svg>
@@ -1159,7 +1159,7 @@ export function HomeView() {
           {"\n  "}
         </section>
         {"\n\n  "}
-        <section className="section container" id="faq">
+        <section className="section container" id="faq" data-od-id="faq">
           {"\n    "}
           <div className="split" style={{ alignItems: "start" } as React.CSSProperties}>
             {"\n      "}
@@ -1251,7 +1251,7 @@ export function HomeView() {
           {"\n  "}
         </section>
         {"\n\n  "}
-        <section className="container" id="bit">
+        <section className="container" id="bit" data-od-id="bit-download">
           {"\n    "}
           <div className="app-panel">
             {"\n      "}
