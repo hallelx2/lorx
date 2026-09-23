@@ -23,11 +23,13 @@ base64 = "0.23"
 chrono = { version = "0.4", default-features = false, features = ["clock", "serde", "std"] }
 cookie = "0.18"
 crc32fast = "1.5"
+dirs = "6"
 clap = { version = "4", features = ["derive", "env"] }
 figment = { version = "0.10.19", features = ["toml", "env"] }
 flate2 = "1"
 futures-util = "0.3"
 hex = "0.4"
+keyring = "4"
 hmac = "0.13"
 nix = { version = "0.31", default-features = false, features = ["signal"] }
 opentelemetry = "0.33"

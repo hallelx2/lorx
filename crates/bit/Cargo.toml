@@ -12,4 +12,24 @@ path = "src/main.rs"
 [dependencies]
 lorx-core.workspace = true
 anyhow.workspace = true
+chrono.workspace = true
 clap.workspace = true
+dirs.workspace = true
+keyring.workspace = true
+reqwest = { workspace = true, features = ["blocking"] }
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+hex.workspace = true
+
+[dev-dependencies]
+lorx-core.workspace = true
+lorx-testkit.workspace = true
+lorx-server.workspace = true
+reqwest.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true
+tokio.workspace = true
+
+[lints]
+workspace = true
