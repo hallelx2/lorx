@@ -9,6 +9,16 @@ async fn create(web: &WebClient, body: Value) -> reqwest::Response {
     web.post("/api/v1/repos", body).await
 }
 
+/// Status and body with the request id removed: what a caller could compare.
+async fn visible(res: reqwest::Response) -> (StatusCode, Value) {
+    let status = res.status();
+    let mut body: Value = res.json().await.unwrap();
+    if let Some(e) = body.get_mut("error").and_then(Value::as_object_mut) {
+        e.remove("request_id");
+    }
+    (status, body)
+}
+
 async fn error_code(res: reqwest::Response) -> (StatusCode, String) {
     let status = res.status();
     let body: Value = res.json().await.unwrap();
@@ -142,6 +152,14 @@ async fn names_are_unique_per_owner_and_validated() {
             "{bad:?}"
         );
     }
+    for branch in ["@", "refs/heads/x", "naïve", "-x", "HEAD", "a..b"] {
+        let res = create(
+            &anna,
+            json!({ "name": "b", "visibility": "public", "default_branch": branch }),
+        )
+        .await;
+        assert_eq!(res.status(), 422, "{branch:?}");
+    }
     let res = create(
         &anna,
         json!({ "name": "ok", "visibility": "secret", "default_branch": "bad..name" }),
@@ -166,15 +184,30 @@ async fn private_repositories_do_not_exist_for_anyone_else() {
 
     for who in [&tomi, &anon] {
         let (a, b) = (
-            error_code(who.get("/api/v1/repos/anna/secret").await).await,
-            error_code(who.get("/api/v1/repos/anna/nothing-here").await).await,
+            visible(who.get("/api/v1/repos/anna/secret").await).await,
+            visible(who.get("/api/v1/repos/anna/nothing-here").await).await,
         );
-        assert_eq!(a, (StatusCode::NOT_FOUND, "not_found".into()));
+        assert_eq!(a.0, StatusCode::NOT_FOUND);
         assert_eq!(
             a, b,
-            "a private repository looks exactly like a missing one"
+            "a private repository looks exactly like a missing one, body and all"
         );
+        for path in [
+            "/api/v1/repos/anna/secret",
+            "/api/v1/repos/anna/nothing-here",
+        ] {
+            let del = visible(delete(who, path, None).await).await;
+            let restore = visible(who.post(&format!("{path}/restore"), json!({})).await).await;
+            assert_eq!(del, b, "DELETE {path}");
+            assert_eq!(restore, b, "restore {path}");
+        }
     }
+    // One `.git` suffix is an address; more are not.
+    assert_eq!(tomi.get("/api/v1/repos/anna/open.git").await.status(), 200);
+    assert_eq!(
+        tomi.get("/api/v1/repos/anna/open.git.git").await.status(),
+        404
+    );
     let open: Value = anon
         .get("/api/v1/repos/anna/open")
         .await
@@ -317,6 +350,11 @@ async fn deleting_needs_step_up_and_can_be_undone() {
         .unwrap();
     assert!(mine["deleted_at"].is_string() && mine["restorable_until"].is_string());
     assert_eq!(
+        mine["viewer"]["can"],
+        json!(["read", "admin"]),
+        "a deleted repository takes no pushes"
+    );
+    assert_eq!(
         delete(&anna, "/api/v1/repos/anna/hello", Some(&id))
             .await
             .status(),
@@ -398,4 +436,126 @@ async fn purging_removes_the_row_and_the_git_data() {
     for a in ["repo.create", "repo.delete", "repo.purge"] {
         assert!(events.iter().any(|e| e == a), "{a} in {events:?}");
     }
+}
+
+#[tokio::test]
+async fn step_up_counts_only_failures_and_tells_the_owner() {
+    let server = TestServer::builder()
+        .configure(|c| c.auth.step_up_grace_secs = 0)
+        .start()
+        .await;
+    let anna = server.sign_up("anna").await;
+    for _ in 0..6 {
+        assert_eq!(
+            step_up(&anna, TEST_PASSWORD).await.status(),
+            200,
+            "successes are not limited"
+        );
+    }
+    for _ in 0..5 {
+        assert_eq!(step_up(&anna, "guess").await.status(), 401);
+    }
+    assert_eq!(step_up(&anna, TEST_PASSWORD).await.status(), 429);
+    let user = server
+        .state
+        .store
+        .user_by_username("anna")
+        .await
+        .unwrap()
+        .unwrap();
+    let events = server
+        .state
+        .store
+        .audit_for_user(&user.id, None, 50)
+        .await
+        .unwrap();
+    let limited = events
+        .iter()
+        .filter(|e| e.action == "auth.step_up_failed" && e.details["reason"] == "rate_limited")
+        .count();
+    assert_eq!(
+        limited, 1,
+        "the owner sees the refused attempt in their own log"
+    );
+}
+
+#[tokio::test]
+async fn orphaned_directories_are_swept_but_live_ones_kept() {
+    let server = TestServer::builder()
+        .configure(|c| c.repos.orphan_grace_secs = 0)
+        .start()
+        .await;
+    let anna = server.sign_up("anna").await;
+    let repo: Value = create(&anna, json!({ "name": "keep", "visibility": "private" }))
+        .await
+        .json()
+        .await
+        .unwrap();
+    let live = server.state.data.repo(repo["id"].as_str().unwrap());
+    let orphan = server.state.data.repo(&lorx_db::new_id());
+    std::fs::create_dir_all(orphan.join("refs")).unwrap();
+    let stray = server.state.data.repos().join("not-a-repo");
+    std::fs::create_dir_all(&stray).unwrap();
+
+    assert_eq!(
+        lorx_server::repos::sweep_orphans(&server.state)
+            .await
+            .unwrap(),
+        1
+    );
+    assert!(!orphan.exists());
+    assert!(live.exists());
+    assert!(
+        stray.exists(),
+        "only directories named like a repository are touched"
+    );
+}
+
+#[tokio::test]
+async fn a_restore_that_wins_the_race_keeps_its_data() {
+    let server = TestServer::start().await;
+    let anna = server.sign_up("anna").await;
+    let repo: Value = create(
+        &anna,
+        json!({ "name": "hello", "visibility": "private", "init_readme": true }),
+    )
+    .await
+    .json()
+    .await
+    .unwrap();
+    let id = repo["id"].as_str().unwrap().to_owned();
+    assert_eq!(
+        delete(&anna, "/api/v1/repos/anna/hello", None)
+            .await
+            .status(),
+        204
+    );
+    // The purge job, with a clock past the restore window, lists the repository as due...
+    let later = chrono::Utc::now() + chrono::Duration::days(31);
+    let due = server.state.store.repos_due_for_purge(later).await.unwrap();
+    assert_eq!(due.len(), 1);
+    // ...but before it claims the row, the owner restores it.
+    assert_eq!(
+        anna.post("/api/v1/repos/anna/hello/restore", json!({}))
+            .await
+            .status(),
+        200
+    );
+    assert!(
+        !server
+            .state
+            .store
+            .claim_repo_purge(&id, later)
+            .await
+            .unwrap(),
+        "the claim loses"
+    );
+    assert!(server.state.data.repo(&id).exists(), "git data untouched");
+    let back: Value = anna
+        .get("/api/v1/repos/anna/hello")
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(back["empty"], false);
 }

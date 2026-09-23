@@ -98,11 +98,17 @@ pub struct AuthConfig {
 pub struct RepoConfig {
     /// How long a deleted repository can be restored before it and its git data are removed.
     pub restore_days: i64,
+    /// A repository directory with no row is removed once it is this old (so a create in
+    /// progress is never swept).
+    pub orphan_grace_secs: u64,
 }
 
 impl Default for RepoConfig {
     fn default() -> Self {
-        Self { restore_days: 30 }
+        Self {
+            restore_days: 30,
+            orphan_grace_secs: 3600,
+        }
     }
 }
 

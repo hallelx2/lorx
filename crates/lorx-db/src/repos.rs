@@ -9,12 +9,19 @@ use sea_orm::{
 
 use crate::{
     Error, Store,
-    accounts::key,
     entity::{repos, step_ups, users},
     new_id,
 };
 
+/// Repository names and usernames are ASCII; lookups fold ASCII case only, so no Unicode
+/// case-folding (the Kelvin sign, dotless i) gives a repository a second address.
+fn ascii_key(s: &str) -> Option<String> {
+    s.is_ascii().then(|| s.to_ascii_lowercase())
+}
+
 pub struct NewRepo<'a> {
+    /// Chosen by the caller, who creates the git directory under this id first.
+    pub id: &'a str,
     pub owner_id: &'a str,
     pub name: &'a str,
     pub description: &'a str,
@@ -52,10 +59,10 @@ impl Store {
     pub async fn create_repo(&self, r: NewRepo<'_>) -> Result<Repo, Error> {
         let now = Utc::now();
         let m = repos::ActiveModel {
-            id: Set(new_id()),
+            id: Set(r.id.to_owned()),
             owner_id: Set(r.owner_id.to_owned()),
             name: Set(r.name.to_owned()),
-            name_key: Set(key(r.name)),
+            name_key: Set(r.name.to_ascii_lowercase()),
             description: Set(r.description.to_owned()),
             visibility: Set(r.visibility.as_str().to_owned()),
             default_branch: Set(r.default_branch.to_owned()),
@@ -73,10 +80,15 @@ impl Store {
         Ok(repo(m, self.owner_username(r.owner_id).await?))
     }
 
-    /// A repository by `owner/name` (case-insensitive), live or soft-deleted.
+    /// A repository by `owner/name` (ASCII case-insensitive, one optional `.git` suffix), live
+    /// or soft-deleted.
     pub async fn repo_by_slug(&self, owner: &str, name: &str) -> Result<Option<Repo>, Error> {
+        let name = name.strip_suffix(".git").unwrap_or(name);
+        let (Some(owner_key), Some(name_key)) = (ascii_key(owner), ascii_key(name)) else {
+            return Ok(None);
+        };
         let Some(u) = users::Entity::find()
-            .filter(users::Column::UsernameKey.eq(key(owner)))
+            .filter(users::Column::UsernameKey.eq(owner_key))
             .one(&self.db)
             .await?
         else {
@@ -84,7 +96,7 @@ impl Store {
         };
         Ok(repos::Entity::find()
             .filter(repos::Column::OwnerId.eq(u.id.clone()))
-            .filter(repos::Column::NameKey.eq(key(name.trim_end_matches(".git"))))
+            .filter(repos::Column::NameKey.eq(name_key))
             .one(&self.db)
             .await?
             .map(|m| repo(m, u.username)))
@@ -182,23 +194,19 @@ impl Store {
         Ok(out)
     }
 
-    /// Removes a repository's row for good (its git data must be removed first). Only a
-    /// soft-deleted row can be purged.
-    pub async fn purge_repo_row(&self, id: &str) -> Result<bool, Error> {
+    /// Claims a due purge by deleting the row, in one statement: only a repository that is
+    /// still deleted and past its restore window goes. The caller removes the git data only
+    /// after a successful claim, so a restore that wins the race keeps its data, and a crash in
+    /// between leaves an orphaned directory (garbage the sweep removes), never a live
+    /// repository without data. True if this call claimed it.
+    pub async fn claim_repo_purge(&self, id: &str, now: DateTime<Utc>) -> Result<bool, Error> {
         let res = repos::Entity::delete_many()
             .filter(repos::Column::Id.eq(id))
             .filter(repos::Column::DeletedAt.is_not_null())
+            .filter(repos::Column::PurgeAfter.lte(now))
             .exec(&self.db)
             .await?;
         Ok(res.rows_affected == 1)
-    }
-
-    /// Removes a row whose git directory could not be created, so the name is free again.
-    pub async fn discard_repo_row(&self, id: &str) -> Result<(), Error> {
-        repos::Entity::delete_by_id(id.to_owned())
-            .exec(&self.db)
-            .await?;
-        Ok(())
     }
 
     // ---- step-up ---------------------------------------------------------------------------

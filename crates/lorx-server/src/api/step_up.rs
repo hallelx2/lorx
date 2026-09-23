@@ -52,14 +52,24 @@ pub async fn step_up(
     Json(req): Json<StepUpRequest>,
 ) -> ApiResult<Json<StepUp>> {
     let user = &current.user;
-    state
-        .limits
-        .hit(
-            &format!("stepup:user:{}", user.id),
-            ATTEMPTS,
-            Duration::from_secs(900),
+    // Only failures count. They count here and against the account's sign-in lockout, so a
+    // stolen session cannot use step-up as a second, independent place to guess the password.
+    let fail_key = format!("stepup:user:{}", user.id);
+    let login_key = format!("signin:login:{}", lorx_db::normalise_key(&user.username));
+    if let Err(wait) = state.limits.check(&fail_key, ATTEMPTS) {
+        audit::record(
+            &state,
+            &ctx,
+            Actor::User {
+                id: user.id.clone(),
+            },
+            "auth.step_up_failed",
+            Some(&user.id),
+            json!({ "reason": "rate_limited" }),
         )
-        .map_err(ApiError::rate_limited)?;
+        .await?;
+        return Err(ApiError::rate_limited(wait));
+    }
     let Some(hash) = state.store.password_hash(&user.id).await? else {
         audit::record(
             &state,
@@ -79,6 +89,9 @@ pub async fn step_up(
         ));
     };
     if !password::verify(&req.password, &hash).await {
+        let window = Duration::from_secs(900);
+        let _ = state.limits.hit(&fail_key, ATTEMPTS, window);
+        let _ = state.limits.hit(&login_key, 10, window);
         audit::record(
             &state,
             &ctx,

@@ -417,8 +417,13 @@ impl Store {
     /// (profiles, repository owners) must use this, never [`Store::user_by_login`], which also
     /// matches email addresses and would let a caller probe for registered ones.
     pub async fn user_by_username(&self, username: &str) -> Result<Option<User>, Error> {
+        // Usernames are ASCII: folding only ASCII case keeps Unicode look-alikes from
+        // resolving to someone else's name.
+        if !username.is_ascii() {
+            return Ok(None);
+        }
         Ok(users::Entity::find()
-            .filter(users::Column::UsernameKey.eq(key(username)))
+            .filter(users::Column::UsernameKey.eq(username.trim().to_ascii_lowercase()))
             .one(&self.db)
             .await?
             .map(user))

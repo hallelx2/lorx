@@ -205,14 +205,19 @@ Built for Step 2's first issue (HAL-1433), ahead of the rest of Step 2, because 
 
 **Repositories.**
 - Rows live in `repos`, unique per owner by lowercase name, enforced by the database.
-- Git data lives at `<data>/repos/<id>.git`, keyed by id so renames and transfers never move files. A repository is created in the scratch directory and renamed into place, so a half-made one is never visible. If git fails, the row is removed so the name is not left taken.
+- Git data lives at `<data>/repos/<id>.git`, keyed by id so renames and transfers never move files.
+- **A crash can leave garbage, never a lie.** The git directory is created first (in the scratch directory, then renamed into place), and the row second; purging claims the row first, in one conditional delete, and removes the directory second. The worst case is a directory with no row, which the hourly sweep removes once it is `repos.orphan_grace_secs` old; never a live repository without its data. A restore that races a purge therefore either wins with its data intact or finds the repository gone.
+- Names and usernames are ASCII and matched by ASCII case only, and one `.git` suffix is accepted, so nothing else resolves to a repository.
 - New repositories get an empty template (no sample hooks), `receive.fsckObjects` and a reflog on every ref.
 - `init_readme` commits a README as the account, with a `users.noreply` address, never their real email.
-- The server runs git with no system or global config and no prompts, whoever it runs as.
-- **Deleting** is soft: the repository disappears for everyone but its owner, keeps its name, and can be restored for `repos.restore_days` (30). The hourly job then removes the git data and then the row, in that order, so a crash retries rather than orphans data.
+- The server runs git with no system or global config, no prompts, from `/` with repository discovery ceilinged, whoever it runs as.
+- "Empty" is read from the refs on disk (new repositories use the files ref backend), so listing repositories starts no processes.
+- **Deleting** is soft: the repository disappears for everyone but its owner, keeps its name, takes no pushes, and can be restored for `repos.restore_days` (30), after which the hourly job purges it.
+- A missing repository and one you may not see get the same response, byte for byte apart from the request id, built by one function.
 
 **Step-up.** Risky actions (deleting a repository now; tokens, keys and more as they land) need proof the person at the session just re-authenticated:
 - `POST /auth/step-up` with the password returns a `step_up_id`, valid for 5 minutes and for that session only, sent back as `x-lorx-step-up`;
 - a session less than 5 minutes old counts as stepped up already;
+- only wrong passwords count toward its limit (5 per 15 minutes), and each also counts toward the account's sign-in lockout, so a stolen session gets no separate place to guess; a refused attempt is in the owner's security log;
 - tokens can never step up, so no token can perform a risky action;
 - passkeys replace the password here in Step 1b.

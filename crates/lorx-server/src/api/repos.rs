@@ -69,7 +69,9 @@ pub struct RepoOut {
 }
 
 async fn repo_out(state: &AppState, principal: &Principal, r: Repo) -> RepoOut {
-    let empty = git::is_empty(&state.data.repo(&r.id)).await.unwrap_or(true);
+    let empty = !git::has_refs(&state.data.repo(&r.id))
+        .await
+        .unwrap_or(false);
     let full_name = format!("{}/{}", r.owner_username, r.name);
     RepoOut {
         viewer: RepoViewer {
@@ -113,6 +115,12 @@ fn name_error(name: &str) -> Option<&'static str> {
     )
 }
 
+/// The one answer for a repository that does not exist or that you may not see: built in one
+/// place so the two can never differ, not even in wording.
+fn repo_not_found() -> ApiError {
+    ApiError::not_found("Repository not found.")
+}
+
 /// Loads a repository and checks `action` on it; unknown and invisible look the same.
 async fn load(
     state: &AppState,
@@ -121,14 +129,15 @@ async fn load(
     name: &str,
     action: Action,
 ) -> ApiResult<Repo> {
-    let not_found = || ApiError::not_found("Repository not found.");
     let repo = state
         .store
         .repo_by_slug(owner, name)
         .await?
-        .ok_or_else(not_found)?;
-    permit(principal, action, &Resource::Repo(&repo))
-        .map_err(|d| d.into_error("this repository"))?;
+        .ok_or_else(repo_not_found)?;
+    permit(principal, action, &Resource::Repo(&repo)).map_err(|d| match d {
+        authz::Denied::NotFound => repo_not_found(),
+        d => d.into_error("this repository"),
+    })?;
     Ok(repo)
 }
 
@@ -195,6 +204,14 @@ pub async fn create(
             other
         }
     };
+    state
+        .limits
+        .hit(
+            &format!("repos:create:{}", me.id),
+            CREATES_PER_HOUR,
+            Duration::from_secs(3600),
+        )
+        .map_err(ApiError::rate_limited)?;
     let mut fields = BTreeMap::new();
     let name = req.name.trim();
     if let Some(m) = name_error(name) {
@@ -223,14 +240,6 @@ pub async fn create(
     if !fields.is_empty() {
         return Err(ApiError::validation(fields));
     }
-    state
-        .limits
-        .hit(
-            &format!("repos:create:{}", me.id),
-            CREATES_PER_HOUR,
-            Duration::from_secs(3600),
-        )
-        .map_err(ApiError::rate_limited)?;
 
     let repo = repos::create(
         &state,
@@ -253,7 +262,7 @@ pub async fn create(
         CreateError::Db(e) => e.into(),
         CreateError::Git(e) => ApiError::internal(e),
     })?;
-    audit::record(
+    audit::record_after(
         &state,
         &ctx,
         Actor::User { id: me.id.clone() },
@@ -261,7 +270,7 @@ pub async fn create(
         Some(&owner.id),
         json!({ "repo": repo.id, "full_name": format!("{}/{}", repo.owner_username, repo.name), "visibility": repo.visibility.as_str() }),
     )
-    .await?;
+    .await;
     Ok((
         StatusCode::CREATED,
         Json(repo_out(&state, &principal, repo).await),
@@ -370,7 +379,7 @@ pub async fn delete(
         ));
     }
     let me = principal.user().expect("permitted callers are signed in");
-    audit::record(
+    audit::record_after(
         &state,
         &ctx,
         Actor::User { id: me.id.clone() },
@@ -378,7 +387,7 @@ pub async fn delete(
         Some(&repo.owner_id),
         json!({ "repo": repo.id, "full_name": format!("{}/{}", repo.owner_username, repo.name) }),
     )
-    .await?;
+    .await;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -409,10 +418,10 @@ pub async fn restore(
         ));
     }
     if !state.store.restore_repo(&repo.id).await? {
-        return Err(ApiError::not_found("Repository not found."));
+        return Err(repo_not_found());
     }
     let me = principal.user().expect("permitted callers are signed in");
-    audit::record(
+    audit::record_after(
         &state,
         &ctx,
         Actor::User { id: me.id.clone() },
@@ -420,11 +429,11 @@ pub async fn restore(
         Some(&repo.owner_id),
         json!({ "repo": repo.id }),
     )
-    .await?;
+    .await;
     let repo = state
         .store
         .repo_by_id(&repo.id)
         .await?
-        .ok_or_else(|| ApiError::not_found("Repository not found."))?;
+        .ok_or_else(repo_not_found)?;
     Ok(Json(repo_out(&state, &principal, repo).await))
 }

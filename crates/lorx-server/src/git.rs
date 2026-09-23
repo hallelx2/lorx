@@ -24,6 +24,9 @@ pub fn command(dir: Option<&Path>) -> Command {
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("HOME", "/nonexistent")
+        // Never discover a repository from wherever the server happens to run.
+        .env("GIT_CEILING_DIRECTORIES", "/")
+        .current_dir("/")
         .stdin(Stdio::null())
         .kill_on_drop(true);
     if let Some(d) = dir {
@@ -76,9 +79,17 @@ async fn run(
     Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned())
 }
 
-/// Whether `name` is a valid branch name, checked by git itself (no `@{-1}` expansion).
+/// Whether `name` is a valid branch name: printable ASCII, not `HEAD`, `@` or a full ref
+/// (`refs/...`), and accepted by git itself.
 pub async fn valid_branch_name(name: &str) -> bool {
-    if name.is_empty() || name.len() > 255 || name.starts_with('-') || name == "HEAD" {
+    if name.is_empty()
+        || name.len() > 255
+        || !name.bytes().all(|b| b.is_ascii_graphic())
+        || name.starts_with('-')
+        || name.starts_with("refs/")
+        || name == "HEAD"
+        || name == "@"
+    {
         return false;
     }
     run(
@@ -102,6 +113,7 @@ pub async fn init_bare(dest: &Path, scratch: &Path, default_branch: &str) -> Res
     let _ = tokio::fs::remove_dir_all(&tmp).await;
     let tmp_s = tmp.to_string_lossy().into_owned();
     // An empty template: no sample hooks, no description file.
+    // The files ref backend, whatever git's default: `has_refs` reads refs from disk.
     run(
         None,
         &[
@@ -109,6 +121,7 @@ pub async fn init_bare(dest: &Path, scratch: &Path, default_branch: &str) -> Res
             "--quiet",
             "--bare",
             "--template=",
+            "--ref-format=files",
             "-b",
             default_branch,
             &tmp_s,
@@ -199,14 +212,35 @@ pub async fn initial_commit(
     Ok(commit)
 }
 
-/// Whether the repository has no refs at all (nothing pushed yet).
-pub async fn is_empty(repo: &Path) -> Result<bool, GitError> {
-    Ok(run(
-        Some(repo),
-        &["for-each-ref", "--count=1", "--format=%(refname)"],
-        &[],
-        None,
-    )
-    .await?
-    .is_empty())
+/// Whether the repository has any ref (something was pushed), read from disk without starting
+/// git: a loose ref file under `refs/`, or a line in `packed-refs`.
+pub async fn has_refs(repo: &Path) -> std::io::Result<bool> {
+    match tokio::fs::read_to_string(repo.join("packed-refs")).await {
+        Ok(s)
+            if s.lines()
+                .any(|l| !l.is_empty() && !l.starts_with('#') && !l.starts_with('^')) =>
+        {
+            return Ok(true);
+        }
+        Ok(_) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e),
+    }
+    let mut dirs = vec![repo.join("refs")];
+    while let Some(dir) = dirs.pop() {
+        let mut entries = match tokio::fs::read_dir(&dir).await {
+            Ok(e) => e,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(e),
+        };
+        while let Some(entry) = entries.next_entry().await? {
+            let kind = entry.file_type().await?;
+            if kind.is_dir() {
+                dirs.push(entry.path());
+            } else if kind.is_file() {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
 }

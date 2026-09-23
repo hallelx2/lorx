@@ -140,9 +140,12 @@ pub fn permit(
                 // does so for repositories that do not exist too, so nothing leaks there either.
                 return Err(Denied::NotFound);
             }
+            // A deleted repository can be read and restored by its owner, never changed.
+            let deleted = repo.deleted_at.is_some();
             match action {
                 Action::Read(_) => Ok(()),
-                Action::Write(_) | Action::Admin | Action::CreateRepo if owner => Ok(()),
+                Action::Admin if owner => Ok(()),
+                Action::Write(_) | Action::CreateRepo if owner && !deleted => Ok(()),
                 _ if user.is_none() => Err(Denied::Unauthenticated),
                 _ => Err(Denied::Forbidden),
             }
@@ -285,6 +288,12 @@ mod tests {
                 Action::Admin,
                 repo("anna", Visibility::Public, true),
                 Ok(()),
+            ),
+            (
+                &anna,
+                push,
+                repo("anna", Visibility::Public, true),
+                Err(Forbidden),
             ),
         ];
         for (p, action, r, want) in cases {

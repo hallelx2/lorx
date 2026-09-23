@@ -1,5 +1,12 @@
-//! Repository lifecycle: creating one (row and bare git directory together), and purging
-//! deleted ones once their restore window ends.
+//! Repository lifecycle: creating one (git directory, then row), and purging deleted ones once
+//! their restore window ends.
+//!
+//! **The disk and the database are kept so that a crash can only leave garbage, never a lie.**
+//! A repository's directory is created (under its id, via scratch space) before its row, and on
+//! purge the row is claimed before the directory is removed. Either way the worst case is a
+//! directory with no row, which [`sweep_orphans`] removes; never a row whose data is missing.
+
+use std::time::{Duration, SystemTime};
 
 use lorx_core::{Actor, Repo, User, Visibility};
 use lorx_db::{Error as DbError, NewAuditEvent, NewRepo};
@@ -39,25 +46,20 @@ pub fn noreply_email(state: &AppState, username: &str) -> String {
     format!("{username}@users.noreply.{host}")
 }
 
-/// Records the repository, then creates its bare git directory. If the directory cannot be
-/// created the row is removed again, so the name is not left taken by a repository with no
-/// data.
+/// Creates the git directory under a fresh id, then records the repository. If the name turns
+/// out to be taken (a concurrent create), the directory is removed again.
 pub async fn create(state: &AppState, c: CreateRepo<'_>) -> Result<Repo, CreateError> {
-    let repo = state
+    // Cheap early answer for the common case; the unique index is what actually decides.
+    if state
         .store
-        .create_repo(NewRepo {
-            owner_id: &c.owner.id,
-            name: c.name,
-            description: c.description,
-            visibility: c.visibility,
-            default_branch: c.default_branch,
-        })
-        .await
-        .map_err(|e| match e {
-            DbError::RepoNameTaken => CreateError::NameTaken,
-            e => e.into(),
-        })?;
-    let dir = state.data.repo(&repo.id);
+        .repo_by_slug(&c.owner.username, c.name)
+        .await?
+        .is_some()
+    {
+        return Err(CreateError::NameTaken);
+    }
+    let id = lorx_db::new_id();
+    let dir = state.data.repo(&id);
     let made = async {
         git::init_bare(&dir, &state.data.tmp(), c.default_branch).await?;
         if c.init_readme {
@@ -85,44 +87,105 @@ pub async fn create(state: &AppState, c: CreateRepo<'_>) -> Result<Repo, CreateE
     .await;
     if let Err(e) = made {
         let _ = tokio::fs::remove_dir_all(&dir).await;
-        if let Err(de) = state.store.discard_repo_row(&repo.id).await {
-            tracing::error!(error = %de, repo = %repo.id, "could not discard the row of a repository whose git data failed");
-        }
         return Err(e.into());
     }
-    Ok(repo)
+    let recorded = state
+        .store
+        .create_repo(NewRepo {
+            id: &id,
+            owner_id: &c.owner.id,
+            name: c.name,
+            description: c.description,
+            visibility: c.visibility,
+            default_branch: c.default_branch,
+        })
+        .await;
+    match recorded {
+        Ok(repo) => Ok(repo),
+        Err(e) => {
+            let _ = tokio::fs::remove_dir_all(&dir).await;
+            Err(match e {
+                DbError::RepoNameTaken => CreateError::NameTaken,
+                e => e.into(),
+            })
+        }
+    }
 }
 
-/// Removes, for good, every deleted repository whose restore window has ended: git data
-/// first, then the row, so a crash in between leaves a row the next run retries rather than
-/// orphaned data. Returns how many were purged.
+/// Purges every deleted repository whose restore window has ended: claims the row, then
+/// removes the git data. Returns how many were purged.
 pub async fn purge_due(state: &AppState) -> Result<u64, DbError> {
+    let now = chrono::Utc::now();
     let mut purged = 0;
-    for repo in state.store.repos_due_for_purge(chrono::Utc::now()).await? {
+    for repo in state.store.repos_due_for_purge(now).await? {
+        if !state.store.claim_repo_purge(&repo.id, now).await? {
+            continue; // Restored (or purged by another server) meanwhile.
+        }
+        purged += 1;
         let dir = state.data.repo(&repo.id);
         match tokio::fs::remove_dir_all(&dir).await {
             Ok(()) => {}
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            // The row is gone, so the sweep removes the directory later.
             Err(e) => {
-                tracing::error!(error = %e, repo = %repo.id, "could not remove a purged repository's git data");
-                continue;
+                tracing::error!(error = %e, repo = %repo.id, "could not remove a purged repository's git data")
             }
         }
-        if state.store.purge_repo_row(&repo.id).await? {
-            purged += 1;
-            state
-                .store
-                .record_audit(NewAuditEvent {
-                    actor: Actor::System,
-                    action: "repo.purge",
-                    subject_user_id: Some(&repo.owner_id),
-                    ip: None,
-                    user_agent: None,
-                    request_id: "job:repo-purge",
-                    details: serde_json::json!({ "repo": repo.id, "full_name": format!("{}/{}", repo.owner_username, repo.name) }),
-                })
-                .await?;
+        let recorded = state
+            .store
+            .record_audit(NewAuditEvent {
+                actor: Actor::System,
+                action: "repo.purge",
+                subject_user_id: Some(&repo.owner_id),
+                ip: None,
+                user_agent: None,
+                request_id: "job:repo-purge",
+                details: serde_json::json!({ "repo": repo.id, "full_name": format!("{}/{}", repo.owner_username, repo.name) }),
+            })
+            .await;
+        if let Err(e) = recorded {
+            tracing::error!(error = %e, repo = %repo.id, "could not audit a repository purge");
         }
     }
     Ok(purged)
+}
+
+/// Removes repository directories that have no row (a crash between steps, or a purge whose
+/// directory removal failed) once they are older than `repos.orphan_grace_secs`. Returns how
+/// many.
+pub async fn sweep_orphans(state: &AppState) -> Result<u64, DbError> {
+    let grace = Duration::from_secs(state.config.repos.orphan_grace_secs);
+    let mut entries = match tokio::fs::read_dir(state.data.repos()).await {
+        Ok(e) => e,
+        Err(e) => {
+            tracing::error!(error = %e, "could not list the repositories directory");
+            return Ok(0);
+        }
+    };
+    let mut swept = 0;
+    while let Ok(Some(entry)) = entries.next_entry().await {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let Some(id) = name.strip_suffix(".git") else {
+            continue;
+        };
+        if id.len() != 26 || !id.bytes().all(|b| b.is_ascii_alphanumeric()) {
+            continue;
+        }
+        let old = entry
+            .metadata()
+            .await
+            .and_then(|m| m.modified())
+            .map(|t| SystemTime::now().duration_since(t).unwrap_or_default() >= grace)
+            .unwrap_or(false);
+        if !old || state.store.repo_by_id(id).await?.is_some() {
+            continue;
+        }
+        match tokio::fs::remove_dir_all(entry.path()).await {
+            Ok(()) => swept += 1,
+            Err(e) => {
+                tracing::error!(error = %e, dir = %name, "could not remove an orphaned repository directory")
+            }
+        }
+    }
+    Ok(swept)
 }

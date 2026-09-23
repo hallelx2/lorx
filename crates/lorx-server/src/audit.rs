@@ -19,6 +19,21 @@ tokio::task_local! {
     static RECORDED: Cell<bool>;
 }
 
+/// Records an event after the change it describes has already happened: a failure is logged
+/// rather than turned into an error response for a change that did take place.
+pub async fn record_after(
+    state: &AppState,
+    ctx: &RequestContext,
+    actor: Actor,
+    action: &str,
+    subject_user_id: Option<&str>,
+    details: Value,
+) {
+    if let Err(e) = record(state, ctx, actor, action, subject_user_id, details).await {
+        tracing::error!(error = ?e, action, "could not record an audit event for a completed change");
+    }
+}
+
 pub async fn record(
     state: &AppState,
     ctx: &RequestContext,
@@ -118,6 +133,11 @@ pub fn spawn_retention(state: AppState) {
                 Ok(0) => {}
                 Ok(n) => tracing::info!(purged = n, "purged deleted repositories"),
                 Err(e) => tracing::error!(error = %e, "repository purge failed"),
+            }
+            match crate::repos::sweep_orphans(&state).await {
+                Ok(0) => {}
+                Ok(n) => tracing::warn!(swept = n, "removed orphaned repository directories"),
+                Err(e) => tracing::error!(error = %e, "orphan sweep failed"),
             }
             if let Err(e) = state.store.delete_expired_step_ups().await {
                 tracing::error!(error = %e, "step-up cleanup failed");
