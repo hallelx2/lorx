@@ -1,0 +1,11 @@
+# cargo nextest runs every test in its own process, many at once. The timing tests measure
+# how long answers take, so each claims every test slot and runs alone, with no password
+# hashing beside it.
+
+[[profile.default.overrides]]
+filter = "binary(auth_timing)"
+threads-required = "num-test-threads"
+
+[profile.default]
+# Git and Postgres tests spawn processes and databases; flag slow ones, stop stuck ones.
+slow-timeout = { period = "60s", terminate-after = 4 }
