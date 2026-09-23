@@ -14,6 +14,7 @@
 //! gets its own freshly created Postgres database instead, dropped when the server is.
 
 mod git;
+mod web;
 
 use std::{net::SocketAddr, path::Path, sync::Once};
 
@@ -23,6 +24,7 @@ use tempfile::TempDir;
 use tokio::{net::TcpListener, sync::oneshot, task::JoinHandle};
 
 pub use git::{Git, require_git};
+pub use web::WebClient;
 
 /// The Postgres admin URL, when the Postgres side of the test matrix is on.
 pub fn postgres_admin_url() -> Option<String> {
@@ -44,10 +46,12 @@ fn init_tracing() {
 }
 
 #[derive(Default)]
+#[allow(clippy::type_complexity)]
 pub struct Builder {
     extra_api_routes: Option<Router<AppState>>,
     extra_routes: Option<Router<AppState>>,
     request_timeout_ms: Option<u64>,
+    configure: Vec<Box<dyn FnOnce(&mut Config) + Send>>,
 }
 
 impl Builder {
@@ -60,6 +64,12 @@ impl Builder {
     /// Adds routes at the root, outside `/api/v1` (no request timeout).
     pub fn routes(mut self, routes: Router<AppState>) -> Self {
         self.extra_routes = Some(routes);
+        self
+    }
+
+    /// Adjusts the server's config before it starts (short expiry windows, feature switches).
+    pub fn configure(mut self, f: impl FnOnce(&mut Config) + Send + 'static) -> Self {
+        self.configure.push(Box::new(f));
         self
     }
 
@@ -84,6 +94,11 @@ impl Builder {
         }
         if let Some(ms) = self.request_timeout_ms {
             config.request_timeout_ms = ms;
+        }
+        // Tests never call out to the breached-password service.
+        config.auth.breach_check = false;
+        for f in self.configure {
+            f(&mut config);
         }
         let mail = MemoryMailer::default();
         let app = lorx_server::build(
@@ -148,6 +163,11 @@ impl TestServer {
 
     pub fn url(&self, path: &str) -> String {
         format!("{}{}", self.base_url(), path)
+    }
+
+    /// A browser: keeps cookies and sends the CSRF header on unsafe requests.
+    pub fn web(&self) -> WebClient {
+        WebClient::new(self.base_url())
     }
 
     /// An HTTP client that keeps cookies, as a browser would.

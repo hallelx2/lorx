@@ -9,11 +9,13 @@
 //! - records the design lets people restore (repositories: 30 days) carry `deleted_at`;
 //! - "who did it" columns store an actor reference (`user:…`, `agent:…`, `review`, `system`).
 
+mod accounts;
 pub mod admin;
 mod entity;
 mod migration;
 mod store;
 
+pub use accounts::{EmailCode, NewAccount, NewAuditEvent, NewSession, key as normalise_key};
 pub use migration::Migrator;
 pub use store::{Backend, Error, Store};
 

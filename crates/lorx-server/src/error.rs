@@ -7,7 +7,7 @@
 //! `code` is stable and machine-readable; `message` is for people; `request_id` matches the
 //! `x-request-id` header and the server logs.
 
-use std::borrow::Cow;
+use std::{borrow::Cow, collections::BTreeMap, time::Duration};
 
 use axum::{
     Json,
@@ -32,6 +32,8 @@ pub struct ApiError {
     status: StatusCode,
     code: Cow<'static, str>,
     message: String,
+    fields: Option<BTreeMap<String, String>>,
+    retry_after: Option<u64>,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -49,6 +51,12 @@ pub struct ErrorDetail {
     /// Matches the `x-request-id` response header and the server logs.
     #[schema(example = "req_3f9a1c0b7d2e")]
     pub request_id: String,
+    /// For `validation_failed`: a message per invalid field.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fields: Option<BTreeMap<String, String>>,
+    /// For `rate_limited`: seconds until trying again is worthwhile.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub retry_after: Option<u64>,
 }
 
 impl ApiError {
@@ -61,7 +69,42 @@ impl ApiError {
             status,
             code: code.into(),
             message: message.into(),
+            fields: None,
+            retry_after: None,
         }
+    }
+
+    /// 422 with a message per field, for forms.
+    pub fn validation(fields: BTreeMap<String, String>) -> Self {
+        let mut e = Self::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation_failed",
+            "Some fields need attention.",
+        );
+        e.fields = Some(fields);
+        e
+    }
+
+    pub fn field(name: &str, message: &str) -> Self {
+        Self::validation(BTreeMap::from([(name.to_owned(), message.to_owned())]))
+    }
+
+    pub fn rate_limited(wait: Duration) -> Self {
+        let mut e = Self::new(
+            StatusCode::TOO_MANY_REQUESTS,
+            "rate_limited",
+            "Too many attempts. Try again shortly.",
+        );
+        e.retry_after = Some(wait.as_secs().max(1));
+        e
+    }
+
+    pub fn forbidden(code: &'static str, message: impl Into<String>) -> Self {
+        Self::new(StatusCode::FORBIDDEN, code, message)
+    }
+
+    pub fn bad_request(code: &'static str, message: impl Into<String>) -> Self {
+        Self::new(StatusCode::BAD_REQUEST, code, message)
     }
 
     pub fn not_found(message: impl Into<String>) -> Self {
@@ -113,14 +156,23 @@ impl ApiError {
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
+        let retry_after = self.retry_after;
         let body = ErrorBody {
             error: ErrorDetail {
                 code: self.code.into_owned(),
                 message: self.message,
                 request_id: current_request_id(),
+                fields: self.fields,
+                retry_after,
             },
         };
-        (self.status, Json(body)).into_response()
+        let mut res = (self.status, Json(body)).into_response();
+        if let Some(secs) = retry_after
+            && let Ok(v) = axum::http::HeaderValue::from_str(&secs.to_string())
+        {
+            res.headers_mut().insert(axum::http::header::RETRY_AFTER, v);
+        }
+        res
     }
 }
 

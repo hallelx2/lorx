@@ -140,6 +140,12 @@ Tables: `instance`.
 
 ## Step 1a: accounts, sessions and tokens
 
+**Built (HAL-1478, HAL-1482):**
+- `/auth/csrf`, `/auth/signup`, `/auth/verify-email`, `/auth/resend-code`, `/auth/signin`, `/auth/signout`, `/auth/password/forgot`, `/auth/password/reset`;
+- `/me`, `/user/security-events`.
+
+The OpenAPI document is the authority for their exact shapes. One addition to the table below: `GET /auth/csrf` → `{ token }`, the CSRF token for web clients (see docs/ARCHITECTURE.md, Accounts and sessions). GitHub sign-in, the device flow and tokens are still to come in this step.
+
 | Method | Path | Request → Response | Screens |
 |---|---|---|---|
 | POST | `/auth/signup` | `{ kind: personal\|team, name, username, team_name?, email, password, plan: self\|cloud, accept_terms }` → `{ pending_verification: true }` | register |

@@ -16,6 +16,10 @@ pub enum Error {
     Db(#[from] DbErr),
     #[error("unsupported database url {0:?}: expected sqlite:// or postgres://")]
     UnsupportedUrl(String),
+    #[error("that username is taken")]
+    UsernameTaken,
+    #[error("that email address is already registered")]
+    EmailTaken,
 }
 
 /// Which database this server runs on.
@@ -37,7 +41,7 @@ impl Backend {
 /// The only way into the database.
 #[derive(Clone, Debug)]
 pub struct Store {
-    db: DatabaseConnection,
+    pub(crate) db: DatabaseConnection,
     backend: Backend,
 }
 

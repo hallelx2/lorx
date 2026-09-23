@@ -14,6 +14,309 @@
     "version": "0.3.0"
   },
   "paths": {
+    "/api/v1/auth/csrf": {
+      "get": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "A CSRF token for this browser. Also sets it as a cookie; call once before the first\nunsafe request.",
+        "operationId": "csrf_token",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CsrfToken"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/password/forgot": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Emails a single-use reset link if the address has a verified account. Always answers 202,\nin the same time either way (the email is sent in the background).",
+        "operationId": "password_forgot",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmailRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {},
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/password/reset": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Sets a new password with a reset link's token. The link works once; every session is\nsigned out.",
+        "operationId": "password_reset",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResetRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {},
+          "400": {
+            "description": "`invalid_token`: expired or already used",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/resend-code": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Emails a new code if the address belongs to an unverified account. Always answers 202.",
+        "operationId": "resend_code",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmailRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {},
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/signin": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Signs in with a password.",
+        "operationId": "signin",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SigninRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Signed in; the session cookie is set",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Me"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`invalid_credentials`: the same answer for an unknown account and a wrong password",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`email_not_verified`: a new code was emailed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/signout": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Ends the current session.",
+        "operationId": "signout",
+        "responses": {
+          "204": {}
+        }
+      }
+    },
+    "/api/v1/auth/signup": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Creates an unverified account and emails a 6-digit code. An address that already has an\naccount gets the same answer (its owner is emailed instead), so sign-up does not reveal\nwhich emails are registered.",
+        "operationId": "signup",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SignupRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignupAccepted"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A field is invalid, or the username is taken",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/verify-email": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Confirms the emailed code, verifies the account and signs it in.",
+        "operationId": "verify_email",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VerifyEmailRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Verified and signed in; the session cookie is set",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Me"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_code`, or `code_expired` (request a new one)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/health": {
       "get": {
         "tags": [
@@ -75,6 +378,63 @@
           }
         }
       }
+    },
+    "/api/v1/user/security-events": {
+      "get": {
+        "tags": [
+          "account"
+        ],
+        "summary": "Security events on your account, newest first: sign-ins (and failed ones), password resets\nand, from later steps, tokens, keys and factors.",
+        "operationId": "security_events",
+        "parameters": [
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `next_cursor` of the previous page.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Up to 100; 50 by default.",
+            "required": false,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int64",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SecurityEvents"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -104,6 +464,29 @@
           }
         }
       },
+      "CsrfToken": {
+        "type": "object",
+        "required": [
+          "token"
+        ],
+        "properties": {
+          "token": {
+            "type": "string",
+            "description": "Send this in the `x-csrf-token` header on every POST, PUT, PATCH and DELETE."
+          }
+        }
+      },
+      "EmailRequest": {
+        "type": "object",
+        "required": [
+          "email"
+        ],
+        "properties": {
+          "email": {
+            "type": "string"
+          }
+        }
+      },
       "ErrorBody": {
         "type": "object",
         "required": [
@@ -128,6 +511,19 @@
             "description": "Stable, machine-readable: `not_found`, `unauthenticated`, `internal`, …",
             "example": "not_found"
           },
+          "fields": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "For `validation_failed`: a message per invalid field.",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
           "message": {
             "type": "string",
             "description": "Human-readable explanation."
@@ -136,6 +532,15 @@
             "type": "string",
             "description": "Matches the `x-request-id` response header and the server logs.",
             "example": "req_3f9a1c0b7d2e"
+          },
+          "retry_after": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "For `rate_limited`: seconds until trying again is worthwhile.",
+            "minimum": 0
           }
         }
       },
@@ -181,23 +586,253 @@
       },
       "Me": {
         "type": "object",
-        "description": "The signed-in account. Filled in by Step 1a (HAL-1478); until accounts exist every caller\nis anonymous and gets 401.",
+        "description": "The signed-in account.",
         "required": [
           "id",
           "username",
-          "name"
+          "name",
+          "email",
+          "emails",
+          "has_password",
+          "second_factors",
+          "identities",
+          "created_at"
         ],
         "properties": {
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "email": {
+            "type": "string",
+            "description": "The primary email address."
+          },
+          "emails": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MeEmail"
+            }
+          },
+          "has_password": {
+            "type": "boolean"
+          },
           "id": {
             "type": "string"
+          },
+          "identities": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Connected sign-in identities, e.g. `github`."
           },
           "name": {
             "type": "string",
             "example": "Halleluyah Oludele"
           },
+          "second_factors": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Second factors turned on: `totp`, `passkey` (Step 1b). Empty until then."
+          },
           "username": {
             "type": "string",
             "example": "hallelx2"
+          }
+        }
+      },
+      "MeEmail": {
+        "type": "object",
+        "required": [
+          "address",
+          "primary",
+          "verified"
+        ],
+        "properties": {
+          "address": {
+            "type": "string"
+          },
+          "primary": {
+            "type": "boolean"
+          },
+          "verified": {
+            "type": "boolean"
+          }
+        }
+      },
+      "ResetRequest": {
+        "type": "object",
+        "required": [
+          "token",
+          "password"
+        ],
+        "properties": {
+          "password": {
+            "type": "string"
+          },
+          "token": {
+            "type": "string"
+          }
+        }
+      },
+      "SecurityEvent": {
+        "type": "object",
+        "required": [
+          "id",
+          "occurred_at",
+          "action",
+          "actor",
+          "request_id",
+          "details"
+        ],
+        "properties": {
+          "action": {
+            "type": "string",
+            "description": "`auth.signin`, `auth.password_reset`, …"
+          },
+          "actor": {
+            "type": "string",
+            "description": "`user` (you), `anonymous` (e.g. a failed sign-in) or `system`."
+          },
+          "details": {},
+          "id": {
+            "type": "string"
+          },
+          "ip": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "occurred_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "request_id": {
+            "type": "string"
+          },
+          "user_agent": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "SecurityEvents": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SecurityEvent"
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "SigninRequest": {
+        "type": "object",
+        "required": [
+          "username_or_email",
+          "password"
+        ],
+        "properties": {
+          "password": {
+            "type": "string"
+          },
+          "remember": {
+            "type": "boolean",
+            "description": "\"Keep me signed in\": a 30-day session instead of one that ends with the browser."
+          },
+          "username_or_email": {
+            "type": "string"
+          }
+        }
+      },
+      "SignupAccepted": {
+        "type": "object",
+        "required": [
+          "pending_verification",
+          "email"
+        ],
+        "properties": {
+          "email": {
+            "type": "string"
+          },
+          "pending_verification": {
+            "type": "boolean",
+            "description": "Always true: the account is created unverified and a 6-digit code is emailed."
+          }
+        }
+      },
+      "SignupRequest": {
+        "type": "object",
+        "required": [
+          "kind",
+          "name",
+          "username",
+          "email",
+          "password",
+          "plan",
+          "accept_terms"
+        ],
+        "properties": {
+          "accept_terms": {
+            "type": "boolean"
+          },
+          "email": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "description": "`personal` or `team`."
+          },
+          "name": {
+            "type": "string"
+          },
+          "password": {
+            "type": "string"
+          },
+          "plan": {
+            "type": "string",
+            "description": "`self` (self-hosted, free) or `cloud` (joins the waitlist)."
+          },
+          "team_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Required for a team account."
+          },
+          "username": {
+            "type": "string"
+          }
+        }
+      },
+      "VerifyEmailRequest": {
+        "type": "object",
+        "required": [
+          "email",
+          "code"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "example": "482913"
+          },
+          "email": {
+            "type": "string"
           }
         }
       }
@@ -211,6 +846,10 @@
     {
       "name": "account",
       "description": "The signed-in account"
+    },
+    {
+      "name": "auth",
+      "description": "Sign up, verify, sign in and out, reset a password. Unsafe requests carry `x-csrf-token` (from `GET /auth/csrf`) unless they use a bearer token."
     }
   ]
 }

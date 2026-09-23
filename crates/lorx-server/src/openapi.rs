@@ -17,6 +17,7 @@ use crate::error::{ErrorBody, ErrorDetail};
     tags(
         (name = "meta", description = "Server health and metadata"),
         (name = "account", description = "The signed-in account"),
+        (name = "auth", description = "Sign up, verify, sign in and out, reset a password. Unsafe requests carry `x-csrf-token` (from `GET /auth/csrf`) unless they use a bearer token."),
     )
 )]
 pub struct ApiDoc;

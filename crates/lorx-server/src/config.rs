@@ -41,7 +41,85 @@ pub struct Config {
     /// Upper bound for one JSON API request under `/api/v1`, in milliseconds. Git transfers and
     /// event streams are mounted outside `/api/v1` and are exempt.
     pub request_timeout_ms: u64,
+    /// The web app's URL, for links in emails (password reset). Defaults to `public_url`.
+    pub web_url: Option<String>,
+    /// Browser origins allowed to call the API with credentials, when the web app is served
+    /// from a different origin than the API (e.g. `https://lorx.example.com`). Empty: same
+    /// origin only.
+    pub cors_origins: Vec<String>,
     pub log: LogConfig,
+    pub auth: AuthConfig,
+    pub mail: MailConfig,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AuthConfig {
+    /// Anyone may create an account. Off: accounts come from invites and SSO only.
+    pub signup_open: bool,
+    /// Send `Secure` cookies (with the `__Host-` prefix). Unset: on when `public_url` is https.
+    pub cookie_secure: Option<bool>,
+    /// A browser session ("keep me signed in" off) ends after this long without use…
+    pub session_idle_hours: i64,
+    /// …and at most this long after sign-in.
+    pub session_max_days: i64,
+    /// "Keep me signed in" sessions last this long.
+    pub remember_days: i64,
+    pub code_ttl_secs: i64,
+    pub code_max_attempts: i32,
+    pub resend_cooldown_secs: i64,
+    pub reset_ttl_secs: i64,
+    /// Refuse passwords found in known breaches (Have I Been Pwned, k-anonymity).
+    pub breach_check: bool,
+    /// Believe `X-Forwarded-For` for the client IP. Only behind a proxy you control.
+    pub trust_forwarded_for: bool,
+    pub audit_retention_days: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MailConfig {
+    pub provider: MailProvider,
+    /// The From header, e.g. `Lorx <noreply@lorx.example.com>`.
+    pub from: String,
+    pub resend_api_key: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MailProvider {
+    /// Write mail to the log (the default until a provider is configured).
+    Log,
+    Resend,
+}
+
+impl Default for AuthConfig {
+    fn default() -> Self {
+        Self {
+            signup_open: true,
+            cookie_secure: None,
+            session_idle_hours: 24,
+            session_max_days: 7,
+            remember_days: 30,
+            code_ttl_secs: 15 * 60,
+            code_max_attempts: 5,
+            resend_cooldown_secs: 30,
+            reset_ttl_secs: 30 * 60,
+            breach_check: true,
+            trust_forwarded_for: false,
+            audit_retention_days: 365,
+        }
+    }
+}
+
+impl Default for MailConfig {
+    fn default() -> Self {
+        Self {
+            provider: MailProvider::Log,
+            from: "Lorx <noreply@localhost>".into(),
+            resend_api_key: None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -69,7 +147,11 @@ impl Default for Config {
             public_url: None,
             otlp_endpoint: None,
             request_timeout_ms: 30_000,
+            web_url: None,
+            cors_origins: Vec::new(),
             log: LogConfig::default(),
+            auth: AuthConfig::default(),
+            mail: MailConfig::default(),
         }
     }
 }
@@ -93,6 +175,25 @@ impl Config {
         fig.merge(Env::prefixed("LORX_").split("__"))
             .extract()
             .map_err(Box::new)
+    }
+
+    /// Whether cookies carry `Secure` (and the `__Host-` prefix).
+    pub fn cookies_secure(&self) -> bool {
+        self.auth.cookie_secure.unwrap_or_else(|| {
+            self.public_url
+                .as_deref()
+                .is_some_and(|u| u.starts_with("https://"))
+        })
+    }
+
+    /// Where links in emails point: the web app.
+    pub fn web_base(&self) -> String {
+        self.web_url
+            .clone()
+            .or_else(|| self.public_url.clone())
+            .unwrap_or_else(|| format!("http://{}", self.listen))
+            .trim_end_matches('/')
+            .to_owned()
     }
 
     /// The database to use: the configured URL, or SQLite inside the data directory.

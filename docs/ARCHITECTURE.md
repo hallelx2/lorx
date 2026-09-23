@@ -141,3 +141,35 @@ Types-only is deliberate. The two apps pin different React versions (Next and Ex
 CI fails when `schema.d.ts` is stale, and typechecks both apps against it. Together with the server's own drift check, a response field renamed in Rust breaks the TypeScript build wherever that field is read.
 
 Screens move from mock data to the API one at a time. `usesApi(screen)` in each app reads a `LIVE` list, which a screen joins in the change that wires it, plus an env override for local testing (`NEXT_PUBLIC_LORX_API_SCREENS`, `EXPO_PUBLIC_LORX_API_SCREENS`).
+
+## Accounts and sessions
+
+Built in Step 1a (HAL-1478, HAL-1482).
+
+**Passwords and secrets.**
+- Passwords are hashed with argon2id, off the async threads.
+- Sign-up checks the policy (8 to 128 characters, not the username or email) and, by default, the Have I Been Pwned range API. Only 5 hex characters of the SHA-1 leave the server, and the check fails open if the service is unreachable.
+- Session tokens, email codes and reset tokens are 32-byte (or 6-digit) random values, stored only as SHA-256 hashes.
+
+**Sessions.**
+- Sessions are server-side rows, so each can be revoked on its own.
+- The cookie is `HttpOnly` and `SameSite=Lax`. When `public_url` is https it is also `Secure` and takes the `__Host-` prefix, so a subdomain cannot plant one.
+- Browser sessions slide (idle timeout, with a maximum age). "Keep me signed in" sessions last `remember_days`.
+
+**CSRF.** Double submit: unsafe requests carry `x-csrf-token` matching the CSRF cookie. `GET /api/v1/auth/csrf` also returns the token in its body, so a web app on another origin can send it. Bearer-token requests are exempt.
+
+**Not revealing who has an account.**
+- An unknown account and a wrong password get the same 401. A dummy argon2 verification runs when there is no user, so response time does not differ.
+- Signing up with a registered address answers like success and emails the owner instead.
+- Forgot-password always answers 202, and sends its mail in the background.
+
+**Codes and reset links.**
+- A code attempt is counted atomically before it is checked, so parallel guesses cannot beat the 5-attempt cap.
+- A reset token is claimed by a conditional update, so it works once. The new password is checked against the policy before the link is used up.
+- A reset revokes every session.
+
+**Rate limits** are fixed windows per IP and per account, in memory. `X-Forwarded-For` is only believed when `auth.trust_forwarded_for` is on.
+
+**Audit.** Every auth endpoint writes exactly one row to `audit_events` through `audit::record`, carrying the request id. The table is append-only; a background job deletes rows older than `auth.audit_retention_days` (365 by default). You can read your own events at `GET /api/v1/user/security-events`.
+
+**Mail.** `mail.provider` is `log` (the default for self-hosting) or `resend` (`mail.resend_api_key`, `mail.from`). Links in emails point at `web_url`.

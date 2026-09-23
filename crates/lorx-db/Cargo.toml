@@ -9,6 +9,7 @@ license.workspace = true
 lorx-core.workspace = true
 async-trait.workspace = true
 chrono.workspace = true
+serde_json.workspace = true
 sea-orm.workspace = true
 sea-orm-migration.workspace = true
 thiserror.workspace = true
