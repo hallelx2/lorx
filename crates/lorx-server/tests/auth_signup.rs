@@ -1590,3 +1590,99 @@ async fn sign_up_takes_as_long_for_a_registered_address_as_for_a_free_one() {
         "median registered {a:.3}s vs free {b:.3}s"
     );
 }
+
+// ---- the fourth review's findings ----------------------------------------------------------
+
+async fn signup_from(web: &WebClient, username: &str, email: &str, ip: &str) -> reqwest::Response {
+    web.post_with(
+        "/api/v1/auth/signup",
+        json!({ "kind": "personal", "name": "Anna Okafor", "username": username, "email": email,
+                "password": PASSWORD, "plan": "self", "accept_terms": true }),
+        &[("x-forwarded-for", ip.to_owned())],
+    )
+    .await
+}
+
+fn codes_to(server: &TestServer, email: &str) -> usize {
+    server
+        .mail
+        .sent()
+        .into_iter()
+        .filter(|m| m.to == email && m.subject.contains("is your Lorx code"))
+        .count()
+}
+
+#[tokio::test]
+async fn a_resend_that_cannot_send_leaves_the_inbox_code_working() {
+    let server = TestServer::builder()
+        .configure(|c| {
+            c.auth.proxy_hops = 1;
+            c.auth.resend_cooldown_secs = 0;
+        })
+        .start()
+        .await;
+    let victim = server.web();
+    signup_from(&victim, "anna", "anna@lorx.test", "198.51.100.1").await;
+    let code = latest_code(&server, "anna@lorx.test").await;
+    // Someone behind the same address uses up this source's mail budget for the address.
+    for i in 0..4 {
+        signup_from(
+            &server.web(),
+            &format!("x{i}"),
+            "anna@lorx.test",
+            "198.51.100.1",
+        )
+        .await;
+    }
+    let res = victim
+        .post_with(
+            "/api/v1/auth/resend-code",
+            json!({}),
+            &[("x-forwarded-for", "198.51.100.1".into())],
+        )
+        .await;
+    assert_eq!(res.status(), 202);
+    assert_eq!(verify(&victim, "anna@lorx.test", &code).await.status(), 200);
+}
+
+#[tokio::test]
+async fn one_source_cannot_block_someone_elses_sign_up() {
+    let server = TestServer::builder()
+        .configure(|c| c.auth.proxy_hops = 1)
+        .start()
+        .await;
+    for i in 0..8 {
+        signup_from(
+            &server.web(),
+            &format!("x{i}"),
+            "anna@lorx.test",
+            "203.0.113.66",
+        )
+        .await;
+    }
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(
+        codes_to(&server, "anna@lorx.test"),
+        5,
+        "the flooding source is capped"
+    );
+    let anna = server.web();
+    signup_from(&anna, "anna", "anna@lorx.test", "198.51.100.1").await;
+    let started = Instant::now();
+    while codes_to(&server, "anna@lorx.test") < 6 {
+        assert!(
+            started.elapsed() < Duration::from_secs(3),
+            "anna's own code still arrives"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let code = code_in(&server.mail.last_to("anna@lorx.test").unwrap().subject);
+    let res = anna
+        .post_with(
+            "/api/v1/auth/verify-email",
+            json!({ "email": "anna@lorx.test", "code": code }),
+            &[("x-forwarded-for", "198.51.100.1".into())],
+        )
+        .await;
+    assert_eq!(res.status(), 200);
+}

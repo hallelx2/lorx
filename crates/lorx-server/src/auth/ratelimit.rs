@@ -7,13 +7,16 @@
 //!
 //! Memory is bounded three ways: keys are capped in length (longer ones are hashed), each
 //! namespace holds at most `MAX_KEYS_PER_NAMESPACE` live windows, and expired windows are swept
-//! at most once a minute (and at most once a second for a namespace that is full).
+//! at most once a minute.
 //!
-//! **What happens when a namespace is full is the caller's choice.** [`RateLimiter::hit`] fails
-//! closed: the new key is refused until a window expires, because letting it through would switch
-//! the limit off exactly when someone is flooding it (the account lockout, mail throttles, the
-//! audit dedupe). [`RateLimiter::hit_or_pass`] fails open, for per-IP limits: refusing every new
-//! address would turn a flood into an outage, and the per-account limits behind them still hold.
+//! **A full namespace evicts junk, not limits.** A flood of distinct keys (random logins,
+//! rotating IPv6 prefixes) leaves windows with a count of 1. When a namespace fills, the
+//! expired windows go first, then a batch of the windows furthest from their limit (lowest
+//! count, oldest first). A window at half its limit or more is never evicted, so a lockout that
+//! is about to bite survives any flood, and filling a namespace with keys that cannot be evicted
+//! costs the attacker half a limit's worth of requests per key. Only if every window is that
+//! close to its limit does the caller's policy apply: [`RateLimiter::hit`] refuses the new key,
+//! [`RateLimiter::hit_or_pass`] (per-IP limits) lets it through untracked.
 
 use std::{
     collections::HashMap,
@@ -57,6 +60,7 @@ struct Window {
     start: Instant,
     len: Duration,
     count: u32,
+    max: u32,
 }
 
 impl Window {
@@ -67,12 +71,39 @@ impl Window {
     fn remaining(&self, now: Instant) -> Duration {
         self.len.saturating_sub(now.duration_since(self.start))
     }
+
+    /// Far enough from its limit that forgetting it loses nothing that matters.
+    fn evictable(&self) -> bool {
+        self.count.saturating_mul(2) < self.max
+    }
+}
+
+/// Makes room in a full namespace: drops expired windows, then up to a tenth of the namespace
+/// from the evictable windows, lowest count and oldest first. One pass frees room for many
+/// inserts, so a flood costs one scan per batch rather than one per request.
+fn make_room(windows: &mut HashMap<String, Window>, cap: usize, now: Instant) {
+    windows.retain(|_, w| w.live(now));
+    if windows.len() < cap {
+        return;
+    }
+    let batch = (cap / 10).max(1);
+    let mut candidates: Vec<(u32, Instant, String)> = windows
+        .iter()
+        .filter(|(_, w)| w.evictable())
+        .map(|(k, w)| (w.count, w.start, k.clone()))
+        .collect();
+    if candidates.len() > batch {
+        candidates.select_nth_unstable_by(batch, |a, b| (a.0, a.1).cmp(&(b.0, b.1)));
+        candidates.truncate(batch);
+    }
+    for (_, _, k) in candidates {
+        windows.remove(&k);
+    }
 }
 
 #[derive(Default)]
 struct Namespace {
     windows: HashMap<String, Window>,
-    last_full_sweep: Option<Instant>,
 }
 
 pub struct RateLimiter {
@@ -148,29 +179,21 @@ impl RateLimiter {
             .entry(namespace(&key).to_owned())
             .or_default();
         if !ns.windows.contains_key(key.as_ref()) && ns.windows.len() >= cap {
-            // Full: sweep this namespace now, but at most once a second, so a flood does not
-            // turn every request into a scan.
-            if ns
-                .last_full_sweep
-                .is_none_or(|t| now.duration_since(t) >= Duration::from_secs(1))
-            {
-                ns.windows.retain(|_, w| w.live(now));
-                ns.last_full_sweep = Some(now);
-            }
+            make_room(&mut ns.windows, cap, now);
             if ns.windows.len() >= cap {
                 let ns_name = namespace(&key);
                 return match when_full {
                     WhenFull::Pass => {
                         tracing::warn!(
                             namespace = ns_name,
-                            "rate limiter namespace full; request let through untracked"
+                            "rate limiter namespace full of near-limit windows; request let through untracked"
                         );
                         Ok(())
                     }
                     WhenFull::Refuse => {
                         tracing::error!(
                             namespace = ns_name,
-                            "rate limiter namespace full; request refused"
+                            "rate limiter namespace full of near-limit windows; request refused"
                         );
                         let soonest = ns
                             .windows
@@ -187,12 +210,14 @@ impl RateLimiter {
             start: now,
             len: window,
             count: 0,
+            max,
         });
         if !w.live(now) {
             *w = Window {
                 start: now,
                 len: window,
                 count: 0,
+                max,
             };
         }
         if w.count >= max {
@@ -323,6 +348,35 @@ mod tests {
                 .unwrap();
         }
         assert_eq!(rl.len(), 4);
+    }
+
+    #[test]
+    fn a_flood_evicts_junk_but_never_a_limit_about_to_bite() {
+        let rl = RateLimiter::with_cap(100);
+        // The target login is at 6 of 10 attempts.
+        for _ in 0..6 {
+            rl.hit("signin:login:anna", 10, Duration::from_secs(60))
+                .unwrap();
+        }
+        // A flood of random logins, each tried once, many times the namespace's size.
+        for i in 0..2_000 {
+            rl.hit(
+                &format!("signin:login:junk{i}"),
+                10,
+                Duration::from_secs(60),
+            )
+            .unwrap();
+        }
+        assert!(rl.len() <= 100);
+        // Anna's window survived: four more attempts, then the lockout.
+        for _ in 0..4 {
+            rl.hit("signin:login:anna", 10, Duration::from_secs(60))
+                .unwrap();
+        }
+        assert!(
+            rl.hit("signin:login:anna", 10, Duration::from_secs(60))
+                .is_err()
+        );
     }
 
     #[test]

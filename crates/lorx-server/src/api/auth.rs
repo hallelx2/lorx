@@ -54,8 +54,12 @@ use crate::{
 /// Sign-in attempts per login name per 15 minutes from browsers not known to the account.
 const LOGIN_ATTEMPTS: u32 = 10;
 const LOGIN_WINDOW: Duration = Duration::from_secs(900);
-/// Sign-up codes mailed to one address per hour, across every pending sign-up for it.
-const CODE_MAILS_PER_ADDRESS: u32 = 5;
+/// Sign-up mails (codes, or notices to an existing owner) to one address per hour: from one
+/// source, and from everywhere. The first stops a single client flooding an inbox; the second,
+/// much higher, bounds a distributed flood without letting one client block someone else's
+/// sign-up.
+const MAILS_PER_ADDRESS_PER_SOURCE: u32 = 5;
+const MAILS_PER_ADDRESS: u32 = 50;
 
 /// Names that cannot be usernames because routes or roles use them.
 const RESERVED: &[&str] = &[
@@ -404,7 +408,7 @@ pub async fn signup(
             lifetime: ChronoDuration::hours(state.config.auth.signup_ttl_hours),
         })
         .await?;
-    let sent = mail_pending(&state, &pending, &code);
+    let sent = mail_pending(&state, &MailBudget::new(&ctx, &email), &pending, &code);
     match &existing {
         Some(owner) => {
             audit::record(
@@ -439,38 +443,77 @@ pub async fn signup(
     ))
 }
 
-/// Mails what a pending sign-up's address should get, behind silent per-address throttles:
-/// the code, or, when the address already has an account, a notice to its owner. Returns
-/// whether anything was sent.
-fn mail_pending(state: &AppState, pending: &PendingSignup, code: &str) -> bool {
+/// The per-address mail budget for sign-ups, shared by every pending sign-up for the address
+/// whether or not it already has an account (so the budget itself reveals nothing).
+struct MailBudget {
+    per_source: String,
+    overall: String,
+}
+
+impl MailBudget {
+    fn new(ctx: &RequestContext, email: &str) -> Self {
+        let address = lorx_db::normalise_key(email);
+        Self {
+            per_source: format!("mail:addrsrc:{address}:{}", ip_key(ctx)),
+            overall: format!("mail:addr:{address}"),
+        }
+    }
+
+    /// Whether a mail may go out, without spending any budget.
+    fn available(&self, state: &AppState) -> bool {
+        state
+            .limits
+            .check(&self.per_source, MAILS_PER_ADDRESS_PER_SOURCE)
+            .is_ok()
+            && state.limits.check(&self.overall, MAILS_PER_ADDRESS).is_ok()
+    }
+
+    /// Spends one mail. False if the budget ran out meanwhile (or the limiter is saturated).
+    fn spend(&self, state: &AppState) -> bool {
+        let hour = Duration::from_secs(3600);
+        state
+            .limits
+            .hit(&self.per_source, MAILS_PER_ADDRESS_PER_SOURCE, hour)
+            .is_ok()
+            && state
+                .limits
+                .hit(&self.overall, MAILS_PER_ADDRESS, hour)
+                .is_ok()
+    }
+}
+
+/// Mails what a pending sign-up's address should get, if the address's budget allows: the
+/// code, or, when the address already has an account, a notice to its owner (itself at most
+/// once an hour). Both spend the budget the same way. Returns whether the budget was spent.
+fn mail_pending(
+    state: &AppState,
+    budget: &MailBudget,
+    pending: &PendingSignup,
+    code: &str,
+) -> bool {
+    if !budget.spend(state) {
+        return false;
+    }
     match &pending.existing_user_id {
         Some(owner) => {
-            let ok = mail_allowed(state, format!("mail:exists:{owner}"), 1, 3600);
-            if ok {
+            if mail_allowed(state, format!("mail:exists:{owner}"), 1, 3600) {
                 send_later(
                     state,
                     templates::account_exists(&pending.email, &state.config.web_base()),
                 );
             }
-            ok
         }
-        None => {
-            let key = format!("mail:code:{}", lorx_db::normalise_key(&pending.email));
-            let ok = mail_allowed(state, key, CODE_MAILS_PER_ADDRESS, 3600);
-            if ok {
-                send_later(
-                    state,
-                    templates::signup_code(
-                        &pending.email,
-                        &pending.name,
-                        code,
-                        state.config.auth.code_ttl_secs / 60,
-                    ),
-                );
-            }
-            ok
-        }
+        None => send_later(
+            state,
+            templates::signup_code(
+                &pending.email,
+                &pending.name,
+                code,
+                state.config.auth.code_ttl_secs / 60,
+            ),
+        ),
     }
+    true
 }
 
 // ---- verify email ----------------------------------------------------------------------------
@@ -502,7 +545,7 @@ pub async fn verify_email(
     ctx: RequestContext,
     jar: CookieJar,
     Json(req): Json<VerifyEmailRequest>,
-) -> ApiResult<(CookieJar, Json<Me>)> {
+) -> ApiResult<Response> {
     limit(&state, format!("verify:ip:{}", ip_key(&ctx)), 30, 600)?;
     let invalid = || {
         ApiError::bad_request(
@@ -624,22 +667,31 @@ pub async fn verify_email(
         tracing::error!(error = ?e, user = %user.id, "account created but the session could not start");
         ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "account_created", "Your account is ready, but we couldn't sign you in. Sign in to continue.")
     })?;
-    audit::record(
-        &state,
-        &ctx,
-        Actor::User {
-            id: user.id.clone(),
-        },
-        "auth.email_verified",
-        Some(&user.id),
-        json!({ "pending": pending.id }),
-    )
-    .await?;
-    let me = me_for(&state, &user.id).await?;
-    Ok((
-        jar.add(session).add(known).add(clear_nonce_cookie(&state)),
-        Json(me),
-    ))
+    // From here on the browser is signed in, so every answer carries the session cookies: a
+    // failure below must not strand a signed-in session the browser never received.
+    let jar = jar.add(session).add(known).add(clear_nonce_cookie(&state));
+    let rest = async {
+        audit::record(
+            &state,
+            &ctx,
+            Actor::User {
+                id: user.id.clone(),
+            },
+            "auth.email_verified",
+            Some(&user.id),
+            json!({ "pending": pending.id }),
+        )
+        .await?;
+        me_for(&state, &user.id).await
+    }
+    .await;
+    Ok(match rest {
+        Ok(me) => (jar, Json(me)).into_response(),
+        Err(e) => {
+            tracing::error!(user = %user.id, "signed in after verification, but finishing the answer failed");
+            (jar, e).into_response()
+        }
+    })
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -668,19 +720,24 @@ pub async fn resend_code(
     };
     let mut sent = false;
     if let Some(p) = &pending {
-        let a = &state.config.auth;
-        let code = six_digit_code();
-        let reissued = state
-            .store
-            .reissue_pending_code(
-                &p.id,
-                &sha256_hex(&code),
-                ChronoDuration::seconds(a.code_ttl_secs),
-                ChronoDuration::seconds(a.resend_cooldown_secs),
-                a.max_code_sends,
-            )
-            .await?;
-        sent = reissued && mail_pending(&state, p, &code);
+        // Replace the code only if the new one can go out: a resend that sends nothing must
+        // leave the code already in the inbox working.
+        let budget = MailBudget::new(&ctx, &p.email);
+        if budget.available(&state) {
+            let a = &state.config.auth;
+            let code = six_digit_code();
+            let reissued = state
+                .store
+                .reissue_pending_code(
+                    &p.id,
+                    &sha256_hex(&code),
+                    ChronoDuration::seconds(a.code_ttl_secs),
+                    ChronoDuration::seconds(a.resend_cooldown_secs),
+                    a.max_code_sends,
+                )
+                .await?;
+            sent = reissued && mail_pending(&state, &budget, p, &code);
+        }
     }
     let details = json!({ "pending": pending.as_ref().map(|p| p.id.clone()), "sent": sent });
     audit::record(
