@@ -9,8 +9,10 @@ spec="$here/../../crates/lorx-server/openapi.json"
 out="$here/schema.d.ts"
 tmp=$(mktemp)
 trap 'rm -f "$tmp"' EXIT
-# Pinned so every machine and CI generates byte-identical output.
-bunx --bun openapi-typescript@7.13.0 "$spec" --output "$tmp" --alphabetize >/dev/null
+# The generator and its whole dependency tree are locked in packages/api/bun.lock, so every
+# machine and CI generate byte-identical output.
+(cd "$here" && bun install --frozen-lockfile >/dev/null)
+"$here/node_modules/.bin/openapi-typescript" "$spec" --output "$tmp" --alphabetize >/dev/null
 {
   printf '// Generated from crates/lorx-server/openapi.json by packages/api/scripts/generate.sh. Do not edit.\n'
   cat "$tmp"

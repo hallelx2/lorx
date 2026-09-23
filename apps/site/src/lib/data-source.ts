@@ -10,10 +10,11 @@ export type Screen = keyof typeof ROUTES & string;
 const LIVE: ReadonlySet<Screen> = new Set<Screen>([]);
 
 /** Extra screens to switch on for local testing: NEXT_PUBLIC_LORX_API_SCREENS=repo,inbox */
+const screensFromEnv: string = process.env.NEXT_PUBLIC_LORX_API_SCREENS ?? "";
 const FROM_ENV = new Set(
-  (process.env.NEXT_PUBLIC_LORX_API_SCREENS ?? "")
+  screensFromEnv
     .split(",")
-    .map((s) => s.trim())
+    .map((s: string) => s.trim())
     .filter(Boolean),
 );
 

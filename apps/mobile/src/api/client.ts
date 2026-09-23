@@ -20,7 +20,7 @@ export class LorxApiError extends Error {
 }
 
 /** The default server; each signed-in account carries its own (self-hosted servers too). */
-export const DEFAULT_SERVER = process.env.EXPO_PUBLIC_LORX_API ?? "https://lorx.dev";
+export const DEFAULT_SERVER: string = process.env.EXPO_PUBLIC_LORX_API ?? "https://lorx.dev";
 
 export type ClientOptions = {
   /** The server's origin, e.g. https://lorx.dev or a self-hosted base URL. */
@@ -45,9 +45,12 @@ export function createLorxClient({ baseUrl, getAccessToken }: ClientOptions) {
   return client;
 }
 
-/** Returns `data`, or throws a LorxApiError carrying the server's code and request id. */
+/**
+ * Returns `data` (undefined for 204 and other empty successes), or throws a LorxApiError
+ * carrying the server's code and request id.
+ */
 export function unwrap<T>(res: { data?: T; error?: unknown; response: Response }): T {
-  if (res.data !== undefined && res.response.ok) return res.data;
+  if (res.response.ok) return res.data as T;
   const body = (res.error ?? {}) as Partial<Schemas["ErrorBody"]>;
   const e = body.error;
   throw new LorxApiError(
