@@ -139,6 +139,9 @@ pub fn spawn_retention(state: AppState) {
                 Ok(n) => tracing::warn!(swept = n, "removed orphaned repository directories"),
                 Err(e) => tracing::error!(error = %e, "orphan sweep failed"),
             }
+            if let Err(e) = state.store.delete_old_oauth_flows().await {
+                tracing::error!(error = %e, "OAuth flow cleanup failed");
+            }
             if let Err(e) = state.store.delete_dead_device_tokens().await {
                 tracing::error!(error = %e, "device token cleanup failed");
             }

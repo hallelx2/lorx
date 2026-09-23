@@ -55,6 +55,8 @@ pub struct Config {
     pub mail: MailConfig,
     pub repos: RepoConfig,
     pub git: GitConfig,
+    /// Sign in with GitHub. Absent: the option is not offered.
+    pub github: Option<GitHubConfig>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -108,6 +110,29 @@ pub struct AuthConfig {
     pub device_session_max_days: i64,
     /// Public OAuth clients allowed to use the device flow.
     pub oauth_clients: Vec<String>,
+}
+
+/// A GitHub OAuth app this server signs people in with. Create one at
+/// <https://github.com/settings/developers> with the callback URL
+/// `<public_url>/api/v1/auth/github/callback`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GitHubConfig {
+    pub client_id: String,
+    pub client_secret: String,
+    /// Where GitHub's OAuth pages are (GitHub Enterprise, or a test double).
+    #[serde(default = "github_oauth_base")]
+    pub oauth_base: String,
+    /// Where GitHub's API is.
+    #[serde(default = "github_api_base")]
+    pub api_base: String,
+}
+
+fn github_oauth_base() -> String {
+    "https://github.com".into()
+}
+
+fn github_api_base() -> String {
+    "https://api.github.com".into()
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -248,6 +273,7 @@ impl Default for Config {
             mail: MailConfig::default(),
             repos: RepoConfig::default(),
             git: GitConfig::default(),
+            github: None,
         }
     }
 }

@@ -302,3 +302,16 @@ Built in Step 1a (HAL-1480): how `bit auth login` and the phone app sign in, by 
 **What a device may do:** push and pull code, open and update change requests, run reviews and ci and read their logs, read issues and releases. It sees the whole profile at `/me`, as the person at that machine. It can never change settings, secrets or access, manage tokens, create or delete repositories, or step up: those need a browser session.
 
 **The OAuth endpoints** take form-encoded bodies (as RFC 6749 specifies) or JSON, need no CSRF header (they read no cookies), and answer errors in the RFC's own shape, `{ "error", "error_description" }`, which OAuth clients expect.
+
+## Sign in with GitHub
+
+Built in Step 1a (HAL-1479). Offered when the server has a `[github]` OAuth app configured (`client_id`, `client_secret`; the callback URL is `<public_url>/api/v1/auth/github/callback`); `GET /auth/providers` tells the web app whether to show the button.
+
+**The flow** is OAuth 2.0's authorization code flow with PKCE (S256). `GET /auth/github/start` stores the flow under the hash of a random `state`, bound to the browser by a cookie nonce, and redirects to GitHub; `GET /auth/github/callback` claims the flow once, from that browser only, within 10 minutes, so a replayed callback or one finished in another browser (login CSRF) is refused. The browser always lands on the web app, with `?error=<code>` if something went wrong. `return_to` is a path on this site only.
+
+**What happens depends on why the flow started:**
+- **Sign in.** A GitHub user linked to an account signs in to it, with no password needed. A new one is sent to `/signup/github` to confirm a username (GitHub's login is suggested, or a free variant of it) and, with `POST /auth/github/complete`, gets an account with GitHub's verified primary email, no password, and GitHub linked. That confirmation token works once, from the same browser, for 30 minutes.
+- **Never link on a matching email.** If GitHub's email already belongs to an account, nothing is linked (`github_email_exists`): the person signs in to that account and links GitHub from settings (`intent=link`). Control of a GitHub account never becomes control of a Lorx account.
+- **Step-up.** An account without a password proves it is them by going through GitHub (`intent=step_up`), which returns a step-up id for their session.
+
+**Identities.** `GET /user/identities` lists linked providers; `DELETE /user/identities/{id}` (step-up) unlinks one, but never the account's last way to sign in (`409 last_sign_in_method` when there is no password and no other identity).

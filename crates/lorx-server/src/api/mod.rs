@@ -1,7 +1,8 @@
 //! The HTTP API, mounted at `/api/v1`, and the top-level router.
 
-mod auth;
+pub(crate) mod auth;
 mod device;
+mod github;
 mod health;
 pub mod me;
 mod repos;
@@ -50,6 +51,12 @@ pub fn api_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(device::show))
         .routes(routes!(device::approve))
         .routes(routes!(device::deny))
+        .routes(routes!(github::providers))
+        .routes(routes!(github::start))
+        .routes(routes!(github::callback))
+        .routes(routes!(github::complete))
+        .routes(routes!(github::identities))
+        .routes(routes!(github::unlink))
         .routes(routes!(repos::create))
         .routes(routes!(repos::get, repos::delete))
         .routes(routes!(repos::restore))

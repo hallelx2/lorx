@@ -24,6 +24,10 @@ pub enum Error {
     PendingGone,
     #[error("the owner already has a repository with that name")]
     RepoNameTaken,
+    #[error("that identity is already linked to an account")]
+    IdentityTaken,
+    #[error("that would leave the account with no way to sign in")]
+    LastSignInMethod,
 }
 
 /// Which database this server runs on.

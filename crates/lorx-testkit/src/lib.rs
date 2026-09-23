@@ -14,6 +14,7 @@
 //! gets its own freshly created Postgres database instead, dropped when the server is.
 
 mod git;
+pub mod github;
 mod web;
 
 use std::{net::SocketAddr, path::Path, sync::Once};
@@ -24,6 +25,7 @@ use tempfile::TempDir;
 use tokio::{net::TcpListener, sync::oneshot, task::JoinHandle};
 
 pub use git::{Git, require_git};
+pub use github::{GitHubUser, MockGitHub};
 pub use web::WebClient;
 
 /// The password [`TestServer::sign_up`] gives every account.
@@ -95,8 +97,14 @@ impl Builder {
             Some(admin) => Some(PgDatabase::create(&admin).await),
             None => None,
         };
+        // The port first, so the server knows its own address (OAuth redirects, clone URLs).
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind a free port");
+        let addr = listener.local_addr().expect("local addr");
         let mut config = Config {
             data_dir: dir.path().join("data"),
+            public_url: Some(format!("http://{addr}")),
             ..Config::default()
         };
         if let Some(pg) = &pg {
@@ -125,10 +133,7 @@ impl Builder {
         .await
         .expect("server builds");
         let state = app.state.clone();
-        let listener = TcpListener::bind("127.0.0.1:0")
-            .await
-            .expect("bind a free port");
-        let addr = listener.local_addr().expect("local addr");
+
         let (tx, rx) = oneshot::channel::<()>();
         let handle = tokio::spawn(async move {
             lorx_server::serve(listener, app, async {

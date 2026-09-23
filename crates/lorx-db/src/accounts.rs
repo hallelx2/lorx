@@ -110,7 +110,7 @@ fn pending(m: pending_signups::Model) -> PendingSignup {
 }
 
 /// A fresh security stamp: 16 random bytes as hex.
-fn new_stamp() -> String {
+pub(crate) fn new_stamp() -> String {
     hex::encode(rand::random::<[u8; 16]>())
 }
 
@@ -122,6 +122,14 @@ fn email(m: emails::Model) -> Email {
         primary: m.is_primary,
         verified_at: m.verified_at,
     }
+}
+
+pub(crate) fn user_model(m: users::Model) -> User {
+    user(m)
+}
+
+pub(crate) fn email_model(m: emails::Model) -> Email {
+    email(m)
 }
 
 pub(crate) fn session_model(m: sessions::Model) -> Session {

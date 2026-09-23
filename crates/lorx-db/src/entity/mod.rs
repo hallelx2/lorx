@@ -1,7 +1,9 @@
 pub mod audit_events;
 pub mod device_authorizations;
 pub mod emails;
+pub mod identities;
 pub mod instance;
+pub mod oauth_flows;
 pub mod password_credentials;
 pub mod password_resets;
 pub mod pending_signups;
