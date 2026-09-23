@@ -4,7 +4,19 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { BrandMark } from "@/module/site/components/BrandMark";
 import { NAV_BY_ROUTE, route } from "../routes";
+import { api } from "@/lib/api";
 import { Icon, ME } from "./Icon";
+
+/** Ends the session on the server, then leaves the app (the link's own target). */
+async function signOut(e: React.MouseEvent<HTMLAnchorElement>) {
+  e.preventDefault();
+  const to = e.currentTarget.href;
+  try {
+    await api().POST("/api/v1/auth/signout", {});
+  } finally {
+    location.href = to;
+  }
+}
 
 const NAV = [
   ["dashboard", "Dashboard", "dashboard.html", "d-home"],
@@ -166,10 +178,10 @@ export function AppBar() {
                   <span>Keyboard shortcuts</span>
                 </button>
                 <div className="sep"></div>
-                <Link href={route("index.html")}>
+                <a href={route("index.html")} onClick={signOut}>
                   <Icon id="d-logout" />
                   <span>Sign out</span>
-                </Link>
+                </a>
               </div>
             </div>
           </div>

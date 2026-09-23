@@ -11,7 +11,8 @@
     "verify": "node scripts/verify.mjs",
     "sync": "scripts/sync-design.sh && node scripts/convert.mjs",
     "test:interactions": "node scripts/interactions.mjs",
-    "test:app": "node scripts/interactions-app.mjs"
+    "test:app": "node scripts/interactions-app.mjs",
+    "test:e2e": "node scripts/e2e-auth.mjs"
   },
   "dependencies": {
     "next": "16.3.6",

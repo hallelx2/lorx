@@ -8,13 +8,15 @@ import type { components, paths } from "@lorx/api";
 
 export type Schemas = components["schemas"];
 
-/** An error answer from the API, in its one shape: { error: { code, message, request_id } }. */
+/** An error answer from the API, in its one shape: { error: { code, message, request_id, fields? } }. */
 export class LorxApiError extends Error {
   constructor(
     readonly status: number,
     readonly code: string,
     message: string,
     readonly requestId: string,
+    /** For `validation_failed`: a message per field name. */
+    readonly fields: Record<string, string> = {},
   ) {
     super(message);
     this.name = "LorxApiError";
@@ -24,9 +26,35 @@ export class LorxApiError extends Error {
 /** Where the API lives. Empty means the same origin as the page (`lorx serve` serves both). */
 export const API_ORIGIN: string = process.env.NEXT_PUBLIC_LORX_API ?? "";
 
-/** A client for one API origin. The browser sends the session cookie with every call. */
+let csrfToken: Promise<string> | undefined;
+
+/** This browser's CSRF token, fetched once (GET /auth/csrf also sets it as a cookie). */
+function csrf(origin: string): Promise<string> {
+  csrfToken ??= fetch(`${origin}/api/v1/auth/csrf`, { credentials: "include" })
+    .then((r) => r.json() as Promise<{ token: string }>)
+    .then((b) => b.token)
+    .catch((e: unknown) => {
+      csrfToken = undefined;
+      throw e;
+    });
+  return csrfToken;
+}
+
+/**
+ * A client for one API origin. The browser sends the session cookie with every call, and the
+ * CSRF header with every unsafe one (the API refuses cookie-authenticated POST, PUT, PATCH and
+ * DELETE without it).
+ */
 export function createLorxClient(origin: string = API_ORIGIN) {
-  return createClient<paths>({ baseUrl: origin, credentials: "include" });
+  const client = createClient<paths>({ baseUrl: origin, credentials: "include" });
+  client.use({
+    async onRequest({ request }) {
+      if (["GET", "HEAD", "OPTIONS"].includes(request.method)) return request;
+      request.headers.set("x-csrf-token", await csrf(origin));
+      return request;
+    },
+  });
+  return client;
 }
 
 let browserClient: ReturnType<typeof createLorxClient> | undefined;
@@ -53,5 +81,6 @@ export function unwrap<T>(res: { data?: T; error?: unknown; response: Response }
     e?.code ?? "unknown",
     e?.message ?? `HTTP ${res.response.status}`,
     e?.request_id ?? res.response.headers.get("x-request-id") ?? "",
+    (e?.fields ?? {}) as Record<string, string>,
   );
 }
