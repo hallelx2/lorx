@@ -28,19 +28,26 @@ pub fn api_routes() -> OpenApiRouter<AppState> {
 }
 
 /// The whole app. Layer order, outermost first: request id, tracing, panic catcher, routes.
-pub fn router(state: AppState, extra: Option<Router<AppState>>) -> Router {
+/// Everything under `/api/v1` also has the request timeout; routes outside it do not.
+pub fn router(
+    state: AppState,
+    extra_api: Option<Router<AppState>>,
+    extra: Option<Router<AppState>>,
+) -> Router {
     let (api, doc) = OpenApiRouter::new()
         .nest("/api/v1", api_routes())
         .split_for_parts();
     let spec = serde_json::to_value(&doc).expect("openapi serialises");
-    let limit = Duration::from_secs(state.config.request_timeout_secs);
+    let limit = Duration::from_millis(state.config.request_timeout_ms);
 
-    let api = api
-        .route(
-            "/api/v1/openapi.json",
-            get(move || async move { Json(spec) }),
-        )
-        .layer(from_fn_with_state(limit, timeout));
+    let mut api = api.route(
+        "/api/v1/openapi.json",
+        get(move || async move { Json(spec) }),
+    );
+    if let Some(extra_api) = extra_api {
+        api = api.nest("/api/v1", extra_api);
+    }
+    let api = api.layer(from_fn_with_state(limit, timeout));
 
     let mut app = Router::new().merge(api);
     if let Some(extra) = extra {

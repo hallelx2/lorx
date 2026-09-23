@@ -124,7 +124,7 @@ Like the web app, the screens render the design's mock data (`src/mock/`) until 
 **API conventions.**
 - **Routes:** everything lives under `/api/v1`, and every response carries an `x-request-id` (`req_` plus 12 hex characters).
 - **Errors:** they all share one shape, `{ "error": { "code", "message", "request_id" } }`, where `code` is stable. A panic in a handler becomes a 500 with the cause logged, never returned.
-- **Timeouts:** JSON routes stop at `request_timeout_secs`. Git transfers and event streams are exempt.
+- **Timeouts:** JSON routes stop at `request_timeout_ms`. Git transfers and event streams are exempt.
 - **OpenAPI:** the document is generated from the handlers, served at `/api/v1/openapi.json`, and committed at `crates/lorx-server/openapi.json`. The TypeScript client for web and mobile is built from the committed copy, and a test fails when it drifts (`UPDATE_OPENAPI=1 cargo test -p lorx-server --test openapi`).
 
 **Tests.** `lorx_testkit::TestServer::start()` boots a real server. The whole suite runs on SQLite, and on Postgres when `LORX_TEST_PG_URL` names an admin connection; each test server then gets its own database, dropped afterwards. CI runs both.

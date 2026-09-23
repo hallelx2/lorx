@@ -4,7 +4,7 @@ use chrono::Utc;
 use lorx_core::Instance;
 use sea_orm::{
     ActiveModelTrait, ConnectOptions, ConnectionTrait, Database, DatabaseConnection, DbBackend,
-    DbErr, EntityTrait, Set,
+    DbErr, EntityTrait, Set, SqlErr,
 };
 use sea_orm_migration::MigratorTrait;
 
@@ -48,6 +48,13 @@ impl Store {
     /// foreign keys on (off by default in SQLite), and a busy timeout so concurrent writers
     /// queue instead of failing with "database is locked".
     pub async fn connect(url: &str) -> Result<Self, Error> {
+        if url.starts_with("sqlite:") && (url.contains(":memory:") || url.contains("mode=memory")) {
+            // Each pooled connection would get its own empty in-memory database, so migrations
+            // would land on one connection and every other query would see no tables.
+            return Err(Error::UnsupportedUrl(format!(
+                "{url} (in-memory SQLite is not supported: use a file, e.g. sqlite://lorx.db?mode=rwc)"
+            )));
+        }
         let backend = if url.starts_with("sqlite:") {
             Backend::Sqlite
         } else if url.starts_with("postgres:") || url.starts_with("postgresql:") {
@@ -107,7 +114,8 @@ impl Store {
         Ok(())
     }
 
-    /// This installation's identity, created on first call.
+    /// This installation's identity, created on first call. The `singleton` column is unique,
+    /// so when two servers start at once exactly one insert wins and both read the same row.
     pub async fn instance(&self) -> Result<Instance, Error> {
         if let Some(row) = instance::Entity::find().one(&self.db).await? {
             return Ok(Instance {
@@ -117,6 +125,7 @@ impl Store {
         }
         let row = instance::ActiveModel {
             id: Set(crate::new_id()),
+            singleton: Set(1),
             created_at: Set(Utc::now()),
         };
         match row.insert(&self.db).await {
@@ -124,19 +133,21 @@ impl Store {
                 id: row.id,
                 created_at: row.created_at,
             }),
-            // Two first starts racing: the other one won, read its row.
-            Err(_) => {
+            Err(e) if matches!(e.sql_err(), Some(SqlErr::UniqueConstraintViolation(_))) => {
+                // Lost the race: the winner's row is there now.
                 let row = instance::Entity::find()
                     .one(&self.db)
                     .await?
                     .ok_or_else(|| {
-                        DbErr::RecordNotFound("instance row missing after concurrent insert".into())
+                        DbErr::RecordNotFound("instance row missing after a unique conflict".into())
                     })?;
                 Ok(Instance {
                     id: row.id,
                     created_at: row.created_at,
                 })
             }
+            // Anything else (read-only database, disk full, ...) is a real failure.
+            Err(e) => Err(e.into()),
         }
     }
 

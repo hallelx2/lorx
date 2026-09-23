@@ -75,4 +75,26 @@ async fn postgres_migrations_are_idempotent_and_reversible() {
 async fn unsupported_urls_are_refused() {
     let err = Store::connect("mysql://x").await.unwrap_err();
     assert!(err.to_string().contains("unsupported database url"));
+    for url in ["sqlite::memory:", "sqlite://file.db?mode=memory"] {
+        let err = Store::connect(url).await.unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("in-memory SQLite is not supported"),
+            "{url}: {err}"
+        );
+    }
+}
+
+/// Two servers starting against one database at the same moment end up with one instance.
+#[tokio::test]
+async fn concurrent_first_starts_share_one_instance() {
+    let dir = tempfile::tempdir().unwrap();
+    let url = format!("sqlite://{}?mode=rwc", dir.path().join("t.db").display());
+    let a = Store::connect(&url).await.unwrap();
+    a.migrate().await.unwrap();
+    let b = Store::connect(&url).await.unwrap();
+    for _ in 0..3 {
+        let (x, y) = tokio::join!(a.instance(), b.instance());
+        assert_eq!(x.unwrap(), y.unwrap());
+    }
 }

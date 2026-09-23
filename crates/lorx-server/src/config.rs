@@ -7,7 +7,7 @@
 //! database_url = "postgres://lorx@localhost/lorx"   # default: SQLite inside data_dir
 //! public_url = "https://lorx.example.com"
 //! otlp_endpoint = "http://localhost:4317"
-//! request_timeout_secs = 30
+//! request_timeout_ms = 30000
 //! [log]
 //! format = "json"                                   # or "pretty"
 //! filter = "info,lorx_server=debug"
@@ -38,8 +38,9 @@ pub struct Config {
     pub public_url: Option<String>,
     /// OTLP gRPC endpoint for traces. Unset means no export.
     pub otlp_endpoint: Option<String>,
-    /// Upper bound for one JSON API request. Git transfers and event streams are exempt.
-    pub request_timeout_secs: u64,
+    /// Upper bound for one JSON API request under `/api/v1`, in milliseconds. Git transfers and
+    /// event streams are mounted outside `/api/v1` and are exempt.
+    pub request_timeout_ms: u64,
     pub log: LogConfig,
 }
 
@@ -67,7 +68,7 @@ impl Default for Config {
             database_url: None,
             public_url: None,
             otlp_endpoint: None,
-            request_timeout_secs: 30,
+            request_timeout_ms: 30_000,
             log: LogConfig::default(),
         }
     }

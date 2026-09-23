@@ -2,11 +2,10 @@
 
 use std::time::Duration;
 
-use axum::{Router, body::Body, http::Request, middleware::from_fn_with_state, routing::get};
-use lorx_server::{AppState, middleware};
+use axum::{Router, routing::get};
+use lorx_server::AppState;
 use lorx_testkit::TestServer;
 use serde_json::Value;
-use tower::ServiceExt;
 
 fn is_request_id(s: &str) -> bool {
     s.len() == 16
@@ -145,29 +144,39 @@ async fn a_panicking_handler_returns_500_and_the_server_keeps_serving() {
 }
 
 #[tokio::test]
-async fn slow_requests_are_stopped_with_a_json_504() {
-    let app: Router = Router::new()
-        .route(
-            "/slow",
-            get(|| async {
-                tokio::time::sleep(Duration::from_secs(5)).await;
-                "late"
-            }),
-        )
-        .layer(from_fn_with_state(
-            Duration::from_millis(50),
-            middleware::timeout,
-        ));
-    let res = app
-        .oneshot(Request::get("/slow").body(Body::empty()).unwrap())
+async fn slow_api_requests_are_stopped_with_a_json_504_and_other_routes_are_not() {
+    async fn slow() -> &'static str {
+        tokio::time::sleep(Duration::from_millis(600)).await;
+        "late"
+    }
+    let server = TestServer::builder()
+        .request_timeout_ms(100)
+        .api_routes(Router::new().route("/slow", get(slow)))
+        .routes(Router::new().route("/slow-outside", get(slow)))
+        .start()
+        .await;
+
+    let res = server
+        .http()
+        .get(server.url("/api/v1/slow"))
+        .send()
         .await
         .unwrap();
     assert_eq!(res.status(), 504);
-    let bytes = axum::body::to_bytes(res.into_body(), 1 << 16)
+    let header = res.headers()["x-request-id"].to_str().unwrap().to_owned();
+    let body: Value = res.json().await.unwrap();
+    assert_eq!(body["error"]["code"], "request_timeout");
+    assert_eq!(body["error"]["request_id"], header);
+
+    // Outside /api/v1 (where git transfers and streams will live) nothing is cut off.
+    let res = server
+        .http()
+        .get(server.url("/slow-outside"))
+        .send()
         .await
         .unwrap();
-    let body: Value = serde_json::from_slice(&bytes).unwrap();
-    assert_eq!(body["error"]["code"], "request_timeout");
+    assert_eq!(res.status(), 200);
+    assert_eq!(res.text().await.unwrap(), "late");
 }
 
 #[tokio::test]
@@ -186,4 +195,17 @@ async fn the_served_openapi_document_is_the_generated_one() {
     assert_eq!(served, generated);
     assert!(served["paths"]["/api/v1/health"]["get"].is_object());
     assert!(served["paths"]["/api/v1/me"]["get"]["responses"]["401"].is_object());
+}
+
+#[tokio::test]
+async fn concurrent_health_checks_do_not_trip_over_each_other() {
+    let server = TestServer::start().await;
+    let mut tasks = tokio::task::JoinSet::new();
+    for _ in 0..32 {
+        let (http, url) = (server.http(), server.url("/api/v1/health"));
+        tasks.spawn(async move { http.get(url).send().await.unwrap().status() });
+    }
+    while let Some(status) = tasks.join_next().await {
+        assert_eq!(status.unwrap(), 200);
+    }
 }

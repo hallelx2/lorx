@@ -45,19 +45,26 @@ fn init_tracing() {
 
 #[derive(Default)]
 pub struct Builder {
+    extra_api_routes: Option<Router<AppState>>,
     extra_routes: Option<Router<AppState>>,
-    request_timeout_secs: Option<u64>,
+    request_timeout_ms: Option<u64>,
 }
 
 impl Builder {
-    /// Adds routes to the app (they get the same middleware as every real route).
+    /// Adds routes under `/api/v1`, with every layer the real API routes have (timeout included).
+    pub fn api_routes(mut self, routes: Router<AppState>) -> Self {
+        self.extra_api_routes = Some(routes);
+        self
+    }
+
+    /// Adds routes at the root, outside `/api/v1` (no request timeout).
     pub fn routes(mut self, routes: Router<AppState>) -> Self {
         self.extra_routes = Some(routes);
         self
     }
 
-    pub fn request_timeout_secs(mut self, secs: u64) -> Self {
-        self.request_timeout_secs = Some(secs);
+    pub fn request_timeout_ms(mut self, ms: u64) -> Self {
+        self.request_timeout_ms = Some(ms);
         self
     }
 
@@ -75,14 +82,15 @@ impl Builder {
         if let Some(pg) = &pg {
             config.database_url = Some(pg.url.clone());
         }
-        if let Some(secs) = self.request_timeout_secs {
-            config.request_timeout_secs = secs;
+        if let Some(ms) = self.request_timeout_ms {
+            config.request_timeout_ms = ms;
         }
         let mail = MemoryMailer::default();
         let app = lorx_server::build(
             config,
             BuildOptions {
                 mailer: Some(std::sync::Arc::new(mail.clone())),
+                extra_api_routes: self.extra_api_routes,
                 extra_routes: self.extra_routes,
             },
         )

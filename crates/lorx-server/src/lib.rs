@@ -26,7 +26,11 @@ use crate::{data::DataDir, mail::Mailer};
 pub struct BuildOptions {
     /// Where outgoing mail goes. Defaults to logging it.
     pub mailer: Option<Arc<dyn Mailer>>,
-    /// Extra routes merged into the app, with the same middleware as every other route.
+    /// Extra JSON routes mounted under `/api/v1`, with everything the API routes get: request
+    /// id, tracing, panic handling and the request timeout.
+    pub extra_api_routes: Option<Router<AppState>>,
+    /// Extra routes mounted at the root, outside `/api/v1`: request id, tracing and panic
+    /// handling, but no request timeout (git transfers and streams are long by nature).
     pub extra_routes: Option<Router<AppState>>,
 }
 
@@ -46,7 +50,7 @@ pub async fn build(config: Config, opts: BuildOptions) -> anyhow::Result<App> {
     tracing::info!(instance = %instance.id, backend = store.backend().as_str(), data = %data.root().display(), "storage ready");
     let mailer = opts.mailer.unwrap_or_else(|| Arc::new(mail::LogMailer));
     let state = AppState::new(config, store, data, mailer);
-    let router = api::router(state.clone(), opts.extra_routes);
+    let router = api::router(state.clone(), opts.extra_api_routes, opts.extra_routes);
     Ok(App { state, router })
 }
 

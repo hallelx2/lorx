@@ -33,7 +33,12 @@ impl DataDir {
 
     /// Proves the directory is writable: writes, reads back and removes a probe file.
     pub async fn check_writable(&self) -> std::io::Result<()> {
-        let probe = self.tmp().join(format!(".probe-{}", std::process::id()));
+        // Unique per call: concurrent health checks must not delete each other's probe.
+        static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let n = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let probe = self
+            .tmp()
+            .join(format!(".probe-{}-{n}", std::process::id()));
         tokio::fs::write(&probe, b"lorx").await?;
         let back = tokio::fs::read(&probe).await?;
         tokio::fs::remove_file(&probe).await?;
