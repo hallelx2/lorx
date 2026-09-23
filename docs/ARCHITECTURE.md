@@ -255,3 +255,22 @@ Built in Step 1a (HAL-1481).
 - Renewal keeps the secret and adds 30 days, capped at a year after creation.
 - Deleting an active token revokes it (it stays listed as revoked); deleting a revoked or expired one removes it.
 - A password reset leaves tokens working, and the "password changed" email lists the active ones, each with its last four characters, so a compromised token can be found and revoked. Token names are printable text only (no line breaks or direction overrides), so a name cannot pass itself off as the email's own words.
+
+## Git over HTTPS
+
+Built for Step 2 (HAL-1429) with token authentication (HAL-1431).
+
+**Protocol.** `https://<host>/{owner}/{repo}.git` speaks git's smart HTTP protocol, v0 and v2, so any stock git client can clone, fetch and push. Lorx decides who may do what; git's own `http-backend` speaks the protocol, including gzip-encoded requests and partial clone (`uploadpack.allowFilter`). The dumb protocol is refused, since it would serve files around every permission check.
+
+**Streaming.** The request body is streamed into git and git's answer streamed back: a 100 MB push raises the server's peak memory by less than 48 MB (`tests/git_http_large.rs` measures it).
+- A push larger than `git.max_request_bytes` (4 GiB by default) is refused: with 413 at once when the request declares its length, and otherwise by stopping git and aborting the connection the moment the limit is crossed. Nothing lands, and the client fails at once instead of blocking.
+
+**Credentials** are an access token: the Basic-auth password (any username, or the token as the username with an empty password) or a Bearer token. Browser cookies are ignored here, so no web page can drive a push.
+
+**Decisions** come from `permit`: clone and fetch need `code: read`, push needs `code: write`.
+- An anonymous caller who may not see a repository gets a 401 challenge, and so does a repository that does not exist, so the challenge reveals nothing. A bad token is challenged again, never treated as anonymous.
+- A caller with a token who may not see it gets 404, exactly as for a missing one.
+- A caller who can see it but may not push gets 403.
+- A deleted repository is gone for git: no token can read or push it.
+
+**Isolation.** git runs with the server's controlled environment (no system or global config, no prompts), against `<data>/repos/<id>.git` by id. The pusher's username is the reflog identity, with a `users.noreply` address.

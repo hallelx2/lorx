@@ -78,7 +78,7 @@ pub fn router(
         .layer(from_fn_with_state(limit, timeout));
 
     let state_for_cors = state.clone();
-    let mut app = Router::new().merge(api);
+    let mut app = Router::new().merge(api).merge(crate::git_http::routes());
     if let Some(extra) = extra {
         app = app.merge(extra);
     }

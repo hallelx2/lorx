@@ -54,6 +54,7 @@ pub struct Config {
     pub auth: AuthConfig,
     pub mail: MailConfig,
     pub repos: RepoConfig,
+    pub git: GitConfig,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -91,6 +92,21 @@ pub struct AuthConfig {
     /// A session this fresh counts as stepped up already: someone who just signed in has just
     /// proven who they are.
     pub step_up_grace_secs: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct GitConfig {
+    /// The largest request git over HTTPS accepts (a push's pack), in bytes.
+    pub max_request_bytes: u64,
+}
+
+impl Default for GitConfig {
+    fn default() -> Self {
+        Self {
+            max_request_bytes: 4 << 30,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -194,6 +210,7 @@ impl Default for Config {
             auth: AuthConfig::default(),
             mail: MailConfig::default(),
             repos: RepoConfig::default(),
+            git: GitConfig::default(),
         }
     }
 }

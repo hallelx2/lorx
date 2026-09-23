@@ -247,6 +247,8 @@ Tables: `org`, `membership`, `invite`, `team`, `team_member`, `repo_grant`, `org
 
 ## Step 2: push and pull, and code on real data
 
+**Built:** git over HTTPS (HAL-1429, HAL-1431): `https://<host>/{owner}/{repo}.git` for clone, fetch and push with an access token as the password; see docs/ARCHITECTURE.md, "Git over HTTPS".
+
 **Built ahead of the rest of this step (HAL-1433):** `POST /repos` (without `ci_template`, which arrives with actions in Step 5), `GET` and `DELETE /repos/{owner}/{repo}`, `POST /repos/{owner}/{repo}/restore`, and `GET /users/{username}/repos`. Repositories carry `viewer.can` (`read`, `push`, `admin`) and `clone_urls.https`; the counts, languages and "on main" block arrive with the code API (HAL-1492).
 
 | Method | Path | Request → Response | Screens |

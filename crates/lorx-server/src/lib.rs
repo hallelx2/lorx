@@ -9,6 +9,7 @@ pub mod config;
 pub mod data;
 pub mod error;
 pub mod git;
+pub mod git_http;
 pub mod mail;
 pub mod middleware;
 pub mod openapi;
