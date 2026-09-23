@@ -36,7 +36,7 @@ git push ──> lorx-server ──> Event ──┬──> lorx-actions ──>
 
 ## Actions engine
 
-- Workflows live in `.lorx/workflows/*.yml`. Accept a large subset of GitHub Actions syntax (`on`, `jobs`, `needs`, `steps`, `run`, matrix, `env`, `secrets`) so existing workflows port with minimal edits.
+- Workflows live in `.lorx/ci.yml`: one file whose top-level keys are jobs, as the designs' workflows editor and templates use. `.github/workflows/*.yml` also runs, through the GitHub Actions compatibility layer (HAL-1508). Accept a large subset of GitHub Actions syntax (`on`, `jobs`, `needs`, `steps`, `run`, matrix, `env`, `secrets`) so existing workflows port with minimal edits.
 - `bit run <workflow>` executes the same planner and runner locally, so "works on my machine" and "works in CI" are the same code path.
 - Isolation: containers first, Firecracker microVMs for untrusted forks.
 

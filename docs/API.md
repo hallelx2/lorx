@@ -6,19 +6,28 @@ Endpoints are grouped by the step that ships them, in build order (`docs/ARCHITE
 
 ## Conventions
 
+**Refs are query parameters.** Branch names contain `/` (`feature/login`), so a ref never appears as a path segment in the API: it is always `?ref=`, `?base=&head=` or `?name=`, URL-encoded. Web and mobile routes may show `/tree/feature/login/src/main.rs`; the client resolves the longest ref that exists, and the API sees `?ref=feature/login&path=src/main.rs`.
+
 **Base URL.** `https://<host>/api/v1`. Git runs on the same host: `https://<host>/{owner}/{repo}.git` and `ssh://git@<host>/{owner}/{repo}.git`.
 
 **Authentication.**
 - **Web** uses a session cookie (`HttpOnly`, `Secure`, `SameSite=Lax`) and sends a CSRF token in `x-csrf-token` for unsafe methods.
 - **`bit` and mobile** send `Authorization: Bearer <token>`: an access token from the device flow or passkey sign-in, refreshed with its refresh token.
-- **Personal access tokens** (`lorx_pat_…`) and **agent tokens** (`lorx_ag_…`) also use `Bearer`. Git over HTTPS takes any of them as the Basic auth password.
-- **Risky actions require step-up.** The server answers `403 step_up_required` with a WebAuthn challenge, the client completes it with a passkey, then retries with `x-lorx-step-up: <assertion id>`. The risky actions are:
-  - merge into a protected branch;
-  - approving an agent's push;
-  - token creation;
-  - secret and access changes;
-  - device approval;
-  - turning off two-factor.
+- **Personal access tokens** (`lorx_pat_…`) and **agent tokens** (`lorx_ag_…`) also use `Bearer`. Every secret Lorx issues starts with `lorx_` and a kind (`pat`, `ag`, `rr` for runner registration, `scim`), followed by a checksum, so one secret-scanner rule catches all of them. The design's `lxr_` becomes `lorx_rr_`. Git over HTTPS takes any of them as the Basic auth password.
+- **Risky actions require step-up.** The server answers `403 step_up_required` with a WebAuthn challenge, the client completes it with a passkey, then retries with `x-lorx-step-up: <id>`. A step-up is valid for 5 minutes and only for the session that made it.
+- Until passkeys ship (Step 1b), step-up means re-entering the password, or a sign-in in the last 5 minutes.
+- The rule for what counts as risky: **anything that could remove a protection or mint lasting access**, not only the protected action itself. Otherwise a hijacked session removes the rule first and then does the "protected" thing freely. The list:
+  - **Merging:** merge into a protected branch, and arming auto-merge against one (see Step 3).
+  - **Agents and devices:** approving an agent's push; approving a device.
+  - **Rules and config:** creating, changing or deleting a branch rule; committing repo config directly to a protected branch.
+  - **Repo lifecycle:** changing a repo's visibility, transferring, archiving or deleting it.
+  - **Org settings:** SSO, SCIM and domain changes; org policy changes; member role changes and removals.
+  - **Secrets and access:** secret changes, and access and agent-token changes.
+  - **Your own credentials:**
+    - creating or renewing a token;
+    - adding an SSH key;
+    - removing a passkey, turning off TOTP, regenerating recovery codes;
+    - changing the password or the primary email.
 
 **Errors.** Every error has one shape: `{ "error": { "code", "message", "request_id" } }`. `code` is stable and `request_id` matches the `x-request-id` header. Codes in use:
 - `not_found`, `unauthenticated`, `forbidden`, `step_up_required`;
@@ -29,7 +38,7 @@ A resource you may not see returns `404`, never `403`, so its existence does not
 
 **Ids and keys.**
 - Database ids are ULIDs (26 characters).
-- People address things by keys: `{owner}/{repo}`, change request `#42` (per repo), issue `LX-123` (per org key prefix), run `ci #319` (per workflow, with the workflow's prefix), agent session `7f3b` (the first 4 hex of its id, unique per repo).
+- People address things by keys: `{owner}/{repo}`, change request `#42` (per repo), issue `LX-123` (per org key prefix), run `ci #319` (per workflow, with the workflow's prefix), agent session `7f3b` (a separate random 4-hex `key`, unique per repo, drawn again on collision and lengthened to 6 hex after repeated collisions; not derived from the ULID, whose leading characters are a timestamp).
 - Every resource carries both `id` and its key.
 
 **Time.** RFC 3339 UTC timestamps (`"2026-09-23T13:30:27Z"`). Clients render relative time ("12m", "Yesterday"); the server never sends it.
@@ -38,7 +47,7 @@ A resource you may not see returns `404`, never `403`, so its existence does not
 
 ```json
 { "kind": "user" | "agent" | "review" | "integration" | "system",
-  "id": "01J…", "login": "anna", "name": "Anna Okafor", "avatar_url": "https://…",
+  "id": "01J…", "username": "anna", "name": "Anna Okafor", "avatar_url": "https://…",
   "session": "7f3b" }
 ```
 
@@ -60,7 +69,11 @@ These replace the mocks' `tags: ["review", "mine"]` and `mine: 1`.
 
 **Pagination.** Cursor-based: `?limit=50&cursor=…`. Responses are `{ "items": [...], "next_cursor": "…" | null, "total": 128 }`. `total` appears where a screen shows a count ("Open 4", "All runs 1,902").
 
-**Idempotency.** Mutations accept `Idempotency-Key`. The server remembers the key for 24 hours and replays the first result. Mobile needs this to queue inbox triage while offline.
+**Idempotency.** Mutations accept `Idempotency-Key`. Mobile needs this to queue inbox triage while offline.
+- A key is scoped to (principal, method, path) and remembered for 24 hours.
+- A repeat with the same body gets the first response replayed. A repeat with a different body gets `422 idempotency_key_reused`.
+- Keys are never shared across callers.
+- Responses that carry a secret shown once (tokens, recovery codes, SCIM tokens) are never stored. Replaying one answers `409 already_created` with the resource id, and the secret is not shown again.
 
 **Live updates.** `GET /events` is Server-Sent Events, filtered by topic (`?topics=repo:lorx/lorx,cr:lorx/lorx#42,inbox,run:…`) and resumable with `Last-Event-ID`. Every event is `{ "id", "type", "at", "topic", "data" }`. Mobile also gets APNs/FCM pushes (Step 1b/3) and Live Activity pushes (HAL-1466).
 
@@ -68,7 +81,7 @@ These replace the mocks' `tags: ["review", "mine"]` and `mine: 1`.
 
 | Resource | Key | Main fields | Screens |
 |---|---|---|---|
-| User | `login` | name, avatar, bio (≤160), location, timezone, website, commit_email, followers, following, pinned repos, contribution calendar, status | profile, settings-account, everywhere as an actor |
+| User | `username` | name, avatar, bio (≤160), location, timezone, website, commit_email, followers, following, pinned repos, contribution calendar, status | profile, settings-account, everywhere as an actor |
 | Org | `handle` | display_name, description, website, billing_email, verified_domain, issue key prefix (`LX`), policies | org, settings-org |
 | Team | `org/slug` | name, description, members, repo grants | org, settings-access |
 | Repo | `owner/name` | description, website, topics, visibility, default_branch, license, languages, counts (stars, watchers, forks, commits, branches, tags, contributors, open CRs, open issues), features, merge settings, archived, deleted_at | repo, org, dashboard, settings-general, mobile repo |
@@ -91,7 +104,7 @@ These replace the mocks' `tags: ["review", "mine"]` and `mine: 1`.
 | Release | tag | name, notes by section, author, commit, since, prerelease, latest, assets, built_by run, deployed issues | releases |
 | Webhook | id | url, events, active, last delivery; deliveries (14 days) | settings-webhooks |
 | Session and device | id | name, method (`password`, `passkey`, `github`, `device_code`, `sso`), location, created, last used, current; push registration | settings-account, mobile profile |
-| Token | id | kind (`pat`, `agent`, `runner_registration`, `scim`), name, scopes, repo scope, branch pattern, expiry, last used, prefix | settings-account, settings-access |
+| Token | id | kind (`pat` in Step 1a; `agent` and `scim` in Step 1c; `runner_registration` in Step 5, each added by that step's migration), name, scopes, repo scope, branch pattern, expiry, last used, prefix | settings-account, settings-access |
 | Audit event | id | actor, action, kind, target, org, ip, request id, time | settings-org |
 
 ## Decisions where the mock data disagreed
@@ -107,13 +120,13 @@ These replace the mocks' `tags: ["review", "mine"]` and `mine: 1`.
 9. **Inbox kinds gain `release` and `watching`.** The mobile mock files a release under `mention`.
 10. **Reactions are a fixed set:** `+1`, `-1`, `ship_it`, `eyes`, `heart`, `rocket`, `confused`, `laugh`. The designs show `+1` and "ship it".
 11. **Snapshots are records**, not op-log text: `{ id: "s3", label, at, current, expires_at }`. They are kept for 7 days after the session ends.
-12. **Agent session keys are 4 hex characters, unique within a repo.** The web mock's 7f3a/7f3b clash is a copy error in the mock, not a rule.
+12. **Agent session keys are random 4-hex values, unique within a repo** (see Ids and keys). The web mock's 7f3a/7f3b clash is a copy error in the mock, not a rule.
 13. **Hosted runners are addressable** (`lorx-hosted-01`) while they run a job, and belong to a pool. Self-hosted runners are always addressable.
 14. **Repo roles** are `read`, `triage`, `write`, `maintain`, `admin` everywhere. The org base role offers `none`, `read`, `write` (a subset, by design: triage and above are per-repo).
 15. **Theme and diff preferences sync to the account**, as the copy promises. Recent searches stay on the device, as the copy says.
 16. **Recovery codes number 10.** The mock generates 8.
-17. **Auto-merge runs on the server**, stores its method and delete-branch choice, and can be cancelled.
-18. **Deep links carry ids.** `lorx://run` becomes `lorx://lorx/lorx/actions/runs/ci/319`, and so on, using the same paths as `https://lorx.dev/…` share URLs, so universal links resolve both.
+17. **Auto-merge runs on the server**, stores its method and delete-branch choice, and can be cancelled. Arming it against a protected base needs step-up and is bound to the head sha at that moment.
+18. **Deep links carry ids.** `lorx://run` becomes `lorx://lorx/lorx/actions/runs/ci/319` (workflow name, then number), and so on, using the same paths as `https://lorx.dev/…` share URLs, so universal links resolve both.
 
 ## Step 0: foundation
 
@@ -132,21 +145,27 @@ Tables: `instance`.
 | POST | `/auth/signup` | `{ kind: personal\|team, name, username, team_name?, email, password, plan: self\|cloud, accept_terms }` → `{ pending_verification: true }` | register |
 | POST | `/auth/verify-email` | `{ email, code }` → `Me` and a session | register step 2 |
 | POST | `/auth/resend-code` | `{ email }` → 202 (30 s cooldown) | register |
-| POST | `/auth/signin` | `{ login_or_email, password, remember }` → `Me`, or `{ second_factor: [totp, passkey, recovery] }` | sign in |
-| POST | `/auth/signin/second-factor` | `{ method, code \| assertion }` → `Me` | sign in |
+| POST | `/auth/signin` | `{ username_or_email, password, remember }` → `Me` (Step 1b adds the `{ second_factor: [...] }` answer) | sign in |
 | POST | `/auth/signout` | → 204 | app bar |
 | POST | `/auth/password/forgot` | `{ email }` → 202 | sign in |
-| POST | `/auth/password/reset` | `{ token, password }` → 204 | reset page |
+| POST | `/auth/password/reset` | `{ token, password }` → 204. Revokes every session and refresh-token family. Personal access tokens stay, and the email lists them so a compromised one can be revoked | reset page |
 | GET | `/auth/github/start` | → 302 to GitHub | register, sign in |
 | GET | `/auth/github/callback` | → 302 into the app | |
 | POST | `/oauth/device/code` | `{ client_id, scopes, client: { name, version, host, os, arch } }` → `{ device_code, user_code: "WDJB-MJHT", verification_uri, interval, expires_in: 900 }` | `bit auth login`, mobile |
 | POST | `/oauth/token` | device-code grant or refresh-token grant → `{ access_token, refresh_token, expires_in, scope }` | bit, mobile |
 | GET | `/device/{user_code}` | → `{ client, requested_capabilities, cannot, asked_at, location }` | /device |
-| POST | `/device/{user_code}/approve` | `{ ssh_signing_key? }` → 204 (step-up once Step 1b lands) | /device |
+| POST | `/device/{user_code}/approve` | `{ ssh_signing_key? }` → 204. Needs step-up: the password in Step 1a, a passkey from Step 1b | /device |
 | POST | `/device/{user_code}/deny` | → 204 | /device |
 | GET | `/me` | `Me` (profile, emails, has_password, second_factors, identities) | everywhere |
+| PATCH | `/user` | `{ name, username, bio, location, timezone, website, commit_email }` (a username change records a redirect) | settings-account #profile |
+| PUT | `/user/avatar` | image (≥ 400×400) | settings-account |
+| POST | `/user/password` | `{ current_password?, new_password }` (step-up). Revokes other sessions | settings-account #security |
+| GET, POST | `/user/emails` | list; add `{ email }` (sends a code) | settings-account |
+| POST | `/user/emails/{id}/verify` | `{ code }` | |
+| POST | `/user/emails/{id}/primary` | (step-up) | |
+| DELETE | `/user/emails/{id}` | not the primary | |
 | GET, POST | `/user/tokens` | list; create `{ name, expires_in_days: 7\|30\|90\|365, repo_scope: { repo } \| { org } \| all_mine, permissions: { code, change_requests, issues, runs, releases: none\|read\|write } }` → the token with `secret` (shown once) | settings-account #tokens |
-| POST | `/user/tokens/{id}/renew` | → token (+30 days, same secret) | |
+| POST | `/user/tokens/{id}/renew` | → token (+30 days, same secret). Needs step-up and a session caller (a token cannot renew itself or another token). Total lifetime is capped at 1 year from creation | |
 | DELETE | `/user/tokens/{id}` | → 204 | |
 | GET | `/user/security-events` | own audit events | settings-account |
 
@@ -166,14 +185,15 @@ Tables:
 |---|---|---|---|
 | POST | `/user/passkeys/register/start`, `/finish` | WebAuthn ceremony → passkey | settings-account #security |
 | GET | `/user/passkeys` | list | |
-| PATCH, DELETE | `/user/passkeys/{id}` | rename, remove (not the last method) | |
+| PATCH, DELETE | `/user/passkeys/{id}` | rename, remove (step-up; not the last method) | |
 | POST | `/auth/passkey/start`, `/finish` | passkey sign-in | sign in, mobile |
+| POST | `/auth/signin/second-factor` | `{ method: totp\|passkey\|recovery, code \| assertion }` → `Me`; `/auth/signin` now answers `{ second_factor: [...] }` when two-factor is on | sign in |
 | POST | `/auth/step-up/start`, `/finish` | → `{ step_up_id, expires_at }` | risky actions |
 | POST | `/user/totp/start`, `/confirm` | enrol TOTP | |
 | DELETE | `/user/totp` | (step-up) | |
-| POST | `/user/recovery-codes` | regenerate → `{ codes: [10 × "xxxxx-xxxxx"] }` | |
+| POST | `/user/recovery-codes` | regenerate (step-up) → `{ codes: [10 × "xxxxx-xxxxx"] }` | |
 | GET | `/user/recovery-codes/status` | `{ total: 10, left: 8 }` | |
-| GET, POST | `/user/keys` | SSH keys: `{ name, public_key, usage: auth\|sign\|both }` → key with fingerprint | settings-account #keys |
+| GET, POST | `/user/keys` | SSH keys: `{ name, public_key, usage: auth\|sign\|both }` → key with fingerprint (adding needs step-up) | settings-account #keys |
 | DELETE | `/user/keys/{id}` | | |
 | GET | `/user/sessions` | `[{ id, name: "bit 0.3.1 on MacBook Pro", method, location, last_used_at, current }]` | settings-account, mobile profile |
 | DELETE | `/user/sessions/{id}` | → 204 (its refresh family is revoked) | |
@@ -192,23 +212,23 @@ Tables: `passkey`, `totp`, `recovery_code`, `ssh_key`, `push_device`, `user_pref
 | POST | `/orgs` | `{ handle, display_name }` | register (team), new |
 | GET, PATCH | `/orgs/{org}` | profile, policies | org, settings-org #general, #policies |
 | GET | `/orgs/{org}/members` | `[{ user, role: owner\|member, has_2fa, teams }]` | settings-org #people |
-| POST | `/orgs/{org}/invites` | `{ login_or_email, role }` → invite (expires in 7 days) | |
+| POST | `/orgs/{org}/invites` | `{ username_or_email, role }` → invite (expires in 7 days) | |
 | POST | `/orgs/{org}/invites/{id}/resend` | | |
 | DELETE | `/orgs/{org}/invites/{id}` | | |
 | POST | `/invites/{token}/accept` | | invite email |
-| PATCH, DELETE | `/orgs/{org}/members/{login}` | change role, remove (revokes their tokens for the org) | |
+| PATCH, DELETE | `/orgs/{org}/members/{username}` | change role, remove (revokes their tokens for the org), step-up | |
 | GET, POST | `/orgs/{org}/teams` | teams | org, settings-access |
 | PATCH, DELETE | `/orgs/{org}/teams/{team}` | | |
-| PUT, DELETE | `/orgs/{org}/teams/{team}/members/{login}` | | |
+| PUT, DELETE | `/orgs/{org}/teams/{team}/members/{username}` | | |
 | PUT, DELETE | `/repos/{owner}/{repo}/access/teams/{team}` | `{ role }` | settings-access |
 | GET | `/repos/{owner}/{repo}/access` | `{ base_role, people: [{ user, role, via: direct\|team\|owner\|org }], teams, invites, agent_tokens, agents_need_human_approval }` | settings-access |
-| PUT, DELETE | `/repos/{owner}/{repo}/access/people/{login}` | `{ role }` | |
-| POST | `/repos/{owner}/{repo}/agent-tokens` | `{ name, branch_pattern, capabilities, expires: 24h\|7d\|30d\|session }` → token with `secret` | settings-access |
+| PUT, DELETE | `/repos/{owner}/{repo}/access/people/{username}` | `{ role }` | |
+| POST | `/repos/{owner}/{repo}/agent-tokens` | `{ name, branch_pattern, capabilities, expires: 24h\|7d\|30d\|session }` → token with `secret`, step-up | settings-access |
 | DELETE | `/repos/{owner}/{repo}/agent-tokens/{id}` | | |
-| GET, PUT | `/orgs/{org}/sso` | `{ idp, protocol: oidc\|saml, issuer, client_id, client_secret, metadata_url, required, last_test }` | settings-org #sso |
+| GET, PUT | `/orgs/{org}/sso` (PUT needs step-up) | `{ idp, protocol: oidc\|saml, issuer, client_id, client_secret, metadata_url, required, last_test }` | settings-org #sso |
 | POST | `/orgs/{org}/sso/test` | → `{ ok, error? }` | |
 | GET | `/orgs/{org}/sso/callback` | IdP return | |
-| POST | `/orgs/{org}/scim-token` | → `{ secret }` (shown once) | |
+| POST | `/orgs/{org}/scim-token` | → `{ secret }` (shown once), step-up | |
 | GET, POST, PATCH, DELETE | `/scim/v2/Users`, `/scim/v2/Groups` | SCIM 2.0 | IdP |
 | POST | `/orgs/{org}/domains` | `{ domain }` → TXT record to add | |
 | POST | `/orgs/{org}/domains/{domain}/verify` | | |
@@ -224,20 +244,20 @@ Tables: `org`, `membership`, `invite`, `team`, `team_member`, `repo_grant`, `org
 | POST | `/repos` | `{ owner, name, description, visibility, init_readme, ci_template? }` → repo | new repository dialog, repo-new |
 | POST | `/repos/import` | `{ owner, name, url, credentials? }` → import job (a notification on completion) | repo-new |
 | GET | `/repos/{owner}/{repo}` | repo with counts, languages, clone URLs, latest release, "on main" block (ci, review, rules), setup checklist when empty, `viewer` (starred, watching, role) | repo, mobile repo |
-| PATCH | `/repos/{owner}/{repo}` | settings: name (rename redirects), description, website, topics, visibility, default_branch, features, merge methods, delete_branch_after_merge, auto_rebase_stacks, merge_queue | settings-general |
-| DELETE | `/repos/{owner}/{repo}` | soft delete (30-day restore) | settings-general |
+| PATCH | `/repos/{owner}/{repo}` | settings (a visibility change needs step-up): name (rename redirects), description, website, topics, visibility, default_branch, features, merge methods, delete_branch_after_merge, auto_rebase_stacks, merge_queue | settings-general |
+| DELETE | `/repos/{owner}/{repo}` | soft delete (30-day restore), step-up | settings-general |
 | POST | `/repos/{owner}/{repo}/restore` | | |
-| POST | `/repos/{owner}/{repo}/transfer` | `{ new_owner, confirm: "owner/repo" }` | |
-| POST | `/repos/{owner}/{repo}/archive` | | |
-| GET | `/orgs/{org}/repos`, `/users/{login}/repos` | `?q&sort` → repos with `activity: [12 buckets]`, ci status | org, profile |
+| POST | `/repos/{owner}/{repo}/transfer` | `{ new_owner, confirm: "owner/repo" }`, step-up | |
+| POST | `/repos/{owner}/{repo}/archive` | step-up | |
+| GET | `/orgs/{org}/repos`, `/users/{username}/repos` | `?q&sort` → repos with `activity: [12 buckets]`, ci status | org, profile |
 | GET | `/repos/{owner}/{repo}/refs` | `?kind=branch\|tag&q=` → refs (protected, default, linked CR or session, latest run) | ref picker, mobile branches |
-| GET | `/repos/{owner}/{repo}/tree/{ref}/{path}` | `{ commit, entries: [{ name, kind: file\|dir\|submodule\|symlink, size, last_commit: { sha, message, author, at } }], readme? }` | repo, code, mobile code |
-| GET | `/repos/{owner}/{repo}/blob/{ref}/{path}` | `{ commit, path, size, lines, language, binary, truncated, text?, raw_url }` | repo, code |
-| GET | `/repos/{owner}/{repo}/raw/{ref}/{path}` | raw bytes | |
-| GET | `/repos/{owner}/{repo}/blame/{ref}/{path}` | ranges `[{ start, end, commit }]` | code |
+| GET | `/repos/{owner}/{repo}/tree?ref&path` | `{ commit, entries: [{ name, kind: file\|dir\|submodule\|symlink, size, last_commit: { sha, message, author, at } }], readme? }` | repo, code, mobile code |
+| GET | `/repos/{owner}/{repo}/blob?ref&path` | `{ commit, path, size, lines, language, binary, truncated, text?, raw_url }` | repo, code |
+| GET | `/repos/{owner}/{repo}/raw?ref&path` | raw bytes | |
+| GET | `/repos/{owner}/{repo}/blame?ref&path` | ranges `[{ start, end, commit }]` | code |
 | GET | `/repos/{owner}/{repo}/commits` | `?ref&path&author&cursor` → commits | commits, history |
 | GET | `/repos/{owner}/{repo}/commits/{sha}` | commit with files and diff | commit |
-| GET | `/repos/{owner}/{repo}/compare/{base}...{head}` | `{ ahead, behind, merge_base, commits, files, mergeable, existing_cr? }` | compare |
+| GET | `/repos/{owner}/{repo}/compare?base&head` | `{ ahead, behind, merge_base, commits, files, mergeable, existing_cr? }` | compare |
 | PUT, DELETE | `/user/starred/{owner}/{repo}` | | repo header, mobile repo |
 | PUT | `/repos/{owner}/{repo}/subscription` | `{ level: participating\|all\|failures_and_releases\|ignore }` | watch menu |
 | POST | `/repos/{owner}/{repo}/forks` | `{ owner? }` → repo | fork |
@@ -252,8 +272,8 @@ Tables: `repo` (and its redirects), `ref_update`, `star`, `subscription`, `fork`
 | Method | Path | Request → Response | Screens |
 |---|---|---|---|
 | GET | `/events` | SSE, topics as above | every live screen |
-| POST | `/repos/{owner}/{repo}/refs/{name}/restore` | `{ to: sha }` from the ref history | branches, timeline |
-| GET | `/repos/{owner}/{repo}/refs/{name}/history` | ref updates (forced flag, pusher) | |
+| POST | `/repos/{owner}/{repo}/refs/restore?name` | `{ to: sha }` from the ref history | branches, timeline |
+| GET | `/repos/{owner}/{repo}/refs/history?name` | ref updates (forced flag, pusher) | |
 | GET | `/repos/{owner}/{repo}/crs` | `?state=open\|draft\|merged\|closed&author&review_requested=me&q&sort=new\|old\|updated&cursor` → `{ items, totals: { open, merged, closed } }` | change-requests, mobile list |
 | POST | `/repos/{owner}/{repo}/crs` | `{ base, head, title, body, reviewers, draft, stack: bool }` → CR (or the stack) | compare |
 | GET | `/repos/{owner}/{repo}/crs/{n}` | full CR: timeline, reviewers and verdicts, checks, findings summary, mergeability with blocking reasons, provenance, stack, viewer | change-request, mobile cr |
@@ -269,11 +289,11 @@ Tables: `repo` (and its redirects), `ref_update`, `star`, `subscription`, `fork`
 | GET | `/repos/{owner}/{repo}/crs/{n}/conflicts` | `[{ path, base, ours, theirs, hunks }]` | conflict editor |
 | POST | `/repos/{owner}/{repo}/crs/{n}/resolve` | `{ head_sha, files: [{ path, content }] }` → merge commit | conflict editor, `bit resolve` |
 | POST | `/repos/{owner}/{repo}/crs/{n}/merge` | `{ method: squash\|merge\|rebase, commit_title?, delete_branch: true, restack_dependents: true }` → `{ merge_sha, restacked: [#43], issues_moved }` (step-up for protected bases) | merge sheet, mobile slider |
-| PUT, DELETE | `/repos/{owner}/{repo}/crs/{n}/auto-merge` | `{ method, delete_branch }` | "Merge when ready" |
+| PUT, DELETE | `/repos/{owner}/{repo}/crs/{n}/auto-merge` | `{ method, delete_branch }`. Arming against a protected base needs step-up at arming time, because the later merge runs on the server where no assertion is possible. The arming records the head sha it was approved for; any new push to the head disarms it | "Merge when ready" |
 | POST | `/repos/{owner}/{repo}/crs/{n}/revert` | → the new CR | merged CR |
 | POST | `/repos/{owner}/{repo}/crs/{n}/close`, `/reopen` | `{ reason? }` | |
 | PUT, DELETE | `/repos/{owner}/{repo}/crs/{n}/subscription` | | |
-| GET | `/notifications` | `?kind&unread&saved&done&cursor` → `{ items, counts: { all, review, assigned, mention, ci, agent, release, saved, unread } }` | inbox, mobile inbox |
+| GET | `/notifications` | `?kind&unread&saved&done&cursor` → `{ items, counts: { all, review, assigned, mention, ci, agent, release, watching, saved, unread } }` | inbox, mobile inbox |
 | PATCH | `/notifications/{id}` | `{ read?, saved?, done? }` | |
 | POST | `/notifications/bulk` | `{ ids \| filter, set: { read?, done? } }` | done all, mark all read |
 | GET | `/dashboard` | `{ greeting_counts, needs_you, my_work, favourites, activity, cycle, running }` in one call, as mobile home needs | dashboard, mobile home |
@@ -287,10 +307,10 @@ Tables: `change_request`, `cr_revision`, `cr_stack`, `reviewer`, `review`, `comm
 | Method | Path | Request → Response | Screens |
 |---|---|---|---|
 | GET | `/repos/{owner}/{repo}/config` | effective `.lorx/review.yml` and `.lorx/ci.yml`, validation problems | settings-rules, workflows |
-| POST | `/repos/{owner}/{repo}/config/changes` | `{ files: { path: yaml }, message, target: branch_cr\|direct }` → CR, or commit when the caller may bypass | settings-rules, workflows editor |
+| POST | `/repos/{owner}/{repo}/config/changes` | `{ files: { path: yaml }, message, target: branch_cr\|direct }` → CR, or a commit when the caller may bypass (`direct` to a protected branch needs step-up) | settings-rules, workflows editor |
 | POST | `/config/validate` | `{ kind: review\|ci, yaml }` → problems `[{ level, line, col, message }]`, plan facts | editors, `bit config check` |
-| GET, POST | `/repos/{owner}/{repo}/rules` | branch rules | settings-rules |
-| PATCH, DELETE | `/repos/{owner}/{repo}/rules/{id}` | (re-evaluates open CRs) | |
+| GET, POST | `/repos/{owner}/{repo}/rules` | branch rules (creating one needs step-up) | settings-rules |
+| PATCH, DELETE | `/repos/{owner}/{repo}/rules/{id}` | step-up; re-evaluates open CRs | |
 | POST | `/repos/{owner}/{repo}/rules/{id}/dry-run` | `{ cr }` → mergeable and reasons | settings-rules |
 | GET | `/repos/{owner}/{repo}/crs/{n}/findings` | findings with anchors | CR |
 | POST | `/repos/{owner}/{repo}/crs/{n}/findings/{id}/apply` | → commit sha (and ci restarts) | CR |
@@ -308,18 +328,19 @@ Tables: `branch_rule`, `required_check`, `codeowner_cache`, `review_run`, `findi
 | GET | `/repos/{owner}/{repo}/workflows` | workflows with run counts | actions sidebar, workflows |
 | GET | `/repos/{owner}/{repo}/runs` | `?workflow&status&ref&q&cursor` → runs, weekly stats (runs, median, p95, median start, cache hit, saved) | actions |
 | POST | `/repos/{owner}/{repo}/runs` | `{ workflow, ref }` → run (manual trigger) | "Run ci on main" |
-| GET | `/repos/{owner}/{repo}/runs/{workflow}/{n}` | run with graph (jobs as nodes, `needs` as edges, levels), annotations, artifacts, provenance | run, mobile run |
+| GET | `/repos/{owner}/{repo}/runs/{workflow}/{n}` (`{workflow}` is the workflow **name**: `ci`, `review`, `nightly`; the prefix `R` or `N` is display only, so R-77 is `/runs/review/77`) | run with graph (jobs as nodes, `needs` as edges, levels), annotations, artifacts, provenance | run, mobile run |
 | POST | `/repos/{owner}/{repo}/runs/{workflow}/{n}/cancel` | (no-op once finished) | run |
 | POST | `/repos/{owner}/{repo}/runs/{workflow}/{n}/rerun` | `{ jobs: all\|failed }` (failed includes dependents) | run, dashboard |
 | GET | `/repos/{owner}/{repo}/jobs/{id}/logs` | `?step&after_line`, then SSE while running | run |
 | GET | `/repos/{owner}/{repo}/runs/{workflow}/{n}/logs.zip` | all logs | run |
 | GET | `/repos/{owner}/{repo}/artifacts/{id}` | download | run |
+| GET | `/repos/{owner}/{repo}/secrets`, `/repos/{owner}/{repo}/variables`, `/orgs/{org}/secrets` | lists (metadata only, never values) | settings-secrets |
 | GET, PUT, DELETE | `/repos/{owner}/{repo}/secrets/{name}` | `{ value?, jobs, branches, agents }`; values are write-only | settings-secrets |
-| GET | `/repos/{owner}/{repo}/secrets/access-log` | grants and denials (7 days) | settings-secrets |
+| GET | `/repos/{owner}/{repo}/secret-access-log` | grants and denials (7 days) | settings-secrets |
 | GET, PUT, DELETE | `/repos/{owner}/{repo}/variables/{name}` | | settings-secrets |
 | GET, PUT, DELETE | `/orgs/{org}/secrets/{name}` | `{ repos, jobs, branches }` | settings-secrets |
 | GET | `/repos/{owner}/{repo}/runners`, `/orgs/{org}/runners` | runners, hosted pools, routing rules, images | settings-runners |
-| POST | `/runners/registration-tokens` | `{ scope, os, labels }` → `{ token: "lxr_…", expires_in: 3600 }` | register runner |
+| POST | `/runners/registration-tokens` | `{ scope, os, labels }` → `{ token: "lorx_rr_…", expires_in: 3600 }` | register runner |
 | PATCH | `/runners/{id}` | `{ draining }` | |
 | DELETE | `/runners/{id}` | | |
 | POST | `/runner/v1/register`, `/lease`, `/heartbeat`, `/logs`, `/complete`, `/artifacts` | runner protocol (runner token auth) | lorx-runner |
