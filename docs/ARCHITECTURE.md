@@ -24,6 +24,7 @@ Why not a new VCS: a forge lives or dies on adoption, and asking people to aband
 | `crates/lorx-actions` | Workflow parser, job DAG planner, scheduler, logs, artifacts, caches, secrets |
 | `crates/lorx-runner` | Runner agent: leases jobs, executes them in a sandbox, streams logs |
 | `crates/lorx-review` | Review engine: change-request event to inline, structured review comments |
+| `packages/api` | TypeScript types for the API, generated from `crates/lorx-server/openapi.json`; web and mobile import them with `import type` |
 | `apps/site` | The web frontend (Next.js): the marketing site at `/` and the app at `/dashboard`, `/repo`, `/settings/*` and friends, ported from the OpenDesign handoff |
 | `apps/mobile` | The phone app (Expo, iPhone and Android), ported from the mobile design, with the run Live Activity |
 
@@ -128,3 +129,15 @@ Like the web app, the screens render the design's mock data (`src/mock/`) until 
 - **OpenAPI:** the document is generated from the handlers, served at `/api/v1/openapi.json`, and committed at `crates/lorx-server/openapi.json`. The TypeScript client for web and mobile is built from the committed copy, and a test fails when it drifts (`UPDATE_OPENAPI=1 cargo test -p lorx-server --test openapi`).
 
 **Tests.** `lorx_testkit::TestServer::start()` boots a real server. The whole suite runs on SQLite, and on Postgres when `LORX_TEST_PG_URL` names an admin connection; each test server then gets its own database, dropped afterwards. CI runs both.
+
+## API client
+
+`packages/api/schema.d.ts` is generated from the committed OpenAPI document (`cd packages/api && bun run generate`). It holds types only. Each app imports them through a tsconfig path alias with `import type`, and creates its own runtime client with `openapi-fetch`:
+- `apps/site/src/lib/api.ts` sends the session cookie;
+- `apps/mobile/src/api/client.ts` sends a bearer token, with a base URL per account so self-hosted servers work.
+
+Types-only is deliberate. The two apps pin different React versions (Next and Expo), so a shared runtime package would risk two Reacts in one bundle, and a type import never makes a bundler resolve anything outside its app.
+
+CI fails when `schema.d.ts` is stale, and typechecks both apps against it. Together with the server's own drift check, a response field renamed in Rust breaks the TypeScript build wherever that field is read.
+
+Screens move from mock data to the API one at a time. `usesApi(screen)` in each app reads a `LIVE` list, which a screen joins in the change that wires it, plus an env override for local testing (`NEXT_PUBLIC_LORX_API_SCREENS`, `EXPO_PUBLIC_LORX_API_SCREENS`).

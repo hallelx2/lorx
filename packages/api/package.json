@@ -1,0 +1,10 @@
+{
+  "name": "@lorx/api",
+  "private": true,
+  "description": "TypeScript types for the Lorx API, generated from crates/lorx-server/openapi.json. Types only: each app creates its own runtime client with openapi-fetch.",
+  "types": "schema.d.ts",
+  "scripts": {
+    "generate": "sh scripts/generate.sh",
+    "check": "sh scripts/generate.sh --check"
+  }
+}

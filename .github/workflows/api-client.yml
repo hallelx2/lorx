@@ -1,0 +1,26 @@
+# The TypeScript API types must match the server, and both apps must typecheck against them.
+name: api-client
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+concurrency:
+  group: api-client-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: oven-sh/setup-bun@v2
+      - name: packages/api/schema.d.ts matches crates/lorx-server/openapi.json
+        run: sh packages/api/scripts/generate.sh --check
+      - name: web app typechecks against the API types
+        working-directory: apps/site
+        run: bun install --frozen-lockfile && bunx tsc --noEmit
+      - name: mobile app typechecks against the API types
+        working-directory: apps/mobile
+        run: bun install --frozen-lockfile && bunx tsc --noEmit
