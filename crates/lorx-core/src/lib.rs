@@ -55,6 +55,63 @@ pub enum Event {
     },
 }
 
+/// Who can see a repository.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Visibility {
+    /// Anyone, signed in or not, can read it.
+    Public,
+    /// Only its owner (and, from Step 1c, people the owner grants access) can see that it
+    /// exists.
+    Private,
+}
+
+impl Visibility {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Visibility::Public => "public",
+            Visibility::Private => "private",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "public" => Some(Visibility::Public),
+            "private" => Some(Visibility::Private),
+            _ => None,
+        }
+    }
+}
+
+/// A hosted repository. Its bare git directory lives at `<data>/repos/<id>.git`, keyed by id so
+/// renames and transfers never move files.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Repo {
+    pub id: String,
+    /// The owning account. Step 1c adds organisations as owners.
+    pub owner_id: String,
+    pub owner_username: String,
+    /// As created; unique per owner case-insensitively.
+    pub name: String,
+    pub description: String,
+    pub visibility: Visibility,
+    pub default_branch: String,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+    /// Soft-deleted: restorable until `purge_after`, then removed with its git data.
+    pub deleted_at: Option<DateTime<Utc>>,
+    pub purge_after: Option<DateTime<Utc>>,
+}
+
+impl Repo {
+    pub fn slug(&self) -> RepoSlug {
+        RepoSlug {
+            owner: self.owner_username.clone(),
+            name: self.name.clone(),
+        }
+    }
+}
+
 /// This Lorx installation: created on first start, stable for the life of the data.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Instance {

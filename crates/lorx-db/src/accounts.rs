@@ -413,7 +413,18 @@ impl Store {
         Ok(u.map(|u| (user(u), email(e))))
     }
 
-    /// Looks a user up by username or by email address.
+    /// Looks a user up by username only (case-insensitive). Anything addressed by a public name
+    /// (profiles, repository owners) must use this, never [`Store::user_by_login`], which also
+    /// matches email addresses and would let a caller probe for registered ones.
+    pub async fn user_by_username(&self, username: &str) -> Result<Option<User>, Error> {
+        Ok(users::Entity::find()
+            .filter(users::Column::UsernameKey.eq(key(username)))
+            .one(&self.db)
+            .await?
+            .map(user))
+    }
+
+    /// Looks a user up by username or by email address (sign-in only).
     pub async fn user_by_login(&self, username_or_email: &str) -> Result<Option<User>, Error> {
         if username_or_email.contains('@') {
             return Ok(self.user_by_email(username_or_email).await?.map(|(u, _)| u));

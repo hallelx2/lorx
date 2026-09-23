@@ -4,6 +4,8 @@ pub mod instance;
 pub mod password_credentials;
 pub mod password_resets;
 pub mod pending_signups;
+pub mod repos;
 pub mod sessions;
+pub mod step_ups;
 pub mod users;
 pub mod waitlist_entries;

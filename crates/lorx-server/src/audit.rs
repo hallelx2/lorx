@@ -114,6 +114,14 @@ pub fn spawn_retention(state: AppState) {
                 Ok(n) => tracing::info!(deleted = n, "audit retention"),
                 Err(e) => tracing::error!(error = %e, "audit retention failed"),
             }
+            match crate::repos::purge_due(&state).await {
+                Ok(0) => {}
+                Ok(n) => tracing::info!(purged = n, "purged deleted repositories"),
+                Err(e) => tracing::error!(error = %e, "repository purge failed"),
+            }
+            if let Err(e) = state.store.delete_expired_step_ups().await {
+                tracing::error!(error = %e, "step-up cleanup failed");
+            }
             match state.store.delete_stale_pending_signups().await {
                 Ok(0) => {}
                 Ok(n) => tracing::info!(deleted = n, "removed expired or used pending sign-ups"),

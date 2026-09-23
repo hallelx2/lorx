@@ -22,6 +22,8 @@ pub enum Error {
     EmailTaken,
     #[error("that sign-up was already completed or has expired")]
     PendingGone,
+    #[error("the owner already has a repository with that name")]
+    RepoNameTaken,
 }
 
 /// Which database this server runs on.

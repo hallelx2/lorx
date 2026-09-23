@@ -27,6 +27,11 @@ impl DataDir {
         self.root.join("repos")
     }
 
+    /// A repository's bare git directory, by id (so renames never move it).
+    pub fn repo(&self, id: &str) -> PathBuf {
+        self.repos().join(format!("{id}.git"))
+    }
+
     pub fn tmp(&self) -> PathBuf {
         self.root.join("tmp")
     }

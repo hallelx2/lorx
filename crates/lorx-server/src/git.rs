@@ -1,0 +1,212 @@
+//! Running git on the server's bare repositories.
+//!
+//! Every invocation goes through [`command`], which isolates git from whoever runs the server:
+//! no system or global config (so nobody's `~/.gitconfig` aliases, hooks path or credential
+//! helper apply), no terminal prompts, a fixed locale, and a clean environment apart from
+//! `PATH`. Repository directories are created in the data directory's scratch space and renamed
+//! into place, so a half-initialised repository is never visible at its final path.
+
+use std::{
+    path::{Path, PathBuf},
+    process::Stdio,
+};
+
+use tokio::{io::AsyncWriteExt, process::Command};
+
+/// A git command with a controlled environment. `dir` is the repository (`git -C`).
+pub fn command(dir: Option<&Path>) -> Command {
+    let mut c = Command::new("git");
+    c.env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+        .env("LANG", "C")
+        .env("LC_ALL", "C")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("HOME", "/nonexistent")
+        .stdin(Stdio::null())
+        .kill_on_drop(true);
+    if let Some(d) = dir {
+        c.arg("-C").arg(d);
+    }
+    c
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum GitError {
+    #[error("could not run git: {0}")]
+    Spawn(#[from] std::io::Error),
+    #[error("git {args} failed ({status}): {stderr}")]
+    Failed {
+        args: String,
+        status: String,
+        stderr: String,
+    },
+}
+
+/// Runs git and returns its stdout, trimmed; errors carry stderr.
+async fn run(
+    dir: Option<&Path>,
+    args: &[&str],
+    envs: &[(&str, &str)],
+    stdin: Option<&[u8]>,
+) -> Result<String, GitError> {
+    let mut c = command(dir);
+    c.args(args).stdout(Stdio::piped()).stderr(Stdio::piped());
+    for (k, v) in envs {
+        c.env(k, v);
+    }
+    if stdin.is_some() {
+        c.stdin(Stdio::piped());
+    }
+    let mut child = c.spawn()?;
+    if let Some(input) = stdin {
+        let mut pipe = child.stdin.take().expect("piped stdin");
+        pipe.write_all(input).await?;
+        drop(pipe);
+    }
+    let out = child.wait_with_output().await?;
+    if !out.status.success() {
+        return Err(GitError::Failed {
+            args: args.join(" "),
+            status: out.status.to_string(),
+            stderr: String::from_utf8_lossy(&out.stderr).trim().to_owned(),
+        });
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned())
+}
+
+/// Whether `name` is a valid branch name, checked by git itself (no `@{-1}` expansion).
+pub async fn valid_branch_name(name: &str) -> bool {
+    if name.is_empty() || name.len() > 255 || name.starts_with('-') || name == "HEAD" {
+        return false;
+    }
+    run(
+        None,
+        &["check-ref-format", &format!("refs/heads/{name}")],
+        &[],
+        None,
+    )
+    .await
+    .is_ok()
+}
+
+/// Creates a bare repository at `dest`, via `scratch` (a directory on the same filesystem).
+/// Fails if `dest` exists.
+pub async fn init_bare(dest: &Path, scratch: &Path, default_branch: &str) -> Result<(), GitError> {
+    let name = dest
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let tmp: PathBuf = scratch.join(format!("init-{}-{name}", std::process::id()));
+    let _ = tokio::fs::remove_dir_all(&tmp).await;
+    let tmp_s = tmp.to_string_lossy().into_owned();
+    // An empty template: no sample hooks, no description file.
+    run(
+        None,
+        &[
+            "init",
+            "--quiet",
+            "--bare",
+            "--template=",
+            "-b",
+            default_branch,
+            &tmp_s,
+        ],
+        &[],
+        None,
+    )
+    .await?;
+    for (k, v) in [
+        // Refuse corrupt or malicious objects on push.
+        ("receive.fsckObjects", "true"),
+        // Keep a reflog of every ref update (the ref history of HAL-1491 and restores).
+        ("core.logAllRefUpdates", "always"),
+    ] {
+        run(Some(&tmp), &["config", k, v], &[], None).await?;
+    }
+    if tokio::fs::try_exists(dest).await? {
+        let _ = tokio::fs::remove_dir_all(&tmp).await;
+        return Err(GitError::Spawn(std::io::Error::new(
+            std::io::ErrorKind::AlreadyExists,
+            format!("{} already exists", dest.display()),
+        )));
+    }
+    if let Err(e) = tokio::fs::rename(&tmp, dest).await {
+        let _ = tokio::fs::remove_dir_all(&tmp).await;
+        return Err(e.into());
+    }
+    Ok(())
+}
+
+/// Who a server-made commit is by.
+pub struct Identity<'a> {
+    pub name: &'a str,
+    pub email: &'a str,
+}
+
+/// Commits a single file as the first commit of `branch` in an empty bare repository.
+pub async fn initial_commit(
+    repo: &Path,
+    branch: &str,
+    path: &str,
+    content: &[u8],
+    message: &str,
+    author: &Identity<'_>,
+) -> Result<String, GitError> {
+    let blob = run(
+        Some(repo),
+        &["hash-object", "-w", "--stdin"],
+        &[],
+        Some(content),
+    )
+    .await?;
+    let tree = run(
+        Some(repo),
+        &["mktree"],
+        &[],
+        Some(format!("100644 blob {blob}\t{path}\n").as_bytes()),
+    )
+    .await?;
+    let envs = [
+        ("GIT_AUTHOR_NAME", author.name),
+        ("GIT_AUTHOR_EMAIL", author.email),
+        ("GIT_COMMITTER_NAME", author.name),
+        ("GIT_COMMITTER_EMAIL", author.email),
+    ];
+    let commit = run(
+        Some(repo),
+        &["commit-tree", &tree, "-m", message],
+        &envs,
+        None,
+    )
+    .await?;
+    // The empty old value makes this create-only: it fails if the branch appeared meanwhile.
+    run(
+        Some(repo),
+        &[
+            "update-ref",
+            "-m",
+            "initial commit",
+            &format!("refs/heads/{branch}"),
+            &commit,
+            "",
+        ],
+        &[],
+        None,
+    )
+    .await?;
+    Ok(commit)
+}
+
+/// Whether the repository has no refs at all (nothing pushed yet).
+pub async fn is_empty(repo: &Path) -> Result<bool, GitError> {
+    Ok(run(
+        Some(repo),
+        &["for-each-ref", "--count=1", "--format=%(refname)"],
+        &[],
+        None,
+    )
+    .await?
+    .is_empty())
+}
