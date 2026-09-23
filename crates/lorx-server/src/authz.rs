@@ -74,12 +74,16 @@ pub enum Area {
 /// Something a principal wants to do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
+    /// Know the repository exists and read its metadata (name, visibility, default branch).
+    View,
     /// Read a repository's `Area` (code: clone, fetch, browse).
     Read(Area),
     /// Change a repository's `Area` (code: push).
     Write(Area),
-    /// Change a repository's settings, delete, restore or transfer it.
+    /// Change a repository's settings, delete or transfer it. Never on a deleted repository.
     Admin,
+    /// Bring back a deleted repository (its owner, within the restore window).
+    Restore,
     /// Create a repository under an account.
     CreateRepo,
 }
@@ -140,12 +144,15 @@ pub fn permit(
                 // does so for repositories that do not exist too, so nothing leaks there either.
                 return Err(Denied::NotFound);
             }
-            // A deleted repository can be read and restored by its owner, never changed.
+            // A deleted repository can be read and restored by its owner, never changed: no
+            // pushes and no settings, whatever a future handler forgets to check.
             let deleted = repo.deleted_at.is_some();
             match action {
-                Action::Read(_) => Ok(()),
-                Action::Admin if owner => Ok(()),
-                Action::Write(_) | Action::CreateRepo if owner && !deleted => Ok(()),
+                Action::View | Action::Read(_) => Ok(()),
+                Action::Restore if owner && deleted => Ok(()),
+                Action::Admin | Action::Write(_) | Action::CreateRepo if owner && !deleted => {
+                    Ok(())
+                }
                 _ if user.is_none() => Err(Denied::Unauthenticated),
                 _ => Err(Denied::Forbidden),
             }
@@ -165,6 +172,9 @@ pub fn capabilities(principal: &Principal, repo: &Repo) -> Vec<&'static str> {
     }
     if permit(principal, Action::Admin, &r).is_ok() {
         can.push("admin");
+    }
+    if permit(principal, Action::Restore, &r).is_ok() {
+        can.push("restore");
     }
     can
 }
@@ -285,9 +295,27 @@ mod tests {
             ),
             (
                 &anna,
-                Action::Admin,
+                Action::Restore,
                 repo("anna", Visibility::Public, true),
                 Ok(()),
+            ),
+            (
+                &anna,
+                Action::Admin,
+                repo("anna", Visibility::Public, true),
+                Err(Forbidden),
+            ),
+            (
+                &anna,
+                Action::Restore,
+                repo("anna", Visibility::Public, false),
+                Err(Forbidden),
+            ),
+            (
+                &tomi,
+                Action::Restore,
+                repo("anna", Visibility::Public, true),
+                Err(NotFound),
             ),
             (
                 &anna,

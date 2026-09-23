@@ -1,10 +1,16 @@
 //! Repository lifecycle: creating one (git directory, then row), and purging deleted ones once
 //! their restore window ends.
 //!
-//! **The disk and the database are kept so that a crash can only leave garbage, never a lie.**
-//! A repository's directory is created (under its id, via scratch space) before its row, and on
-//! purge the row is claimed before the directory is removed. Either way the worst case is a
-//! directory with no row, which [`sweep_orphans`] removes; never a row whose data is missing.
+//! **The disk and the database are kept so that a crash can only leave garbage, never a lie,
+//! and so that nothing is deleted on a guess.**
+//! - A repository's directory is created (under its id, via scratch space) carrying a
+//!   `lorx-creating` marker, then its row is written, then the marker removed.
+//! - A purge claims the row, renames the directory to `<id>.git.purging`, then removes it.
+//!
+//! [`sweep_orphans`] deletes only what those steps prove abandoned: `.purging` directories, and
+//! marked directories with no row. A directory with neither a row nor a marker is reported and
+//! left alone: it most likely means the server is pointed at the wrong database, and deleting
+//! it would destroy real repositories.
 
 use std::time::{Duration, SystemTime};
 
@@ -101,14 +107,20 @@ pub async fn create(state: &AppState, c: CreateRepo<'_>) -> Result<Repo, CreateE
         })
         .await;
     match recorded {
-        Ok(repo) => Ok(repo),
-        Err(e) => {
-            let _ = tokio::fs::remove_dir_all(&dir).await;
-            Err(match e {
-                DbError::RepoNameTaken => CreateError::NameTaken,
-                e => e.into(),
-            })
+        Ok(repo) => {
+            if let Err(e) = tokio::fs::remove_file(dir.join(git::CREATING_MARKER)).await {
+                // Harmless: the sweep sees the row and removes the marker.
+                tracing::warn!(error = %e, repo = %repo.id, "could not remove the creation marker");
+            }
+            Ok(repo)
         }
+        Err(DbError::RepoNameTaken) => {
+            let _ = tokio::fs::remove_dir_all(&dir).await;
+            Err(CreateError::NameTaken)
+        }
+        // The row may exist anyway (a commit whose acknowledgement was lost), so the directory
+        // stays: the sweep removes it later only if no row appears.
+        Err(e) => Err(e.into()),
     }
 }
 
@@ -123,12 +135,17 @@ pub async fn purge_due(state: &AppState) -> Result<u64, DbError> {
         }
         purged += 1;
         let dir = state.data.repo(&repo.id);
-        match tokio::fs::remove_dir_all(&dir).await {
-            Ok(()) => {}
+        let doomed = purging_path(&dir);
+        match tokio::fs::rename(&dir, &doomed).await {
+            Ok(()) => {
+                if let Err(e) = tokio::fs::remove_dir_all(&doomed).await {
+                    // Renamed already, so the sweep finishes the job.
+                    tracing::error!(error = %e, repo = %repo.id, "could not remove a purged repository's git data");
+                }
+            }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            // The row is gone, so the sweep removes the directory later.
             Err(e) => {
-                tracing::error!(error = %e, repo = %repo.id, "could not remove a purged repository's git data")
+                tracing::error!(error = %e, repo = %repo.id, "could not move a purged repository's git data aside")
             }
         }
         let recorded = state
@@ -150,9 +167,19 @@ pub async fn purge_due(state: &AppState) -> Result<u64, DbError> {
     Ok(purged)
 }
 
-/// Removes repository directories that have no row (a crash between steps, or a purge whose
-/// directory removal failed) once they are older than `repos.orphan_grace_secs`. Returns how
-/// many.
+fn purging_path(dir: &std::path::Path) -> std::path::PathBuf {
+    let mut p = dir.as_os_str().to_owned();
+    p.push(".purging");
+    p.into()
+}
+
+fn is_repo_id(id: &str) -> bool {
+    id.len() == 26 && id.bytes().all(|b| b.is_ascii_alphanumeric())
+}
+
+/// Finishes interrupted purges and removes directories abandoned mid-creation (marked, with no
+/// row, older than `repos.orphan_grace_secs`). A directory with no row and no marker is only
+/// reported. Returns how many directories were removed.
 pub async fn sweep_orphans(state: &AppState) -> Result<u64, DbError> {
     let grace = Duration::from_secs(state.config.repos.orphan_grace_secs);
     let mut entries = match tokio::fs::read_dir(state.data.repos()).await {
@@ -165,10 +192,34 @@ pub async fn sweep_orphans(state: &AppState) -> Result<u64, DbError> {
     let mut swept = 0;
     while let Ok(Some(entry)) = entries.next_entry().await {
         let name = entry.file_name().to_string_lossy().into_owned();
-        let Some(id) = name.strip_suffix(".git") else {
+        let path = entry.path();
+        if name.strip_suffix(".git.purging").is_some_and(is_repo_id) {
+            // Its row was claimed before the rename: this is always garbage.
+            match tokio::fs::remove_dir_all(&path).await {
+                Ok(()) => swept += 1,
+                Err(e) => {
+                    tracing::error!(error = %e, dir = %name, "could not finish removing a purged repository")
+                }
+            }
+            continue;
+        }
+        let Some(id) = name.strip_suffix(".git").filter(|id| is_repo_id(id)) else {
             continue;
         };
-        if id.len() != 26 || !id.bytes().all(|b| b.is_ascii_alphanumeric()) {
+        if state.store.repo_by_id(id).await?.is_some() {
+            // A live (or restorable) repository. If creation was interrupted after its row was
+            // written, only the marker is left to tidy.
+            let _ = tokio::fs::remove_file(path.join(git::CREATING_MARKER)).await;
+            continue;
+        }
+        let marked = tokio::fs::try_exists(path.join(git::CREATING_MARKER))
+            .await
+            .unwrap_or(false);
+        if !marked {
+            tracing::error!(
+                dir = %name,
+                "repository directory without a database row and without a creation marker: left in place. Is the server pointed at the right database?"
+            );
             continue;
         }
         let old = entry
@@ -177,13 +228,12 @@ pub async fn sweep_orphans(state: &AppState) -> Result<u64, DbError> {
             .and_then(|m| m.modified())
             .map(|t| SystemTime::now().duration_since(t).unwrap_or_default() >= grace)
             .unwrap_or(false);
-        if !old || state.store.repo_by_id(id).await?.is_some() {
-            continue;
-        }
-        match tokio::fs::remove_dir_all(entry.path()).await {
-            Ok(()) => swept += 1,
-            Err(e) => {
-                tracing::error!(error = %e, dir = %name, "could not remove an orphaned repository directory")
+        if old {
+            match tokio::fs::remove_dir_all(&path).await {
+                Ok(()) => swept += 1,
+                Err(e) => {
+                    tracing::error!(error = %e, dir = %name, "could not remove an abandoned repository directory")
+                }
             }
         }
     }

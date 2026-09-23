@@ -13,7 +13,10 @@ use std::{
 
 use tokio::{io::AsyncWriteExt, process::Command};
 
-/// A git command with a controlled environment. `dir` is the repository (`git -C`).
+/// A git command with a controlled environment. `dir` is the bare repository, given to git as
+/// `GIT_DIR`: git then uses exactly that directory and never searches upward, so a damaged or
+/// half-removed repository can never resolve to some enclosing checkout (such as the source
+/// tree the data directory sits in during development).
 pub fn command(dir: Option<&Path>) -> Command {
     let mut c = Command::new("git");
     c.env_clear()
@@ -30,7 +33,7 @@ pub fn command(dir: Option<&Path>) -> Command {
         .stdin(Stdio::null())
         .kill_on_drop(true);
     if let Some(d) = dir {
-        c.arg("-C").arg(d);
+        c.env("GIT_DIR", d);
     }
     c
 }
@@ -138,6 +141,10 @@ pub async fn init_bare(dest: &Path, scratch: &Path, default_branch: &str) -> Res
     ] {
         run(Some(&tmp), &["config", k, v], &[], None).await?;
     }
+    // Marks the directory as not yet recorded: removed once its row exists (see
+    // `repos::create`), so the orphan sweep only ever deletes directories it can prove were
+    // abandoned mid-creation.
+    tokio::fs::write(tmp.join(CREATING_MARKER), b"").await?;
     if tokio::fs::try_exists(dest).await? {
         let _ = tokio::fs::remove_dir_all(&tmp).await;
         return Err(GitError::Spawn(std::io::Error::new(
@@ -151,6 +158,9 @@ pub async fn init_bare(dest: &Path, scratch: &Path, default_branch: &str) -> Res
     }
     Ok(())
 }
+
+/// A file in a repository directory whose row has not been written yet.
+pub const CREATING_MARKER: &str = "lorx-creating";
 
 /// Who a server-made commit is by.
 pub struct Identity<'a> {
@@ -243,4 +253,49 @@ pub async fn has_refs(repo: &Path) -> std::io::Result<bool> {
         }
     }
     Ok(false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_broken_repository_never_resolves_to_an_enclosing_checkout() {
+        let root = tempfile::tempdir().unwrap();
+        // An enclosing checkout, with a "repository" inside it that is not one.
+        run(
+            None,
+            &["init", "--quiet", root.path().to_str().unwrap()],
+            &[],
+            None,
+        )
+        .await
+        .unwrap();
+        let broken = root.path().join("data/repos/X.git");
+        std::fs::create_dir_all(&broken).unwrap();
+        let err = run(Some(&broken), &["rev-parse", "--git-dir"], &[], None).await;
+        assert!(err.is_err(), "resolved to {:?}", err.ok());
+        assert!(!has_refs(&broken).await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn branch_names() {
+        for good in ["main", "trunk", "feature/login", "release-1.2"] {
+            assert!(valid_branch_name(good).await, "{good}");
+        }
+        for bad in [
+            "",
+            "@",
+            "HEAD",
+            "-x",
+            "refs/heads/x",
+            "a..b",
+            "x.lock",
+            "naïve",
+            "has space",
+            "a~1",
+        ] {
+            assert!(!valid_branch_name(bad).await, "{bad}");
+        }
+    }
 }

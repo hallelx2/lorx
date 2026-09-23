@@ -351,8 +351,8 @@ async fn deleting_needs_step_up_and_can_be_undone() {
     assert!(mine["deleted_at"].is_string() && mine["restorable_until"].is_string());
     assert_eq!(
         mine["viewer"]["can"],
-        json!(["read", "admin"]),
-        "a deleted repository takes no pushes"
+        json!(["read", "restore"]),
+        "a deleted repository takes no pushes and no settings"
     );
     assert_eq!(
         delete(&anna, "/api/v1/repos/anna/hello", Some(&id))
@@ -480,7 +480,7 @@ async fn step_up_counts_only_failures_and_tells_the_owner() {
 }
 
 #[tokio::test]
-async fn orphaned_directories_are_swept_but_live_ones_kept() {
+async fn the_sweep_removes_only_what_it_can_prove_abandoned() {
     let server = TestServer::builder()
         .configure(|c| c.repos.orphan_grace_secs = 0)
         .start()
@@ -492,8 +492,31 @@ async fn orphaned_directories_are_swept_but_live_ones_kept() {
         .await
         .unwrap();
     let live = server.state.data.repo(repo["id"].as_str().unwrap());
-    let orphan = server.state.data.repo(&lorx_db::new_id());
-    std::fs::create_dir_all(orphan.join("refs")).unwrap();
+    assert!(
+        !live.join("lorx-creating").exists(),
+        "the marker goes once the row exists"
+    );
+    // A creation interrupted after the row was written: the marker is tidied, the repo kept.
+    std::fs::write(live.join("lorx-creating"), "").unwrap();
+    // Abandoned mid-creation: marked, no row.
+    let abandoned = server.state.data.repo(&lorx_db::new_id());
+    std::fs::create_dir_all(abandoned.join("refs")).unwrap();
+    std::fs::write(abandoned.join("lorx-creating"), "").unwrap();
+    // An interrupted purge.
+    let purging = server
+        .state
+        .data
+        .repos()
+        .join(format!("{}.git.purging", lorx_db::new_id()));
+    std::fs::create_dir_all(&purging).unwrap();
+    // No row and no marker: perhaps the wrong database. Never deleted.
+    let unknown = server.state.data.repo(&lorx_db::new_id());
+    std::fs::create_dir_all(unknown.join("refs/heads")).unwrap();
+    std::fs::write(
+        unknown.join("refs/heads/main"),
+        "0000000000000000000000000000000000000000\n",
+    )
+    .unwrap();
     let stray = server.state.data.repos().join("not-a-repo");
     std::fs::create_dir_all(&stray).unwrap();
 
@@ -501,13 +524,41 @@ async fn orphaned_directories_are_swept_but_live_ones_kept() {
         lorx_server::repos::sweep_orphans(&server.state)
             .await
             .unwrap(),
-        1
+        2
     );
-    assert!(!orphan.exists());
-    assert!(live.exists());
+    assert!(!abandoned.exists() && !purging.exists());
+    assert!(live.exists() && !live.join("lorx-creating").exists());
     assert!(
-        stray.exists(),
-        "only directories named like a repository are touched"
+        unknown.exists(),
+        "a repository with no row and no marker is left for a human"
+    );
+    assert!(stray.exists());
+}
+
+#[tokio::test]
+async fn a_parallel_burst_of_step_up_guesses_is_held_to_the_limit() {
+    let server = TestServer::builder()
+        .configure(|c| c.auth.step_up_grace_secs = 0)
+        .start()
+        .await;
+    let anna = std::sync::Arc::new(server.sign_up("anna").await);
+    let mut set = tokio::task::JoinSet::new();
+    for _ in 0..20 {
+        let anna = anna.clone();
+        set.spawn(async move { step_up(&anna, "guess").await.status() });
+    }
+    let (mut checked, mut refused) = (0, 0);
+    while let Some(s) = set.join_next().await {
+        match s.unwrap() {
+            StatusCode::UNAUTHORIZED => checked += 1,
+            StatusCode::TOO_MANY_REQUESTS => refused += 1,
+            other => panic!("unexpected {other}"),
+        }
+    }
+    assert_eq!(
+        (checked, refused),
+        (5, 15),
+        "exactly five passwords were checked"
     );
 }
 

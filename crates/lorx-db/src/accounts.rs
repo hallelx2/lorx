@@ -434,11 +434,7 @@ impl Store {
         if username_or_email.contains('@') {
             return Ok(self.user_by_email(username_or_email).await?.map(|(u, _)| u));
         }
-        Ok(users::Entity::find()
-            .filter(users::Column::UsernameKey.eq(key(username_or_email)))
-            .one(&self.db)
-            .await?
-            .map(user))
+        self.user_by_username(username_or_email).await
     }
 
     pub async fn emails_of(&self, user_id: &str) -> Result<Vec<Email>, Error> {

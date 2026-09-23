@@ -52,25 +52,53 @@ pub async fn step_up(
     Json(req): Json<StepUpRequest>,
 ) -> ApiResult<Json<StepUp>> {
     let user = &current.user;
-    // Only failures count. They count here and against the account's sign-in lockout, so a
-    // stolen session cannot use step-up as a second, independent place to guess the password.
+    // Each attempt reserves a hit on two counters before the password is checked, so a
+    // parallel burst cannot outrun the limit: this endpoint's, and the account's sign-in
+    // lockout, so a stolen session has no separate budget for guessing. A correct password
+    // gives both back: only failures count.
+    let window = Duration::from_secs(900);
     let fail_key = format!("stepup:user:{}", user.id);
     let login_key = format!("signin:login:{}", lorx_db::normalise_key(&user.username));
-    if let Err(wait) = state.limits.check(&fail_key, ATTEMPTS) {
-        audit::record(
-            &state,
-            &ctx,
-            Actor::User {
-                id: user.id.clone(),
-            },
-            "auth.step_up_failed",
-            Some(&user.id),
-            json!({ "reason": "rate_limited" }),
-        )
-        .await?;
+    let reserved = state
+        .limits
+        .hit(&fail_key, ATTEMPTS, window)
+        .and_then(|()| {
+            state
+                .limits
+                .hit(&login_key, 10, window)
+                .inspect_err(|_| state.limits.refund(&fail_key))
+        });
+    if let Err(wait) = reserved {
+        // Audited once a minute, so a flood of refused attempts cannot bury the owner's log.
+        if state
+            .limits
+            .hit(
+                &format!("audit:stepup:{}", user.id),
+                1,
+                Duration::from_secs(60),
+            )
+            .is_ok()
+        {
+            audit::record(
+                &state,
+                &ctx,
+                Actor::User {
+                    id: user.id.clone(),
+                },
+                "auth.step_up_failed",
+                Some(&user.id),
+                json!({ "reason": "rate_limited" }),
+            )
+            .await?;
+        }
         return Err(ApiError::rate_limited(wait));
     }
+    let refund = || {
+        state.limits.refund(&fail_key);
+        state.limits.refund(&login_key);
+    };
     let Some(hash) = state.store.password_hash(&user.id).await? else {
+        refund();
         audit::record(
             &state,
             &ctx,
@@ -89,9 +117,6 @@ pub async fn step_up(
         ));
     };
     if !password::verify(&req.password, &hash).await {
-        let window = Duration::from_secs(900);
-        let _ = state.limits.hit(&fail_key, ATTEMPTS, window);
-        let _ = state.limits.hit(&login_key, 10, window);
         audit::record(
             &state,
             &ctx,
@@ -109,6 +134,7 @@ pub async fn step_up(
             "That password isn't right.",
         ));
     }
+    refund();
     let ttl = chrono::Duration::seconds(state.config.auth.step_up_ttl_secs);
     let (step_up_id, expires_at) = state.store.create_step_up(&current.session.id, ttl).await?;
     audit::record(

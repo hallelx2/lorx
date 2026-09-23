@@ -227,6 +227,21 @@ impl RateLimiter {
         Ok(())
     }
 
+    /// Gives back one hit on `key` (a reservation that turned out not to count, such as a
+    /// correct password checked under a failures-only limit).
+    pub fn refund(&self, key: &str) {
+        let key = bounded(key);
+        let now = Instant::now();
+        let mut inner = self.inner(now);
+        if let Some(w) = inner
+            .namespaces
+            .get_mut(namespace(&key))
+            .and_then(|ns| ns.windows.get_mut(key.as_ref()))
+        {
+            w.count = w.count.saturating_sub(1);
+        }
+    }
+
     /// Whether `key` is over its limit, without counting a hit.
     pub fn check(&self, key: &str, max: u32) -> Result<(), Duration> {
         let key = bounded(key);
@@ -281,6 +296,17 @@ mod tests {
         assert!(rl.hit("k", 1, Duration::from_millis(20)).is_err());
         std::thread::sleep(Duration::from_millis(25));
         rl.hit("k", 1, Duration::from_millis(20)).unwrap();
+    }
+
+    #[test]
+    fn a_refund_gives_one_hit_back() {
+        let rl = RateLimiter::default();
+        rl.hit("a:b:k", 2, Duration::from_secs(60)).unwrap();
+        rl.hit("a:b:k", 2, Duration::from_secs(60)).unwrap();
+        assert!(rl.check("a:b:k", 2).is_err());
+        rl.refund("a:b:k");
+        rl.hit("a:b:k", 2, Duration::from_secs(60)).unwrap();
+        rl.refund("a:b:unknown");
     }
 
     #[test]

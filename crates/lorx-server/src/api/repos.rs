@@ -19,7 +19,7 @@ use utoipa::{IntoParams, ToSchema};
 use crate::{
     audit,
     auth::{context::RequestContext, step_up},
-    authz::{self, Action, Area, Principal, Resource, permit},
+    authz::{self, Action, Principal, Resource, permit},
     error::{ApiError, ApiResult, ErrorBody},
     git,
     repos::{self, CreateError, CreateRepo},
@@ -188,7 +188,7 @@ pub async fn create(
         .filter(|o| !o.is_empty())
     {
         None => me.clone(),
-        Some(o) if lorx_db::normalise_key(o) == lorx_db::normalise_key(&me.username) => me.clone(),
+        Some(o) if o.eq_ignore_ascii_case(&me.username) => me.clone(),
         Some(o) => {
             let other = state
                 .store
@@ -291,7 +291,7 @@ pub async fn get(
     principal: Principal,
     Path((owner, name)): Path<(String, String)>,
 ) -> ApiResult<Json<RepoOut>> {
-    let repo = load(&state, &principal, &owner, &name, Action::Read(Area::Code)).await?;
+    let repo = load(&state, &principal, &owner, &name, Action::View).await?;
     Ok(Json(repo_out(&state, &principal, repo).await))
 }
 
@@ -340,7 +340,7 @@ pub async fn list_for_user(
     let mut items = Vec::with_capacity(rows.len());
     for r in rows {
         // The same rule as a single read, so a list never shows what a read would hide.
-        if permit(&principal, Action::Read(Area::Code), &Resource::Repo(&r)).is_ok() {
+        if permit(&principal, Action::View, &Resource::Repo(&r)).is_ok() {
             items.push(repo_out(&state, &principal, r).await);
         }
     }
@@ -368,7 +368,17 @@ pub async fn delete(
     headers: HeaderMap,
     Path((owner, name)): Path<(String, String)>,
 ) -> ApiResult<StatusCode> {
-    let repo = load(&state, &principal, &owner, &name, Action::Admin).await?;
+    let repo = load(&state, &principal, &owner, &name, Action::View).await?;
+    if repo.deleted_at.is_some() {
+        // Only its owner can still see it: tell them it is already gone.
+        return Err(ApiError::new(
+            StatusCode::CONFLICT,
+            "conflict",
+            "This repository is already deleted.",
+        ));
+    }
+    permit(&principal, Action::Admin, &Resource::Repo(&repo))
+        .map_err(|d| d.into_error("this repository"))?;
     step_up::require(&state, &principal, &headers).await?;
     let window = chrono::Duration::days(state.config.repos.restore_days);
     if !state.store.soft_delete_repo(&repo.id, window).await? {
@@ -409,14 +419,18 @@ pub async fn restore(
     principal: Principal,
     Path((owner, name)): Path<(String, String)>,
 ) -> ApiResult<Json<RepoOut>> {
-    let repo = load(&state, &principal, &owner, &name, Action::Admin).await?;
+    let repo = load(&state, &principal, &owner, &name, Action::View).await?;
     if repo.deleted_at.is_none() {
+        permit(&principal, Action::Admin, &Resource::Repo(&repo))
+            .map_err(|d| d.into_error("this repository"))?;
         return Err(ApiError::new(
             StatusCode::CONFLICT,
             "conflict",
             "This repository is not deleted.",
         ));
     }
+    permit(&principal, Action::Restore, &Resource::Repo(&repo))
+        .map_err(|d| d.into_error("this repository"))?;
     if !state.store.restore_repo(&repo.id).await? {
         return Err(repo_not_found());
     }
