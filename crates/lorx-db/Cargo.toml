@@ -1,0 +1,23 @@
+[package]
+name = "lorx-db"
+description = "Lorx's schema, migrations and data access, on SQLite or Postgres from one codebase."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+lorx-core.workspace = true
+async-trait.workspace = true
+chrono.workspace = true
+sea-orm.workspace = true
+sea-orm-migration.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+ulid.workspace = true
+
+[dev-dependencies]
+tokio.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true

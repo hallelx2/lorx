@@ -49,7 +49,10 @@ fn git(args: &[String]) -> Result<()> {
 fn main() -> Result<()> {
     match Cli::parse().cmd {
         Cmd::Clone { repo, dir } => {
-            let mut args = vec!["clone".into(), format!("{}/{}/{}.git", host(), repo.owner, repo.name)];
+            let mut args = vec![
+                "clone".into(),
+                format!("{}/{}/{}.git", host(), repo.owner, repo.name),
+            ];
             args.extend(dir);
             git(&args)
         }

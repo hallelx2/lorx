@@ -1,0 +1,15 @@
+//! Migrations, written once and run on both backends at startup.
+//! Every migration has a `down`, or says in its doc comment why it cannot.
+
+use sea_orm_migration::prelude::*;
+
+mod m20260923_000001_instance;
+
+pub struct Migrator;
+
+#[async_trait::async_trait]
+impl MigratorTrait for Migrator {
+    fn migrations() -> Vec<Box<dyn MigrationTrait>> {
+        vec![Box::new(m20260923_000001_instance::Migration)]
+    }
+}

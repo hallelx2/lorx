@@ -18,7 +18,9 @@ Why not a new VCS: a forge lives or dies on adoption, and asking people to aband
 |---|---|
 | `crates/lorx-core` | Shared types: repo slugs, events, permissions |
 | `crates/bit` | The CLI. git passthrough plus `cr`, `run`, `review` |
-| `crates/lorx-server` | Git hosting (via `gix`), API, auth, event bus |
+| `crates/lorx-server` | The `lorx` binary: `lorx serve` runs git hosting, the API, auth and the event bus in one process |
+| `crates/lorx-db` | Schema, migrations and data access, one codebase on SQLite and Postgres (SeaORM) |
+| `crates/lorx-testkit` | Integration-test harness: a real server on a free port, throwaway storage and database, captured mail, isolated git |
 | `crates/lorx-actions` | Workflow parser, job DAG planner, scheduler, logs, artifacts, caches, secrets |
 | `crates/lorx-runner` | Runner agent: leases jobs, executes them in a sandbox, streams logs |
 | `crates/lorx-review` | Review engine: change-request event to inline, structured review comments |
@@ -108,3 +110,21 @@ Today the activity is fed by the app's own timer. Server pushes replace that in 
 **Frosted bars on Android.** expo-blur blurs only a `BlurTargetView`, so each screen registers one (`src/ui/Frost.tsx`). Inside one, a rounded `overflow: hidden` view needs a border, transparent is fine, or its children render blank.
 
 Like the web app, the screens render the design's mock data (`src/mock/`) until the API lands (HAL-1455).
+
+## Server foundation
+
+`lorx serve` starts from built-in defaults, then an optional TOML file (`--config`), then `LORX_*` environment variables (nested keys with `__`, e.g. `LORX_LOG__FORMAT=json`), then flags. By default it listens on `127.0.0.1:4040`, keeps everything under `./data` (`repos/`, `tmp/`, and SQLite at `lorx.db`), and logs for a terminal. Set `database_url = "postgres://…"` for Postgres and `otlp_endpoint` to export traces.
+
+**Database.** One schema runs on SQLite and Postgres through SeaORM.
+- Migrations run at startup, are idempotent, and each has a `down`.
+- Ids are ULIDs stored as text, and times are UTC.
+- SQLite runs in WAL mode, with foreign keys on and a busy timeout.
+- Handlers go through `lorx_db::Store`, never SeaORM directly. It is a concrete type rather than a trait: both backends share one implementation, so a trait would add indirection without a second implementation behind it.
+
+**API conventions.**
+- **Routes:** everything lives under `/api/v1`, and every response carries an `x-request-id` (`req_` plus 12 hex characters).
+- **Errors:** they all share one shape, `{ "error": { "code", "message", "request_id" } }`, where `code` is stable. A panic in a handler becomes a 500 with the cause logged, never returned.
+- **Timeouts:** JSON routes stop at `request_timeout_secs`. Git transfers and event streams are exempt.
+- **OpenAPI:** the document is generated from the handlers, served at `/api/v1/openapi.json`, and committed at `crates/lorx-server/openapi.json`. The TypeScript client for web and mobile is built from the committed copy, and a test fails when it drifts (`UPDATE_OPENAPI=1 cargo test -p lorx-server --test openapi`).
+
+**Tests.** `lorx_testkit::TestServer::start()` boots a real server. The whole suite runs on SQLite, and on Postgres when `LORX_TEST_PG_URL` names an admin connection; each test server then gets its own database, dropped afterwards. CI runs both.

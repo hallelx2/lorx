@@ -1,0 +1,226 @@
+//! Integration-test harness: a real `lorx` server on a free port, a throwaway data directory,
+//! a throwaway database, captured email, and helpers to drive real `git` against it.
+//!
+//! ```no_run
+//! # async fn t() {
+//! let server = lorx_testkit::TestServer::start().await;
+//! let res = server.http().get(server.url("/api/v1/health")).send().await.unwrap();
+//! assert!(res.status().is_success());
+//! # }
+//! ```
+//!
+//! Database: SQLite in the temp directory by default. Set `LORX_TEST_PG_URL` to an admin
+//! connection URL (e.g. `postgres://postgres:postgres@localhost:5432/postgres`) and every server
+//! gets its own freshly created Postgres database instead, dropped when the server is.
+
+mod git;
+
+use std::{net::SocketAddr, path::Path, sync::Once};
+
+use axum::Router;
+use lorx_server::{AppState, BuildOptions, Config, mail::MemoryMailer};
+use tempfile::TempDir;
+use tokio::{net::TcpListener, sync::oneshot, task::JoinHandle};
+
+pub use git::{Git, require_git};
+
+/// The Postgres admin URL, when the Postgres side of the test matrix is on.
+pub fn postgres_admin_url() -> Option<String> {
+    std::env::var("LORX_TEST_PG_URL")
+        .ok()
+        .filter(|s| !s.is_empty())
+}
+
+fn init_tracing() {
+    static ONCE: Once = Once::new();
+    ONCE.call_once(|| {
+        if std::env::var_os("RUST_LOG").is_some() {
+            let _ = tracing_subscriber::fmt()
+                .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
+                .with_test_writer()
+                .try_init();
+        }
+    });
+}
+
+#[derive(Default)]
+pub struct Builder {
+    extra_routes: Option<Router<AppState>>,
+    request_timeout_secs: Option<u64>,
+}
+
+impl Builder {
+    /// Adds routes to the app (they get the same middleware as every real route).
+    pub fn routes(mut self, routes: Router<AppState>) -> Self {
+        self.extra_routes = Some(routes);
+        self
+    }
+
+    pub fn request_timeout_secs(mut self, secs: u64) -> Self {
+        self.request_timeout_secs = Some(secs);
+        self
+    }
+
+    pub async fn start(self) -> TestServer {
+        init_tracing();
+        let dir = tempfile::tempdir().expect("temp dir");
+        let pg = match postgres_admin_url() {
+            Some(admin) => Some(PgDatabase::create(&admin).await),
+            None => None,
+        };
+        let mut config = Config {
+            data_dir: dir.path().join("data"),
+            ..Config::default()
+        };
+        if let Some(pg) = &pg {
+            config.database_url = Some(pg.url.clone());
+        }
+        if let Some(secs) = self.request_timeout_secs {
+            config.request_timeout_secs = secs;
+        }
+        let mail = MemoryMailer::default();
+        let app = lorx_server::build(
+            config,
+            BuildOptions {
+                mailer: Some(std::sync::Arc::new(mail.clone())),
+                extra_routes: self.extra_routes,
+            },
+        )
+        .await
+        .expect("server builds");
+        let state = app.state.clone();
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind a free port");
+        let addr = listener.local_addr().expect("local addr");
+        let (tx, rx) = oneshot::channel::<()>();
+        let handle = tokio::spawn(async move {
+            lorx_server::serve(listener, app, async {
+                let _ = rx.await;
+            })
+            .await
+            .expect("server runs");
+        });
+        TestServer {
+            addr,
+            mail,
+            state,
+            shutdown: Some(tx),
+            handle: Some(handle),
+            pg,
+            dir,
+        }
+    }
+}
+
+/// A running server. Stops, and removes its storage, when dropped.
+pub struct TestServer {
+    addr: SocketAddr,
+    pub mail: MemoryMailer,
+    pub state: AppState,
+    shutdown: Option<oneshot::Sender<()>>,
+    handle: Option<JoinHandle<()>>,
+    pg: Option<PgDatabase>,
+    dir: TempDir,
+}
+
+impl TestServer {
+    pub async fn start() -> Self {
+        Builder::default().start().await
+    }
+
+    pub fn builder() -> Builder {
+        Builder::default()
+    }
+
+    /// `http://127.0.0.1:<port>`
+    pub fn base_url(&self) -> String {
+        format!("http://{}", self.addr)
+    }
+
+    pub fn url(&self, path: &str) -> String {
+        format!("{}{}", self.base_url(), path)
+    }
+
+    /// An HTTP client that keeps cookies, as a browser would.
+    pub fn http(&self) -> reqwest::Client {
+        reqwest::Client::builder()
+            .cookie_store(true)
+            .build()
+            .expect("http client")
+    }
+
+    /// A scratch directory next to the server's data, for working copies.
+    pub fn scratch(&self) -> &Path {
+        self.dir.path()
+    }
+
+    /// Which database this server runs on.
+    pub fn backend(&self) -> lorx_db::Backend {
+        self.state.store.backend()
+    }
+
+    /// Stops the server and waits for it to finish in-flight requests.
+    pub async fn stop(mut self) {
+        if let Some(tx) = self.shutdown.take() {
+            let _ = tx.send(());
+        }
+        if let Some(h) = self.handle.take() {
+            let _ = h.await;
+        }
+    }
+}
+
+impl Drop for TestServer {
+    fn drop(&mut self) {
+        if let Some(tx) = self.shutdown.take() {
+            let _ = tx.send(());
+        }
+        if let Some(h) = self.handle.take() {
+            h.abort();
+        }
+        // `pg` drops after this and removes the database.
+        let _ = &self.pg;
+    }
+}
+
+/// A Postgres database created for one test server and dropped with it.
+struct PgDatabase {
+    admin: String,
+    name: String,
+    url: String,
+}
+
+impl PgDatabase {
+    async fn create(admin: &str) -> Self {
+        let name = format!("lorx_test_{}", lorx_db::new_id().to_lowercase());
+        lorx_db::admin::create_database(admin, &name)
+            .await
+            .expect("create test database");
+        let url = lorx_db::admin::database_url(admin, &name);
+        Self {
+            admin: admin.to_owned(),
+            name,
+            url,
+        }
+    }
+}
+
+impl Drop for PgDatabase {
+    fn drop(&mut self) {
+        let (admin, name) = (self.admin.clone(), self.name.clone());
+        // Drop runs outside async; use a short-lived runtime on its own thread.
+        let _ = std::thread::spawn(move || {
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .expect("runtime");
+            rt.block_on(async {
+                if let Err(e) = lorx_db::admin::drop_database(&admin, &name).await {
+                    eprintln!("lorx-testkit: could not drop {name}: {e}");
+                }
+            });
+        })
+        .join();
+    }
+}

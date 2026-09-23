@@ -1,5 +1,95 @@
-//! lorx-server: git smart-HTTP/SSH hosting, the REST/GraphQL API, and the event bus
-//! that feeds the actions and review engines.
-fn main() {
-    println!("lorx-server: scaffold");
+//! `lorx`: the Lorx server binary.
+
+use std::{net::SocketAddr, path::PathBuf};
+
+use anyhow::Context;
+use clap::{Parser, Subcommand};
+use lorx_server::{BuildOptions, Config, build, openapi, serve, telemetry};
+use tokio::net::TcpListener;
+
+#[derive(Parser)]
+#[command(
+    name = "lorx",
+    version,
+    about = "The Lorx server: git hosting, the API and background work in one binary"
+)]
+struct Cli {
+    #[command(subcommand)]
+    cmd: Cmd,
+}
+
+#[derive(Subcommand)]
+enum Cmd {
+    /// Run the server.
+    Serve {
+        /// A TOML config file. Settings also come from LORX_* variables; flags win.
+        #[arg(long, env = "LORX_CONFIG")]
+        config: Option<PathBuf>,
+        /// Data directory: repositories, the SQLite database and scratch space.
+        #[arg(long)]
+        data: Option<PathBuf>,
+        /// Address to listen on, e.g. 0.0.0.0:4040.
+        #[arg(long)]
+        listen: Option<SocketAddr>,
+        /// sqlite://… or postgres://… (default: SQLite inside the data directory).
+        #[arg(long)]
+        database_url: Option<String>,
+    },
+    /// Print the OpenAPI document for the API.
+    Openapi,
+}
+
+#[tokio::main]
+async fn main() -> anyhow::Result<()> {
+    match Cli::parse().cmd {
+        Cmd::Openapi => {
+            print!("{}", openapi::document_json());
+            Ok(())
+        }
+        Cmd::Serve {
+            config,
+            data,
+            listen,
+            database_url,
+        } => {
+            let mut cfg = Config::load(config.as_deref()).map_err(|e| anyhow::anyhow!("{e}"))?;
+            if let Some(d) = data {
+                cfg.data_dir = d;
+            }
+            if let Some(l) = listen {
+                cfg.listen = l;
+            }
+            if let Some(u) = database_url {
+                cfg.database_url = Some(u);
+            }
+            let _telemetry = telemetry::init(&cfg)?;
+            let listen = cfg.listen;
+            let app = build(cfg, BuildOptions::default()).await?;
+            let listener = TcpListener::bind(listen)
+                .await
+                .with_context(|| format!("binding {listen}"))?;
+            tracing::info!(address = %listener.local_addr()?, "lorx is listening");
+            serve(listener, app, shutdown_signal()).await?;
+            tracing::info!("stopped");
+            Ok(())
+        }
+    }
+}
+
+/// Ctrl-C or SIGTERM: stop accepting, finish in-flight requests, exit.
+async fn shutdown_signal() {
+    let ctrl_c = async {
+        let _ = tokio::signal::ctrl_c().await;
+    };
+    #[cfg(unix)]
+    let term = async {
+        if let Ok(mut s) = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+        {
+            s.recv().await;
+        }
+    };
+    #[cfg(not(unix))]
+    let term = std::future::pending::<()>();
+    tokio::select! { _ = ctrl_c => {}, _ = term => {} }
+    tracing::info!("shutting down");
 }
