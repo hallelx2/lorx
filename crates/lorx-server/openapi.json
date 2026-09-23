@@ -34,6 +34,186 @@
         }
       }
     },
+    "/api/v1/auth/github/callback": {
+      "get": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Where GitHub sends the browser back.",
+        "operationId": "callback",
+        "parameters": [
+          {
+            "name": "code",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "state",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "error",
+            "in": "query",
+            "description": "Set by GitHub when the person declined.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "303": {
+            "description": "Into the web app, with `?error=` on failure"
+          }
+        }
+      }
+    },
+    "/api/v1/auth/github/complete": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Finishes signing up with GitHub: creates the account with the chosen username and signs\nin. Works once, from the browser that started it, within 30 minutes.",
+        "operationId": "complete",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CompleteRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Me"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_token`: expired, used, or another browser",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`email_taken` or `github_linked_elsewhere`: something changed meanwhile",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/github/start": {
+      "get": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Starts signing in (or linking, or stepping up) with GitHub: redirects to GitHub.",
+        "operationId": "start",
+        "parameters": [
+          {
+            "name": "intent",
+            "in": "query",
+            "description": "`signin` (default), `link` (add GitHub to your account) or `step_up`.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "return_to",
+            "in": "query",
+            "description": "A path in the web app to come back to.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "step_up",
+            "in": "query",
+            "description": "For `intent=link`: a step-up id from `POST /auth/step-up` (not needed right after\nsigning in).",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "302": {
+            "description": "To GitHub"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not set up",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/auth/password/forgot": {
       "post": {
         "tags": [
@@ -108,6 +288,26 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/providers": {
+      "get": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Which sign-in providers this server offers.",
+        "operationId": "providers",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Providers"
                 }
               }
             }
@@ -932,6 +1132,86 @@
         }
       }
     },
+    "/api/v1/user/identities": {
+      "get": {
+        "tags": [
+          "account"
+        ],
+        "summary": "Sign-in identities linked to your account.",
+        "operationId": "identities",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IdentityList"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/user/identities/{id}": {
+      "delete": {
+        "tags": [
+          "account"
+        ],
+        "summary": "Unlinks a sign-in identity. Needs step-up; refused when it is the account's last way to sign\nin (no password and no other identity).",
+        "operationId": "unlink",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "403": {
+            "description": "`step_up_required`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`last_sign_in_method`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/user/security-events": {
       "get": {
         "tags": [
@@ -1332,6 +1612,29 @@
           }
         }
       },
+      "CompleteRequest": {
+        "type": "object",
+        "required": [
+          "token",
+          "username"
+        ],
+        "properties": {
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Your name; GitHub's by default."
+          },
+          "token": {
+            "type": "string",
+            "description": "The `github_token` from the redirect to `/register`."
+          },
+          "username": {
+            "type": "string"
+          }
+        }
+      },
       "CreatedToken": {
         "type": "object",
         "required": [
@@ -1661,6 +1964,58 @@
           }
         }
       },
+      "IdentityList": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/IdentityOut"
+            }
+          }
+        }
+      },
+      "IdentityOut": {
+        "type": "object",
+        "required": [
+          "id",
+          "provider",
+          "login",
+          "created_at"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "email": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "last_used_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "login": {
+            "type": "string"
+          },
+          "provider": {
+            "type": "string",
+            "description": "`github`"
+          }
+        }
+      },
       "Me": {
         "type": "object",
         "description": "The signed-in account.",
@@ -1809,6 +2164,18 @@
           },
           "repo_scope": {
             "$ref": "#/components/schemas/RepoScopeRequest"
+          }
+        }
+      },
+      "Providers": {
+        "type": "object",
+        "required": [
+          "github"
+        ],
+        "properties": {
+          "github": {
+            "type": "boolean",
+            "description": "Whether \"Continue with GitHub\" should be shown."
           }
         }
       },

@@ -13,6 +13,7 @@ mod accounts;
 pub mod admin;
 mod devices;
 mod entity;
+mod identities;
 mod migration;
 mod repos;
 mod store;
@@ -25,6 +26,7 @@ pub use devices::{
     DeviceAuthorization, DeviceClient, DeviceStatus, NewDeviceAuthorization, NewDeviceSession,
     NewDeviceTokens, NewSshKey, Poll, Refresh,
 };
+pub use identities::{FlowIntent, Identity, NewOAuthFlow, OAuthFlow, ProviderProfile};
 pub use migration::Migrator;
 pub use repos::NewRepo;
 pub use store::{Backend, Error, Store};

@@ -78,7 +78,8 @@ pub async fn fallback(State(state): State<AppState>, req: Request, next: Next) -
             (res, RECORDED.with(Cell::get))
         })
         .await;
-    if !recorded && !endpoint.is_empty() && endpoint != "csrf" {
+    // Read-only lookups that never refuse anyone are not auth events.
+    if !recorded && !endpoint.is_empty() && !matches!(endpoint.as_str(), "csrf" | "providers") {
         let code = res
             .extensions()
             .get::<crate::error::ErrorCode>()
@@ -138,6 +139,9 @@ pub fn spawn_retention(state: AppState) {
                 Ok(0) => {}
                 Ok(n) => tracing::warn!(swept = n, "removed orphaned repository directories"),
                 Err(e) => tracing::error!(error = %e, "orphan sweep failed"),
+            }
+            if let Err(e) = state.store.delete_old_oauth_flows().await {
+                tracing::error!(error = %e, "OAuth flow cleanup failed");
             }
             if let Err(e) = state.store.delete_dead_device_tokens().await {
                 tracing::error!(error = %e, "device token cleanup failed");

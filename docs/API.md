@@ -144,6 +144,7 @@ Tables: `instance`.
 - `/auth/csrf`, `/auth/signup`, `/auth/verify-email`, `/auth/resend-code`, `/auth/signin`, `/auth/signout`, `/auth/password/forgot`, `/auth/password/reset`;
 - `/auth/step-up` (`{ password }` → `{ step_up_id, expires_at }`; the Step 1a form of step-up, replaced by the passkey ceremony in Step 1b);
 - `/me` (sessions and tokens), `/user/security-events`;
+- sign in with GitHub (HAL-1479): `/auth/providers`, `/auth/github/start` (`?intent=signin|link|step_up&return_to=`), `/auth/github/callback`, `/auth/github/complete`, `/user/identities` and `DELETE /user/identities/{id}`;
 - the device flow (HAL-1480): `/oauth/device/code`, `/oauth/token` (device-code and refresh-token grants), `/oauth/revoke`, `/device/{user_code}` with `/approve` and `/deny`. The OAuth endpoints answer errors in RFC 6749's shape, not Lorx's; see docs/ARCHITECTURE.md, "Device sign-in";
 - `/user/tokens` (list, create), `/user/tokens/{id}/renew`, `DELETE /user/tokens/{id}` (HAL-1481). A repo scope names `{ "repo": "owner/name" }`; `{ "org": handle }` validates against organisations once Step 1c creates them. Tokens get 403 `session_required` on account management.
 

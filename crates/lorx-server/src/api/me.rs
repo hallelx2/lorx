@@ -63,7 +63,13 @@ pub async fn me_for(state: &AppState, user_id: &str) -> ApiResult<Me> {
             .collect(),
         has_password: Some(has_password),
         second_factors: Vec::new(),
-        identities: Vec::new(),
+        identities: state
+            .store
+            .identities_of(user_id)
+            .await?
+            .into_iter()
+            .map(|i| i.provider)
+            .collect(),
         created_at: user.created_at,
         limited: false,
     })

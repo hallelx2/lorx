@@ -8,6 +8,7 @@ mod m20260923_000002_accounts;
 mod m20260923_000003_repos;
 mod m20260923_000004_tokens;
 mod m20260923_000005_devices;
+mod m20260923_000006_identities;
 
 pub struct Migrator;
 
@@ -20,6 +21,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20260923_000003_repos::Migration),
             Box::new(m20260923_000004_tokens::Migration),
             Box::new(m20260923_000005_devices::Migration),
+            Box::new(m20260923_000006_identities::Migration),
         ]
     }
 }

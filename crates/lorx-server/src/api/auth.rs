@@ -136,7 +136,7 @@ fn ip_key(ctx: &RequestContext) -> String {
 
 /// `^[a-z0-9](?:[a-z0-9]|-(?=[a-z0-9])){0,38}$`, case-insensitive: 1 to 39 characters, letters,
 /// digits and single hyphens between them.
-fn username_error(u: &str) -> Option<&'static str> {
+pub(crate) fn username_error(u: &str) -> Option<&'static str> {
     let ok = !u.is_empty()
         && u.len() <= 39
         && u.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
@@ -202,7 +202,7 @@ fn nonce_from(state: &AppState, jar: &CookieJar) -> Option<String> {
 
 /// Starts a session and returns the cookies that carry it: the session, and the known-device
 /// marker for this account.
-async fn start_session(
+pub(crate) async fn start_session(
     state: &AppState,
     ctx: &RequestContext,
     user: &User,
