@@ -7,4 +7,5 @@ pub mod device;
 pub mod password;
 pub mod ratelimit;
 pub mod session;
+pub mod step_up;
 pub mod tokens;

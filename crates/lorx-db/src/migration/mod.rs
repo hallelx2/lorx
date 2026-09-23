@@ -5,6 +5,7 @@ use sea_orm_migration::prelude::*;
 
 mod m20260923_000001_instance;
 mod m20260923_000002_accounts;
+mod m20260923_000003_repos;
 
 pub struct Migrator;
 
@@ -14,6 +15,7 @@ impl MigratorTrait for Migrator {
         vec![
             Box::new(m20260923_000001_instance::Migration),
             Box::new(m20260923_000002_accounts::Migration),
+            Box::new(m20260923_000003_repos::Migration),
         ]
     }
 }

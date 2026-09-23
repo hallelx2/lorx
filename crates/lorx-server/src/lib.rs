@@ -4,12 +4,15 @@
 pub mod api;
 pub mod audit;
 pub mod auth;
+pub mod authz;
 pub mod config;
 pub mod data;
 pub mod error;
+pub mod git;
 pub mod mail;
 pub mod middleware;
 pub mod openapi;
+pub mod repos;
 pub mod state;
 pub mod telemetry;
 

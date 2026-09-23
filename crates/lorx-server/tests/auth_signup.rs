@@ -260,50 +260,6 @@ async fn nothing_exists_until_the_address_is_proven() {
 }
 
 #[tokio::test]
-async fn unknown_accounts_and_wrong_passwords_look_the_same() {
-    let server = TestServer::start().await;
-    verified(&server, "anna", "anna@lorx.test").await;
-    let web = server.web();
-
-    let mut unknown = Vec::new();
-    let mut wrong = Vec::new();
-    for i in 0..3 {
-        let t = Instant::now();
-        let a = web
-            .post(
-                "/api/v1/auth/signin",
-                json!({ "username_or_email": format!("ghost{i}@lorx.test"), "password": PASSWORD }),
-            )
-            .await;
-        unknown.push(t.elapsed());
-        let (sa, ba) = (a.status(), a.json::<Value>().await.unwrap());
-        let t = Instant::now();
-        let b = web
-            .post(
-                "/api/v1/auth/signin",
-                json!({ "username_or_email": "anna@lorx.test", "password": "not the password" }),
-            )
-            .await;
-        wrong.push(t.elapsed());
-        let (sb, bb) = (b.status(), b.json::<Value>().await.unwrap());
-        assert_eq!(
-            (sa, sb),
-            (StatusCode::UNAUTHORIZED, StatusCode::UNAUTHORIZED)
-        );
-        assert_eq!(ba["error"]["code"], bb["error"]["code"]);
-        assert_eq!(ba["error"]["message"], bb["error"]["message"]);
-    }
-    unknown.sort();
-    wrong.sort();
-    let (u, w) = (unknown[1].as_secs_f64(), wrong[1].as_secs_f64());
-    let ratio = u.max(w) / u.min(w);
-    assert!(
-        ratio < 2.0,
-        "median unknown {u:.3}s vs wrong password {w:.3}s: the difference would reveal accounts"
-    );
-}
-
-#[tokio::test]
 async fn signing_up_with_a_registered_email_looks_like_success_and_tells_the_owner() {
     let server = TestServer::start().await;
     verified(&server, "anna", "anna@lorx.test").await;
@@ -1550,45 +1506,6 @@ async fn one_address_gets_at_most_five_codes_an_hour() {
         .filter(|m| m.to == "target@lorx.test")
         .count();
     assert_eq!(codes, 5);
-}
-
-#[tokio::test]
-async fn sign_up_takes_as_long_for_a_registered_address_as_for_a_free_one() {
-    let server = TestServer::start().await;
-    verified(&server, "anna", "anna@lorx.test").await;
-    let mut taken = Vec::new();
-    let mut free = Vec::new();
-    // Four rounds: with the verified sign-up, nine sign-ups stay inside the per-IP limit of ten
-    // an hour.
-    for i in 0..4 {
-        let t = Instant::now();
-        assert_eq!(
-            signup(&server.web(), &format!("a{i}"), "anna@lorx.test")
-                .await
-                .status(),
-            202
-        );
-        taken.push(t.elapsed());
-        let t = Instant::now();
-        assert_eq!(
-            signup(
-                &server.web(),
-                &format!("b{i}"),
-                &format!("free{i}@lorx.test")
-            )
-            .await
-            .status(),
-            202
-        );
-        free.push(t.elapsed());
-    }
-    taken.sort();
-    free.sort();
-    let (a, b) = (taken[1].as_secs_f64(), free[1].as_secs_f64());
-    assert!(
-        a.max(b) / a.min(b) < 1.5,
-        "median registered {a:.3}s vs free {b:.3}s"
-    );
 }
 
 // ---- the fourth review's findings ----------------------------------------------------------

@@ -140,8 +140,9 @@ Tables: `instance`.
 
 ## Step 1a: accounts, sessions and tokens
 
-**Built (HAL-1478, HAL-1482):**
+**Built (HAL-1478, HAL-1482, HAL-1433):**
 - `/auth/csrf`, `/auth/signup`, `/auth/verify-email`, `/auth/resend-code`, `/auth/signin`, `/auth/signout`, `/auth/password/forgot`, `/auth/password/reset`;
+- `/auth/step-up` (`{ password }` → `{ step_up_id, expires_at }`; the Step 1a form of step-up, replaced by the passkey ceremony in Step 1b);
 - `/me`, `/user/security-events`.
 
 The OpenAPI document is the authority for their exact shapes. One addition to the table below: `GET /auth/csrf` → `{ token }`, the CSRF token for web clients (see docs/ARCHITECTURE.md, Accounts and sessions). GitHub sign-in, the device flow and tokens are still to come in this step.
@@ -245,9 +246,11 @@ Tables: `org`, `membership`, `invite`, `team`, `team_member`, `repo_grant`, `org
 
 ## Step 2: push and pull, and code on real data
 
+**Built ahead of the rest of this step (HAL-1433):** `POST /repos` (without `ci_template`, which arrives with actions in Step 5), `GET` and `DELETE /repos/{owner}/{repo}`, `POST /repos/{owner}/{repo}/restore`, and `GET /users/{username}/repos`. Repositories carry `viewer.can` (`read`, `push`, `admin`) and `clone_urls.https`; the counts, languages and "on main" block arrive with the code API (HAL-1492).
+
 | Method | Path | Request → Response | Screens |
 |---|---|---|---|
-| POST | `/repos` | `{ owner, name, description, visibility, init_readme, ci_template? }` → repo | new repository dialog, repo-new |
+| POST | `/repos` | `{ owner, name, description, visibility, init_readme, default_branch?, ci_template? }` → repo | new repository dialog, repo-new |
 | POST | `/repos/import` | `{ owner, name, url, credentials? }` → import job (a notification on completion) | repo-new |
 | GET | `/repos/{owner}/{repo}` | repo with counts, languages, clone URLs, latest release, "on main" block (ci, review, rules), setup checklist when empty, `viewer` (starred, watching, role) | repo, mobile repo |
 | PATCH | `/repos/{owner}/{repo}` | settings (a visibility change needs step-up): name (rename redirects), description, website, topics, visibility, default_branch, features, merge methods, delete_branch_after_merge, auto_rebase_stacks, merge_queue | settings-general |

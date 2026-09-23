@@ -44,6 +44,33 @@ impl WebClient {
         format!("{}{}", self.base, path)
     }
 
+    /// This browser's CSRF token, fetched once.
+    pub async fn csrf(&self) -> String {
+        self.csrf_token().await
+    }
+
+    /// Any method, with the CSRF header and extra headers (e.g. `x-lorx-step-up`).
+    pub async fn send_with(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<Value>,
+        headers: &[(&str, String)],
+    ) -> Response {
+        let token = self.csrf_token().await;
+        let mut req = self
+            .http
+            .request(method, self.url(path))
+            .header("x-csrf-token", token);
+        if let Some(b) = body {
+            req = req.json(&b);
+        }
+        for (k, v) in headers {
+            req = req.header(*k, v);
+        }
+        req.send().await.expect("request")
+    }
+
     async fn csrf_token(&self) -> String {
         if let Some(t) = self.csrf.lock().expect("csrf lock").clone() {
             return t;

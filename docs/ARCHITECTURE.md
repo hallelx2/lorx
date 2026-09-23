@@ -191,3 +191,37 @@ Built in Step 1a (HAL-1478, HAL-1482).
 **Audit.** Every auth request is audited in `audit_events` with its request id. A handler writes exactly one event. A request refused before its handler ran (rate limit, CSRF, validation) gets `auth.<endpoint>_rejected` with the status and error code from `audit::fallback`, at most once per endpoint, source and error per minute, so a flood keeps its first row instead of filling the table. The table is append-only; a background job deletes rows older than `auth.audit_retention_days` (365 by default). You can read your own events at `GET /api/v1/user/security-events`.
 
 **Mail.** `mail.provider` is `log` (the default for self-hosting) or `resend` (`mail.resend_api_key`, `mail.from`). Links in emails point at `web_url`.
+
+## Authorization and repositories
+
+Built for Step 2's first issue (HAL-1433), ahead of the rest of Step 2, because tokens and git over HTTPS need real repositories.
+
+**One decision point.** Every endpoint and, from HAL-1431, the git transport asks `authz::permit(principal, action, resource)` and nothing else.
+- `Principal` is the caller: anonymous, or a browser session today. Tokens join in HAL-1481 and can only narrow what their user may do.
+- `Action` is read or write per area (code, change requests, issues, runs, releases), admin, or creating a repository under an account.
+- Organisations, teams and roles (Step 1c) change who may do what inside `permit`, not in handlers.
+
+**404, not 403, for what you may not see.** A private repository, or a deleted one you do not own, answers exactly like a missing one, anonymous callers included. 403 means you can see it but may not do that; 401 means an anonymous caller tried to change something public. The git transport will answer an anonymous 404 with a credentials challenge, for missing repositories too, so the challenge leaks nothing.
+
+**Repositories.**
+- Rows live in `repos`, unique per owner by lowercase name, enforced by the database.
+- Git data lives at `<data>/repos/<id>.git`, keyed by id so renames and transfers never move files.
+- **A crash can leave garbage, never a lie, and nothing is deleted on a guess.**
+  - Creating: the git directory is made in the scratch directory with a `lorx-creating` marker, renamed into place, then the row is written, then the marker removed.
+  - Purging: the row is claimed in one conditional delete, the directory renamed to `<id>.git.purging`, then removed.
+  - The hourly sweep removes only what those steps prove abandoned: `.purging` directories, and marked directories with no row once `repos.orphan_grace_secs` old. A directory with no row and no marker is logged and left alone, because it most likely means the server is pointed at the wrong database.
+  - A restore that races a purge therefore either wins with its data intact or finds the repository gone.
+- Names and usernames are ASCII and matched by ASCII case only, and one `.git` suffix is accepted, so nothing else resolves to a repository.
+- New repositories get an empty template (no sample hooks), `receive.fsckObjects` and a reflog on every ref.
+- `init_readme` commits a README as the account, with a `users.noreply` address, never their real email.
+- The server runs git 2.45 or later (for `--ref-format`) with no system or global config and no prompts, whoever it runs as. Commands on a repository name it with `GIT_DIR`, so a damaged repository directory can never resolve to an enclosing checkout.
+- "Empty" is read from the refs on disk (new repositories use the files ref backend), so listing repositories starts no processes.
+- **Deleting** is soft: the repository disappears for everyone but its owner, keeps its name, and can be restored for `repos.restore_days` (30), after which the hourly job purges it. `permit` allows only reading and restoring a deleted repository: no pushes and no settings, whatever a handler forgets to check.
+- A missing repository and one you may not see get the same response, byte for byte apart from the request id, built by one function.
+
+**Step-up.** Risky actions (deleting a repository now; tokens, keys and more as they land) need proof the person at the session just re-authenticated:
+- `POST /auth/step-up` with the password returns a `step_up_id`, valid for 5 minutes and for that session only, sent back as `x-lorx-step-up`;
+- a session less than 5 minutes old counts as stepped up already;
+- every attempt reserves a hit on its limit (5 per 15 minutes) and on the account's sign-in lockout before the password is checked, so a parallel burst cannot outrun either, and a stolen session gets no separate place to guess; a correct password gives both back, so only failures count; refused attempts reach the owner's security log at most once a minute;
+- tokens can never step up, so no token can perform a risky action;
+- passkeys replace the password here in Step 1b.

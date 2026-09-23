@@ -53,6 +53,7 @@ pub struct Config {
     pub log: LogConfig,
     pub auth: AuthConfig,
     pub mail: MailConfig,
+    pub repos: RepoConfig,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -85,6 +86,30 @@ pub struct AuthConfig {
     /// Codes one pending sign-up may be sent in total.
     pub max_code_sends: i32,
     pub audit_retention_days: i64,
+    /// How long a step-up (re-entering the password before a risky action) stays valid.
+    pub step_up_ttl_secs: i64,
+    /// A session this fresh counts as stepped up already: someone who just signed in has just
+    /// proven who they are.
+    pub step_up_grace_secs: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RepoConfig {
+    /// How long a deleted repository can be restored before it and its git data are removed.
+    pub restore_days: i64,
+    /// A repository directory with no row is removed once it is this old (so a create in
+    /// progress is never swept).
+    pub orphan_grace_secs: u64,
+}
+
+impl Default for RepoConfig {
+    fn default() -> Self {
+        Self {
+            restore_days: 30,
+            orphan_grace_secs: 3600,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -121,6 +146,8 @@ impl Default for AuthConfig {
             signup_ttl_hours: 24,
             max_code_sends: 5,
             audit_retention_days: 365,
+            step_up_ttl_secs: 300,
+            step_up_grace_secs: 300,
         }
     }
 }
@@ -166,6 +193,7 @@ impl Default for Config {
             log: LogConfig::default(),
             auth: AuthConfig::default(),
             mail: MailConfig::default(),
+            repos: RepoConfig::default(),
         }
     }
 }
@@ -201,6 +229,15 @@ impl Config {
     }
 
     /// Where links in emails point: the web app.
+    /// Where this server is reached (API and git): `public_url`, or the listen address.
+    pub fn public_base(&self) -> String {
+        self.public_url
+            .clone()
+            .unwrap_or_else(|| format!("http://{}", self.listen))
+            .trim_end_matches('/')
+            .to_owned()
+    }
+
     pub fn web_base(&self) -> String {
         self.web_url
             .clone()

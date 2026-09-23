@@ -248,6 +248,65 @@
         }
       }
     },
+    "/api/v1/auth/step-up": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Confirms it's you before a risky action (deleting a repository, creating a token, …).\nValid for 5 minutes, for this session only.",
+        "operationId": "step_up",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StepUpRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StepUp"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in, or `invalid_credentials`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`no_password`: the account has no password to confirm with",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/auth/verify-email": {
       "post": {
         "tags": [
@@ -380,6 +439,253 @@
         }
       }
     },
+    "/api/v1/repos": {
+      "post": {
+        "tags": [
+          "repos"
+        ],
+        "summary": "Creates a repository. It can be pushed to at once.",
+        "operationId": "create",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewRepoRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RepoOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "You cannot create repositories under that owner",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`conflict`: the owner already has a repository with that name",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/repos/{owner}/{repo}": {
+      "get": {
+        "tags": [
+          "repos"
+        ],
+        "summary": "A repository. Private ones are 404 unless you can see them; deleted ones only to their\nowner, with `deleted_at` set.",
+        "operationId": "get",
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "repo",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RepoOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "repos"
+        ],
+        "summary": "Deletes a repository. It can be restored for 30 days, then it and its git data are removed.\nNeeds step-up.",
+        "operationId": "delete",
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "repo",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "403": {
+            "description": "`step_up_required`, or not yours",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Already deleted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/repos/{owner}/{repo}/restore": {
+      "post": {
+        "tags": [
+          "repos"
+        ],
+        "summary": "Restores a deleted repository within its restore window.",
+        "operationId": "restore",
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "repo",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RepoOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Not deleted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/user/security-events": {
       "get": {
         "tags": [
@@ -436,6 +742,71 @@
           }
         }
       }
+    },
+    "/api/v1/users/{username}/repos": {
+      "get": {
+        "tags": [
+          "repos"
+        ],
+        "summary": "An account's repositories, newest first: public ones, plus private ones when they are yours.",
+        "operationId": "list_for_user",
+        "parameters": [
+          {
+            "name": "username",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `next_cursor` of the previous page.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Up to 100; 30 by default.",
+            "required": false,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int64",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RepoList"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -462,6 +833,18 @@
           "status": {
             "type": "string",
             "description": "`ok` or `failing`. Causes are logged, not returned."
+          }
+        }
+      },
+      "CloneUrls": {
+        "type": "object",
+        "required": [
+          "https"
+        ],
+        "properties": {
+          "https": {
+            "type": "string",
+            "description": "`https://<host>/{owner}/{repo}.git`"
           }
         }
       },
@@ -663,6 +1046,168 @@
           }
         }
       },
+      "NewRepoRequest": {
+        "type": "object",
+        "required": [
+          "name",
+          "visibility"
+        ],
+        "properties": {
+          "default_branch": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`main` by default."
+          },
+          "description": {
+            "type": "string"
+          },
+          "init_readme": {
+            "type": "boolean",
+            "description": "Start with a README.md commit on the default branch."
+          },
+          "name": {
+            "type": "string"
+          },
+          "owner": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The account to create it under; you by default. Organisations arrive in Step 1c."
+          },
+          "visibility": {
+            "type": "string",
+            "description": "`public` or `private`"
+          }
+        }
+      },
+      "RepoList": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RepoOut"
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "RepoOut": {
+        "type": "object",
+        "required": [
+          "id",
+          "owner",
+          "name",
+          "full_name",
+          "description",
+          "visibility",
+          "default_branch",
+          "empty",
+          "clone_urls",
+          "created_at",
+          "updated_at",
+          "viewer"
+        ],
+        "properties": {
+          "clone_urls": {
+            "$ref": "#/components/schemas/CloneUrls"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "default_branch": {
+            "type": "string"
+          },
+          "deleted_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Set when deleted; restorable until `restorable_until`."
+          },
+          "description": {
+            "type": "string"
+          },
+          "empty": {
+            "type": "boolean",
+            "description": "True until something is pushed."
+          },
+          "full_name": {
+            "type": "string",
+            "description": "`owner/name`"
+          },
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "owner": {
+            "$ref": "#/components/schemas/RepoOwner"
+          },
+          "restorable_until": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "viewer": {
+            "$ref": "#/components/schemas/RepoViewer"
+          },
+          "visibility": {
+            "type": "string",
+            "description": "`public` or `private`"
+          }
+        }
+      },
+      "RepoOwner": {
+        "type": "object",
+        "required": [
+          "id",
+          "username"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "username": {
+            "type": "string"
+          }
+        }
+      },
+      "RepoViewer": {
+        "type": "object",
+        "required": [
+          "can"
+        ],
+        "properties": {
+          "can": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "What you may do: `read`, `push`, `admin`."
+          }
+        }
+      },
       "ResetRequest": {
         "type": "object",
         "required": [
@@ -817,6 +1362,34 @@
             "description": "Required for a team account."
           },
           "username": {
+            "type": "string"
+          }
+        }
+      },
+      "StepUp": {
+        "type": "object",
+        "required": [
+          "step_up_id",
+          "expires_at"
+        ],
+        "properties": {
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "step_up_id": {
+            "type": "string",
+            "description": "Send this in the `x-lorx-step-up` header when retrying the risky action."
+          }
+        }
+      },
+      "StepUpRequest": {
+        "type": "object",
+        "required": [
+          "password"
+        ],
+        "properties": {
+          "password": {
             "type": "string"
           }
         }

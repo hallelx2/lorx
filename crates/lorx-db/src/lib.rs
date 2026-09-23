@@ -13,12 +13,14 @@ mod accounts;
 pub mod admin;
 mod entity;
 mod migration;
+mod repos;
 mod store;
 
 pub use accounts::{
     NewAuditEvent, NewPendingSignup, NewSession, PendingSignup, key as normalise_key,
 };
 pub use migration::Migrator;
+pub use repos::NewRepo;
 pub use store::{Backend, Error, Store};
 
 /// A new primary key: a ULID as 26 characters of Crockford base32, sortable by creation time.

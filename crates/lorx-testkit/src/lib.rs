@@ -26,6 +26,9 @@ use tokio::{net::TcpListener, sync::oneshot, task::JoinHandle};
 pub use git::{Git, require_git};
 pub use web::WebClient;
 
+/// The password [`TestServer::sign_up`] gives every account.
+pub const TEST_PASSWORD: &str = "a sensible passphrase";
+
 /// The Postgres admin URL, when the Postgres side of the test matrix is on.
 pub fn postgres_admin_url() -> Option<String> {
     std::env::var("LORX_TEST_PG_URL")
@@ -178,6 +181,47 @@ impl TestServer {
     /// A browser: keeps cookies and sends the CSRF header on unsafe requests.
     pub fn web(&self) -> WebClient {
         WebClient::new(self.base_url())
+    }
+
+    /// Signs up and verifies `username` (email `<username>@lorx.test`, password
+    /// [`TEST_PASSWORD`]) and returns the signed-in browser.
+    pub async fn sign_up(&self, username: &str) -> WebClient {
+        let web = self.web();
+        let email = format!("{username}@lorx.test");
+        let res = web
+            .post(
+                "/api/v1/auth/signup",
+                serde_json::json!({ "kind": "personal", "name": username, "username": username, "email": email,
+                                    "password": TEST_PASSWORD, "plan": "self", "accept_terms": true }),
+            )
+            .await;
+        assert_eq!(
+            res.status(),
+            202,
+            "sign up {username}: {}",
+            res.text().await.unwrap_or_default()
+        );
+        let mail = self
+            .mail
+            .wait_for(&email, std::time::Duration::from_secs(5), |m| {
+                m.subject.contains("is your Lorx code")
+            })
+            .await
+            .expect("sign-up code");
+        let code: String = mail.subject.chars().take(6).collect();
+        let res = web
+            .post(
+                "/api/v1/auth/verify-email",
+                serde_json::json!({ "email": email, "code": code }),
+            )
+            .await;
+        assert_eq!(
+            res.status(),
+            200,
+            "verify {username}: {}",
+            res.text().await.unwrap_or_default()
+        );
+        web
     }
 
     /// An HTTP client that keeps cookies, as a browser would.
