@@ -40,7 +40,9 @@ pub struct SignatureOut {
     pub reason: String,
     /// `SHA256:…`, for SSH signatures.
     pub key_fingerprint: Option<String>,
-    /// The account the signing key belongs to, when it is registered here.
+    /// The account that signed: set only when `verified`. A registered key alone does not
+    /// name a signer, since nothing stops an account from registering someone else's public
+    /// key; the committer's email address on that account does.
     pub signer: Option<String>,
     /// The email address the signature is checked against (the committer's or tagger's).
     #[serde(skip)]
@@ -142,13 +144,13 @@ pub async fn resolve<'a>(
             s.reason = "unknown_key".into();
             continue;
         };
-        s.signer = Some(username.clone());
         if !key.usage.signs() {
             s.reason = "not_signing_key".into();
         } else if !addresses.contains(&s.email.to_lowercase()) {
             s.reason = "email_mismatch".into();
         } else {
             s.verified = true;
+            s.signer = Some(username.clone());
         }
     }
     Ok(())

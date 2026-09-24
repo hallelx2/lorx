@@ -221,6 +221,46 @@ async fn adding_a_key_needs_step_up_and_a_session() {
         )
         .await;
     assert_eq!(code(res).await.1, "step_up_required");
+    // With step-up it is allowed, and the owner is told: the key can now push.
+    let step: Value = anna
+        .post(
+            "/api/v1/auth/step-up",
+            json!({ "password": lorx_testkit::TEST_PASSWORD }),
+        )
+        .await
+        .json()
+        .await
+        .unwrap();
+    let res = anna
+        .send_with(
+            Method::PATCH,
+            &format!("/api/v1/user/keys/{id}"),
+            Some(json!({ "usage": "both" })),
+            &[(
+                "x-lorx-step-up",
+                step["step_up_id"].as_str().unwrap().to_owned(),
+            )],
+        )
+        .await;
+    assert_eq!(res.status(), 200);
+    // Mail goes out in the background: wait for it.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        let told = server
+            .mail
+            .sent()
+            .into_iter()
+            .filter(|m| m.to == "anna@lorx.test" && m.subject.contains("SSH key was added"))
+            .count();
+        if told == 2 {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "once when added, once when it could push: {told}"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
     // Renaming is not.
     let res = anna
         .send(
@@ -413,6 +453,10 @@ async fn signed_commits_and_tags_are_verified_against_registered_keys() {
         (s["verified"].as_bool(), s["reason"].as_str()),
         (Some(false), Some("email_mismatch"))
     );
+    assert!(
+        s["signer"].is_null(),
+        "an unverified signature names no one: anyone can register a public key"
+    );
     // Changed after signing.
     let s = signature_of(&anna, &forged).await;
     assert_eq!(
@@ -439,6 +483,22 @@ async fn signed_commits_and_tags_are_verified_against_registered_keys() {
     assert_eq!(by_sha(&signed)["verified"], true);
     assert!(by_sha(&unsigned).is_null());
     assert_eq!(by_sha(&elsewhere)["reason"], "email_mismatch");
+
+    // Blame names the same commits, resolved the same way.
+    let blame: Value = anna
+        .get("/api/v1/repos/anna/app/blame?ref=main&path=signed.txt")
+        .await
+        .json()
+        .await
+        .unwrap();
+    let blamed = blame["commits"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["sha"] == signed.as_str())
+        .unwrap();
+    assert_eq!(blamed["signature"]["verified"], true, "{blame}");
+    assert_eq!(blamed["signature"]["signer"], "anna");
 
     // Tags: the signed one is verified, the unsigned one has no signature.
     let tags: Value = anna

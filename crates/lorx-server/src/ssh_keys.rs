@@ -44,13 +44,17 @@ pub enum KeyError {
     Unsupported(String),
 }
 
-/// Markers of private key formats: OpenSSH, PEM (PKCS#1, PKCS#8, SEC1), PuTTY and SSH2.
+/// The headers private key formats start a line with: OpenSSH and PEM (PKCS#1, PKCS#8,
+/// SEC1: `-----BEGIN … PRIVATE KEY-----`), SSH2 (`---- BEGIN SSH2 ENCRYPTED PRIVATE KEY ----`)
+/// and PuTTY (`PuTTY-User-Key-File-N:`). Only whole header lines count: a public key's
+/// free-text comment may say "private key" and still be a public key.
 fn looks_private(text: &str) -> bool {
-    let upper = text.to_ascii_uppercase();
-    upper.contains("PRIVATE KEY")
-        || upper.contains("PUTTY-USER-KEY-FILE")
-        || upper.contains("BEGIN SSH2 ENCRYPTED PRIVATE KEY")
-        || ssh_key::PrivateKey::from_openssh(text.trim()).is_ok()
+    text.lines().map(str::trim).any(|line| {
+        let upper = line.to_ascii_uppercase();
+        (upper.starts_with("-----BEGIN ") || upper.starts_with("---- BEGIN "))
+            && upper.contains("PRIVATE KEY")
+            || upper.starts_with("PUTTY-USER-KEY-FILE-")
+    }) || ssh_key::PrivateKey::from_openssh(text.trim()).is_ok()
 }
 
 /// Parses and checks one public key in OpenSSH form.
@@ -113,6 +117,20 @@ mod tests {
         assert!(k.fingerprint.starts_with("SHA256:"));
         assert_eq!(k.algorithm, "ssh-ed25519");
         assert_eq!(k.comment, "anna@laptop");
+    }
+
+    #[test]
+    fn a_comment_that_mentions_a_private_key_does_not_make_one() {
+        let k = parse(&format!(
+            "{} my private key laptop",
+            &ED[..ED.rfind(' ').unwrap()]
+        ));
+        assert_eq!(k.unwrap().comment, "my private key laptop");
+        let k = parse(&format!(
+            "{} -----BEGIN PRIVATE KEY-----",
+            &ED[..ED.rfind(' ').unwrap()]
+        ));
+        assert!(k.is_ok(), "only a line that starts with the header is one");
     }
 
     #[test]

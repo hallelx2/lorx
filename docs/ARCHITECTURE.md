@@ -450,6 +450,8 @@ Built in Step 1b (HAL-1485): public keys on accounts, and the "Verified" badge o
    - the key is registered for signing;
    - the key's account has the committer's (or tagger's) email address, as a verified address or its no-reply address.
 
+`signer` names the account only when the signature is verified. Nothing stops an account from registering somebody else's public key, so the key alone vouches for no one; the committer's address on the account does. Tag signatures, which never change for a tag object, are remembered by object id so tag listings do not re-verify them.
+
 Otherwise `reason` says why not: `unknown_key`, `not_signing_key`, `email_mismatch`, `bad_signature`, `unsupported_format` (OpenPGP and X.509: Lorx holds no GPG keys yet) or `malformed`. Because this is resolved on every read, removing a key or changing its use shows at once.
 
 **Tests** use keys from `ssh-keygen` and signatures from git itself (`gpg.format=ssh`), pushed over HTTPS. git's own `verify-commit` must agree with Lorx about which signatures are sound, a forged commit included.

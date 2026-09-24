@@ -236,28 +236,7 @@ pub async fn create(
         json!({ "key": key.id, "name": key.title, "usage": key.usage.as_str(), "fingerprint": key.fingerprint }),
     )
     .await;
-    // A new way to push as this account: tell its owner, in case it was not them.
-    if let Some(primary) = state
-        .store
-        .emails_of(&user.id)
-        .await?
-        .into_iter()
-        .find(|e| e.primary)
-    {
-        let mail = templates::ssh_key_added(
-            &primary.address,
-            &key.title,
-            &key.fingerprint,
-            key.usage.as_str(),
-            &state.config.web_base(),
-        );
-        let mailer = state.mailer.clone();
-        tokio::spawn(async move {
-            if let Err(e) = mailer.send(mail).await {
-                tracing::error!(error = %e, "sending mail failed");
-            }
-        });
-    }
+    notify_key_added(&state, &user.id, &key).await?;
     Ok((StatusCode::CREATED, Json(key_out(key))))
 }
 
@@ -322,6 +301,10 @@ pub async fn update(
         json!({ "key": updated.id, "name": updated.title, "usage": updated.usage.as_str(), "was": { "name": key.title, "usage": key.usage.as_str() } }),
     )
     .await;
+    // Now a way to push as this account: tell its owner, as adding a key does.
+    if updated.usage.authenticates() && !key.usage.authenticates() {
+        notify_key_added(&state, &user.id, &updated).await?;
+    }
     Ok(Json(key_out(updated)))
 }
 
@@ -361,4 +344,30 @@ pub async fn delete(
     )
     .await;
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// A new way to push or sign as this account: tell its owner, in case it was not them.
+async fn notify_key_added(state: &AppState, user_id: &str, key: &SshKey) -> ApiResult<()> {
+    if let Some(primary) = state
+        .store
+        .emails_of(user_id)
+        .await?
+        .into_iter()
+        .find(|e| e.primary)
+    {
+        let mail = templates::ssh_key_added(
+            &primary.address,
+            &key.title,
+            &key.fingerprint,
+            key.usage.as_str(),
+            &state.config.web_base(),
+        );
+        let mailer = state.mailer.clone();
+        tokio::spawn(async move {
+            if let Err(e) = mailer.send(mail).await {
+                tracing::error!(error = %e, "sending mail failed");
+            }
+        });
+    }
+    Ok(())
 }

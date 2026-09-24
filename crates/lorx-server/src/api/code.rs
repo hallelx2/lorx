@@ -658,6 +658,8 @@ pub async fn blame(
         code::blame(r, id, &path)
     })
     .await?;
+    let mut out = out;
+    resolve_commits(&state, out.commits.iter_mut()).await?;
     Ok(Json(out))
 }
 

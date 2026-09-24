@@ -369,6 +369,7 @@ pub fn refs(
     let q = q.map(str::to_lowercase);
     let mut out = Vec::new();
     for reference in iter {
+        budget::check()?;
         let Ok(mut reference) = reference else {
             continue;
         };
@@ -411,12 +412,33 @@ pub fn refs(
     Ok(out)
 }
 
+/// Tag objects never change, so neither does what their signatures say: remembered by object
+/// id, so listing a repository's tags does not verify every signature on every request.
+/// Bounded; forgotten wholesale when full.
+static TAG_SIGNATURES: std::sync::LazyLock<
+    std::sync::Mutex<HashMap<ObjectId, Option<crate::signatures::SignatureOut>>>,
+> = std::sync::LazyLock::new(Default::default);
+const TAG_SIGNATURES_MAX: usize = 50_000;
+
 /// An annotated tag's signature, checked against the tagger's address.
 fn tag_signature(
     repo: &Repository,
     reference: &gix::Reference<'_>,
 ) -> Option<crate::signatures::SignatureOut> {
     let id = reference.target().try_id()?.to_owned();
+    if let Some(known) = TAG_SIGNATURES.lock().expect("tag signatures").get(&id) {
+        return known.clone();
+    }
+    let checked = check_tag_signature(repo, id);
+    let mut cache = TAG_SIGNATURES.lock().expect("tag signatures");
+    if cache.len() >= TAG_SIGNATURES_MAX {
+        cache.clear();
+    }
+    cache.insert(id, checked.clone());
+    checked
+}
+
+fn check_tag_signature(repo: &Repository, id: ObjectId) -> Option<crate::signatures::SignatureOut> {
     let object = repo.find_object(id).ok()?;
     if object.kind != gix::object::Kind::Tag {
         return None;

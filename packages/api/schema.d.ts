@@ -1444,7 +1444,11 @@ export interface components {
              *     - `malformed`: the signature could not be read.
              */
             reason: string;
-            /** @description The account the signing key belongs to, when it is registered here. */
+            /**
+             * @description The account that signed: set only when `verified`. A registered key alone does not
+             *     name a signer, since nothing stops an account from registering someone else's public
+             *     key; the committer's email address on that account does.
+             */
             signer?: string | null;
             /**
              * @description The signature is valid, the key is registered for signing, and its account has the
