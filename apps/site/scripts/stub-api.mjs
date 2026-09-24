@@ -112,6 +112,19 @@ export function startStubApi(port) {
       stepUps.add(id);
       return res.end(JSON.stringify({ step_up_id: id, expires_at: new Date(Date.now() + 300_000).toISOString() }));
     }
+    // Reset links: "stub-good" works (once), "stub-used" has been used.
+    if (route === "POST /auth/password/reset") {
+      if (payload.token !== "stub-good" || mode.resetUsed) {
+        return error(res, 400, "invalid_token", "That reset link has expired or was already used.");
+      }
+      if (typeof payload.password !== "string" || payload.password.length < 8) {
+        res.statusCode = 422;
+        return res.end(JSON.stringify({ error: { code: "validation_failed", message: "Check the highlighted fields.", request_id: "req_stub", fields: { password: "Use at least 8 characters." } } }));
+      }
+      mode.resetUsed = true;
+      res.statusCode = 204;
+      return res.end();
+    }
     // GitHub's step-up round trip, without GitHub: straight back with a confirmation.
     if (route === "GET /auth/github/start" && url.searchParams.get("intent") === "step_up") {
       const id = `su_stub_github_${stepUps.size + 1}`;

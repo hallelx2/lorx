@@ -226,93 +226,250 @@ impl Mailer for SmtpMailer {
     }
 }
 
-/// The messages Lorx sends. Plain text first (it is what most people read in a notification),
-/// with a simple branded HTML part.
+/// The messages Lorx sends: a plain-text part (what most notifications show) and an HTML part
+/// built for how Gmail, Apple Mail and Outlook render mail.
+///
+/// Gmail keeps only inline styles and drops web fonts, SVG and most of CSS, so the HTML is
+/// tables with inline styles, system fonts, hex colours taken from the brand tokens
+/// (apps/site/design-source/brand-spec.md), and a PNG logo served by the site. Buttons are
+/// tables, so they show even with images off, and every button has its link written out below
+/// it. Every link points at a page the web app serves.
 pub mod templates {
     use super::Email;
 
-    fn html(title: &str, body: &str) -> String {
-        format!(
-            r#"<!doctype html><html><body style="margin:0;background:#f6f7f8;font-family:Geist,-apple-system,Segoe UI,Roboto,sans-serif;color:#1d1f21">
-<div style="max-width:480px;margin:32px auto;background:#fff;border:1px solid #e6e8ea;border-radius:16px;padding:28px">
-<div style="font-weight:700;font-size:18px;color:#1f8a5b;margin-bottom:18px">lorx</div>
-<h1 style="font-size:20px;margin:0 0 12px">{title}</h1>{body}
-<p style="color:#6b7280;font-size:13px;margin-top:24px">If you didn't expect this email, you can ignore it.</p>
-</div></body></html>"#
-        )
-    }
+    // Brand tokens (light theme), converted from the site's oklch values.
+    const INK: &str = "#1e1e1e"; // --fg
+    const MUTED: &str = "#606f74"; // --muted
+    const BORDER: &str = "#e2ecec"; // --border
+    const ACCENT: &str = "#008d51"; // --accent, Lorx green
+    const TINT: &str = "#eef9f4"; // --tint, mint panels
+    const TINT_EDGE: &str = "#cfe9dc";
+    const PAGE: &str = "#f3f6f5";
+    const WHITE: &str = "#ffffff";
+    const SANS: &str =
+        "-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif";
+    const MONO: &str = "ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace";
 
     fn escape(s: &str) -> String {
         s.replace('&', "&amp;")
             .replace('<', "&lt;")
             .replace('>', "&gt;")
             .replace('"', "&quot;")
+            .replace('\'', "&#39;")
     }
 
-    pub fn signup_code(to: &str, name: &str, code: &str, minutes: i64) -> Email {
+    /// The web app's address, without a trailing slash.
+    fn base(web: &str) -> &str {
+        web.trim_end_matches('/')
+    }
+
+    fn p(html: &str) -> String {
+        format!(r#"<p style="margin:0 0 16px;font:400 15px/1.6 {SANS};color:{INK};">{html}</p>"#)
+    }
+
+    fn small(html: &str) -> String {
+        format!(r#"<p style="margin:0 0 12px;font:400 13px/1.55 {SANS};color:{MUTED};">{html}</p>"#)
+    }
+
+    fn link(href: &str, label: &str) -> String {
+        format!(
+            r#"<a href="{}" style="color:{ACCENT};text-decoration:underline;">{}</a>"#,
+            escape(href),
+            escape(label)
+        )
+    }
+
+    /// A button made of a table (it shows with images off), with its link written out below.
+    fn button(href: &str, label: &str) -> String {
+        let h = escape(href);
+        format!(
+            r#"<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:8px 0 12px;"><tr>
+<td bgcolor="{ACCENT}" style="border-radius:999px;background:{ACCENT};">
+<a href="{h}" style="display:inline-block;padding:12px 22px;font:600 15px/1 {SANS};color:#ffffff;text-decoration:none;border-radius:999px;">{}</a>
+</td></tr></table>
+<p style="margin:0 0 20px;font:400 12px/1.5 {SANS};color:{MUTED};word-break:break-all;">Or open this link: <a href="{h}" style="color:{MUTED};">{h}</a></p>"#,
+            escape(label)
+        )
+    }
+
+    /// A one-time code in a mint panel, large and spaced so it is easy to read and copy.
+    fn code_panel(code: &str) -> String {
+        format!(
+            r#"<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:4px 0 20px;"><tr>
+<td align="center" bgcolor="{TINT}" style="background:{TINT};border:1px solid {TINT_EDGE};border-radius:12px;padding:18px 12px;">
+<span style="font:600 30px/1.2 {MONO};letter-spacing:8px;color:{INK};">{}</span>
+</td></tr></table>"#,
+            escape(code)
+        )
+    }
+
+    /// A short list of names (access tokens) in monospace.
+    fn chips(items: &[String]) -> String {
+        let rows: String = items
+            .iter()
+            .enumerate()
+            .map(|(i, t)| {
+                let line = if i == 0 { "0" } else { "1px solid" };
+                format!(
+                    r#"<tr><td style="padding:8px 12px;border-top:{line} {BORDER};font:500 13px/1.4 {MONO};color:{INK};">{}</td></tr>"#,
+                    escape(t)
+                )
+            })
+            .collect();
+        format!(
+            r#"<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:0 0 16px;border:1px solid {BORDER};border-radius:10px;border-collapse:separate;">{rows}</table>"#
+        )
+    }
+
+    /// The whole message: preheader, logo, a card with the title and body, and the footer.
+    fn page(web: &str, preheader: &str, title: &str, body: &str, why: &str) -> String {
+        let web = base(web);
+        let site = escape(web);
+        let host = escape(web.split("://").nth(1).unwrap_or(web));
+        // Padding after the preheader keeps Gmail from pulling body text into the preview.
+        let pad = "&#8199;&#847;".repeat(60);
+        format!(
+            r#"<!doctype html>
+<html lang="en" xmlns="http://www.w3.org/1999/xhtml">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light">
+<meta name="supported-color-schemes" content="light">
+<title>{title_e}</title>
+</head>
+<body style="margin:0;padding:0;background:{PAGE};-webkit-text-size-adjust:100%;">
+<div style="display:none;max-height:0;max-width:0;overflow:hidden;opacity:0;mso-hide:all;">{pre}{pad}</div>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="{PAGE}" style="background:{PAGE};">
+<tr><td align="center" style="padding:32px 16px 40px;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:520px;">
+<tr><td style="padding:0 4px 18px;">
+<a href="{site}" style="text-decoration:none;"><img src="{site}/press/lorx-logo-email.png" width="120" height="32" alt="Lorx" style="display:block;border:0;outline:none;height:32px;width:120px;font:600 22px {SANS};color:{INK};"></a>
+</td></tr>
+<tr><td bgcolor="{WHITE}" style="background:{WHITE};border:1px solid {BORDER};border-radius:16px;padding:32px 32px 20px;">
+<h1 style="margin:0 0 18px;font:600 22px/1.3 {SANS};color:{INK};letter-spacing:-0.2px;">{title_e}</h1>
+{body}
+</td></tr>
+<tr><td style="padding:18px 8px 0;font:400 12px/1.6 {SANS};color:{MUTED};">
+{why}<br>
+<a href="{site}" style="color:{MUTED};text-decoration:underline;">{host}</a> &middot; Lorx, the code forge
+</td></tr>
+</table>
+</td></tr>
+</table>
+</body>
+</html>"#,
+            title_e = escape(title),
+            pre = escape(preheader),
+        )
+    }
+
+    pub fn signup_code(to: &str, name: &str, code: &str, minutes: i64, web: &str) -> Email {
+        let body = [
+            p(&format!("Hi {},", escape(name))),
+            p("Enter this code to finish creating your Lorx account:"),
+            code_panel(code),
+            small(&format!(
+                "It works for {minutes} minutes. If you didn't sign up for Lorx, you can ignore this email: no account is created without the code."
+            )),
+        ]
+        .concat();
         Email {
             to: to.into(),
             subject: format!("{code} is your Lorx code"),
             text: format!(
-                "Hi {name},\n\nYour code to finish creating your Lorx account is {code}. It works for {minutes} minutes.\n\nIf you didn't sign up, ignore this email.\n"
+                "Hi {name},\n\nYour code to finish creating your Lorx account is {code}. It works for {minutes} minutes.\n\nIf you didn't sign up, ignore this email: no account is created without the code.\n"
             ),
-            html: Some(html(
+            html: Some(page(
+                web,
+                &format!("Your code is {code}. It works for {minutes} minutes."),
                 "Finish creating your account",
-                &format!(
-                    r#"<p>Hi {},</p><p>Your code is</p><p style="font:600 28px ui-monospace,monospace;letter-spacing:6px;margin:8px 0">{code}</p><p>It works for {minutes} minutes.</p>"#,
-                    escape(name)
-                ),
+                &body,
+                "You're getting this because someone used this address to sign up for Lorx.",
             )),
         }
     }
 
     pub fn account_exists(to: &str, web: &str) -> Email {
+        let w = base(web);
+        let signin = format!("{w}/register#signin");
+        let body = [
+            p("Someone tried to create a Lorx account with this address, which already has one."),
+            p("If it was you, sign in instead. You can reset your password from the sign-in page if you've forgotten it."),
+            button(&signin, "Sign in to Lorx"),
+            small("If it wasn't you, nothing has changed and you can ignore this email."),
+        ]
+        .concat();
         Email {
             to: to.into(),
             subject: "Someone tried to sign up with your email".into(),
             text: format!(
-                "Someone tried to create a Lorx account with this address, which already has one.\n\nIf it was you, sign in at {web}/signin, or reset your password at {web}/forgot-password.\nIf it wasn't, nothing has changed and you can ignore this email.\n"
+                "Someone tried to create a Lorx account with this address, which already has one.\n\nIf it was you, sign in here (you can reset your password from the same page):\n{signin}\n\nIf it wasn't, nothing has changed and you can ignore this email.\n"
             ),
-            html: Some(html(
+            html: Some(page(
+                web,
+                "Your address already has a Lorx account. Sign in instead.",
                 "You already have an account",
-                &format!(
-                    r#"<p>Someone tried to create a Lorx account with this address, which already has one.</p><p>If it was you, <a href="{web}/signin">sign in</a> or <a href="{web}/forgot-password">reset your password</a>.</p>"#
-                ),
+                &body,
+                "You're getting this because someone used this address to sign up for Lorx.",
             )),
         }
     }
 
-    pub fn password_reset(to: &str, link: &str, minutes: i64) -> Email {
+    pub fn password_reset(to: &str, link: &str, minutes: i64, web: &str) -> Email {
+        let body = [
+            p("Use the button to choose a new password for your Lorx account."),
+            button(link, "Choose a new password"),
+            small(&format!(
+                "The link works once, for {minutes} minutes. Choosing a new password signs you out everywhere. If you didn't ask for this, ignore this email: your password stays as it is."
+            )),
+        ]
+        .concat();
         Email {
             to: to.into(),
             subject: "Reset your Lorx password".into(),
             text: format!(
-                "Use this link to choose a new password. It works once, for {minutes} minutes:\n\n{link}\n\nResetting signs you out everywhere.\n"
+                "Use this link to choose a new password. It works once, for {minutes} minutes:\n\n{link}\n\nChoosing a new password signs you out everywhere. If you didn't ask for this, ignore this email.\n"
             ),
-            html: Some(html(
+            html: Some(page(
+                web,
+                &format!("Choose a new password. The link works for {minutes} minutes."),
                 "Reset your password",
-                &format!(
-                    r#"<p><a href="{link}" style="display:inline-block;background:#1f8a5b;color:#fff;padding:10px 16px;border-radius:999px;text-decoration:none;font-weight:600">Choose a new password</a></p><p>The link works once, for {minutes} minutes. Resetting signs you out everywhere.</p>"#
-                ),
+                &body,
+                "You're getting this because someone asked to reset the password of this Lorx account.",
             )),
         }
     }
 
     /// A new sign-in method was linked to the account (e.g. GitHub).
     pub fn identity_linked(to: &str, provider: &str, login: &str, web: &str) -> Email {
+        let w = base(web);
+        let settings = format!("{w}/settings/account");
+        let body = [
+            p(&format!(
+                "The {} account <b>{}</b> can now sign in to your Lorx account.",
+                escape(provider),
+                escape(login)
+            )),
+            small("If this was you, there's nothing to do."),
+            p(&format!(
+                "If it wasn't, sign in, unlink it in {}, and change your password.",
+                link(&settings, "account settings")
+            )),
+        ]
+        .concat();
         Email {
             to: to.into(),
             subject: format!("{provider} was linked to your Lorx account"),
             text: format!(
-                "The {provider} account {login} can now sign in to your Lorx account.\n\nIf this wasn't you, sign in, unlink it at {web}/settings/account, and change your password.\n"
+                "The {provider} account {login} can now sign in to your Lorx account.\n\nIf this wasn't you, sign in, unlink it in account settings, and change your password:\n{settings}\n"
             ),
-            html: Some(html(
+            html: Some(page(
+                web,
+                &format!("{provider} can now sign in to your Lorx account."),
                 &format!("{provider} was linked"),
-                &format!(
-                    r#"<p>The {} account <b>{}</b> can now sign in to your Lorx account.</p><p>If this wasn't you, <a href="{web}/settings/account">unlink it</a> and change your password.</p>"#,
-                    escape(provider),
-                    escape(login)
-                ),
+                &body,
+                "You're getting this because the sign-in methods of your Lorx account changed.",
             )),
         }
     }
@@ -320,36 +477,178 @@ pub mod templates {
     /// `tokens` are the names of the account's active access tokens: a password reset leaves
     /// them working, so the email lists them in case one was the way in.
     pub fn password_changed(to: &str, web: &str, tokens: &[String]) -> Email {
+        let w = base(web);
+        let signin = format!("{w}/register#signin");
+        let token_page = format!("{w}/settings/account#tokens");
         let (text_tokens, html_tokens) = if tokens.is_empty() {
             (String::new(), String::new())
         } else {
             let list: Vec<String> = tokens.iter().map(|t| format!("  - {t}")).collect();
-            let items: String = tokens
-                .iter()
-                .map(|t| format!("<li>{}</li>", escape(t)))
-                .collect();
             (
                 format!(
-                    "\nThese access tokens still work, because a new password does not revoke them:\n{}\nRevoke any you don't recognise at {web}/settings/tokens.\n",
+                    "\nThese access tokens still work, because a new password does not revoke them:\n{}\nRevoke any you don't recognise:\n{token_page}\n",
                     list.join("\n")
                 ),
-                format!(
-                    r#"<p>These access tokens still work, because a new password does not revoke them:</p><ul>{items}</ul><p><a href="{web}/settings/tokens">Revoke any you don't recognise</a>.</p>"#
-                ),
+                [
+                    p("These access tokens still work, because a new password doesn't revoke them:"),
+                    chips(tokens),
+                    p(&format!(
+                        "{} any you don't recognise.",
+                        link(&token_page, "Revoke")
+                    )),
+                ]
+                .concat(),
             )
         };
+        let body = [
+            p("Your password was just changed, and every session was signed out."),
+            p("If this wasn't you, reset it now from the sign-in page:"),
+            button(&signin, "Reset my password"),
+            html_tokens,
+        ]
+        .concat();
         Email {
             to: to.into(),
             subject: "Your Lorx password was changed".into(),
             text: format!(
-                "Your password was just changed and every session was signed out.\n\nIf this wasn't you, reset your password now at {web}/forgot-password.\n{text_tokens}"
+                "Your password was just changed and every session was signed out.\n\nIf this wasn't you, reset your password now from the sign-in page:\n{signin}\n{text_tokens}"
             ),
-            html: Some(html(
+            html: Some(page(
+                web,
+                "Every session was signed out. If this wasn't you, reset your password now.",
                 "Your password was changed",
-                &format!(
-                    r#"<p>Your password was just changed and every session was signed out.</p><p>If this wasn't you, <a href="{web}/forgot-password">reset it now</a>.</p>{html_tokens}"#
-                ),
+                &body,
+                "You're getting this because the password of your Lorx account changed.",
             )),
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        const WEB: &str = "https://lorx.example";
+
+        fn all() -> Vec<Email> {
+            vec![
+                signup_code("a@x.io", "Anna <b>", "123456", 15, WEB),
+                account_exists("a@x.io", WEB),
+                password_reset(
+                    "a@x.io",
+                    "https://lorx.example/reset-password?token=abc",
+                    30,
+                    WEB,
+                ),
+                identity_linked("a@x.io", "GitHub", "anna", WEB),
+                password_changed("a@x.io", WEB, &["laptop".into(), "ci <deploy>".into()]),
+            ]
+        }
+
+        /// Every link a message carries, text and HTML.
+        fn links(e: &Email) -> Vec<String> {
+            let mut out: Vec<String> = e
+                .text
+                .split_whitespace()
+                .filter(|w| w.starts_with("http"))
+                .map(str::to_owned)
+                .collect();
+            let html = e.html.as_deref().unwrap_or("");
+            for part in html.split("href=\"").skip(1) {
+                out.push(part.split('"').next().unwrap().replace("&amp;", "&"));
+            }
+            out
+        }
+
+        #[test]
+        fn every_link_goes_to_a_page_the_web_app_serves() {
+            // The routes the site has (apps/site/src/app), plus the reset page.
+            let served = [
+                "",
+                "/register#signin",
+                "/settings/account",
+                "/settings/account#tokens",
+                "/reset-password",
+            ];
+            for e in all() {
+                for l in links(&e) {
+                    let path = l
+                        .strip_prefix(WEB)
+                        .unwrap_or_else(|| panic!("{l} leaves the site"));
+                    let page = path.split('?').next().unwrap();
+                    assert!(served.contains(&page), "{:?} links to {l}", e.subject);
+                }
+            }
+        }
+
+        #[test]
+        fn names_and_tokens_are_escaped() {
+            let html = all().into_iter().filter_map(|e| e.html).collect::<String>();
+            assert!(!html.contains("Anna <b>"));
+            assert!(html.contains("Anna &lt;b&gt;"));
+            assert!(html.contains("ci &lt;deploy&gt;"));
+        }
+
+        /// Writes every message's HTML to $LORX_EMAIL_PREVIEW_DIR, with the site at
+        /// $LORX_EMAIL_PREVIEW_WEB: `cargo test -p lorx-server --lib email_previews -- --ignored`,
+        /// then `node apps/site/scripts/email-previews.mjs` screenshots them.
+        #[test]
+        #[ignore = "writes preview files; run by hand"]
+        fn email_previews() {
+            let dir = std::env::var("LORX_EMAIL_PREVIEW_DIR").expect("LORX_EMAIL_PREVIEW_DIR");
+            let web = std::env::var("LORX_EMAIL_PREVIEW_WEB").unwrap_or_else(|_| WEB.into());
+            std::fs::create_dir_all(&dir).unwrap();
+            let mail = [
+                (
+                    "signup-code",
+                    signup_code("a@x.io", "Anna", "482916", 15, &web),
+                ),
+                ("account-exists", account_exists("a@x.io", &web)),
+                (
+                    "password-reset",
+                    password_reset(
+                        "a@x.io",
+                        &format!("{web}/reset-password?token=Qm9vZ2llLXRva2VuLWV4YW1wbGU"),
+                        30,
+                        &web,
+                    ),
+                ),
+                (
+                    "identity-linked",
+                    identity_linked("a@x.io", "GitHub", "anna-okafor", &web),
+                ),
+                (
+                    "password-changed",
+                    password_changed(
+                        "a@x.io",
+                        &web,
+                        &["laptop (bit)".into(), "deploy-bot".into()],
+                    ),
+                ),
+            ];
+            for (name, e) in mail {
+                std::fs::write(format!("{dir}/{name}.html"), e.html.unwrap()).unwrap();
+                std::fs::write(
+                    format!("{dir}/{name}.txt"),
+                    format!("Subject: {}\n\n{}", e.subject, e.text),
+                )
+                .unwrap();
+            }
+        }
+
+        #[test]
+        fn gmail_safe_markup() {
+            for e in all() {
+                let html = e.html.unwrap();
+                assert!(
+                    !html.contains("<style"),
+                    "Gmail strips <style> in many views"
+                );
+                assert!(!html.contains(".svg"), "Gmail shows no SVG");
+                assert!(!html.contains("oklch"), "Gmail does not know oklch");
+                assert!(html.contains("lorx-logo-email.png"));
+                assert!(html.contains(r#"alt="Lorx""#));
+                assert!(html.len() < 100_000, "Gmail clips messages over 102 KB");
+            }
         }
     }
 }
