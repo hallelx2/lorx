@@ -89,6 +89,14 @@ impl Store {
             .map(token))
     }
 
+    /// A token of any kind by id, live or not.
+    pub async fn token_by_id(&self, id: &str) -> Result<Option<Token>, Error> {
+        Ok(tokens::Entity::find_by_id(id.to_owned())
+            .one(&self.db)
+            .await?
+            .map(token))
+    }
+
     /// One of `user_id`'s personal access tokens.
     pub async fn token_of(&self, user_id: &str, id: &str) -> Result<Option<Token>, Error> {
         Ok(tokens::Entity::find_by_id(id.to_owned())

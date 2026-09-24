@@ -1142,13 +1142,26 @@ async fn used_and_lapsed_sign_ups_are_cleaned_up() {
     let pending = server.web();
     signup(&pending, "tomi", "tomi@lorx.test").await;
     let code = latest_code(&server, "tomi@lorx.test").await;
+    // The server's own hourly sweep also runs at start and may get there first, so count
+    // what is left rather than who removed it: at most the used one goes, and after a sweep
+    // nothing stale remains.
     let removed = server
         .state
         .store
         .delete_stale_pending_signups()
         .await
         .unwrap();
-    assert_eq!(removed, 1, "only the used one");
+    assert!(removed <= 1, "only the used one, got {removed}");
+    assert_eq!(
+        server
+            .state
+            .store
+            .delete_stale_pending_signups()
+            .await
+            .unwrap(),
+        0,
+        "nothing stale left"
+    );
     assert_eq!(
         verify(&pending, "tomi@lorx.test", &code).await.status(),
         200,
@@ -1167,6 +1180,15 @@ async fn used_and_lapsed_sign_ups_are_cleaned_up() {
         (StatusCode::BAD_REQUEST, "invalid_code".into()),
         "a lapsed sign-up cannot be verified"
     );
+    assert!(
+        lapsed
+            .state
+            .store
+            .delete_stale_pending_signups()
+            .await
+            .unwrap()
+            <= 1
+    );
     assert_eq!(
         lapsed
             .state
@@ -1174,7 +1196,8 @@ async fn used_and_lapsed_sign_ups_are_cleaned_up() {
             .delete_stale_pending_signups()
             .await
             .unwrap(),
-        1
+        0,
+        "the lapsed one is gone"
     );
 }
 

@@ -251,6 +251,11 @@ Tables: `org`, `membership`, `invite`, `team`, `team_member`, `repo_grant`, `org
 
 **Built:** git over HTTPS (HAL-1429, HAL-1431): `https://<host>/{owner}/{repo}.git` for clone, fetch and push with an access token as the password; see docs/ARCHITECTURE.md, "Git over HTTPS".
 
+**Built:** push checks, ref history and push events (HAL-1491, HAL-1434); see docs/ARCHITECTURE.md, "Push checks, ref history and events".
+- Ahead of Step 3: `GET /repos/{owner}/{repo}/refs/history` (every ref, or `?name=`).
+- Ahead of Step 4: `GET/POST /repos/{owner}/{repo}/rules` and `PATCH/DELETE /repos/{owner}/{repo}/rules/{id}`, with the fields `pattern`, `block_force_push`, `block_deletion` and `require_change_request`. Step 4 adds required reviews and checks to the same rules.
+- Tables: `branch_rules`, `ref_updates`, `events`, `event_consumers`.
+
 **Built ahead of the rest of this step (HAL-1433):** `POST /repos` (without `ci_template`, which arrives with actions in Step 5), `GET` and `DELETE /repos/{owner}/{repo}`, `POST /repos/{owner}/{repo}/restore`, and `GET /users/{username}/repos`. Repositories carry `viewer.can` (`read`, `push`, `admin`) and `clone_urls.https`; the counts, languages and "on main" block arrive with the code API (HAL-1492).
 
 | Method | Path | Request → Response | Screens |

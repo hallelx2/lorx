@@ -300,6 +300,63 @@ Built for Step 2 (HAL-1429) with token authentication (HAL-1431).
 
 **Isolation.** git runs with the server's controlled environment (no system or global config, no prompts), against `<data>/repos/<id>.git` by id. The pusher's username is the reflog identity, with a `users.noreply` address.
 
+## Push checks, ref history and events
+
+Built for Step 2 (HAL-1491, HAL-1434).
+
+**Receive hooks.** gix has no server-side receive-pack, so pushes run through `git receive-pack`, and policy lives in its hooks.
+- At startup the server writes `<data>/hooks/pre-receive` and `post-receive`. Each is a two-line script that execs `lorx hook <name>`.
+- Every push runs with `core.hooksPath` pointed there, so a repository's own hooks never run.
+- The hook talks to the server over a Unix socket, `<data>/run/hook.sock`. When the data path is too long for a socket, it goes under `$XDG_RUNTIME_DIR` or the temp directory as `lorx-<uid>-<hash>/`. The directory must be a real directory owned by the server's user and closed to others, or the server does not start. The hook checks the socket's peer is its own user before trusting an answer.
+- Each push carries a random one-time token in its environment. The token names the push's repository and pusher, is refused after the request ends, and each hook may use it once.
+- `git.hook_program` names the binary (default: the running `lorx`). The testkit points it at `target/<profile>/lorx`, built by `cargo build` once per test run.
+- **git skips a hook it cannot execute, and would then accept a push unchecked** (a `noexec` data volume, a deleted or damaged script). So the server fails closed at two points:
+  - at startup it runs pre-receive through `git hook run`, outside any push, and refuses to start unless it gets the hook's refusal;
+  - it refuses pushes (503) while either script is missing or not executable.
+  The scripts are written to unique temporary files and renamed into place, so two servers starting at once never leave one half-written.
+
+**pre-receive** runs inside git's quarantine, so objects from a refused push never reach the repository.
+- The hook works out whether each branch or notes update is a fast-forward (`git merge-base --is-ancestor`); only it can see the quarantined objects. If it cannot tell for a branch, the push is refused rather than waved through. It stops early on a push over `git.max_ref_updates`.
+- The server re-checks the pusher first: token still live, account enabled, repository not deleted, `permit(Write(Code))`.
+- Then it applies the rules to every ref:
+  - only `refs/heads/*`, `refs/tags/*` and `refs/notes/*` may be pushed; `refs/lorx/*` is Lorx's own;
+  - the default branch cannot be deleted;
+  - **branch rules** (`branch_rules`: a name or glob, where `*` matches within a segment and `**` across) can block force-pushes, block deletion, or require a change request.
+    - A change-request rule blocks updates but allows creation, so the first push to an empty repository still works.
+    - Blocking force-pushes or requiring a change request also blocks deletion; otherwise the branch could be deleted and pushed again with any history.
+    - Globs are matched in time proportional to pattern × name, so no pattern can stall a push;
+  - at most `git.max_ref_updates` (1000) refs per push.
+- A push is accepted whole or not at all. Every refused ref gets its own reason, shown as `remote:` lines.
+
+**Ref history.**
+- Accepted updates are written to `ref_updates` as `pending`: push id, ref, before, after, forced, pusher, token.
+- post-receive reports what git applied. In one transaction those rows become `applied` (the others of that push `failed`), and one event per applied ref goes into the outbox.
+- Before that, the old head of a force-push, a deletion or a moved tag is kept at `refs/lorx/history/<ref update id>`, all in one `git update-ref --stdin` transaction. If git cannot keep them, those updates stay pending and are retried: an update is never recorded as applied while its old head could still be collected.
+  - Garbage collection never drops a kept head, and Step 3 can restore it.
+  - `transfer.hideRefs=refs/lorx` keeps them out of every advertisement, fetch and push, so a mirror clone pushed back does not try to delete them.
+  - Purging one (a force-pushed secret) is HAL-1524.
+- Anything post-receive never reported is settled against the repository's actual refs, when git exits and by a sweep (at start, then every five minutes) over updates older than `git.max_duration_secs + git.settle_grace_secs`.
+  - Only a definite answer settles: if git cannot list the refs, the updates stay pending.
+  - Settling is batched, and takes the outbox lock only to write the events.
+
+**Events.**
+- `events` is an append-only outbox ordered by `seq`. It is written in the same transaction as the change it reports, so an event is never lost and never invented.
+- On Postgres the writers take an advisory lock, so rows commit in `seq` order and a reader can never skip one.
+- `EventBus` delivers them. Each consumer has a durable cursor (`event_consumers`) and gets everything after it, in order, at least once, across restarts. The cursor is updated in one statement that keeps the larger value, so acknowledgements never move it backwards. Subscribers are woken when events are written, and poll every two seconds for events written by another process.
+- It is a trait, so a broker such as NATS can replace the database once Lorx runs on several nodes.
+- `Event::Push` carries the repository, ref, before, after, forced, pusher and ref update id.
+
+**API.**
+- `GET/POST /repos/{owner}/{repo}/rules` and `PATCH/DELETE /repos/{owner}/{repo}/rules/{id}`. Reading needs `code: read`, so a refused push is never a surprise. Changing a rule needs admin and step-up, and is audited (`repo.branch_rule.*`).
+- `GET /repos/{owner}/{repo}/refs/history` (`?name=` for one ref) lists what pushes did, with where each kept head lives.
+
+**Not yet** (measured 2026-09-24; none exists in the code):
+- the private-email block (HAL-1523), since accounts have no "keep my email private" setting;
+- agent-token branch globs (HAL-1488);
+- more than one server on a data directory, and case-insensitive filesystems (HAL-1525).
+
+Both belong in `hooks::refusal`, the one place rules are decided.
+
 ## Device sign-in
 
 Built in Step 1a (HAL-1480): how `bit auth login` and the phone app sign in, by RFC 8628.

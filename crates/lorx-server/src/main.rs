@@ -37,11 +37,30 @@ enum Cmd {
     },
     /// Print the OpenAPI document for the API.
     Openapi,
+    /// Run as one of git's receive hooks. The server installs and runs these; not for use by
+    /// hand.
+    #[command(hide = true)]
+    Hook {
+        /// `pre-receive` or `post-receive`.
+        name: String,
+    },
 }
 
-#[tokio::main]
-async fn main() -> anyhow::Result<()> {
-    match Cli::parse().cmd {
+fn main() -> anyhow::Result<()> {
+    let cli = Cli::parse();
+    // A hook is short-lived and synchronous: no runtime, no telemetry, just an exit code.
+    if let Cmd::Hook { name } = &cli.cmd {
+        std::process::exit(lorx_server::hook_client::run(name));
+    }
+    tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()?
+        .block_on(run(cli))
+}
+
+async fn run(cli: Cli) -> anyhow::Result<()> {
+    match cli.cmd {
+        Cmd::Hook { .. } => unreachable!("handled before the runtime starts"),
         Cmd::Openapi => {
             print!("{}", openapi::document_json());
             Ok(())

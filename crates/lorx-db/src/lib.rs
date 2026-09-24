@@ -15,6 +15,7 @@ mod devices;
 mod entity;
 mod identities;
 mod migration;
+mod pushes;
 mod repos;
 mod store;
 mod tokens;
@@ -28,6 +29,9 @@ pub use devices::{
 };
 pub use identities::{FlowIntent, Identity, NewOAuthFlow, OAuthFlow, ProviderProfile};
 pub use migration::Migrator;
+pub use pushes::{
+    BranchRuleFlags, NewEvent, NewRefUpdate, RefUpdate, RefUpdateStatus, Settlement, StoredEvent,
+};
 pub use repos::NewRepo;
 pub use store::{Backend, Error, Store};
 pub use tokens::NewToken;

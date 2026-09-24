@@ -27,11 +27,23 @@ impl std::str::FromStr for RepoSlug {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Event {
+    /// One ref changed by a push: created (`before` is all zeros), updated, or deleted
+    /// (`after` is all zeros).
     Push {
         repo: RepoSlug,
         r#ref: String,
         before: String,
         after: String,
+        /// Whether `before` is not an ancestor of `after`: a force-push, or a moved tag.
+        #[serde(default)]
+        forced: bool,
+        /// The account that pushed.
+        #[serde(default)]
+        pusher: Option<String>,
+        /// The `ref_updates` row this came from (and `refs/lorx/history/<id>`, when the old
+        /// head was kept).
+        #[serde(default)]
+        ref_update_id: Option<String>,
     },
     ChangeRequestOpened {
         repo: RepoSlug,
@@ -53,6 +65,146 @@ pub enum Event {
         repo: RepoSlug,
         workflow: String,
     },
+}
+
+impl Event {
+    /// The kind, as stored and as sent to subscribers: `push`, `change_request_opened`, ...
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Event::Push { .. } => "push",
+            Event::ChangeRequestOpened { .. } => "change_request_opened",
+            Event::ChangeRequestUpdated { .. } => "change_request_updated",
+            Event::Schedule { .. } => "schedule",
+            Event::Manual { .. } => "manual",
+        }
+    }
+
+    pub fn repo(&self) -> &RepoSlug {
+        match self {
+            Event::Push { repo, .. }
+            | Event::ChangeRequestOpened { repo, .. }
+            | Event::ChangeRequestUpdated { repo, .. }
+            | Event::Schedule { repo, .. }
+            | Event::Manual { repo, .. } => repo,
+        }
+    }
+}
+
+/// The object id git uses for "no object": the `before` of a created ref, the `after` of a
+/// deleted one.
+pub const ZERO_OID: &str = "0000000000000000000000000000000000000000";
+
+/// Whether `oid` is all zeros (SHA-1 or SHA-256 length).
+pub fn is_zero_oid(oid: &str) -> bool {
+    !oid.is_empty() && oid.bytes().all(|b| b == b'0')
+}
+
+/// A rule on the branches of one repository whose names match `pattern`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BranchRule {
+    pub id: String,
+    pub repo_id: String,
+    /// A branch name, or a glob: `*` matches within one path segment, `**` across segments
+    /// (`release/*`, `hotfix/**`).
+    pub pattern: String,
+    /// Refuse pushes that are not fast-forwards.
+    pub block_force_push: bool,
+    /// Refuse deleting the branch.
+    pub block_deletion: bool,
+    /// Refuse direct pushes that update the branch: it changes only by merging a change
+    /// request. Creating it is still allowed, so the first push to an empty repository works.
+    pub require_change_request: bool,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+}
+
+impl BranchRule {
+    /// Whether this rule applies to `branch` (a name without `refs/heads/`).
+    pub fn matches(&self, branch: &str) -> bool {
+        glob_match(self.pattern.as_bytes(), branch.as_bytes())
+    }
+}
+
+/// `*` matches any run of characters except `/`; `**` matches any run including `/`, and
+/// `**/` may also match nothing (`a/**/b` matches `a/b`).
+///
+/// Dynamic programming over (pattern position, text position): time and memory are
+/// O(pattern × text) whatever the pattern, so no rule can make matching blow up (a
+/// backtracking matcher takes seconds on `**a**a**a**a**ab` against 80 characters).
+pub fn glob_match(pattern: &[u8], text: &[u8]) -> bool {
+    // Tokens: a literal byte, `*`, `**`, or `**/` (which may match nothing).
+    #[derive(Clone, Copy)]
+    enum Tok {
+        Lit(u8),
+        Star,
+        DoubleStar,
+        DoubleStarSlash,
+    }
+    let mut toks = Vec::with_capacity(pattern.len());
+    let mut i = 0;
+    while i < pattern.len() {
+        if pattern[i] == b'*' {
+            if pattern.get(i + 1) == Some(&b'*') {
+                if pattern.get(i + 2) == Some(&b'/') {
+                    toks.push(Tok::DoubleStarSlash);
+                    i += 3;
+                } else {
+                    toks.push(Tok::DoubleStar);
+                    i += 2;
+                }
+                // Further stars add nothing.
+                while pattern.get(i) == Some(&b'*') {
+                    i += 1;
+                }
+            } else {
+                toks.push(Tok::Star);
+                i += 1;
+            }
+        } else {
+            toks.push(Tok::Lit(pattern[i]));
+            i += 1;
+        }
+    }
+    // row[j]: the tokens so far match text[..j].
+    let n = text.len();
+    let mut row = vec![false; n + 1];
+    row[0] = true;
+    for tok in toks {
+        let mut next = vec![false; n + 1];
+        match tok {
+            Tok::Lit(c) => {
+                for j in 0..n {
+                    next[j + 1] = row[j] && text[j] == c;
+                }
+            }
+            Tok::Star => {
+                // Extends a match over any bytes but `/`.
+                for j in 0..=n {
+                    next[j] = row[j] || (j > 0 && next[j - 1] && text[j - 1] != b'/');
+                }
+            }
+            Tok::DoubleStar => {
+                for j in 0..=n {
+                    next[j] = row[j] || (j > 0 && next[j - 1]);
+                }
+            }
+            Tok::DoubleStarSlash => {
+                // Nothing, or any run of bytes that ends in `/`.
+                let mut started = false; // some earlier position matched so far
+                for j in 0..=n {
+                    if j > 0 && started && text[j - 1] == b'/' {
+                        next[j] = true;
+                    }
+                    if row[j] {
+                        next[j] = true;
+                        started = true;
+                    }
+                }
+            }
+        }
+        row = next;
+    }
+    row[n]
 }
 
 /// Who can see a repository.
@@ -314,4 +466,51 @@ pub struct AuditEvent {
     pub user_agent: Option<String>,
     pub request_id: String,
     pub details: serde_json::Value,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::glob_match;
+
+    fn m(p: &str, t: &str) -> bool {
+        glob_match(p.as_bytes(), t.as_bytes())
+    }
+
+    #[test]
+    fn globs() {
+        assert!(m("main", "main"));
+        assert!(!m("main", "main2"));
+        assert!(m("release/*", "release/1.0"));
+        assert!(!m("release/*", "release/1.0/hotfix"));
+        assert!(!m("release/*", "release"));
+        assert!(m("release/**", "release/1.0/hotfix"));
+        assert!(m("**", "anything/at/all"));
+        assert!(m("*", "main"));
+        assert!(!m("*", "feat/x"));
+        assert!(m("feat-*", "feat-login"));
+        assert!(m("a/**/b", "a/b"));
+        assert!(m("a/**/b", "a/x/y/b"));
+        assert!(!m("a/**/b", "a/x/c"));
+        assert!(m("a/**/b", "a/x/b"));
+        assert!(!m("a/**/b", "a/xb"));
+        assert!(m("**/b", "b"));
+        assert!(m("**/b", "x/y/b"));
+        assert!(!m("*/b", "x/y/b"));
+        assert!(m("a*c", "abbc"));
+        assert!(!m("a*c", "ab/c"));
+    }
+
+    #[test]
+    fn no_pattern_is_slow() {
+        let text = "a".repeat(1000);
+        let started = std::time::Instant::now();
+        for p in [
+            "**a**a**a**a**a**a**a**ab",
+            "*a*a*a*a*a*a*a*a*ab",
+            &"*a".repeat(120),
+        ] {
+            assert!(!m(p, &text) || p.ends_with('a'));
+        }
+        assert!(started.elapsed() < std::time::Duration::from_millis(200));
+    }
 }

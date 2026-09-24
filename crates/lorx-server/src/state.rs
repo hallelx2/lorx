@@ -21,6 +21,13 @@ pub struct AppState {
     pub secret: Arc<[u8]>,
     /// How many git requests run at once, overall and per client.
     pub git_slots: Arc<crate::git_http::GitSlots>,
+    /// Pushes in progress, and the socket their receive hooks call back on.
+    pub hooks: Arc<crate::hooks::Hooks>,
+    /// Delivers events from the outbox to whatever acts on them.
+    pub events: Arc<dyn crate::events::EventBus>,
+    /// Cancelled when the server stops serving: background work (the hook socket, sweeps)
+    /// ends with it.
+    pub shutdown: tokio_util::sync::CancellationToken,
 }
 
 impl AppState {
@@ -34,6 +41,9 @@ impl AppState {
     ) -> Self {
         Self {
             git_slots: Arc::new(crate::git_http::GitSlots::new(config.git.max_concurrent)),
+            hooks: Arc::new(crate::hooks::Hooks::new(data.root())),
+            events: Arc::new(crate::events::DbEventBus::new(store.clone())),
+            shutdown: tokio_util::sync::CancellationToken::new(),
             config: Arc::new(config),
             store,
             data,

@@ -82,6 +82,45 @@ async fn run(
     Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned())
 }
 
+/// Points each `(name, oid)` ref at its object, creating refs as needed, in one transaction:
+/// all of them or none.
+pub async fn update_refs(dir: &Path, refs: &[(String, String)]) -> Result<(), GitError> {
+    if refs.is_empty() {
+        return Ok(());
+    }
+    let mut input = String::from("start\n");
+    for (name, oid) in refs {
+        input.push_str(&format!("update {name} {oid}\n"));
+    }
+    input.push_str("prepare\ncommit\n");
+    run(
+        Some(dir),
+        &["update-ref", "--stdin"],
+        &[],
+        Some(input.as_bytes()),
+    )
+    .await
+    .map(|_| ())
+}
+
+/// Every ref of the repository and what it points at (unpeeled).
+pub async fn list_refs(dir: &Path) -> Result<std::collections::HashMap<String, String>, GitError> {
+    let out = run(
+        Some(dir),
+        &["for-each-ref", "--format=%(objectname) %(refname)"],
+        &[],
+        None,
+    )
+    .await?;
+    Ok(out
+        .lines()
+        .filter_map(|l| {
+            let (oid, r) = l.split_once(' ')?;
+            Some((r.to_owned(), oid.to_owned()))
+        })
+        .collect())
+}
+
 /// Whether `name` is a valid branch name: printable ASCII, not `HEAD`, `@` or a full ref
 /// (`refs/...`), and accepted by git itself.
 pub async fn valid_branch_name(name: &str) -> bool {

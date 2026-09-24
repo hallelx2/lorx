@@ -28,6 +28,8 @@ pub enum Error {
     IdentityTaken,
     #[error("that would leave the account with no way to sign in")]
     LastSignInMethod,
+    #[error("the repository already has a rule for that pattern")]
+    BranchRuleExists,
 }
 
 /// Which database this server runs on.

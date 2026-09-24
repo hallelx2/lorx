@@ -365,13 +365,30 @@ async fn run_backend(
     // enforces the size limit on the decompressed pack (so gzip cannot inflate past it),
     // checks every object, and refuses the costly sparse filters.
     let max_s = max.to_string();
-    let settings: [(&str, &str); 5] = [
+    let hooks_dir = state.hooks.dir.to_string_lossy().into_owned();
+    let settings: [(&str, &str); 7] = [
         ("http.receivepack", "true"),
         ("receive.maxInputSize", &max_s),
         ("receive.fsckObjects", "true"),
         ("uploadpack.allowFilter", "true"),
         ("uploadpackfilter.sparse:oid.allow", "false"),
+        // Lorx's own hooks, never the repository's: they check each push and record it.
+        ("core.hooksPath", &hooks_dir),
+        // History Lorx keeps is its own: never advertised, fetched or pushed over git.
+        ("transfer.hideRefs", "refs/lorx"),
     ];
+    // A push (not the ref advertisement before it) runs the receive hooks, which call back to
+    // the server with this token to learn who is pushing where.
+    let receiving = rest == "git-receive-pack";
+    if receiving && !state.hooks.installed() {
+        // git would skip a missing hook and accept the push unchecked.
+        tracing::error!(dir = %state.hooks.dir.display(), "receive hooks are missing; refusing pushes");
+        return plain(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Pushes are unavailable: the server cannot check them right now.",
+        );
+    }
+    let push = receiving.then(|| state.hooks.register(repo.clone(), principal.clone()));
     let mut cmd = git::command(None);
     cmd.arg("http-backend")
         .env("GIT_PROJECT_ROOT", state.data.repos())
@@ -398,6 +415,14 @@ async fn run_backend(
     }
     if let Some(len) = declared {
         cmd.env("CONTENT_LENGTH", len.to_string());
+    }
+    if let Some(reg) = &push {
+        cmd.env(crate::hooks::ENV_SOCKET, &state.hooks.socket)
+            .env(crate::hooks::ENV_TOKEN, &reg.token)
+            .env(
+                crate::hooks::ENV_MAX_REFS,
+                state.config.git.max_ref_updates.to_string(),
+            );
     }
     let mut child = match cmd.spawn() {
         Ok(c) => c,
@@ -456,6 +481,7 @@ async fn run_backend(
     let repo_id = repo.id.clone();
     let deadline = Duration::from_secs(limits.max_duration_secs.max(1));
     let over_in_output = over.clone();
+    let settle_state = state.clone();
     tokio::spawn(async move {
         let _slot = slot;
         let log = tokio::spawn(async move {
@@ -483,6 +509,26 @@ async fn run_backend(
         let ok = status.as_ref().is_ok_and(|s| s.success());
         if !ok || !matches!(fed, Ok(Ok(()))) {
             tracing::warn!(repo = %repo_id, status = ?status, feed = ?fed, stderr = %log.trim(), "git http-backend did not finish cleanly");
+        }
+        // git has finished: anything its post-receive did not report is settled against the
+        // refs as they now stand. Then the push's token stops working.
+        if let Some(reg) = push {
+            match settle_state
+                .store
+                .pending_ref_updates(Some(&reg.session.push_id), None)
+                .await
+            {
+                Ok(left) if !left.is_empty() => {
+                    if let Err(e) = crate::hooks::reconcile(&settle_state, left).await {
+                        tracing::error!(error = %e, repo = %repo_id, "settling a push failed");
+                    }
+                }
+                Ok(_) => {}
+                Err(e) => {
+                    tracing::error!(error = %e, repo = %repo_id, "listing a push's updates failed")
+                }
+            }
+            drop(reg);
         }
     });
 
