@@ -17,6 +17,7 @@ pub mod hooks;
 pub mod mail;
 pub mod middleware;
 pub mod openapi;
+pub mod reaper;
 pub mod repos;
 pub mod state;
 pub mod telemetry;
@@ -123,6 +124,8 @@ pub async fn build(config: Config, opts: BuildOptions) -> anyhow::Result<App> {
     // (a previous run stopped mid-push) and every few minutes.
     hooks::spawn_reconciler(state.clone());
     audit::spawn_retention(state.clone());
+    // git left running by a server that died, this one's predecessor included (HAL-1536).
+    reaper::spawn(state.clone());
     let router = api::router(state.clone(), opts.extra_api_routes, opts.extra_routes);
     Ok(App { state, router })
 }

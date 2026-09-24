@@ -17,6 +17,13 @@ use tokio::{io::AsyncWriteExt, process::Command};
 /// `GIT_DIR`: git then uses exactly that directory and never searches upward, so a damaged or
 /// half-removed repository can never resolve to some enclosing checkout (such as the source
 /// tree the data directory sits in during development).
+///
+/// git never outlives the server (HAL-1536). On Linux the kernel kills it when the server
+/// dies, and it and everything it starts carry the server's identity in
+/// [`crate::reaper::ENV_OWNER`], so a later server's sweep finds and kills whatever is left.
+/// The parent-death signal fires when the *thread* that spawned git exits, so git is only
+/// ever started from the runtime's own threads, never from a `spawn_blocking` closure, whose
+/// thread may retire while git still runs.
 pub fn command(dir: Option<&Path>) -> Command {
     let mut c = Command::new("git");
     c.env_clear()
@@ -30,8 +37,28 @@ pub fn command(dir: Option<&Path>) -> Command {
         // Never discover a repository from wherever the server happens to run.
         .env("GIT_CEILING_DIRECTORIES", "/")
         .current_dir("/")
+        .env(crate::reaper::ENV_OWNER, crate::reaper::owner_tag())
         .stdin(Stdio::null())
         .kill_on_drop(true);
+    #[cfg(target_os = "linux")]
+    {
+        let server = nix::unistd::getpid();
+        // SAFETY: runs in the forked child before exec, and calls only prctl and getppid,
+        // both async-signal-safe. The only unsafe code in the workspace.
+        #[allow(unsafe_code)]
+        unsafe {
+            c.pre_exec(move || {
+                nix::sys::prctl::set_pdeathsig(nix::sys::signal::Signal::SIGKILL)?;
+                // The server may have died between fork and prctl: then no signal is coming.
+                if nix::unistd::getppid() != server {
+                    return Err(std::io::Error::other(
+                        "the server exited while starting git",
+                    ));
+                }
+                Ok(())
+            });
+        }
+    }
     if let Some(d) = dir {
         c.env("GIT_DIR", d);
     }
