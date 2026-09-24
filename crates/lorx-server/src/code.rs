@@ -127,6 +127,8 @@ pub struct CommitOut {
     pub body: String,
     pub author: Signature,
     pub committer: Signature,
+    /// The commit's signature and whether it is verified (`null` when unsigned).
+    pub signature: Option<crate::signatures::SignatureOut>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema, PartialEq, Eq)]
@@ -141,6 +143,8 @@ pub struct RefOut {
     /// A branch rule applies to it.
     pub protected: bool,
     pub committed_at: Option<chrono::DateTime<chrono::Utc>>,
+    /// An annotated tag's own signature (`null` for branches, lightweight and unsigned tags).
+    pub signature: Option<crate::signatures::SignatureOut>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema, PartialEq, Eq)]
@@ -310,6 +314,20 @@ fn signature(sig: gix::actor::SignatureRef<'_>) -> Signature {
 }
 
 pub fn commit_out(repo: &Repository, id: ObjectId) -> Result<CommitOut> {
+    let mut out = commit_basic(repo, id)?;
+    let commit = repo.find_commit(id).map_err(git_err)?;
+    if let Some((sig, signed)) = commit.signature().map_err(git_err)? {
+        out.signature = Some(crate::signatures::check(
+            sig.as_ref(),
+            signed.to_bstring().as_ref(),
+            &out.committer.email,
+        ));
+    }
+    Ok(out)
+}
+
+/// A commit without its signature checked: for listings that show only a summary.
+fn commit_basic(repo: &Repository, id: ObjectId) -> Result<CommitOut> {
     let commit = repo.find_commit(id).map_err(git_err)?;
     let decoded = commit.decode().map_err(git_err)?;
     let message = decoded.message.to_str_lossy();
@@ -330,6 +348,7 @@ pub fn commit_out(repo: &Repository, id: ObjectId) -> Result<CommitOut> {
         body,
         author: signature(commit.author().map_err(git_err)?),
         committer: signature(commit.committer().map_err(git_err)?),
+        signature: None,
     })
 }
 
@@ -350,6 +369,7 @@ pub fn refs(
     let q = q.map(str::to_lowercase);
     let mut out = Vec::new();
     for reference in iter {
+        budget::check()?;
         let Ok(mut reference) = reference else {
             continue;
         };
@@ -360,6 +380,11 @@ pub fn refs(
         {
             continue;
         }
+        let tag_signature = if kind == "tag" {
+            tag_signature(repo, &reference)
+        } else {
+            None
+        };
         let Ok(commit) = reference.peel_to_commit() else {
             continue;
         };
@@ -374,6 +399,7 @@ pub fn refs(
             kind: if kind == "tag" { "tag" } else { "branch" }.into(),
             name,
             committed_at,
+            signature: tag_signature,
         });
     }
     // The default branch first, then the most recently committed.
@@ -384,6 +410,53 @@ pub fn refs(
             .then(a.name.cmp(&b.name))
     });
     Ok(out)
+}
+
+/// Tag objects never change, so neither does what their signatures say: remembered by object
+/// id, so listing a repository's tags does not verify every signature on every request.
+/// Bounded; forgotten wholesale when full.
+static TAG_SIGNATURES: std::sync::LazyLock<
+    std::sync::Mutex<HashMap<ObjectId, Option<crate::signatures::SignatureOut>>>,
+> = std::sync::LazyLock::new(Default::default);
+const TAG_SIGNATURES_MAX: usize = 50_000;
+
+/// An annotated tag's signature, checked against the tagger's address.
+fn tag_signature(
+    repo: &Repository,
+    reference: &gix::Reference<'_>,
+) -> Option<crate::signatures::SignatureOut> {
+    let id = reference.target().try_id()?.to_owned();
+    if let Some(known) = TAG_SIGNATURES.lock().expect("tag signatures").get(&id) {
+        return known.clone();
+    }
+    let checked = check_tag_signature(repo, id);
+    let mut cache = TAG_SIGNATURES.lock().expect("tag signatures");
+    if cache.len() >= TAG_SIGNATURES_MAX {
+        cache.clear();
+    }
+    cache.insert(id, checked.clone());
+    checked
+}
+
+fn check_tag_signature(repo: &Repository, id: ObjectId) -> Option<crate::signatures::SignatureOut> {
+    let object = repo.find_object(id).ok()?;
+    if object.kind != gix::object::Kind::Tag {
+        return None;
+    }
+    let data = object.data.clone();
+    let (sig, signed) = gix::objs::TagRefIter::signature(&data)?;
+    let tag = gix::objs::TagRef::from_bytes(&data, repo.object_hash()).ok()?;
+    let email = tag
+        .tagger()
+        .ok()
+        .flatten()
+        .map(|t| t.email.to_str_lossy().into_owned())
+        .unwrap_or_default();
+    Some(crate::signatures::check(
+        sig.data.as_ref(),
+        signed.to_bstring().as_ref(),
+        &email,
+    ))
 }
 
 // ---- trees -----------------------------------------------------------------------------------
@@ -515,7 +588,7 @@ pub fn last_commits(
                 .cloned()
                 .collect();
             if !changed.is_empty() {
-                let info = commit_out(repo, c)?;
+                let info = commit_basic(repo, c)?;
                 let last = LastCommit {
                     sha: info.sha,
                     summary: info.summary,

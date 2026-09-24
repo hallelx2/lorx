@@ -89,6 +89,14 @@ impl ApiError {
         e
     }
 
+    /// Adds a message for one field to any error, for a form to show beside it.
+    pub fn with_field(mut self, name: &str, message: &str) -> Self {
+        self.fields
+            .get_or_insert_with(BTreeMap::new)
+            .insert(name.to_owned(), message.to_owned());
+        self
+    }
+
     pub fn field(name: &str, message: &str) -> Self {
         Self::validation(BTreeMap::from([(name.to_owned(), message.to_owned())]))
     }

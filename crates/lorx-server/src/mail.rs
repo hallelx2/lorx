@@ -512,6 +512,50 @@ pub mod templates {
         }
     }
 
+    /// A key was added to the account: a new way to push as it, or to sign as it.
+    pub fn ssh_key_added(
+        to: &str,
+        title: &str,
+        fingerprint: &str,
+        usage: &str,
+        web: &str,
+    ) -> Email {
+        let w = base(web);
+        let keys = format!("{w}/settings/account#keys");
+        let what = match usage {
+            "auth" => "push and fetch over SSH",
+            "signing" => "sign commits and tags",
+            _ => "push and fetch over SSH, and sign commits and tags",
+        };
+        let body = [
+            p(&format!(
+                "The SSH key <b>{}</b> was added to your Lorx account. It can {what} as you.",
+                escape(title)
+            )),
+            chips(&[fingerprint.to_owned()]),
+            small("If this was you, there's nothing to do."),
+            p(&format!(
+                "If it wasn't, remove it in {} and change your password.",
+                link(&keys, "your SSH keys")
+            )),
+        ]
+        .concat();
+        Email {
+            to: to.into(),
+            subject: "An SSH key was added to your Lorx account".into(),
+            text: format!(
+                "The SSH key \"{title}\" ({fingerprint}) was added to your Lorx account. It can {what} as you.\n\nIf this wasn't you, remove it and change your password:\n{keys}\n"
+            ),
+            html: Some(page(
+                web,
+                &format!("A new key can {what} as you."),
+                "An SSH key was added",
+                &body,
+                "You're getting this because the SSH keys of your Lorx account changed.",
+            )),
+        }
+    }
+
     /// `tokens` are the names of the account's active access tokens: a password reset leaves
     /// them working, so the email lists them in case one was the way in.
     pub fn password_changed(to: &str, web: &str, tokens: &[String]) -> Email {
@@ -578,6 +622,7 @@ pub mod templates {
                     WEB,
                 ),
                 identity_linked("a@x.io", "GitHub", "anna", WEB),
+                ssh_key_added("a@x.io", "laptop <b>", "SHA256:abc", "both", WEB),
                 password_changed("a@x.io", WEB, &["laptop".into(), "ci <deploy>".into()]),
             ]
         }
@@ -605,6 +650,7 @@ pub mod templates {
                 "/register#signin",
                 "/settings/account",
                 "/settings/account#tokens",
+                "/settings/account#keys",
                 "/reset-password",
             ];
             for e in all() {

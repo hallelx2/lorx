@@ -205,10 +205,10 @@ async fn bit_auth_login_round_trip() {
     let keys = server.state.store.ssh_keys_of(&user.id).await.unwrap();
     assert_eq!(keys.len(), 1);
     assert_eq!(
-        (keys[0].0.as_str(), keys[0].1.as_str()),
-        ("signing", "hallelx2-mbp")
+        (keys[0].usage, keys[0].title.as_str()),
+        (lorx_db::KeyUse::Signing, "hallelx2-mbp")
     );
-    assert!(keys[0].2.starts_with("SHA256:"));
+    assert!(keys[0].fingerprint.starts_with("SHA256:"));
 }
 
 #[tokio::test]
@@ -370,6 +370,49 @@ async fn approving_needs_step_up_and_the_key_is_the_approvers_choice() {
         res.json::<Value>().await.unwrap()["error"],
         "invalid_request"
     );
+    // Nor a private key, which is refused and never kept.
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("k");
+    assert!(
+        std::process::Command::new("ssh-keygen")
+            .args(["-q", "-t", "ed25519", "-N", "", "-f"])
+            .arg(&path)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let res = reqwest::Client::new()
+        .post(server.url("/api/v1/oauth/device/code"))
+        .json(&json!({ "client_id": "bit", "ssh_signing_key": std::fs::read_to_string(&path).unwrap() }))
+        .send()
+        .await
+        .unwrap();
+    let body = res.json::<Value>().await.unwrap();
+    assert_eq!(body["error"], "invalid_request");
+    assert!(!body.to_string().contains("PRIVATE KEY"));
+    // A real key the server does not take (RSA under 3072 bits) does not stop the sign-in: the
+    // device just offers no key.
+    let weak = dir.path().join("weak");
+    assert!(
+        std::process::Command::new("ssh-keygen")
+            .args(["-q", "-t", "rsa", "-b", "2048", "-N", "", "-f"])
+            .arg(&weak)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let weak_pub = std::fs::read_to_string(weak.with_extension("pub")).unwrap();
+    let d = start_with(&server, json!({ "ssh_signing_key": weak_pub })).await;
+    let pending: Value = anna
+        .get(&format!(
+            "/api/v1/device/{}",
+            d["user_code"].as_str().unwrap()
+        ))
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert!(pending["ssh_key_fingerprint"].is_null(), "{pending}");
 
     let d = start_with(&server, json!({ "ssh_signing_key": KEY })).await;
     let code = d["user_code"].as_str().unwrap();
@@ -672,4 +715,47 @@ async fn a_device_must_be_approved_again_after_the_maximum_lifetime() {
         body["error"], "invalid_grant",
         "however often it refreshes, the session has an end"
     );
+}
+
+/// HAL-1485: a device's key joins the account's keys under the one-account-per-key rule.
+#[tokio::test]
+async fn a_devices_key_is_widened_on_its_owners_account_and_never_taken_from_another() {
+    let server = fast().start().await;
+    let anna = server.sign_up("anna").await;
+    let bob = server.sign_up("bob").await;
+    // anna already uses the key for git over SSH.
+    let res = anna
+        .post(
+            "/api/v1/user/keys",
+            json!({ "key": KEY, "usage": "auth", "name": "mbp" }),
+        )
+        .await;
+    assert_eq!(res.status(), 201);
+
+    // Her device offers it for signing: the key now does both.
+    let d = start_with(&server, json!({ "ssh_signing_key": KEY })).await;
+    assert_eq!(
+        approve(&anna, d["user_code"].as_str().unwrap(), json!({}))
+            .await
+            .status(),
+        204
+    );
+    let (_, tokens) = poll(&server, d["device_code"].as_str().unwrap()).await;
+    assert_eq!(tokens["ssh_key_added"], true, "{tokens}");
+    let keys: Value = anna.get("/api/v1/user/keys").await.json().await.unwrap();
+    assert_eq!(keys["items"].as_array().unwrap().len(), 1);
+    assert_eq!(keys["items"][0]["usage"], "both");
+
+    // bob approving a device that offers anna's key gets no key: it is hers.
+    let d = start_with(&server, json!({ "ssh_signing_key": KEY })).await;
+    assert_eq!(
+        approve(&bob, d["user_code"].as_str().unwrap(), json!({}))
+            .await
+            .status(),
+        204
+    );
+    let (_, tokens) = poll(&server, d["device_code"].as_str().unwrap()).await;
+    assert_eq!(tokens["ssh_key_added"], false, "{tokens}");
+    let keys: Value = bob.get("/api/v1/user/keys").await.json().await.unwrap();
+    assert!(keys["items"].as_array().unwrap().is_empty());
 }

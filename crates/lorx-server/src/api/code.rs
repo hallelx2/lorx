@@ -23,6 +23,7 @@ use crate::{
         TreeEntry,
     },
     error::{ApiError, ApiResult, ErrorBody},
+    signatures,
     state::AppState,
 };
 
@@ -222,6 +223,12 @@ pub async fn refs(
         })
     })
     .await?;
+    let mut items = items;
+    signatures::resolve(
+        &state,
+        items.iter_mut().filter_map(|r| r.signature.as_mut()),
+    )
+    .await?;
     Ok(Json(RefList { items }))
 }
 
@@ -263,6 +270,8 @@ pub async fn tree(
         Ok((id, code::commit_out(r, id)?))
     })
     .await?;
+    let mut commit = commit;
+    resolve_commits(&state, [&mut commit]).await?;
     // A listing never changes for a given commit: computed once (entries, sizes, last commits,
     // README) and read from the cache after that.
     // The cached part is served as stored, never decoded: a 10k-entry directory is megabytes of
@@ -369,6 +378,8 @@ pub async fn blob(
         Ok((code::commit_out(r, id)?, code::blob(r, id, &path)?))
     })
     .await?;
+    let mut commit = commit;
+    resolve_commits(&state, [&mut commit]).await?;
     let raw_url = format!(
         "{}/api/v1/repos/{}/{}/raw?ref={}&path={}",
         state.config.public_base(),
@@ -514,6 +525,8 @@ pub async fn commits(
         )
     })
     .await?;
+    let mut items = items;
+    resolve_commits(&state, items.iter_mut()).await?;
     Ok(Json(CommitList {
         next_cursor: more.then(|| (skip + items.len()).to_string()),
         items,
@@ -567,6 +580,8 @@ pub async fn commit(
         ))
     })
     .await?;
+    let mut commit = commit;
+    resolve_commits(&state, [&mut commit]).await?;
     Ok(Json(CommitDetail {
         additions: files.iter().map(|f| f.additions).sum(),
         deletions: files.iter().map(|f| f.deletions).sum(),
@@ -613,6 +628,8 @@ pub async fn compare(
         code::compare(r, base, head, only.as_deref())
     })
     .await?;
+    let mut out = out;
+    resolve_commits(&state, out.commits.iter_mut()).await?;
     Ok(Json(out))
 }
 
@@ -641,6 +658,8 @@ pub async fn blame(
         code::blame(r, id, &path)
     })
     .await?;
+    let mut out = out;
+    resolve_commits(&state, out.commits.iter_mut()).await?;
     Ok(Json(out))
 }
 
@@ -724,4 +743,17 @@ pub async fn stats(
             })
             .collect(),
     }))
+}
+
+/// Who signed each commit: the key lookups and email checks a blocking read cannot do.
+async fn resolve_commits<'a>(
+    state: &AppState,
+    commits: impl IntoIterator<Item = &'a mut CommitOut>,
+) -> ApiResult<()> {
+    signatures::resolve(
+        state,
+        commits.into_iter().filter_map(|c| c.signature.as_mut()),
+    )
+    .await?;
+    Ok(())
 }

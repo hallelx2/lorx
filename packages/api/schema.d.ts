@@ -703,6 +703,48 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/user/keys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Your SSH keys, newest first. */
+        get: operations["list"];
+        put?: never;
+        /** Adds an SSH key. Needs step-up. The account's owner is emailed. */
+        post: operations["create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/user/keys/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Removes a key. It stops working for git over SSH at once, and commits it signed show as
+         *     unverified from then on.
+         */
+        delete: operations["delete"];
+        options?: never;
+        head?: never;
+        /**
+         * Renames a key or changes what it is for. Allowing git over SSH on a key that did not have
+         *     it needs step-up, as adding a key does.
+         */
+        patch: operations["update"];
+        trace?: never;
+    };
     "/api/v1/user/security-events": {
         parameters: {
             query?: never;
@@ -922,6 +964,7 @@ export interface components {
             parents: string[];
             sha: string;
             short_sha: string;
+            signature?: components["schemas"]["SignatureOut"] | null;
             /** @description The first line of the message. */
             summary: string;
         };
@@ -1136,6 +1179,29 @@ export interface components {
             /** @description `github` */
             provider: string;
         };
+        KeyList: {
+            items: components["schemas"]["KeyOut"][];
+        };
+        KeyOut: {
+            /** @description `ssh-ed25519`, `ecdsa-sha2-nistp256`, `ssh-rsa`, … */
+            algorithm: string;
+            /** Format: date-time */
+            created_at: string;
+            /** @description `SHA256:…`, as `ssh-keygen -lf` prints it. */
+            fingerprint: string;
+            id: string;
+            /**
+             * Format: date-time
+             * @description Last used to push or fetch over SSH.
+             */
+            last_used_at?: string | null;
+            name: string;
+            /** @description The public key, `<algorithm> <base64>`. */
+            public_key: string;
+            usage: components["schemas"]["KeyUsage"];
+        };
+        /** @enum {string} */
+        KeyUsage: "auth" | "signing" | "both";
         LanguageShare: {
             /** Format: int64 */
             bytes: number;
@@ -1184,6 +1250,13 @@ export interface components {
             primary: boolean;
             verified: boolean;
         };
+        NewKeyRequest: {
+            /** @description The public key: one line, as in `~/.ssh/id_ed25519.pub`. */
+            key: string;
+            /** @description A name for it. Defaults to the key's own comment. */
+            name?: string;
+            usage: components["schemas"]["KeyUsage"];
+        };
         NewRepoRequest: {
             /** @description `main` by default. */
             default_branch?: string | null;
@@ -1229,6 +1302,7 @@ export interface components {
             protected: boolean;
             /** @description The commit it points at (a tag is peeled to its commit). */
             sha: string;
+            signature?: components["schemas"]["SignatureOut"] | null;
         };
         RefUpdateList: {
             items: components["schemas"]["RefUpdateOut"][];
@@ -1352,6 +1426,35 @@ export interface components {
             at: string;
             email: string;
             name: string;
+        };
+        SignatureOut: {
+            /** @description `ssh`, `openpgp` or `x509` */
+            format: string;
+            /** @description `SHA256:…`, for SSH signatures. */
+            key_fingerprint?: string | null;
+            /**
+             * @description Why, in one word:
+             *     - `valid`: verified;
+             *     - `unknown_key`: a valid signature by a key no account here has;
+             *     - `not_signing_key`: the key is registered for git over SSH only;
+             *     - `email_mismatch`: the key's account does not have the committer's email address;
+             *     - `bad_signature`: the signature does not match the commit (it was changed after
+             *       signing, or the signature was made for something else);
+             *     - `unsupported_format`: OpenPGP or X.509, which Lorx does not verify yet;
+             *     - `malformed`: the signature could not be read.
+             */
+            reason: string;
+            /**
+             * @description The account that signed: set only when `verified`. A registered key alone does not
+             *     name a signer, since nothing stops an account from registering someone else's public
+             *     key; the committer's email address on that account does.
+             */
+            signer?: string | null;
+            /**
+             * @description The signature is valid, the key is registered for signing, and its account has the
+             *     signer's email address.
+             */
+            verified: boolean;
         };
         SigninRequest: {
             password: string;
@@ -1483,6 +1586,10 @@ export interface components {
             entries: components["schemas"]["TreeEntry"][];
             path: string;
             readme?: components["schemas"]["Readme"] | null;
+        };
+        UpdateKeyRequest: {
+            name?: string | null;
+            usage?: components["schemas"]["KeyUsage"] | null;
         };
         VerifyEmailRequest: {
             /** @example 482913 */
@@ -3043,6 +3150,194 @@ export interface operations {
             };
             /** @description `last_sign_in_method` */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    list: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KeyList"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description `session_required` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewKeyRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KeyOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description `step_up_required` or `session_required` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description `key_exists` (on this account) or `key_in_use` (on another) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description `private_key` (a private key was pasted; nothing was stored) or `validation_failed` */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description `session_required` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateKeyRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KeyOut"];
+                };
+            };
+            /** @description `step_up_required` or `session_required` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };
