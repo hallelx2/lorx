@@ -203,8 +203,8 @@ Tables:
 | DELETE | `/user/totp` | (step-up) | |
 | POST | `/user/recovery-codes` | regenerate (step-up) → `{ codes: [10 × "xxxxx-xxxxx"] }` | |
 | GET | `/user/recovery-codes/status` | `{ total: 10, left: 8 }` | |
-| GET, POST | `/user/keys` | SSH keys: `{ name, public_key, usage: auth\|sign\|both }` → key with fingerprint (adding needs step-up) | settings-account #keys |
-| DELETE | `/user/keys/{id}` | | |
+| GET, POST | `/user/keys` | **Built (HAL-1485).** SSH keys: `{ name, key, usage: auth\|signing\|both }` → `{ id, name, usage, algorithm, fingerprint, public_key, created_at, last_used_at }`. Adding needs step-up and emails the owner. 422 `private_key` when a private key is pasted (nothing stored), 409 `key_exists` / `key_in_use` (a key belongs to one account) | settings-account #keys |
+| PATCH, DELETE | `/user/keys/{id}` | **Built.** Rename or change usage (allowing git over SSH on a key that did not have it needs step-up); remove | |
 | GET | `/user/sessions` | `[{ id, name: "bit 0.3.1 on MacBook Pro", method, location, last_used_at, current }]` | settings-account, mobile profile |
 | DELETE | `/user/sessions/{id}` | → 204 (its refresh family is revoked) | |
 | POST | `/user/sessions/revoke-others` | → 204 | |
@@ -265,7 +265,8 @@ Tables: `org`, `membership`, `invite`, `team`, `team_member`, `repo_grant`, `org
   - `refs` has no linked change request or run yet (Steps 3 and 5);
   - compare has no `mergeable` or `existing_cr` yet (Step 3);
   - diff files carry `large` (over 1 MB, no hunks), and lines carry `no_newline`. A diff lists at most 3,000 files; beyond that `files_truncated` is true;
-  - blame follows renames, as `git blame` does.
+  - blame follows renames, as `git blame` does;
+  - commits (in lists, detail, compare, and the tree and blob headers) and annotated tags carry `signature`: `null` when unsigned, else `{ format: ssh|openpgp|x509, verified, reason, key_fingerprint, signer }` (HAL-1485; see docs/ARCHITECTURE.md, "SSH keys and signatures").
 - Errors specific to reading code:
   - `404 ref_not_found` / `path_not_found`;
   - `409 empty_repository`;

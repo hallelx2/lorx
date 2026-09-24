@@ -18,6 +18,7 @@ mod identities;
 mod migration;
 mod pushes;
 mod repos;
+mod ssh_keys;
 mod store;
 mod tokens;
 
@@ -26,7 +27,7 @@ pub use accounts::{
 };
 pub use devices::{
     DeviceAuthorization, DeviceClient, DeviceStatus, NewDeviceAuthorization, NewDeviceSession,
-    NewDeviceTokens, NewSshKey, Poll, Refresh,
+    NewDeviceTokens, Poll, Refresh,
 };
 pub use identities::{FlowIntent, Identity, NewOAuthFlow, OAuthFlow, ProviderProfile};
 pub use migration::Migrator;
@@ -34,6 +35,7 @@ pub use pushes::{
     BranchRuleFlags, NewEvent, NewRefUpdate, RefUpdate, RefUpdateStatus, Settlement, StoredEvent,
 };
 pub use repos::NewRepo;
+pub use ssh_keys::{AddKeyError, KeyUse, NewSshKey, SshKey};
 pub use store::{Backend, Error, Store};
 pub use tokens::NewToken;
 

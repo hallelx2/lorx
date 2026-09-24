@@ -317,9 +317,20 @@ pub async fn device_code(
         .map(str::trim)
         .filter(|k| !k.is_empty())
     {
-        Some(text) => {
-            Some(parse_signing_key(text).map_err(|m| OAuthError::new("invalid_request", m))?)
-        }
+        // A private key, or text that is no key at all (a client bug), is refused; a private
+        // key is never stored. A real key the server does not take (too weak, an old
+        // algorithm) is left out instead: the device still signs in, just without offering it.
+        Some(text) => match crate::ssh_keys::parse(text) {
+            Ok(k) => Some((k.canonical, k.fingerprint)),
+            Err(
+                e @ (crate::ssh_keys::KeyError::WeakRsa(_)
+                | crate::ssh_keys::KeyError::Unsupported(_)),
+            ) => {
+                tracing::info!(reason = %e, "a device offered a signing key the server does not take");
+                None
+            }
+            Err(e) => return Err(OAuthError::new("invalid_request", e.to_string())),
+        },
         None => None,
     };
     let a = &state.config.auth;
@@ -755,36 +766,6 @@ impl Default for ApproveRequest {
     }
 }
 
-/// A public key parsed and checked: its canonical text and SHA-256 fingerprint.
-fn parse_signing_key(text: &str) -> Result<(String, String), &'static str> {
-    use ssh_key::{Algorithm, HashAlg, PublicKey};
-    let key = PublicKey::from_openssh(text.trim()).map_err(|_| "That is not an SSH public key.")?;
-    match key.algorithm() {
-        Algorithm::Ed25519
-        | Algorithm::Ecdsa { .. }
-        | Algorithm::SkEd25519
-        | Algorithm::SkEcdsaSha2NistP256 => {}
-        Algorithm::Rsa { .. } => {
-            let bits = key
-                .key_data()
-                .rsa()
-                .map(|k| k.n.as_positive_bytes().map_or(0, |b| b.len() * 8))
-                .unwrap_or(0);
-            if bits < 2048 {
-                return Err("RSA keys must be at least 2048 bits.");
-            }
-        }
-        _ => return Err("Use an Ed25519, ECDSA or RSA key."),
-    }
-    // Canonical form without the comment: the comment is the device's own text.
-    let mut key = key;
-    key.set_comment("");
-    let canonical = key
-        .to_openssh()
-        .map_err(|_| "That is not an SSH public key.")?;
-    Ok((canonical, key.fingerprint(HashAlg::Sha256).to_string()))
-}
-
 /// Approves a waiting device (needs step-up), adding the SSH key it offered unless told not to.
 #[utoipa::path(
     post,
@@ -905,19 +886,5 @@ mod tests {
         assert_eq!(c.version, "0.3.1");
         assert_eq!(c.host, "evilhostname");
         assert_eq!(c.os, "macOS 15");
-    }
-
-    #[test]
-    fn signing_keys_are_parsed_and_fingerprinted() {
-        let ed = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl laptop";
-        let (canonical, fp) = parse_signing_key(ed).unwrap();
-        assert!(canonical.starts_with("ssh-ed25519 AAAA"));
-        assert!(
-            !canonical.contains("laptop"),
-            "the device's comment is dropped"
-        );
-        assert!(fp.starts_with("SHA256:"), "{fp}");
-        assert!(parse_signing_key("ssh-ed25519 not-base64").is_err());
-        assert!(parse_signing_key("hello").is_err());
     }
 }

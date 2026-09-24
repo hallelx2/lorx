@@ -2258,6 +2258,228 @@
         }
       }
     },
+    "/api/v1/user/keys": {
+      "get": {
+        "tags": [
+          "account"
+        ],
+        "summary": "Your SSH keys, newest first.",
+        "operationId": "list",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KeyList"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`session_required`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "account"
+        ],
+        "summary": "Adds an SSH key. Needs step-up. The account's owner is emailed.",
+        "operationId": "create",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewKeyRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KeyOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`step_up_required` or `session_required`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`key_exists` (on this account) or `key_in_use` (on another)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`private_key` (a private key was pasted; nothing was stored) or `validation_failed`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/user/keys/{id}": {
+      "delete": {
+        "tags": [
+          "account"
+        ],
+        "summary": "Removes a key. It stops working for git over SSH at once, and commits it signed show as\nunverified from then on.",
+        "operationId": "delete",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "403": {
+            "description": "`session_required`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "account"
+        ],
+        "summary": "Renames a key or changes what it is for. Allowing git over SSH on a key that did not have\nit needs step-up, as adding a key does.",
+        "operationId": "update",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateKeyRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KeyOut"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`step_up_required` or `session_required`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/user/security-events": {
       "get": {
         "tags": [
@@ -2970,6 +3192,17 @@
           "short_sha": {
             "type": "string"
           },
+          "signature": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SignatureOut",
+                "description": "The commit's signature and whether it is verified (`null` when unsigned)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "summary": {
             "type": "string",
             "description": "The first line of the message."
@@ -3548,6 +3781,75 @@
           }
         }
       },
+      "KeyList": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/KeyOut"
+            }
+          }
+        }
+      },
+      "KeyOut": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "usage",
+          "algorithm",
+          "fingerprint",
+          "public_key",
+          "created_at"
+        ],
+        "properties": {
+          "algorithm": {
+            "type": "string",
+            "description": "`ssh-ed25519`, `ecdsa-sha2-nistp256`, `ssh-rsa`, …"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "fingerprint": {
+            "type": "string",
+            "description": "`SHA256:…`, as `ssh-keygen -lf` prints it."
+          },
+          "id": {
+            "type": "string"
+          },
+          "last_used_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Last used to push or fetch over SSH."
+          },
+          "name": {
+            "type": "string"
+          },
+          "public_key": {
+            "type": "string",
+            "description": "The public key, `<algorithm> <base64>`."
+          },
+          "usage": {
+            "$ref": "#/components/schemas/KeyUsage"
+          }
+        }
+      },
+      "KeyUsage": {
+        "type": "string",
+        "enum": [
+          "auth",
+          "signing",
+          "both"
+        ]
+      },
       "LanguageShare": {
         "type": "object",
         "required": [
@@ -3681,6 +3983,26 @@
           },
           "verified": {
             "type": "boolean"
+          }
+        }
+      },
+      "NewKeyRequest": {
+        "type": "object",
+        "required": [
+          "key",
+          "usage"
+        ],
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "The public key: one line, as in `~/.ssh/id_ed25519.pub`."
+          },
+          "name": {
+            "type": "string",
+            "description": "A name for it. Defaults to the key's own comment."
+          },
+          "usage": {
+            "$ref": "#/components/schemas/KeyUsage"
           }
         }
       },
@@ -3822,6 +4144,17 @@
           "sha": {
             "type": "string",
             "description": "The commit it points at (a tag is peeled to its commit)."
+          },
+          "signature": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SignatureOut",
+                "description": "An annotated tag's own signature (`null` for branches, lightweight and unsigned tags)."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -4216,6 +4549,42 @@
           }
         }
       },
+      "SignatureOut": {
+        "type": "object",
+        "required": [
+          "format",
+          "verified",
+          "reason"
+        ],
+        "properties": {
+          "format": {
+            "type": "string",
+            "description": "`ssh`, `openpgp` or `x509`"
+          },
+          "key_fingerprint": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`SHA256:…`, for SSH signatures."
+          },
+          "reason": {
+            "type": "string",
+            "description": "Why, in one word:\n- `valid`: verified;\n- `unknown_key`: a valid signature by a key no account here has;\n- `not_signing_key`: the key is registered for git over SSH only;\n- `email_mismatch`: the key's account does not have the committer's email address;\n- `bad_signature`: the signature does not match the commit (it was changed after\n  signing, or the signature was made for something else);\n- `unsupported_format`: OpenPGP or X.509, which Lorx does not verify yet;\n- `malformed`: the signature could not be read."
+          },
+          "signer": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The account the signing key belongs to, when it is registered here."
+          },
+          "verified": {
+            "type": "boolean",
+            "description": "The signature is valid, the key is registered for signing, and its account has the\nsigner's email address."
+          }
+        }
+      },
       "SigninRequest": {
         "type": "object",
         "required": [
@@ -4598,6 +4967,27 @@
               {
                 "$ref": "#/components/schemas/Readme",
                 "description": "The directory's README, when it has one of at most 256 KB."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "UpdateKeyRequest": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "usage": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/KeyUsage"
               },
               {
                 "type": "null"

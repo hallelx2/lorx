@@ -14,7 +14,7 @@ use sea_orm::{
 
 use crate::{
     Error, Store,
-    entity::{device_authorizations, refresh_tokens, sessions, ssh_keys, tokens, users},
+    entity::{device_authorizations, refresh_tokens, sessions, tokens, users},
     new_id,
 };
 
@@ -172,15 +172,6 @@ pub struct NewDeviceSession<'a> {
     pub token_hash: &'a str,
 }
 
-pub struct NewSshKey<'a> {
-    pub user_id: &'a str,
-    /// `signing` (commits) or `auth` (git over SSH, HAL-1432).
-    pub kind: &'a str,
-    pub title: &'a str,
-    pub public_key: &'a str,
-    pub fingerprint: &'a str,
-}
-
 impl Store {
     // ---- device authorizations -------------------------------------------------------------
 
@@ -328,28 +319,8 @@ impl Store {
         let mut added = false;
         if add_key && let (Some(key), Some(fingerprint)) = (&row.ssh_key, &row.ssh_key_fingerprint)
         {
-            let exists = ssh_keys::Entity::find()
-                .filter(ssh_keys::Column::UserId.eq(user_id))
-                .filter(ssh_keys::Column::Fingerprint.eq(fingerprint.clone()))
-                .filter(ssh_keys::Column::Kind.eq("signing"))
-                .one(&txn)
-                .await?
-                .is_some();
-            if !exists {
-                ssh_keys::ActiveModel {
-                    id: Set(new_id()),
-                    user_id: Set(user_id.to_owned()),
-                    kind: Set("signing".into()),
-                    title: Set(key_title.chars().take(128).collect()),
-                    public_key: Set(key.clone()),
-                    fingerprint: Set(fingerprint.clone()),
-                    created_at: Set(now),
-                    last_used_at: Set(None),
-                }
-                .insert(&txn)
+            added = crate::ssh_keys::offer_signing_key(&txn, user_id, key_title, key, fingerprint)
                 .await?;
-                added = true;
-            }
         }
         device_authorizations::Entity::update_many()
             .col_expr(
@@ -605,43 +576,6 @@ impl Store {
             .one(&self.db)
             .await?
             .map(|m| m.session_id))
-    }
-
-    // ---- SSH keys --------------------------------------------------------------------------
-
-    /// Adds a public key to an account. Adding one it already has (same kind and fingerprint)
-    /// is a no-op. Returns whether a key was added.
-    pub async fn add_ssh_key(&self, k: NewSshKey<'_>) -> Result<bool, Error> {
-        let res = ssh_keys::ActiveModel {
-            id: Set(new_id()),
-            user_id: Set(k.user_id.to_owned()),
-            kind: Set(k.kind.to_owned()),
-            title: Set(k.title.chars().take(128).collect()),
-            public_key: Set(k.public_key.to_owned()),
-            fingerprint: Set(k.fingerprint.to_owned()),
-            created_at: Set(Utc::now()),
-            last_used_at: Set(None),
-        }
-        .insert(&self.db)
-        .await;
-        match res {
-            Ok(_) => Ok(true),
-            Err(e) if matches!(e.sql_err(), Some(SqlErr::UniqueConstraintViolation(_))) => {
-                Ok(false)
-            }
-            Err(e) => Err(e.into()),
-        }
-    }
-
-    /// `(kind, title, fingerprint)` for every key on the account.
-    pub async fn ssh_keys_of(&self, user_id: &str) -> Result<Vec<(String, String, String)>, Error> {
-        Ok(ssh_keys::Entity::find()
-            .filter(ssh_keys::Column::UserId.eq(user_id))
-            .all(&self.db)
-            .await?
-            .into_iter()
-            .map(|k| (k.kind, k.title, k.fingerprint))
-            .collect())
     }
 }
 

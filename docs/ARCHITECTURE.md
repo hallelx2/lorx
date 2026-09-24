@@ -428,6 +428,32 @@ Built in Step 1a (HAL-1480): how `bit auth login` and the phone app sign in, by 
 
 **The OAuth endpoints** take form-encoded bodies (as RFC 6749 specifies) or JSON, need no CSRF header (they read no cookies), and answer errors in the RFC's own shape, `{ "error", "error_description" }`, which OAuth clients expect.
 
+## SSH keys and signatures
+
+Built in Step 1b (HAL-1485): public keys on accounts, and the "Verified" badge on commits and tags.
+
+**Keys.**
+- A key is for git over SSH (`auth`), for signing (`signing`), or `both`.
+- A fingerprint is unique across the server, because a key that authenticates must name one account, and a signature must name one signer. Adding a key another account holds answers `key_in_use`.
+- Accepted: Ed25519, ECDSA (P-256/384/521), RSA of at least 3072 bits, and the hardware-backed `sk-` forms.
+- Anything that looks like a private key is refused before it is parsed any further. That covers OpenSSH, PEM, PKCS#8, PuTTY and SSH2 formats, and anything that parses as an OpenSSH private key. Such a key is never stored, logged or echoed; the answer is `422 private_key`.
+- Adding a key needs step-up and emails the account's primary address. So does widening a key to git over SSH.
+- Device approval adds the device's key for signing. A key the account already uses for SSH becomes `both`, and a key another account holds is left alone. A device that offers a key the server will not take (for example RSA 2048) still signs in, without it. One that offers a private key or garbage is refused.
+
+**Verified.** Two steps, split by where they can run:
+1. In the blocking code-reading layer (`signatures::check`), for each commit and annotated tag:
+   - extract the signature and the exact bytes it covers (gix);
+   - recognise the format;
+   - for SSH signatures, verify it against the key embedded in the signature, in git's `git` namespace (a signature made for another namespace never counts).
+2. In the API layer (`signatures::resolve`), batched per response: the fingerprint is looked up among registered keys. A signature is verified only when all of these hold:
+   - it is valid;
+   - the key is registered for signing;
+   - the key's account has the committer's (or tagger's) email address, as a verified address or its no-reply address.
+
+Otherwise `reason` says why not: `unknown_key`, `not_signing_key`, `email_mismatch`, `bad_signature`, `unsupported_format` (OpenPGP and X.509: Lorx holds no GPG keys yet) or `malformed`. Because this is resolved on every read, removing a key or changing its use shows at once.
+
+**Tests** use keys from `ssh-keygen` and signatures from git itself (`gpg.format=ssh`), pushed over HTTPS. git's own `verify-commit` must agree with Lorx about which signatures are sound, a forged commit included.
+
 ## Sign in with GitHub
 
 Built in Step 1a (HAL-1479). Offered when the server has a `[github]` OAuth app configured (`client_id`, `client_secret`; the callback URL is `<public_url>/api/v1/auth/github/callback`); `GET /auth/providers` tells the web app whether to show the button.

@@ -5,6 +5,7 @@ mod code;
 mod device;
 mod github;
 mod health;
+mod keys;
 pub mod me;
 mod pushes;
 mod repos;
@@ -45,6 +46,8 @@ pub fn api_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(step_up::step_up))
         .routes(routes!(user::security_events))
         .routes(routes!(tokens::list, tokens::create))
+        .routes(routes!(keys::list, keys::create))
+        .routes(routes!(keys::update, keys::delete))
         .routes(routes!(tokens::renew))
         .routes(routes!(tokens::delete))
         .routes(routes!(device::device_code))

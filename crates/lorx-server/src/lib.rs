@@ -19,6 +19,8 @@ pub mod middleware;
 pub mod openapi;
 pub mod reaper;
 pub mod repos;
+pub mod signatures;
+pub mod ssh_keys;
 pub mod state;
 pub mod telemetry;
 
