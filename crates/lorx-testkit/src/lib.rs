@@ -193,8 +193,9 @@ impl Boot {
     }
 }
 
-/// The `lorx` binary git runs as the receive hooks: `target/<profile>/lorx`, next to this test.
-/// Built by `cargo build` once per test run (per `cargo nextest` run, or per test process
+/// The `lorx` binary git runs as the receive hooks. For lorx-server's own tests, the one cargo
+/// built alongside them (nextest names it); otherwise `target/<profile>/lorx`, built by
+/// `cargo build` once per test run (per `cargo nextest` run, or per test process
 /// under `cargo test`), under a lock shared by every test process: a hook from an older build
 /// would test the wrong code. `LORX_TEST_HOOK_PROGRAM` names one instead.
 pub fn hook_program() -> std::path::PathBuf {
@@ -204,6 +205,14 @@ pub fn hook_program() -> std::path::PathBuf {
             if let Some(p) = std::env::var_os("LORX_TEST_HOOK_PROGRAM") {
                 return p.into();
             }
+            // lorx-server's own tests under nextest: the binary cargo built with them, named at
+            // runtime. A second `cargo build` would resolve dependency features differently from
+            // the test build and rebuild half the tree.
+            if let Some(p) = std::env::var_os("NEXTEST_BIN_EXE_lorx")
+                .filter(|p| std::path::Path::new(p).exists())
+            {
+                return p.into();
+            }
             let exe = std::env::current_exe().expect("test executable");
             // target/[<triple>/]<profile>/deps/<test>  →  target/[<triple>/]<profile>/lorx
             let profile_dir = exe
@@ -211,7 +220,15 @@ pub fn hook_program() -> std::path::PathBuf {
                 .and_then(Path::parent)
                 .expect("test runs from target/<profile>/deps")
                 .to_path_buf();
-            let program = profile_dir.join("lorx");
+            // Its own target directory: `target/<profile>/lorx` may be running as another test's hook,
+            // and this build may resolve features differently and replace it mid-run.
+            let own_target = profile_dir.join("lorx-hook-build");
+            let built_profile = profile_dir
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("debug")
+                .to_owned();
+            let program = own_target.join(&built_profile).join("lorx");
             let run = std::env::var("NEXTEST_RUN_ID")
                 .unwrap_or_else(|_| format!("pid-{}", std::process::id()));
             let stamp = profile_dir.join(format!(".lorx-hook-built-{run}"));
@@ -232,7 +249,9 @@ pub fn hook_program() -> std::path::PathBuf {
                     "lorx",
                     "--manifest-path",
                 ])
-                .arg(&manifest);
+                .arg(&manifest)
+                .arg("--target-dir")
+                .arg(&own_target);
                 let profile = profile_dir
                     .file_name()
                     .and_then(|n| n.to_str())

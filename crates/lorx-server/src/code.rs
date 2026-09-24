@@ -1,0 +1,1371 @@
+//! Reading a repository's code (HAL-1492): refs, trees, files, history, diffs, compare and
+//! blame, in-process with gix. Every function here is synchronous and meant to run on a
+//! blocking thread (`tokio::task::spawn_blocking`); the API layer (`api::code`) does the
+//! permission checks, caching and HTTP.
+//!
+//! Semantics, where git offers a choice:
+//! - A ref is a branch, a tag, a full ref name or a commit sha (7 hex characters or more,
+//!   unique). Nothing else: no `HEAD~2`, `a..b` or `@{1}` revision syntax reaches gix.
+//! - "The last commit that touched a path" follows first parents, as `git log --first-parent`
+//!   does: on a merge, the change is the merge's.
+//! - A commit's diff is against its first parent (the empty tree for a root commit), with
+//!   rename detection, and hunks carry 3 lines of context, like `git show`.
+//! - Compare is three-dot, like a change request: the diff from the merge base to `head`.
+
+use std::collections::{HashMap, HashSet};
+
+use gix::{
+    ObjectId, Repository,
+    bstr::{BStr, ByteSlice},
+    diff::blob::{Algorithm, Diff, InternedInput},
+    objs::tree::EntryKind,
+};
+use serde::{Deserialize, Serialize};
+use utoipa::ToSchema;
+
+/// Files larger than this are not returned inline (the raw endpoint still serves them).
+pub const MAX_INLINE_BYTES: u64 = 1024 * 1024;
+/// A README larger than this is not included in a tree listing.
+pub const MAX_README_BYTES: u64 = 256 * 1024;
+/// Diff lines returned inline for one commit or compare; beyond it, files carry stats only.
+pub const MAX_INLINE_DIFF_LINES: usize = 3000;
+/// A file whose diff is longer than this is summarised, not shown (like GitHub's "large diff").
+pub const MAX_FILE_DIFF_LINES: usize = 20_000;
+/// Commits walked to attribute a directory's entries to their last commit.
+const MAX_WALK: usize = 50_000;
+const CONTEXT: u32 = 3;
+
+#[derive(Debug, Clone, thiserror::Error)]
+pub enum CodeError {
+    #[error("no such branch, tag or commit")]
+    RefNotFound,
+    #[error("no such path at this commit")]
+    PathNotFound,
+    #[error("the repository has no commits yet")]
+    Empty,
+    #[error("this would take too long to work out")]
+    TooExpensive,
+    #[error("the file is too large for this")]
+    TooLarge,
+    #[error("git: {0}")]
+    Git(String),
+}
+
+fn git_err(e: impl std::fmt::Display) -> CodeError {
+    CodeError::Git(e.to_string())
+}
+
+type Result<T> = std::result::Result<T, CodeError>;
+
+/// The work one request may do: a deadline, and a flag the API sets when the request is gone
+/// (the client left, or the request timed out). A blocking thread is not cancelled by dropping
+/// the future that spawned it, so every loop here asks [`budget::check`] and stops early.
+pub mod budget {
+    use std::{
+        cell::RefCell,
+        sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        },
+        time::Instant,
+    };
+
+    #[derive(Clone)]
+    pub struct Budget {
+        pub deadline: Instant,
+        pub cancelled: Arc<AtomicBool>,
+    }
+
+    thread_local! {
+        static CURRENT: RefCell<Option<Budget>> = const { RefCell::new(None) };
+    }
+
+    /// Runs `f` under `b` on this thread.
+    pub fn with<T>(b: Budget, f: impl FnOnce() -> T) -> T {
+        CURRENT.with(|c| *c.borrow_mut() = Some(b));
+        let out = f();
+        CURRENT.with(|c| *c.borrow_mut() = None);
+        out
+    }
+
+    /// Err once the deadline has passed or the request is gone.
+    pub fn check() -> Result<(), super::CodeError> {
+        CURRENT.with(|c| match &*c.borrow() {
+            Some(b) if b.cancelled.load(Ordering::Relaxed) || Instant::now() > b.deadline => {
+                Err(super::CodeError::TooExpensive)
+            }
+            _ => Ok(()),
+        })
+    }
+}
+
+/// Opens a bare repository with no system, global or environment configuration.
+pub fn open(path: &std::path::Path) -> Result<Repository> {
+    let mut repo = gix::open_opts(path, gix::open::Options::isolated()).map_err(git_err)?;
+    repo.object_cache_size_if_unset(16 * 1024 * 1024);
+    Ok(repo)
+}
+
+// ---- output types ----------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema, PartialEq, Eq)]
+pub struct Signature {
+    pub name: String,
+    pub email: String,
+    /// RFC 3339, in UTC.
+    pub at: chrono::DateTime<chrono::Utc>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema, PartialEq, Eq)]
+pub struct CommitOut {
+    pub sha: String,
+    pub short_sha: String,
+    pub parents: Vec<String>,
+    /// The first line of the message.
+    pub summary: String,
+    /// The rest of the message, after the blank line.
+    pub body: String,
+    pub author: Signature,
+    pub committer: Signature,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema, PartialEq, Eq)]
+pub struct RefOut {
+    /// `main`, `feature/login`, `v1.2.0`
+    pub name: String,
+    /// `branch` or `tag`
+    pub kind: String,
+    /// The commit it points at (a tag is peeled to its commit).
+    pub sha: String,
+    pub default: bool,
+    /// A branch rule applies to it.
+    pub protected: bool,
+    pub committed_at: Option<chrono::DateTime<chrono::Utc>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema, PartialEq, Eq)]
+pub struct TreeEntry {
+    pub name: String,
+    pub path: String,
+    /// `dir`, `file`, `symlink` or `submodule`
+    pub kind: String,
+    pub executable: bool,
+    /// Bytes, for files and symlinks.
+    pub size: Option<u64>,
+    pub sha: String,
+    /// The last commit that changed this entry (first-parent history).
+    pub last_commit: Option<LastCommit>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema, PartialEq, Eq)]
+pub struct LastCommit {
+    pub sha: String,
+    pub summary: String,
+    pub author: String,
+    pub at: chrono::DateTime<chrono::Utc>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema, PartialEq, Eq)]
+pub struct Readme {
+    pub path: String,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema, PartialEq, Eq)]
+pub struct BlobOut {
+    pub path: String,
+    pub sha: String,
+    pub size: u64,
+    pub binary: bool,
+    /// Over `MAX_INLINE_BYTES`: `text` is left out; fetch the raw file.
+    pub truncated: bool,
+    pub lines: Option<u64>,
+    pub language: Option<String>,
+    pub text: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema, PartialEq, Eq)]
+pub struct DiffLine {
+    /// `ctx`, `add` or `del`
+    pub kind: String,
+    /// Line number in the old file (context and deletions).
+    pub old: Option<u32>,
+    /// Line number in the new file (context and additions).
+    pub new: Option<u32>,
+    /// The line's text, without its line ending (a carriage return before it is kept).
+    pub text: String,
+    /// The file ends here without a newline (git's "\\ No newline at end of file").
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_newline: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema, PartialEq, Eq)]
+pub struct DiffHunk {
+    /// `@@ -a,b +c,d @@`
+    pub header: String,
+    pub lines: Vec<DiffLine>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema, PartialEq, Eq)]
+pub struct DiffFile {
+    pub path: String,
+    pub old_path: Option<String>,
+    /// `added`, `modified`, `deleted` or `renamed`
+    pub status: String,
+    pub additions: u32,
+    pub deletions: u32,
+    pub binary: bool,
+    /// Too large to diff (over 1 MB on either side): no line counts, no hunks.
+    #[serde(default)]
+    pub large: bool,
+    /// The file's hunks were left out: the diff ran past the inline limit, or the file's own
+    /// diff is too long to show. Fetch them with `?file=`.
+    pub hunks_omitted: bool,
+    pub hunks: Vec<DiffHunk>,
+}
+
+// ---- refs ------------------------------------------------------------------------------------
+
+/// Whether `r` is safe to resolve: a ref name or a hex sha, never revision syntax.
+fn plain_ref(r: &str) -> bool {
+    !r.is_empty()
+        && r.len() <= 255
+        && !r.starts_with('-')
+        && !r.contains("..")
+        && !r.contains("@{")
+        && !r.bytes().any(|b| {
+            b.is_ascii_control()
+                || matches!(b, b' ' | b'~' | b'^' | b':' | b'?' | b'*' | b'[' | b'\\')
+        })
+}
+
+fn is_hex_sha(r: &str) -> bool {
+    (7..=64).contains(&r.len()) && r.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// The commit `r` names (the default branch when `r` is None).
+pub fn resolve(repo: &Repository, default_branch: &str, r: Option<&str>) -> Result<ObjectId> {
+    let r = r.filter(|s| !s.is_empty()).unwrap_or(default_branch);
+    // refs/lorx/ is Lorx's own (kept history, hidden from git clients too).
+    if !plain_ref(r) || r.starts_with("refs/lorx/") {
+        return Err(CodeError::RefNotFound);
+    }
+    // A full sha names an object, whatever branch happens to be called the same.
+    if matches!(r.len(), 40 | 64) && is_hex_sha(r) {
+        let id = ObjectId::from_hex(r.as_bytes()).map_err(|_| CodeError::RefNotFound)?;
+        let obj = repo.find_object(id).map_err(|_| CodeError::RefNotFound)?;
+        return Ok(obj
+            .peel_to_kind(gix::object::Kind::Commit)
+            .map_err(|_| CodeError::RefNotFound)?
+            .id);
+    }
+    let candidates: Vec<String> = if r.starts_with("refs/") {
+        vec![r.to_owned()]
+    } else {
+        vec![format!("refs/heads/{r}"), format!("refs/tags/{r}")]
+    };
+    for name in candidates {
+        if let Ok(Some(mut reference)) = repo.try_find_reference(name.as_str()) {
+            let id = reference
+                .peel_to_commit()
+                .map_err(|_| CodeError::RefNotFound)?
+                .id;
+            return Ok(id);
+        }
+    }
+    if is_hex_sha(r) {
+        let id = repo
+            .rev_parse_single(r)
+            .map_err(|_| CodeError::RefNotFound)?;
+        let commit = id
+            .object()
+            .map_err(|_| CodeError::RefNotFound)?
+            .peel_to_kind(gix::object::Kind::Commit)
+            .map_err(|_| CodeError::RefNotFound)?;
+        return Ok(commit.id);
+    }
+    // No branch at all: nothing was ever pushed (refs/lorx/ history does not count).
+    if r == default_branch
+        && repo
+            .references()
+            .map(|p| {
+                p.local_branches()
+                    .map(|mut i| i.next().is_none())
+                    .unwrap_or(true)
+            })
+            .unwrap_or(true)
+    {
+        return Err(CodeError::Empty);
+    }
+    Err(CodeError::RefNotFound)
+}
+
+fn signature(sig: gix::actor::SignatureRef<'_>) -> Signature {
+    let seconds = sig.time().map(|t| t.seconds).unwrap_or(0);
+    Signature {
+        name: sig.name.to_str_lossy().into_owned(),
+        email: sig.email.to_str_lossy().into_owned(),
+        at: chrono::DateTime::from_timestamp(seconds, 0).unwrap_or_default(),
+    }
+}
+
+pub fn commit_out(repo: &Repository, id: ObjectId) -> Result<CommitOut> {
+    let commit = repo.find_commit(id).map_err(git_err)?;
+    let decoded = commit.decode().map_err(git_err)?;
+    let message = decoded.message.to_str_lossy();
+    // Like git's %s: the first paragraph, its lines joined.
+    let trimmed = message.trim_start_matches('\n');
+    let (first, rest) = match trimmed.split_once("\n\n") {
+        Some((a, b)) => (a, b),
+        None => (trimmed, ""),
+    };
+    let summary = first.lines().map(str::trim).collect::<Vec<_>>().join(" ");
+    let body = rest.trim().to_owned();
+    let sha = id.to_string();
+    Ok(CommitOut {
+        short_sha: sha[..7].to_owned(),
+        sha,
+        parents: decoded.parents().map(|p| p.to_string()).collect(),
+        summary,
+        body,
+        author: signature(commit.author().map_err(git_err)?),
+        committer: signature(commit.committer().map_err(git_err)?),
+    })
+}
+
+/// Branches or tags, by name. `protected` marks branches a rule matches.
+pub fn refs(
+    repo: &Repository,
+    kind: &str,
+    q: Option<&str>,
+    default_branch: &str,
+    protected: impl Fn(&str) -> bool,
+) -> Result<Vec<RefOut>> {
+    let platform = repo.references().map_err(git_err)?;
+    let (iter, prefix) = if kind == "tag" {
+        (platform.tags().map_err(git_err)?, "refs/tags/")
+    } else {
+        (platform.local_branches().map_err(git_err)?, "refs/heads/")
+    };
+    let q = q.map(str::to_lowercase);
+    let mut out = Vec::new();
+    for reference in iter {
+        let Ok(mut reference) = reference else {
+            continue;
+        };
+        let full = reference.name().as_bstr().to_str_lossy().into_owned();
+        let name = full.strip_prefix(prefix).unwrap_or(&full).to_owned();
+        if q.as_deref()
+            .is_some_and(|q| !name.to_lowercase().contains(q))
+        {
+            continue;
+        }
+        let Ok(commit) = reference.peel_to_commit() else {
+            continue;
+        };
+        let committed_at = commit
+            .time()
+            .ok()
+            .and_then(|t| chrono::DateTime::from_timestamp(t.seconds, 0));
+        out.push(RefOut {
+            default: kind != "tag" && name == default_branch,
+            protected: kind != "tag" && protected(&name),
+            sha: commit.id.to_string(),
+            kind: if kind == "tag" { "tag" } else { "branch" }.into(),
+            name,
+            committed_at,
+        });
+    }
+    // The default branch first, then the most recently committed.
+    out.sort_by(|a, b| {
+        b.default
+            .cmp(&a.default)
+            .then(b.committed_at.cmp(&a.committed_at))
+            .then(a.name.cmp(&b.name))
+    });
+    Ok(out)
+}
+
+// ---- trees -----------------------------------------------------------------------------------
+
+/// A path as the API takes it: relative, `/`-separated, no `.` or `..` segments.
+pub fn clean_path(path: Option<&str>) -> Result<String> {
+    let p = path.unwrap_or("").trim_matches('/');
+    if p.split('/')
+        .any(|s| s == "." || s == ".." || (s.is_empty() && !p.is_empty()))
+        || p.contains('\0')
+    {
+        return Err(CodeError::PathNotFound);
+    }
+    Ok(p.to_owned())
+}
+
+fn root_tree(repo: &Repository, commit: ObjectId) -> Result<gix::Tree<'_>> {
+    repo.find_commit(commit)
+        .map_err(git_err)?
+        .tree()
+        .map_err(git_err)
+}
+
+/// The tree at `path` in `commit` (the root for ""), or None if there is none.
+fn subtree_id(repo: &Repository, commit: ObjectId, path: &str) -> Result<Option<ObjectId>> {
+    let root = root_tree(repo, commit)?;
+    if path.is_empty() {
+        return Ok(Some(root.id));
+    }
+    match root.lookup_entry_by_path(path).map_err(git_err)? {
+        Some(e) if e.mode().is_tree() => Ok(Some(e.object_id())),
+        _ => Ok(None),
+    }
+}
+
+fn entry_kind(kind: EntryKind) -> (&'static str, bool) {
+    match kind {
+        EntryKind::Tree => ("dir", false),
+        EntryKind::Blob => ("file", false),
+        EntryKind::BlobExecutable => ("file", true),
+        EntryKind::Link => ("symlink", false),
+        EntryKind::Commit => ("submodule", false),
+    }
+}
+
+/// A directory's entries: directories first, then the rest, each by name.
+pub fn tree(repo: &Repository, commit: ObjectId, path: &str) -> Result<Vec<TreeEntry>> {
+    let Some(tree_id) = subtree_id(repo, commit, path)? else {
+        return Err(CodeError::PathNotFound);
+    };
+    let tree = repo.find_tree(tree_id).map_err(git_err)?;
+    let decoded = tree.decode().map_err(git_err)?;
+    let mut out = Vec::with_capacity(decoded.entries.len());
+    for e in &decoded.entries {
+        let (kind, executable) = entry_kind(e.mode.kind());
+        let name = e.filename.to_str_lossy().into_owned();
+        let size = match kind {
+            "file" | "symlink" => repo.find_header(e.oid).ok().map(|h| h.size()),
+            _ => None,
+        };
+        out.push(TreeEntry {
+            path: if path.is_empty() {
+                name.clone()
+            } else {
+                format!("{path}/{name}")
+            },
+            name,
+            kind: kind.into(),
+            executable,
+            size,
+            sha: e.oid.to_string(),
+            last_commit: None,
+        });
+    }
+    out.sort_by(|a, b| {
+        (a.kind != "dir")
+            .cmp(&(b.kind != "dir"))
+            .then_with(|| a.name.cmp(&b.name))
+    });
+    Ok(out)
+}
+
+/// For each entry of the directory `path` at `commit`, the last commit that changed it,
+/// following first parents. One walk serves the whole directory: a commit whose directory tree
+/// equals its parent's is skipped without looking inside.
+pub fn last_commits(
+    repo: &Repository,
+    commit: ObjectId,
+    path: &str,
+) -> Result<HashMap<String, LastCommit>> {
+    // (id, mode): a chmod, or a file that becomes a symlink, is a change too.
+    type Entries = HashMap<Vec<u8>, (ObjectId, u16)>;
+    let entries_of = |tree_id: Option<ObjectId>| -> Result<Entries> {
+        let Some(id) = tree_id else {
+            return Ok(HashMap::new());
+        };
+        let tree = repo.find_tree(id).map_err(git_err)?;
+        let decoded = tree.decode().map_err(git_err)?;
+        Ok(decoded
+            .entries
+            .iter()
+            .map(|e| (e.filename.to_vec(), (e.oid.to_owned(), e.mode.value())))
+            .collect())
+    };
+    let mut here = subtree_id(repo, commit, path)?;
+    let mut pending: HashSet<Vec<u8>> = entries_of(here)?.into_keys().collect();
+    let mut found = HashMap::new();
+    let mut current = Some(commit);
+    let mut walked = 0;
+    while let Some(c) = current {
+        if pending.is_empty() || walked >= MAX_WALK {
+            break;
+        }
+        budget::check()?;
+        walked += 1;
+        let obj = repo.find_commit(c).map_err(git_err)?;
+        let parent = obj.parent_ids().next().map(|p| p.detach());
+        // Each directory is looked up once: this step's parent is the next step's commit.
+        let there = match parent {
+            Some(p) => subtree_id(repo, p, path)?,
+            None => None,
+        };
+        if here != there {
+            let now = entries_of(here)?;
+            let before = entries_of(there)?;
+            let changed: Vec<Vec<u8>> = pending
+                .iter()
+                .filter(|name| now.get(*name) != before.get(*name))
+                .cloned()
+                .collect();
+            if !changed.is_empty() {
+                let info = commit_out(repo, c)?;
+                let last = LastCommit {
+                    sha: info.sha,
+                    summary: info.summary,
+                    author: info.author.name,
+                    at: info.author.at,
+                };
+                for name in changed {
+                    pending.remove(&name);
+                    found.insert(name.to_str_lossy().into_owned(), last.clone());
+                }
+            }
+        }
+        here = there;
+        current = parent;
+    }
+    Ok(found)
+}
+
+/// The directory's README (README.md, README, readme.markdown ...), if it has one small enough.
+pub fn readme(
+    repo: &Repository,
+    commit: ObjectId,
+    dir: &str,
+    entries: &[TreeEntry],
+) -> Result<Option<Readme>> {
+    let pick = entries
+        .iter()
+        .filter(|e| e.kind == "file")
+        .filter(|e| {
+            let n = e.name.to_lowercase();
+            n == "readme" || n.starts_with("readme.")
+        })
+        .min_by_key(|e| {
+            let n = e.name.to_lowercase();
+            (!(n.ends_with(".md") || n.ends_with(".markdown")), n.len())
+        });
+    let Some(e) = pick else { return Ok(None) };
+    if e.size.unwrap_or(u64::MAX) > MAX_README_BYTES {
+        return Ok(None);
+    }
+    let _ = dir;
+    let blob = blob(repo, commit, &e.path)?;
+    Ok(blob.text.map(|text| Readme {
+        path: e.path.clone(),
+        text,
+    }))
+}
+
+// ---- files -----------------------------------------------------------------------------------
+
+fn looks_binary(data: &[u8]) -> bool {
+    data[..data.len().min(8000)].contains(&0)
+}
+
+/// The language a file is written in, by name, for display and the language breakdown.
+pub fn language(path: &str) -> Option<&'static str> {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    let lower = name.to_ascii_lowercase();
+    match lower.as_str() {
+        "dockerfile" => return Some("Dockerfile"),
+        "makefile" | "gnumakefile" => return Some("Makefile"),
+        "cmakelists.txt" => return Some("CMake"),
+        _ => {}
+    }
+    let ext = lower.rsplit_once('.').map(|(_, e)| e)?;
+    Some(match ext {
+        "rs" => "Rust",
+        "ts" | "mts" | "cts" => "TypeScript",
+        "tsx" => "TSX",
+        "js" | "mjs" | "cjs" => "JavaScript",
+        "jsx" => "JSX",
+        "go" => "Go",
+        "py" | "pyi" => "Python",
+        "rb" => "Ruby",
+        "java" => "Java",
+        "kt" | "kts" => "Kotlin",
+        "swift" => "Swift",
+        "c" | "h" => "C",
+        "cc" | "cpp" | "cxx" | "hpp" | "hh" | "hxx" => "C++",
+        "cs" => "C#",
+        "php" => "PHP",
+        "scala" => "Scala",
+        "ex" | "exs" => "Elixir",
+        "erl" | "hrl" => "Erlang",
+        "hs" => "Haskell",
+        "ml" | "mli" => "OCaml",
+        "clj" | "cljs" => "Clojure",
+        "dart" => "Dart",
+        "lua" => "Lua",
+        "zig" => "Zig",
+        "nim" => "Nim",
+        "sh" | "bash" | "zsh" => "Shell",
+        "ps1" => "PowerShell",
+        "sql" => "SQL",
+        "html" | "htm" => "HTML",
+        "css" => "CSS",
+        "scss" | "sass" => "SCSS",
+        "vue" => "Vue",
+        "svelte" => "Svelte",
+        "md" | "markdown" => "Markdown",
+        "json" => "JSON",
+        "yml" | "yaml" => "YAML",
+        "toml" => "TOML",
+        "xml" => "XML",
+        "proto" => "Protocol Buffers",
+        "graphql" | "gql" => "GraphQL",
+        "tf" => "HCL",
+        "nix" => "Nix",
+        _ => return None,
+    })
+}
+
+/// The file at `path` in `commit`.
+pub fn blob(repo: &Repository, commit: ObjectId, path: &str) -> Result<BlobOut> {
+    let root = root_tree(repo, commit)?;
+    let entry = root
+        .lookup_entry_by_path(path)
+        .map_err(git_err)?
+        .ok_or(CodeError::PathNotFound)?;
+    if entry.mode().is_tree() || entry.mode().is_commit() {
+        return Err(CodeError::PathNotFound);
+    }
+    let id = entry.object_id();
+    let size = repo.find_header(id).map_err(git_err)?.size();
+    let language = language(path).map(str::to_owned);
+    if size > MAX_INLINE_BYTES {
+        return Ok(BlobOut {
+            path: path.to_owned(),
+            sha: id.to_string(),
+            size,
+            binary: false,
+            truncated: true,
+            lines: None,
+            language,
+            text: None,
+        });
+    }
+    let data = repo.find_blob(id).map_err(git_err)?.detach().data;
+    let binary = looks_binary(&data);
+    let text = (!binary).then(|| String::from_utf8_lossy(&data).into_owned());
+    let lines = text.as_ref().map(|t| t.lines().count() as u64);
+    Ok(BlobOut {
+        path: path.to_owned(),
+        sha: id.to_string(),
+        size,
+        binary,
+        truncated: false,
+        lines,
+        language,
+        text,
+    })
+}
+
+/// The file's bytes, and whether they look like text.
+/// The most `/raw` serves; larger files come from a clone.
+pub const MAX_RAW_BYTES: u64 = 50 * 1024 * 1024;
+
+pub fn raw(repo: &Repository, commit: ObjectId, path: &str) -> Result<(Vec<u8>, bool)> {
+    let root = root_tree(repo, commit)?;
+    let entry = root
+        .lookup_entry_by_path(path)
+        .map_err(git_err)?
+        .ok_or(CodeError::PathNotFound)?;
+    if entry.mode().is_tree() || entry.mode().is_commit() {
+        return Err(CodeError::PathNotFound);
+    }
+    if repo.find_header(entry.object_id()).map_err(git_err)?.size() > MAX_RAW_BYTES {
+        return Err(CodeError::TooLarge);
+    }
+    let data = repo
+        .find_blob(entry.object_id())
+        .map_err(git_err)?
+        .detach()
+        .data;
+    let text = !looks_binary(&data);
+    Ok((data, text))
+}
+
+// ---- history ---------------------------------------------------------------------------------
+
+/// Whether `commit` changed `path`: its entry there differs from every parent's (a merge that
+/// took one side's version did not change it).
+fn touches(repo: &Repository, commit: &gix::Commit<'_>, path: &str) -> Result<bool> {
+    let entry_at = |id: ObjectId| -> Result<Option<ObjectId>> {
+        let root = root_tree(repo, id)?;
+        Ok(root
+            .lookup_entry_by_path(path)
+            .map_err(git_err)?
+            .map(|e| e.object_id()))
+    };
+    let mine = entry_at(commit.id)?;
+    let parents: Vec<ObjectId> = commit.parent_ids().map(|p| p.detach()).collect();
+    if parents.is_empty() {
+        return Ok(mine.is_some());
+    }
+    for p in parents {
+        if entry_at(p)? == mine {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// Commits reachable from `from`, newest first (by commit time, as `git log`), skipping `skip`
+/// and returning up to `limit`; only those that changed `path` when it is given. Also returns
+/// whether more follow.
+pub fn log(
+    repo: &Repository,
+    from: ObjectId,
+    path: Option<&str>,
+    skip: usize,
+    limit: usize,
+) -> Result<(Vec<CommitOut>, bool)> {
+    let walk = repo
+        .rev_walk([from])
+        .sorting(gix::revision::walk::Sorting::ByCommitTime(
+            Default::default(),
+        ))
+        .all()
+        .map_err(git_err)?;
+    let mut out = Vec::with_capacity(limit);
+    let mut matched = 0usize;
+    for info in walk {
+        budget::check()?;
+        let info = info.map_err(git_err)?;
+        if let Some(p) = path.filter(|p| !p.is_empty()) {
+            let commit = repo.find_commit(info.id).map_err(git_err)?;
+            if !touches(repo, &commit, p)? {
+                continue;
+            }
+        }
+        matched += 1;
+        if matched <= skip {
+            continue;
+        }
+        if out.len() == limit {
+            return Ok((out, true));
+        }
+        out.push(commit_out(repo, info.id)?);
+    }
+    Ok((out, false))
+}
+
+/// How many commits `from` reaches.
+pub fn count_commits(repo: &Repository, from: ObjectId) -> Result<u64> {
+    let walk = repo.rev_walk([from]).all().map_err(git_err)?;
+    let mut n = 0;
+    for info in walk {
+        if n % 256 == 0 {
+            budget::check()?;
+        }
+        info.map_err(git_err)?;
+        n += 1;
+    }
+    Ok(n)
+}
+
+// ---- diffs -----------------------------------------------------------------------------------
+
+fn lines_of(data: &[u8]) -> Vec<&[u8]> {
+    if data.is_empty() {
+        return Vec::new();
+    }
+    data.split_inclusive(|b| *b == b'\n').collect()
+}
+
+fn diff_line(kind: &str, old: Option<u32>, new: Option<u32>, l: &[u8]) -> DiffLine {
+    let no_newline = !l.ends_with(b"\n");
+    DiffLine {
+        kind: kind.into(),
+        old,
+        new,
+        text: String::from_utf8_lossy(l.strip_suffix(b"\n").unwrap_or(l)).into_owned(),
+        no_newline,
+    }
+}
+
+/// `-a,b` as git prints it: the count is left out when it is 1.
+fn range(start: u32, len: u32) -> String {
+    if len == 1 {
+        format!("{start}")
+    } else {
+        format!("{start},{len}")
+    }
+}
+
+/// Line counts and hunks of the change from `old` to `new`, as `git diff` computes them
+/// (Myers, 3 lines of context).
+pub fn diff_text(old: &[u8], new: &[u8], with_hunks: bool) -> (u32, u32, Vec<DiffHunk>) {
+    let before = lines_of(old);
+    let after = lines_of(new);
+    // Tokens are lines, terminators included: the same split as `before` and `after`.
+    let input = InternedInput::new(old, new);
+    let mut diff = Diff::compute(Algorithm::Myers, &input);
+    diff.postprocess_lines(&input);
+    let changes: Vec<gix::diff::blob::Hunk> = diff.hunks().collect();
+    let additions = changes.iter().map(|h| h.after.end - h.after.start).sum();
+    let deletions = changes.iter().map(|h| h.before.end - h.before.start).sum();
+    if !with_hunks {
+        return (additions, deletions, Vec::new());
+    }
+    // Changes whose context overlaps share one hunk, as in git.
+    let mut hunks = Vec::new();
+    let mut i = 0;
+    while i < changes.len() {
+        let mut j = i;
+        while j + 1 < changes.len()
+            && changes[j + 1].before.start <= changes[j].before.end + 2 * CONTEXT
+        {
+            j += 1;
+        }
+        let first = &changes[i];
+        let last = &changes[j];
+        let old_start = first.before.start.saturating_sub(CONTEXT);
+        let new_start = first
+            .after
+            .start
+            .saturating_sub(first.before.start - old_start);
+        let old_end = (last.before.end + CONTEXT).min(before.len() as u32);
+        let mut lines = Vec::new();
+        let (mut o, mut n) = (old_start, new_start);
+        for h in &changes[i..=j] {
+            while o < h.before.start {
+                lines.push(diff_line(
+                    "ctx",
+                    Some(o + 1),
+                    Some(n + 1),
+                    before[o as usize],
+                ));
+                o += 1;
+                n += 1;
+            }
+            for k in h.before.clone() {
+                lines.push(diff_line("del", Some(k + 1), None, before[k as usize]));
+            }
+            for k in h.after.clone() {
+                lines.push(diff_line("add", None, Some(k + 1), after[k as usize]));
+            }
+            o = h.before.end;
+            n = h.after.end;
+        }
+        while o < old_end {
+            lines.push(diff_line(
+                "ctx",
+                Some(o + 1),
+                Some(n + 1),
+                before[o as usize],
+            ));
+            o += 1;
+            n += 1;
+        }
+        let old_len = old_end - old_start;
+        let new_len = n - new_start;
+        // git numbers an empty side from the line before it.
+        let old_no = if old_len == 0 {
+            old_start
+        } else {
+            old_start + 1
+        };
+        let new_no = if new_len == 0 {
+            new_start
+        } else {
+            new_start + 1
+        };
+        hunks.push(DiffHunk {
+            header: format!(
+                "@@ -{} +{} @@",
+                range(old_no, old_len),
+                range(new_no, new_len)
+            ),
+            lines,
+        });
+        i = j + 1;
+    }
+    (additions, deletions, hunks)
+}
+
+/// The most files one diff lists; a larger change says so (`files_truncated`).
+pub const MAX_DIFF_FILES: usize = 3000;
+
+fn blob_bytes(repo: &Repository, id: ObjectId) -> Result<Vec<u8>> {
+    if id.is_null() {
+        return Ok(Vec::new());
+    }
+    Ok(repo.find_blob(id).map_err(git_err)?.detach().data)
+}
+
+fn blob_size(repo: &Repository, id: ObjectId) -> Result<u64> {
+    if id.is_null() {
+        return Ok(0);
+    }
+    Ok(repo.find_header(id).map_err(git_err)?.size())
+}
+
+/// The files changed from tree `old` (None: the empty tree) to tree `new`, and whether the list
+/// was cut at `MAX_DIFF_FILES`. `only` limits it to one path. Hunks are included while the
+/// running total of lines stays under the inline limit.
+pub fn diff_trees(
+    repo: &Repository,
+    old: Option<ObjectId>,
+    new: ObjectId,
+    only: Option<&str>,
+) -> Result<(Vec<DiffFile>, bool)> {
+    let old_tree = match old {
+        Some(id) => Some(repo.find_tree(id).map_err(git_err)?),
+        None => None,
+    };
+    let new_tree = repo.find_tree(new).map_err(git_err)?;
+    let mut options = gix::diff::Options::default();
+    options.track_path();
+    options.track_rewrites(Some(gix::diff::Rewrites::default()));
+    let changes = repo
+        .diff_tree_to_tree(old_tree.as_ref(), Some(&new_tree), Some(options))
+        .map_err(git_err)?;
+    use gix::object::tree::diff::ChangeDetached as C;
+    let mut files = Vec::new();
+    let mut inline_lines = 0usize;
+    let mut truncated = false;
+    for change in changes {
+        budget::check()?;
+        // (status, path, old path, old blob, new blob), or None for trees and submodules.
+        // A type change between a file and a submodule shows as the file's deletion or addition.
+        let entry: Option<(&str, String, Option<String>, ObjectId, ObjectId)> = match &change {
+            C::Addition {
+                location,
+                entry_mode,
+                id,
+                ..
+            } => entry_mode.is_blob_or_symlink().then(|| {
+                (
+                    "added",
+                    location.to_string(),
+                    None,
+                    ObjectId::null(id.kind()),
+                    *id,
+                )
+            }),
+            C::Deletion {
+                location,
+                entry_mode,
+                id,
+                ..
+            } => entry_mode.is_blob_or_symlink().then(|| {
+                (
+                    "deleted",
+                    location.to_string(),
+                    None,
+                    *id,
+                    ObjectId::null(id.kind()),
+                )
+            }),
+            C::Modification {
+                location,
+                previous_entry_mode,
+                previous_id,
+                id,
+                entry_mode,
+                ..
+            } => {
+                match (
+                    previous_entry_mode.is_blob_or_symlink(),
+                    entry_mode.is_blob_or_symlink(),
+                ) {
+                    (true, true) => {
+                        Some(("modified", location.to_string(), None, *previous_id, *id))
+                    }
+                    (true, false) => Some((
+                        "deleted",
+                        location.to_string(),
+                        None,
+                        *previous_id,
+                        ObjectId::null(id.kind()),
+                    )),
+                    (false, true) => Some((
+                        "added",
+                        location.to_string(),
+                        None,
+                        ObjectId::null(id.kind()),
+                        *id,
+                    )),
+                    (false, false) => None,
+                }
+            }
+            C::Rewrite {
+                source_location,
+                location,
+                source_id,
+                id,
+                entry_mode,
+                copy,
+                ..
+            } => entry_mode.is_blob_or_symlink().then(|| {
+                (
+                    if *copy { "added" } else { "renamed" },
+                    location.to_string(),
+                    Some(source_location.to_string()),
+                    *source_id,
+                    *id,
+                )
+            }),
+        };
+        let Some((status, path, old_path, old_id, new_id)) = entry else {
+            continue;
+        };
+        if only.is_some_and(|p| p != path) {
+            continue;
+        }
+        if files.len() == MAX_DIFF_FILES {
+            truncated = true;
+            break;
+        }
+        let large = blob_size(repo, old_id)? > MAX_INLINE_BYTES
+            || blob_size(repo, new_id)? > MAX_INLINE_BYTES;
+        if large {
+            files.push(DiffFile {
+                path,
+                old_path,
+                status: status.into(),
+                additions: 0,
+                deletions: 0,
+                binary: false,
+                large: true,
+                hunks_omitted: true,
+                hunks: Vec::new(),
+            });
+            continue;
+        }
+        let a = blob_bytes(repo, old_id)?;
+        let b = blob_bytes(repo, new_id)?;
+        let binary = looks_binary(&a) || looks_binary(&b);
+        let (additions, deletions, hunks, omitted) = if binary {
+            (0, 0, Vec::new(), false)
+        } else {
+            // One diff: hunks are built and then dropped if they do not fit.
+            let (add, del, h) = diff_text(&a, &b, true);
+            let size = (add + del) as usize;
+            let show = size <= MAX_FILE_DIFF_LINES
+                && (only.is_some() || inline_lines + size <= MAX_INLINE_DIFF_LINES);
+            if show {
+                inline_lines += size;
+                (add, del, h, false)
+            } else {
+                (add, del, Vec::new(), true)
+            }
+        };
+        files.push(DiffFile {
+            path,
+            old_path,
+            status: status.into(),
+            additions,
+            deletions,
+            binary,
+            large: false,
+            hunks_omitted: omitted,
+            hunks,
+        });
+    }
+    files.sort_by(|a, b| a.path.cmp(&b.path));
+    Ok((files, truncated))
+}
+
+/// A commit's diff against its first parent.
+pub fn commit_diff(
+    repo: &Repository,
+    commit: ObjectId,
+    only: Option<&str>,
+) -> Result<(Vec<DiffFile>, bool)> {
+    let c = repo.find_commit(commit).map_err(git_err)?;
+    let new = c.tree_id().map_err(git_err)?.detach();
+    let old = match c.parent_ids().next() {
+        Some(p) => Some(
+            repo.find_commit(p.detach())
+                .map_err(git_err)?
+                .tree_id()
+                .map_err(git_err)?
+                .detach(),
+        ),
+        None => None,
+    };
+    diff_trees(repo, old, new, only)
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema, PartialEq, Eq)]
+pub struct Comparison {
+    pub base: String,
+    pub head: String,
+    /// None when the two share no history.
+    pub merge_base: Option<String>,
+    /// Commits in `head` that `base` does not have.
+    pub ahead: u64,
+    /// Commits in `base` that `head` does not have.
+    pub behind: u64,
+    /// The first 250 of the `ahead` commits, oldest first.
+    pub commits: Vec<CommitOut>,
+    pub files: Vec<DiffFile>,
+    /// More files changed than are listed.
+    pub files_truncated: bool,
+}
+
+fn count_range(repo: &Repository, tip: ObjectId, hidden: ObjectId) -> Result<u64> {
+    let walk = repo
+        .rev_walk([tip])
+        .with_hidden([hidden])
+        .all()
+        .map_err(git_err)?;
+    let mut n = 0;
+    for info in walk {
+        if n % 256 == 0 {
+            budget::check()?;
+        }
+        info.map_err(git_err)?;
+        n += 1;
+    }
+    Ok(n)
+}
+
+/// `base...head`: what `head` would bring to `base`.
+pub fn compare(
+    repo: &Repository,
+    base: ObjectId,
+    head: ObjectId,
+    only: Option<&str>,
+) -> Result<Comparison> {
+    let merge_base = match repo.merge_base(base, head) {
+        Ok(id) => Some(id.detach()),
+        Err(gix::repository::merge_base::Error::NotFound { .. }) => None,
+        Err(e) => return Err(git_err(e)),
+    };
+    let ahead = count_range(repo, head, base)?;
+    let behind = count_range(repo, base, head)?;
+    // Oldest first, and the first 250 of them: the start of the change, as a reviewer reads it.
+    let walk = repo
+        .rev_walk([head])
+        .with_hidden([base])
+        .sorting(gix::revision::walk::Sorting::ByCommitTime(
+            Default::default(),
+        ))
+        .all()
+        .map_err(git_err)?;
+    let mut ids = Vec::new();
+    for info in walk {
+        if ids.len() % 256 == 0 {
+            budget::check()?;
+        }
+        ids.push(info.map_err(git_err)?.id);
+    }
+    let mut commits = Vec::new();
+    for id in ids.iter().rev().take(250) {
+        commits.push(commit_out(repo, *id)?);
+    }
+    let new = repo
+        .find_commit(head)
+        .map_err(git_err)?
+        .tree_id()
+        .map_err(git_err)?
+        .detach();
+    let old = match merge_base {
+        Some(mb) => Some(
+            repo.find_commit(mb)
+                .map_err(git_err)?
+                .tree_id()
+                .map_err(git_err)?
+                .detach(),
+        ),
+        None => None,
+    };
+    let (files, files_truncated) = diff_trees(repo, old, new, only)?;
+    Ok(Comparison {
+        base: base.to_string(),
+        head: head.to_string(),
+        merge_base: merge_base.map(|m| m.to_string()),
+        ahead,
+        behind,
+        commits,
+        files,
+        files_truncated,
+    })
+}
+
+// ---- blame -----------------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema, PartialEq, Eq)]
+pub struct BlameRange {
+    /// First line, 1-based, in the file at the requested commit.
+    pub start: u32,
+    /// Last line, inclusive.
+    pub end: u32,
+    pub commit: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema, PartialEq, Eq)]
+pub struct BlameOut {
+    pub path: String,
+    pub ranges: Vec<BlameRange>,
+    /// Each commit the ranges name, once.
+    pub commits: Vec<CommitOut>,
+}
+
+/// Which commit last changed each line, following the file across renames as `git blame` does.
+/// Files over 1 MB are refused: blame reads every version in the file's history.
+pub fn blame(repo: &Repository, commit: ObjectId, path: &str) -> Result<BlameOut> {
+    let b = blob(repo, commit, path)?;
+    if b.truncated {
+        return Err(CodeError::TooLarge);
+    }
+    if b.binary {
+        return Ok(BlameOut {
+            path: path.to_owned(),
+            ranges: Vec::new(),
+            commits: Vec::new(),
+        });
+    }
+    budget::check()?;
+    let options = gix::repository::blame_file::Options {
+        rewrites: Some(gix::diff::Rewrites::default()),
+        ..Default::default()
+    };
+    let outcome = repo
+        .blame_file(BStr::new(path.as_bytes()), commit, options)
+        .map_err(git_err)?;
+    let mut ranges: Vec<BlameRange> = outcome
+        .entries
+        .iter()
+        .map(|e| BlameRange {
+            start: e.start_in_blamed_file + 1,
+            end: e.start_in_blamed_file + e.len.get(),
+            commit: e.commit_id.to_string(),
+        })
+        .collect();
+    ranges.sort_by_key(|r| r.start);
+    let mut seen = HashSet::new();
+    let mut commits = Vec::new();
+    for r in &ranges {
+        if seen.insert(r.commit.clone()) {
+            let id = ObjectId::from_hex(r.commit.as_bytes()).map_err(git_err)?;
+            commits.push(commit_out(repo, id)?);
+        }
+    }
+    Ok(BlameOut {
+        path: path.to_owned(),
+        ranges,
+        commits,
+    })
+}
+
+// ---- languages -------------------------------------------------------------------------------
+
+/// Bytes of each language in the whole tree at `commit`, largest first. Vendored, generated
+/// and lock files are left out, as they would swamp what the repository is written in.
+pub fn languages(repo: &Repository, commit: ObjectId) -> Result<Vec<(String, u64)>> {
+    fn skip_dir(name: &[u8]) -> bool {
+        matches!(
+            name,
+            b"node_modules" | b"vendor" | b"dist" | b"build" | b"target" | b".git" | b"third_party"
+        )
+    }
+    fn skip_file(name: &str) -> bool {
+        name.ends_with(".lock")
+            || name.ends_with("-lock.json")
+            || name.ends_with(".min.js")
+            || name.ends_with(".min.css")
+            || name == "pnpm-lock.yaml"
+    }
+    let mut totals: HashMap<&'static str, u64> = HashMap::new();
+    let mut stack = vec![(root_tree(repo, commit)?.id, String::new())];
+    while let Some((id, prefix)) = stack.pop() {
+        budget::check()?;
+        let tree = repo.find_tree(id).map_err(git_err)?;
+        let decoded = tree.decode().map_err(git_err)?;
+        for e in &decoded.entries {
+            let name = e.filename.to_str_lossy();
+            match e.mode.kind() {
+                EntryKind::Tree => {
+                    if !skip_dir(e.filename) {
+                        stack.push((e.oid.to_owned(), format!("{prefix}{name}/")));
+                    }
+                }
+                EntryKind::Blob | EntryKind::BlobExecutable => {
+                    if skip_file(&name) {
+                        continue;
+                    }
+                    if let Some(lang) = language(&name) {
+                        let size = repo.find_header(e.oid).map_err(git_err)?.size();
+                        *totals.entry(lang).or_default() += size;
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    let mut out: Vec<(String, u64)> = totals.into_iter().map(|(k, v)| (k.to_owned(), v)).collect();
+    out.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn revision_syntax_is_not_a_ref() {
+        for bad in [
+            "main~1",
+            "main^",
+            "a..b",
+            "HEAD@{1}",
+            "-x",
+            ":/msg",
+            "main:path",
+            "",
+        ] {
+            assert!(!plain_ref(bad), "{bad}");
+        }
+        for ok in [
+            "main",
+            "feature/login",
+            "v1.2.0",
+            "refs/heads/main",
+            "abc1234",
+        ] {
+            assert!(plain_ref(ok), "{ok}");
+        }
+    }
+
+    #[test]
+    fn paths_stay_inside_the_tree() {
+        assert_eq!(clean_path(Some("/src/main.rs/")).unwrap(), "src/main.rs");
+        assert_eq!(clean_path(None).unwrap(), "");
+        for bad in ["../etc", "a/../b", "a//b", "./a"] {
+            assert!(clean_path(Some(bad)).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn hunks_follow_git() {
+        let old = b"a\nb\nc\nd\ne\nf\ng\nh\ni\nj\n";
+        let new = b"a\nb\nc\nD\ne\nf\ng\nh\ni\nj\nk\n";
+        let (add, del, hunks) = diff_text(old, new, true);
+        assert_eq!((add, del), (2, 1));
+        // Changes 7 lines apart share one hunk (their contexts overlap).
+        assert_eq!(hunks.len(), 1);
+        assert_eq!(hunks[0].header, "@@ -1,10 +1,11 @@");
+        let (_, _, fresh) = diff_text(b"", b"x\ny\n", true);
+        assert_eq!(fresh[0].header, "@@ -0,0 +1,2 @@");
+        // One-line sides print no count, as in git.
+        let (_, _, one) = diff_text(b"a\n", b"b\n", true);
+        assert_eq!(one[0].header, "@@ -1 +1 @@");
+        // A missing final newline is marked, and a carriage return is kept.
+        let (_, _, eol) = diff_text(b"a\r\n", b"a", true);
+        assert_eq!(eol[0].lines[0].text, "a\r");
+        assert!(eol[0].lines[1].no_newline);
+    }
+}

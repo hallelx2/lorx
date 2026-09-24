@@ -1,6 +1,7 @@
 //! The HTTP API, mounted at `/api/v1`, and the top-level router.
 
 pub(crate) mod auth;
+mod code;
 mod device;
 mod github;
 mod health;
@@ -65,6 +66,15 @@ pub fn api_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(pushes::list_rules, pushes::create_rule))
         .routes(routes!(pushes::update_rule, pushes::delete_rule))
         .routes(routes!(pushes::ref_history))
+        .routes(routes!(code::refs))
+        .routes(routes!(code::tree))
+        .routes(routes!(code::blob))
+        .routes(routes!(code::raw))
+        .routes(routes!(code::commits))
+        .routes(routes!(code::commit))
+        .routes(routes!(code::compare))
+        .routes(routes!(code::blame))
+        .routes(routes!(code::stats))
 }
 
 /// The whole app. Layer order, outermost first: request id, tracing, panic catcher, routes.

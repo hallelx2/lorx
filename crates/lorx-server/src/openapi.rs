@@ -18,6 +18,7 @@ use crate::error::{ErrorBody, ErrorDetail};
         (name = "meta", description = "Server health and metadata"),
         (name = "account", description = "The signed-in account"),
         (name = "auth", description = "Sign up, verify, sign in and out, reset a password. Unsafe requests carry `x-csrf-token` (from `GET /auth/csrf`) unless they use a bearer token."),
+        (name = "code", description = "A repository's code: refs, trees, files, history, diffs, compare and blame. `?ref=` takes a branch, tag or commit sha; answers name the commit it resolved to."),
     )
 )]
 pub struct ApiDoc;

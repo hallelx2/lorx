@@ -5,6 +5,7 @@ pub mod api;
 pub mod audit;
 pub mod auth;
 pub mod authz;
+pub mod code;
 pub mod config;
 pub mod data;
 pub mod error;

@@ -10,6 +10,7 @@ mod m20260923_000004_tokens;
 mod m20260923_000005_devices;
 mod m20260923_000006_identities;
 mod m20260924_000007_pushes;
+mod m20260924_000008_code_cache;
 
 pub struct Migrator;
 
@@ -24,6 +25,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20260923_000005_devices::Migration),
             Box::new(m20260923_000006_identities::Migration),
             Box::new(m20260924_000007_pushes::Migration),
+            Box::new(m20260924_000008_code_cache::Migration),
         ]
     }
 }
