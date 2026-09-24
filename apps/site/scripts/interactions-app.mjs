@@ -8,6 +8,8 @@
 //   ONLY=inbox,run bun run test:app            # a subset
 import { chromium } from "playwright";
 import { spawn } from "node:child_process";
+import { startStubApi, SESSION_COOKIE, STUB_PASSWORD, STUB_DEVICE_CODE, STUB_EXPIRED_CODE, REVOKED_SESSION } from "./stub-api.mjs";
+import { wiredPairs, toDesign } from "./wired-text.mjs";
 import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
 import { readFileSync } from "node:fs";
@@ -85,7 +87,9 @@ const design = createServer(async (req, res) => {
     res.writeHead(404).end();
   }
 }).listen(DESIGN_PORT);
-const server = spawn("bunx", ["next", process.env.DEV ? "dev" : "start", "-p", String(SITE_PORT)], { cwd: ROOT, stdio: "ignore" });
+const SITE_ORIGIN = `http://localhost:${SITE_PORT}`;
+const stubApi = startStubApi(4052);
+const server = spawn("bunx", ["next", process.env.DEV ? "dev" : "start", "-p", String(SITE_PORT)], { cwd: ROOT, stdio: "ignore", env: { ...process.env, LORX_API_ORIGIN: stubApi.origin } });
 for (let i = 0; ; i++) {
   try {
     if ((await fetch(`http://localhost:${SITE_PORT}/dashboard`)).ok) break;
@@ -123,6 +127,7 @@ async function snapshot(page) {
 
 async function run(side, start, steps, { realtime = false } = {}) {
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, permissions: ["clipboard-read", "clipboard-write"], reducedMotion: "reduce" });
+  await ctx.addCookies([{ ...SESSION_COOKIE, url: SITE_ORIGIN }]);
   await ctx.addInitScript(() => localStorage.setItem("lorx-theme", "light"));
   const page = await ctx.newPage();
   const errors = [];
@@ -166,6 +171,12 @@ for (const [name, [start, steps, opts]] of Object.entries(SCENARIOS)) {
   if (only && !only.some((o) => name.includes(o))) continue;
   const d = await run("design", start, steps, opts);
   const p = await run("port", start, steps, opts);
+  // Values a wired page shows from the API compare as the design's examples (see wired-text.mjs).
+  const pairs = wiredPairs(`app:${start.match(/^[a-z-]+/)[0]}`, SITE_ORIGIN);
+  for (const s of p.trail) {
+    if (s.main) s.main = toDesign(s.main, pairs);
+    if (s.dialogs) s.dialogs = s.dialogs.map((t) => toDesign(t, pairs));
+  }
   let bad = p.errors.length ? `port errors: ${p.errors.join(" | ").slice(0, 300)}` : "";
   for (let i = 0; !bad && i < Math.max(d.trail.length, p.trail.length); i++) {
     const a = JSON.stringify(d.trail[i]), b = JSON.stringify(p.trail[i]);
@@ -179,8 +190,196 @@ for (const [name, [start, steps, opts]] of Object.entries(SCENARIOS)) {
   console.log(`${bad ? "FAIL" : "PASS"} ${name} (${steps.length} steps)${bad ? `\n     ${bad}` : ""}`);
   if (bad) failures++;
 }
+// Wired pages: behaviour against the API rather than against the design's prototype script.
+// The stand-in answers with the real server's statuses and messages (see stub-api.mjs).
+async function wired(name, fn, { cookie = SESSION_COOKIE.value, headers } = {}) {
+  if (only && !only.some((o) => name.includes(o))) return;
+  stubApi.reset();
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, reducedMotion: "reduce", extraHTTPHeaders: headers });
+  await ctx.addCookies([{ ...SESSION_COOKIE, value: cookie, url: SITE_ORIGIN }]);
+  const page = await ctx.newPage();
+  const errors = [];
+  page.on("pageerror", (e) => errors.push(String(e)));
+  // the API's own 4xx answers are logged by the browser as failed loads; those are the point here
+  page.on("console", (m) => m.type() === "error" && !/Failed to load resource/.test(m.text()) && errors.push(m.text()));
+  let bad = "";
+  try {
+    await fn(page);
+    if (errors.length) bad = `page errors: ${errors.join(" | ").slice(0, 300)}`;
+  } catch (e) {
+    bad = String(e.message ?? e).split("\n")[0];
+  }
+  await ctx.close();
+  console.log(`${bad ? "FAIL" : "PASS"} ${name}${bad ? `\n     ${bad}` : ""}`);
+  if (bad) failures++;
+}
+const is = (a, b, what) => {
+  if (a !== b) throw new Error(`${what}: expected ${JSON.stringify(b)}, got ${JSON.stringify(a)}`);
+};
+const openDevice = async (page, query = "") => {
+  await page.goto(`${SITE_ORIGIN}/device${query}`);
+  await page.locator("[data-code]").waitFor({ timeout: 10000 });
+};
+const card = (page) => page.locator("[data-card]").innerText();
+const toast = (page) => page.locator(".toast.show").textContent({ timeout: 5000 });
+
+await wired("device (wired): the terminal hint shows this site", async (page) => {
+  await openDevice(page);
+  const text = await card(page);
+  if (!text.includes(`${SITE_ORIGIN}/device and enter`)) throw new Error(`hint: ${text}`);
+});
+await wired("device (wired): short and unknown codes are refused", async (page) => {
+  await openDevice(page);
+  await page.fill("[data-code]", "WDJB");
+  await page.click("[data-cf] button");
+  is(await page.locator("#code-err").innerText(), "The code has 8 letters.", "short code");
+  is(stubApi.calls.some((c) => c.startsWith("GET /device/")), false, "a short code reached the API");
+  await page.fill("[data-code]", "bcdfghjk");
+  is(await page.inputValue("[data-code]"), "BCDF-GHJK", "typed code is formatted");
+  await page.click("[data-cf] button");
+  await page.locator("#code-err").waitFor();
+  is(await page.locator("#code-err").innerText(), "That code doesn’t match a waiting device. Check the terminal and try again.", "unknown code");
+  is(await page.getAttribute("[data-code]", "aria-invalid"), "true", "field marked invalid");
+});
+await wired("device (wired): an expired code says so", async (page) => {
+  await openDevice(page);
+  await page.fill("[data-code]", STUB_EXPIRED_CODE);
+  await page.click("[data-cf] button");
+  await page.getByText("That code has expired").waitFor({ timeout: 5000 });
+  await page.click("[data-again]");
+  await page.locator("[data-code]").waitFor();
+});
+await wired("device (wired): ?code= pre-fills, confirm shows the real request", async (page) => {
+  await openDevice(page, `?code=${STUB_DEVICE_CODE.toLowerCase()}`);
+  is(await page.inputValue("[data-code]"), STUB_DEVICE_CODE, "pre-filled code");
+  await page.click("[data-cf] button");
+  await page.locator("[data-allow]").waitFor({ timeout: 5000 });
+  const text = await card(page);
+  for (const want of ["Allow this device?", "bit will act as hallelx2", "bit 0.3.1 on hallelx2-mbp", "macOS 15 · arm64 · 102.89.0.1 · asked 12 seconds ago", "SHA256:Qx3bT0wYl3mM1b6pD2bH0zC9n1rXv0y8s4VQ1f2kL7o"]) {
+    if (!text.includes(want)) throw new Error(`confirm step is missing "${want}": ${text.slice(0, 300)}`);
+  }
+  if (text.includes("different network")) throw new Error("same-address request shows the different-network warning");
+});
+await wired("device (wired): allow asks for the password, then signs the device in", async (page) => {
+  await openDevice(page, `?code=${STUB_DEVICE_CODE}`);
+  await page.click("[data-cf] button");
+  await page.click("[data-allow]");
+  await page.locator("#su-pw").waitFor({ state: "visible", timeout: 5000 });
+  is(await page.locator("[data-allow]").innerText(), "Confirm and allow", "button after step-up is required");
+  await page.fill("#su-pw", "not the password");
+  await page.click("[data-allow]");
+  is(await toast(page), "That password isn't right.", "wrong password");
+  await page.fill("#su-pw", STUB_PASSWORD);
+  await page.click("[data-allow]");
+  await page.getByText("bit is signed in").waitFor({ timeout: 5000 });
+  is(await toast(page), "bit 0.3.1 on hallelx2-mbp can now use bit as you.", "done toast");
+  const text = await card(page);
+  if (!text.includes(`Signed in as hallelx2 on ${new URL(SITE_ORIGIN).host}`)) throw new Error(`done step: ${text}`);
+  if (!text.includes("Added hallelx2-mbp's key for signing")) throw new Error(`done step lacks the key line: ${text}`);
+  const approve = stubApi.calls.filter((c) => c === `POST /device/${STUB_DEVICE_CODE}/approve`).length;
+  is(approve, 2, "approve attempts (one refused for step-up, one allowed)");
+  is(stubApi.bodies[`POST /device/${STUB_DEVICE_CODE}/approve`]?.add_ssh_key, true, "key added by default");
+});
+await wired("device (wired): the capabilities are the server's, and the key is a choice", async (page) => {
+  await openDevice(page, `?code=${STUB_DEVICE_CODE}`);
+  await page.click("[data-cf] button");
+  await page.locator("[data-allow]").waitFor({ timeout: 5000 });
+  const text = await card(page);
+  for (const want of ["Clone and push to repositories you can write to", "Open and update change requests, and run bit review", "Run ci on hosted runners and read job logs", "It can't change settings, secrets or who has access."]) {
+    if (!text.includes(want)) throw new Error(`missing "${want}": ${text.slice(0, 400)}`);
+  }
+  await page.uncheck("[data-add-key]");
+  await page.click("[data-allow]");
+  await page.fill("#su-pw", STUB_PASSWORD);
+  await page.click("[data-allow]");
+  await page.getByText("bit is signed in").waitFor({ timeout: 5000 });
+  is(stubApi.bodies[`POST /device/${STUB_DEVICE_CODE}/approve`]?.add_ssh_key, false, "key left out when unticked");
+  if ((await card(page)).includes("key for signing")) throw new Error("done step claims a key was added");
+});
+await wired("device (wired): a GitHub-only account confirms with GitHub and comes back approved", async (page) => {
+  stubApi.set({ passwordless: true });
+  await openDevice(page, `?code=${STUB_DEVICE_CODE}`);
+  await page.click("[data-cf] button");
+  await page.click("[data-allow]");
+  await page.locator("#su-pw").waitFor({ state: "visible", timeout: 5000 });
+  await page.fill("#su-pw", "anything");
+  await page.click("[data-allow]");
+  is(await toast(page), "Your account signs in with GitHub. Confirm it's you there, then allow the device.", "no-password toast");
+  is(await page.locator("[data-allow]").innerText(), "Confirm with GitHub", "button switches to GitHub");
+  is(await page.locator("#su-pw").isVisible(), false, "password box hidden");
+  await page.click("[data-allow]");
+  await page.getByText("bit is signed in").waitFor({ timeout: 10000 });
+  const u = new URL(page.url());
+  is(u.pathname + u.search, `/device?code=${STUB_DEVICE_CODE}`, "step_up removed from the address bar");
+  if (!stubApi.calls.some((c) => c.startsWith("GET /auth/github/start"))) throw new Error("never went to GitHub");
+});
+await wired("device (wired): a refused CSRF token is fetched again and the call retried", async (page) => {
+  await openDevice(page, `?code=${STUB_DEVICE_CODE}`);
+  await page.click("[data-cf] button");
+  // The first unsafe call caches the token (and is refused for step-up).
+  await page.click("[data-allow]");
+  await page.locator("#su-pw").waitFor({ state: "visible", timeout: 5000 });
+  stubApi.set({ csrf: "rotated" }); // e.g. the cookie was cleared in another tab
+  await page.fill("#su-pw", STUB_PASSWORD);
+  await page.click("[data-allow]");
+  await page.getByText("bit is signed in").waitFor({ timeout: 5000 });
+  is(stubApi.calls.filter((c) => c === "POST /auth/step-up").length, 2, "step-up attempts (refused for CSRF, then retried)");
+  is(stubApi.calls.filter((c) => c === "GET /auth/csrf").length, 2, "token fetches");
+});
+await wired("device (wired): a failed deny says so and keeps the request open", async (page) => {
+  await openDevice(page, `?code=${STUB_DEVICE_CODE}`);
+  await page.click("[data-cf] button");
+  await page.locator("[data-deny]").waitFor({ timeout: 5000 });
+  await page.route("**/api/v1/device/*/deny", (r) => r.abort());
+  await page.click("[data-deny]");
+  const t = await toast(page);
+  if (!t.startsWith("Couldn't deny it")) throw new Error(`toast: ${t}`);
+  is(await page.locator("[data-deny]").isEnabled(), true, "deny can be tried again");
+  if ((await card(page)).includes("Denied")) throw new Error("claimed denied");
+});
+await wired("gate: an ended session goes to sign-in and keeps the query", async (page) => {
+  await page.goto(`${SITE_ORIGIN}/device?code=${STUB_DEVICE_CODE}`);
+  const u = new URL(page.url());
+  is(u.pathname, "/register", "sent to sign in");
+  is(u.searchParams.get("return"), `/device?code=${STUB_DEVICE_CODE}`, "return keeps the query");
+}, { cookie: REVOKED_SESSION });
+await wired("gate: a client's own return header is ignored", async (page) => {
+  await page.goto(`${SITE_ORIGIN}/device`);
+  is(new URL(page.url()).searchParams.get("return"), "/device", "return");
+}, { cookie: REVOKED_SESSION, headers: { "x-lorx-return": "/dashboard?evil" } });
+await wired("app bar: the account menu names the signed-in account", async (page) => {
+  await page.goto(`${SITE_ORIGIN}/dashboard`);
+  is(await page.locator("#m-me .menu-h").textContent(), "Signed in as hallelx2", "menu header");
+});
+await wired("app bar: sign-out waits for the server", async (page) => {
+  stubApi.set({ signoutFails: true });
+  await page.goto(`${SITE_ORIGIN}/dashboard`);
+  await page.locator("#main[data-behaviors='ready']").waitFor({ state: "attached", timeout: 10000 });
+  await page.click("[data-dd='m-me']");
+  await page.getByRole("link", { name: "Sign out" }).click();
+  const t = await toast(page);
+  if (!t.startsWith("Couldn't sign you out")) throw new Error(`toast: ${t}`);
+  is(new URL(page.url()).pathname, "/dashboard", "stayed");
+  stubApi.set({ signoutFails: false });
+  await page.getByRole("link", { name: "Sign out" }).click({ force: true });
+  await page.waitForURL((u) => u.pathname !== "/dashboard", { timeout: 5000 });
+  is(stubApi.calls.filter((c) => c === "POST /auth/signout").length, 2, "sign-out calls");
+});
+await wired("device (wired): deny stops the code", async (page) => {
+  await openDevice(page, `?code=${STUB_DEVICE_CODE}`);
+  await page.click("[data-cf] button");
+  await page.click("[data-deny]");
+  await page.getByText("Denied").waitFor({ timeout: 5000 });
+  is(stubApi.calls.includes(`POST /device/${STUB_DEVICE_CODE}/deny`), true, "deny reached the API");
+  await page.click("[data-again]");
+  await page.fill("[data-code]", STUB_DEVICE_CODE);
+  await page.click("[data-cf] button");
+  await page.locator("#code-err").waitFor();
+  is(await page.locator("#code-err").innerText(), "That code doesn’t match a waiting device. Check the terminal and try again.", "a denied code is spent");
+});
+
 await browser.close();
-server.kill();
+server.kill(); stubApi.close();
 design.close();
 console.log(failures ? `\n${failures} failing` : "\nAll app scenarios match the design");
 process.exit(failures ? 1 : 0);

@@ -1,0 +1,176 @@
+// A stand-in for lorx-server while the design and interaction checks run (verify, test:app,
+// test:interactions). App pages confirm the session with the API before rendering, and the
+// wired pages (register, device) call it, so this answers as the design's signed-in user with
+// the same statuses, error codes and messages the real server sends. It is test tooling only:
+// `bun run test:e2e` is the check that runs against the real server.
+//
+// Fixed values, mirroring the design's own examples:
+//   sign in:     hallelx2@lorx.dev (or hallelx2) / STUB_PASSWORD
+//   device code: WDJB-MJHT is waiting; AAAA-AAAA has expired; anything else is unknown
+//   session:     any lorx_session cookie is live, except REVOKED_SESSION
+//   CSRF:        unsafe calls need x-csrf-token matching GET /auth/csrf, as the server
+// A check can switch modes with `set({ passwordless, signoutFails, csrf })`.
+import { createServer } from "node:http";
+
+export const STUB_PASSWORD = "correct horse battery";
+export const STUB_DEVICE_CODE = "WDJB-MJHT";
+export const STUB_EXPIRED_CODE = "AAAA-AAAA";
+export const REVOKED_SESSION = "revoked";
+
+const ME = {
+  id: "01J0000000000000000000DEMO",
+  username: "hallelx2",
+  name: "Halleluyah Oludele",
+  email: "hallelx2@lorx.dev",
+  emails: [{ address: "hallelx2@lorx.dev", primary: true, verified: true }],
+  has_password: true,
+  second_factors: [],
+  identities: [],
+  created_at: "2026-01-01T00:00:00Z",
+  limited: false,
+};
+
+const deviceRequest = () => ({
+  user_code: STUB_DEVICE_CODE,
+  client: { id: "bit", name: "bit", version: "0.3.1", host: "hallelx2-mbp", os: "macOS 15", arch: "arm64" },
+  requested_capabilities: ["code:write", "change_requests:write", "review", "runs:write", "ssh_signing_key"],
+  cannot: ["settings", "secrets", "access"],
+  asked_at: new Date(Date.now() - 12_000).toISOString(),
+  expires_at: new Date(Date.now() + 15 * 60_000).toISOString(),
+  ip: "102.89.0.1",
+  same_address_as_you: true,
+  ssh_key_fingerprint: "SHA256:Qx3bT0wYl3mM1b6pD2bH0zC9n1rXv0y8s4VQ1f2kL7o",
+});
+
+const error = (res, status, code, message) => {
+  res.statusCode = status;
+  res.end(JSON.stringify({ error: { code, message, request_id: "req_stub" } }));
+};
+
+async function body(req) {
+  let text = "";
+  for await (const chunk of req) text += chunk;
+  try {
+    return JSON.parse(text || "{}");
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * Starts the stand-in on `port`. Returns { origin, close, calls, bodies, set, reset }: `calls`
+ * lists "METHOD /path" for every request and `bodies` the last body per route, so a check can
+ * assert what the page sent.
+ */
+export function startStubApi(port) {
+  const calls = [];
+  const bodies = {};
+  const stepUps = new Set();
+  let settled = new Set(); // device codes already approved or denied
+  let mode = {};
+  let csrfToken = "verify";
+
+  const server = createServer(async (req, res) => {
+    const url = new URL(req.url ?? "/", "http://stub");
+    const path = url.pathname.replace(/^\/api\/v1/, "");
+    const route = `${req.method} ${path}`;
+    calls.push(route);
+    res.setHeader("content-type", "application/json");
+    const unsafe = !["GET", "HEAD", "OPTIONS"].includes(req.method ?? "GET");
+    const payload = unsafe ? await body(req) : {};
+    bodies[route] = payload;
+    const session = /(?:^|;\s*)lorx_session=([^;]*)/.exec(req.headers.cookie ?? "")?.[1];
+
+    if (unsafe && req.headers["x-csrf-token"] !== csrfToken) {
+      return error(res, 403, "csrf_failed", "The request was missing its CSRF token. Reload the page and try again.");
+    }
+    if (route === "GET /me") {
+      if (!session || session === REVOKED_SESSION) return error(res, 401, "unauthenticated", "Sign in first.");
+      return res.end(JSON.stringify(ME));
+    }
+    if (route === "GET /auth/csrf") return res.end(JSON.stringify({ token: csrfToken }));
+    if (route === "GET /auth/providers") return res.end(JSON.stringify({ github: false }));
+
+    if (route === "POST /auth/signin") {
+      const { username_or_email: who = "", password } = payload;
+      if (![ME.email, ME.username].includes(who.toLowerCase()) || password !== STUB_PASSWORD) {
+        return error(res, 401, "invalid_credentials", "That username or password isn't right.");
+      }
+      res.setHeader("set-cookie", "lorx_session=design-check; Path=/; HttpOnly; SameSite=Lax");
+      return res.end(JSON.stringify({ user: ME }));
+    }
+    if (route === "POST /auth/signout") {
+      if (mode.signoutFails) return error(res, 500, "internal", "Something went wrong on our side.");
+      res.statusCode = 204;
+      res.setHeader("set-cookie", "lorx_session=; Path=/; Max-Age=0");
+      return res.end();
+    }
+    if (route === "POST /auth/step-up") {
+      if (mode.passwordless) return error(res, 409, "no_password", "Your account has no password to confirm with.");
+      if (payload.password !== STUB_PASSWORD) return error(res, 401, "invalid_credentials", "That password isn't right.");
+      const id = `su_stub_${stepUps.size + 1}`;
+      stepUps.add(id);
+      return res.end(JSON.stringify({ step_up_id: id, expires_at: new Date(Date.now() + 300_000).toISOString() }));
+    }
+    // GitHub's step-up round trip, without GitHub: straight back with a confirmation.
+    if (route === "GET /auth/github/start" && url.searchParams.get("intent") === "step_up") {
+      const id = `su_stub_github_${stepUps.size + 1}`;
+      stepUps.add(id);
+      const back = url.searchParams.get("return_to") ?? "/dashboard";
+      res.statusCode = 302;
+      res.setHeader("location", `${back}${back.includes("?") ? "&" : "?"}step_up=${id}`);
+      return res.end();
+    }
+
+    const device = path.match(/^\/device\/([^/]+)(\/approve|\/deny)?$/);
+    if (device) {
+      const code = decodeURIComponent(device[1]).toUpperCase();
+      const action = device[2];
+      if (code === STUB_EXPIRED_CODE) return error(res, 410, "code_expired", "That code has expired. Run bit auth login again.");
+      if (code !== STUB_DEVICE_CODE || settled.has(code)) {
+        return error(res, 404, "not_found", "That code doesn't match a waiting device.");
+      }
+      if (req.method === "GET" && !action) return res.end(JSON.stringify(deviceRequest()));
+      if (req.method === "POST" && action === "/approve") {
+        if (!stepUps.has(req.headers["x-lorx-step-up"])) {
+          return error(res, 403, "step_up_required", "Confirm it's you: re-enter your password (POST /api/v1/auth/step-up), then retry with the x-lorx-step-up header.");
+        }
+        settled.add(code);
+        res.statusCode = 204;
+        return res.end();
+      }
+      if (req.method === "POST" && action === "/deny") {
+        settled.add(code);
+        res.statusCode = 204;
+        return res.end();
+      }
+    }
+
+    error(res, 404, "not_found", "stub");
+  });
+  server.listen(port, "127.0.0.1");
+  return {
+    origin: `http://127.0.0.1:${port}`,
+    calls,
+    /** The last JSON body sent to each "METHOD /path". */
+    bodies,
+    /** Switch modes: { passwordless, signoutFails }, or { csrf: "<new token>" } to rotate it. */
+    set: (m) => {
+      if (m.csrf) csrfToken = m.csrf;
+      mode = { ...mode, ...m };
+    },
+    /** Forget approvals, denials, step-ups and modes, so each check starts from the same state. */
+    reset: () => {
+      calls.length = 0;
+      for (const k of Object.keys(bodies)) delete bodies[k];
+      stepUps.clear();
+      settled = new Set();
+      mode = {};
+      csrfToken = "verify";
+    },
+    close: () => server.close(),
+  };
+}
+
+/** The session cookie the checks' browser carries, so the sign-in gate lets it through. */
+export const SESSION_COOKIE = { name: "lorx_session", value: "design-check" };

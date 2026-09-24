@@ -4,11 +4,14 @@
 //   DEV=1 bun run test:interactions                     # against `next dev` (catches double wiring)
 import { chromium } from "playwright";
 import { spawn } from "node:child_process";
+import { startStubApi, SESSION_COOKIE, STUB_PASSWORD } from "./stub-api.mjs";
 
 const ROOT = new URL("..", import.meta.url).pathname;
 const PORT = 4046;
 const BASE = `http://localhost:${PORT}`;
-const server = spawn("bunx", ["next", process.env.DEV ? "dev" : "start", "-p", String(PORT)], { cwd: ROOT, stdio: "ignore" });
+const SITE_ORIGIN = `http://localhost:${PORT}`;
+const stubApi = startStubApi(4053);
+const server = spawn("bunx", ["next", process.env.DEV ? "dev" : "start", "-p", String(PORT)], { cwd: ROOT, stdio: "ignore", env: { ...process.env, LORX_API_ORIGIN: stubApi.origin } });
 for (let i = 0; ; i++) {
   try {
     if ((await fetch(BASE)).ok) break;
@@ -19,6 +22,7 @@ for (let i = 0; ; i++) {
 
 const browser = await chromium.launch();
 const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, permissions: ["clipboard-read", "clipboard-write"] });
+  await ctx.addCookies([{ ...SESSION_COOKIE, url: SITE_ORIGIN }]);
 let failures = 0;
 const errors = [];
 
@@ -26,7 +30,8 @@ async function check(name, fn) {
   const page = await ctx.newPage();
   page.on("pageerror", (e) => errors.push(`${name}: ${e}`));
   // an intentional 404 makes the browser log the document's own status; that one is expected
-  page.on("console", (m) => m.type() === "error" && !(name.includes("404") && /status of 404/.test(m.text())) && errors.push(`${name}: ${m.text()}`));
+  // and a check that expects the API to refuse something sees the browser log that response
+  page.on("console", (m) => m.type() === "error" && !(name.includes("404") && /status of 404/.test(m.text())) && !(/refused/.test(name) && /status of 401/.test(m.text())) && errors.push(`${name}: ${m.text()}`));
   try {
     await fn(page);
     console.log(`PASS ${name}`);
@@ -137,17 +142,47 @@ await check("register: validation, stepper and deep links", async (page) => {
   if ((await page.locator("#signin-form [aria-invalid='true']").count()) === 0) throw new Error("sign-in empty submit not flagged");
 });
 
+await check("register: a wrong password is refused in place", async (page) => {
+  await page.goto(`${BASE}/register#signin`);
+  await ready(page);
+  await page.fill("#s-email", "hallelx2@lorx.dev");
+  await page.fill("#s-pw", "not the password");
+  await page.locator("#signin-form [type=submit]").click();
+  expectEq(await toastText(page), "That username or password isn't right.", "toast");
+  expectEq(new URL(page.url()).pathname, "/register", "stays on sign-in");
+  expectEq(await page.locator("#signin-form [type=submit]").isDisabled(), false, "form usable again");
+});
+
 await check("register: signing in opens the dashboard", async (page) => {
   await page.goto(`${BASE}/register#signin`);
   await ready(page);
-  await page.fill("#s-email", "hallelx2@example.com");
-  await page.fill("#s-pw", "correct horse battery");
+  await page.fill("#s-email", "hallelx2@lorx.dev");
+  await page.fill("#s-pw", STUB_PASSWORD);
   await page.locator("#signin-form [type=submit]").click();
-  expectEq(await toastText(page), "Signed in as hallelx2@example.com.", "toast");
   await page.waitForURL(`${BASE}/dashboard`, { timeout: 5000 });
   await page.locator("#main[data-behaviors='ready']").waitFor({ state: "attached", timeout: 10000 });
   expectEq(await page.evaluate(() => document.body.classList.contains("app")), true, "app shell after sign-in");
 });
+
+await check("register: signing in goes back to ?return", async (page) => {
+  await page.goto(`${BASE}/register?return=${encodeURIComponent("/inbox?filter=mine")}#signin`);
+  await ready(page);
+  await page.fill("#s-email", "hallelx2@lorx.dev");
+  await page.fill("#s-pw", STUB_PASSWORD);
+  await page.locator("#signin-form [type=submit]").click();
+  await page.waitForURL(`${BASE}/inbox?filter=mine`, { timeout: 5000 });
+});
+
+for (const evil of ["//evil.example/steal", "/.//evil.example/steal", "/a/..//evil.example/steal", "/\t/evil.example/steal", "/\\evil.example/steal", "https://evil.example/steal"]) {
+  await check(`register: ?return=${JSON.stringify(evil)} never leaves the site`, async (page) => {
+    await page.goto(`${BASE}/register?return=${encodeURIComponent(evil)}#signin`);
+    await ready(page);
+    await page.fill("#s-email", "hallelx2@lorx.dev");
+    await page.fill("#s-pw", STUB_PASSWORD);
+    await page.locator("#signin-form [type=submit]").click();
+    await page.waitForURL(`${BASE}/dashboard`, { timeout: 5000 });
+  });
+}
 
 await check("unknown URLs get the design's 404 in the app shell", async (page) => {
   const res = await page.goto(`${BASE}/lorx/lorx/blob/main/nope`);
@@ -208,7 +243,7 @@ await check("client navigation keeps behaviours wired once", async (page) => {
 });
 
 await browser.close();
-server.kill();
+server.kill(); stubApi.close();
 if (errors.length) {
   failures++;
   console.log(`FAIL console/page errors:\n  ${errors.join("\n  ")}`);

@@ -5,6 +5,7 @@ import { useWiredPage } from "@/lib/wire-page";
 import { initSite } from "@/module/site/behaviors/site";
 import { initApp } from "./app";
 import { pageInits } from "./pages";
+import { wiredInits } from "./wired";
 
 type Props = {
   page: string;
@@ -20,7 +21,7 @@ export function AppPageBehaviors({ page, body = {} }: Props) {
     set.forEach(([k, v]) => (document.body.dataset[k] = v));
     const disposeSite = initSite();
     initApp((href) => router.push(href));
-    pageInits[page]?.(timers);
+    (wiredInits[page] ?? pageInits[page])?.(timers);
     return () => {
       disposeSite();
       set.forEach(([k]) => delete document.body.dataset[k]);

@@ -4,7 +4,29 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { BrandMark } from "@/module/site/components/BrandMark";
 import { NAV_BY_ROUTE, route } from "../routes";
+import { api } from "@/lib/api";
 import { Icon, ME } from "./Icon";
+
+/**
+ * Ends the session on the server, then leaves the app (the link's own target). Only once the
+ * server says so: on a shared machine, "signed out" while the session lives on is worse than
+ * an error.
+ */
+async function signOut(e: React.MouseEvent<HTMLAnchorElement>) {
+  e.preventDefault();
+  const to = e.currentTarget.href;
+  try {
+    const { response } = await api().POST("/api/v1/auth/signout", {});
+    // 401: the session had already ended.
+    if (response.ok || response.status === 401) {
+      location.href = to;
+      return;
+    }
+    window.LorxApp?.toast(`Couldn't sign you out (HTTP ${response.status}). Try again.`);
+  } catch {
+    window.LorxApp?.toast("Couldn't reach Lorx to sign you out. Check your connection and try again.");
+  }
+}
 
 const NAV = [
   ["dashboard", "Dashboard", "dashboard.html", "d-home"],
@@ -15,7 +37,7 @@ const NAV = [
 ] as const;
 
 /** Ported from the app bar template in design-source/site/js/app.js; behaviour is in behaviors/app.ts. */
-export function AppBar() {
+export function AppBar({ username }: { username?: string }) {
   const active = NAV_BY_ROUTE[usePathname()] ?? "";
   return (
     <>
@@ -136,7 +158,7 @@ export function AppBar() {
                 <img className="me" src={ME} width="128" height="128" alt="" />
               </button>
               <div className="menu" id="m-me" hidden>
-                <div className="menu-h">Signed in as hallelx2</div>
+                <div className="menu-h">{username ? `Signed in as ${username}` : "Signed in"}</div>
                 <Link href={route("profile.html")}>
                   <Icon id="i-users" />
                   <span>Your profile</span>
@@ -166,10 +188,10 @@ export function AppBar() {
                   <span>Keyboard shortcuts</span>
                 </button>
                 <div className="sep"></div>
-                <Link href={route("index.html")}>
+                <a href={route("index.html")} onClick={signOut}>
                   <Icon id="d-logout" />
                   <span>Sign out</span>
-                </Link>
+                </a>
               </div>
             </div>
           </div>
