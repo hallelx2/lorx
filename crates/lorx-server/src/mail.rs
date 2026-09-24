@@ -1,5 +1,5 @@
-//! Outgoing email. Step 1a adds the Resend sender for production; the log sender is the
-//! self-hosting default until a provider is configured, and tests capture mail in memory.
+//! Outgoing email: Resend's API, any SMTP server (a hosted mailbox), or the log (the
+//! self-hosting default until a provider is configured). Tests capture mail in memory.
 
 use std::sync::{Arc, Mutex};
 
@@ -133,6 +133,95 @@ impl Mailer for ResendMailer {
                 text.chars().take(300).collect::<String>()
             );
         }
+        Ok(())
+    }
+}
+
+/// Sends through an SMTP server: a hosted mailbox, or a relay on this machine.
+pub struct SmtpMailer {
+    transport: lettre::AsyncSmtpTransport<lettre::Tokio1Executor>,
+    from: lettre::message::Mailbox,
+}
+
+impl SmtpMailer {
+    pub fn new(cfg: &crate::config::SmtpConfig, from: &str) -> anyhow::Result<Self> {
+        use crate::config::SmtpSecurity;
+        use lettre::{
+            AsyncSmtpTransport, Tokio1Executor,
+            transport::smtp::{
+                authentication::Credentials,
+                client::{Tls, TlsParameters},
+            },
+        };
+        let from: lettre::message::Mailbox = from
+            .parse()
+            .map_err(|e| anyhow::anyhow!("mail.from {from:?} is not an address: {e}"))?;
+        let security = cfg.security.unwrap_or(if cfg.port == 465 {
+            SmtpSecurity::Tls
+        } else {
+            SmtpSecurity::Starttls
+        });
+        let tls = || TlsParameters::new(cfg.host.clone());
+        let mut builder = AsyncSmtpTransport::<Tokio1Executor>::builder_dangerous(&cfg.host)
+            .port(cfg.port)
+            .timeout(Some(std::time::Duration::from_secs(20)));
+        builder = match security {
+            SmtpSecurity::Tls => builder.tls(Tls::Wrapper(tls()?)),
+            SmtpSecurity::Starttls => builder.tls(Tls::Required(tls()?)),
+            SmtpSecurity::None => builder.tls(Tls::None),
+        };
+        if !cfg.username.is_empty() {
+            builder =
+                builder.credentials(Credentials::new(cfg.username.clone(), cfg.password.clone()));
+        }
+        Ok(Self {
+            transport: builder.build(),
+            from,
+        })
+    }
+
+    /// Connects and signs in, without sending anything: whether the settings work.
+    pub async fn check(&self) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            self.transport.test_connection().await?,
+            "the SMTP server did not accept the connection"
+        );
+        Ok(())
+    }
+}
+
+#[async_trait]
+impl Mailer for SmtpMailer {
+    async fn send(&self, email: Email) -> anyhow::Result<()> {
+        use lettre::{
+            AsyncTransport, Message,
+            message::{MultiPart, SinglePart, header::ContentType},
+        };
+        let to: lettre::message::Mailbox = email
+            .to
+            .parse()
+            .map_err(|e| anyhow::anyhow!("{:?} is not an address: {e}", email.to))?;
+        let builder = Message::builder()
+            .from(self.from.clone())
+            .to(to)
+            .subject(email.subject);
+        let message = match email.html {
+            Some(html) => builder.multipart(
+                MultiPart::alternative()
+                    .singlepart(
+                        SinglePart::builder()
+                            .header(ContentType::TEXT_PLAIN)
+                            .body(email.text),
+                    )
+                    .singlepart(
+                        SinglePart::builder()
+                            .header(ContentType::TEXT_HTML)
+                            .body(html),
+                    ),
+            )?,
+            None => builder.header(ContentType::TEXT_PLAIN).body(email.text)?,
+        };
+        self.transport.send(message).await?;
         Ok(())
     }
 }

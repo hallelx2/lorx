@@ -75,6 +75,25 @@ pub async fn build(config: Config, opts: BuildOptions) -> anyhow::Result<App> {
                     config.mail.from.clone(),
                 ))
             }
+            config::MailProvider::Smtp => {
+                let smtp = config.mail.smtp.as_ref().ok_or_else(|| {
+                    anyhow::anyhow!("mail.provider is smtp but [mail.smtp] is not set")
+                })?;
+                let mailer = mail::SmtpMailer::new(smtp, &config.mail.from)?;
+                // Say at once whether the settings work, without holding up the start: a
+                // mail server that is briefly unreachable should not stop git hosting.
+                match tokio::time::timeout(std::time::Duration::from_secs(20), mailer.check()).await
+                {
+                    Ok(Ok(())) => tracing::info!(host = %smtp.host, "SMTP sign-in works"),
+                    Ok(Err(e)) => {
+                        tracing::error!(host = %smtp.host, error = %e, "SMTP sign-in failed: mail will not be sent")
+                    }
+                    Err(_) => {
+                        tracing::error!(host = %smtp.host, "SMTP server did not answer within 20 s")
+                    }
+                }
+                Arc::new(mailer)
+            }
         },
     };
     let secret = match &config.secret_key {

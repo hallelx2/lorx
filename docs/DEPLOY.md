@@ -51,7 +51,10 @@ git, bit ──> lorx-relay.halleluyaholudele.workers.dev (Worker, deploy/relay)
 - It is up only while the laptop is on and online.
 - Workers accept request bodies up to 100 MB, so a push larger than that fails. Push in parts, or wait for a server.
 - Cloudflare describes quick tunnels as for testing: at most 200 requests in flight, and no server-sent events. Live updates (Step 3) need the real server.
-- Mail goes to `~/.local/state/lorx/lorx.log` until a provider is configured (`[mail]` in `lorx.toml`). New accounts read their sign-up code there.
+- **Mail** goes out over SMTP through the Hostinger mailbox `founder@hallelx2.com`, which is the catch-all for hallelx2.com. Settings are in `[mail]` / `[mail.smtp]` in `lorx.toml`, and the password is only in that file.
+  - Hostinger refuses any other From address than the signed-in one: `553 not owned by user`, measured 2026-09-24. So mail says `Lorx <founder@hallelx2.com>`. Sending as `lorx@` needs a mailbox or alias of its own.
+  - At startup the server signs in and logs `SMTP sign-in works`, or says why not.
+  - With `provider = "log"`, codes go to `~/.local/state/lorx/lorx.log` instead.
 - GitHub sign-in is off until an OAuth app exists (`[github]` in `lorx.toml`).
 - The quick tunnel's address is random and is kept only in KV. Someone who learned it could reach the server without the relay and choose the address it sees. Acceptable for temporary hosting; a real server with Cloudflare in front closes this.
 

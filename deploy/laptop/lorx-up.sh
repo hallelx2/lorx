@@ -39,8 +39,9 @@ chmod 700 "$CONFIG_DIR" "$LOG_DIR"
 chmod 600 "$LOG_DIR"/*.log 2>/dev/null || true
 
 command -v cloudflared >/dev/null || fail "cloudflared is not installed"
-(cd "$REPO/deploy/relay" && "${WRANGLER[@]}" whoami 2>&1 | grep -q "You are logged in") \
-  || fail "wrangler is not logged in: run 'npx wrangler login' first"
+# A real call, not `whoami`: that only reads the saved token, which may have expired.
+(cd "$REPO/deploy/relay" && "${WRANGLER[@]}" kv key list --binding RELAY --remote >/dev/null 2>&1) \
+  || fail "wrangler cannot reach Cloudflare (login expired?): run 'npx wrangler@4.137.0 login' first"
 if curl -fsS -m 2 "http://$LISTEN/api/v1/health" >/dev/null 2>&1; then
   fail "something is already answering on $LISTEN (another lorx serve?); stop it first"
 fi
