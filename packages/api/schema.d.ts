@@ -305,6 +305,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Streams events for the topics asked for: first everything after `Last-Event-ID` (when
+         *     reconnecting), then each new one as it happens. The first event is `ready`; `revoked`
+         *     ends a stream whose access has gone.
+         */
+        get: operations["stream"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/health": {
         parameters: {
             query?: never;
@@ -1425,6 +1446,21 @@ export interface components {
             sha: string;
             summary: string;
         };
+        /** @description What each event's `data` is. */
+        LiveOut: {
+            /** Format: date-time */
+            at: string;
+            /** @description For a push: `created`, `deleted`, `forced` or `updated`. */
+            change?: string | null;
+            /** @description The event itself. */
+            event: Record<string, never>;
+            /** @description `push`, `change_request_opened`, `change_request_updated`, … */
+            kind: string;
+            /** @description `owner/name` */
+            repo?: string | null;
+            /** Format: int64 */
+            seq: number;
+        };
         /** @description The signed-in account. */
         Me: {
             /** Format: date-time */
@@ -2432,6 +2468,58 @@ export interface operations {
                 };
             };
             410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    stream: {
+        parameters: {
+            query: {
+                /** @description Comma-separated: `repo:<owner>/<name>`, `cr:<owner>/<name>#<n>`. Up to 50. */
+                topics: string;
+            };
+            header?: {
+                /** @description Resume after this event (EventSource sends it on reconnecting). */
+                "Last-Event-ID"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description `text/event-stream`. Each event's id is its `seq`, its name its `kind`, its data a `LiveOut`. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": components["schemas"]["LiveOut"];
+                };
+            };
+            /** @description A topic names something that does not exist, or that you cannot see */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many streams open at once */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -735,6 +735,79 @@
         }
       }
     },
+    "/api/v1/events": {
+      "get": {
+        "tags": [
+          "events"
+        ],
+        "summary": "Streams events for the topics asked for: first everything after `Last-Event-ID` (when\nreconnecting), then each new one as it happens. The first event is `ready`; `revoked`\nends a stream whose access has gone.",
+        "operationId": "stream",
+        "parameters": [
+          {
+            "name": "topics",
+            "in": "query",
+            "description": "Comma-separated: `repo:<owner>/<name>`, `cr:<owner>/<name>#<n>`. Up to 50.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Last-Event-ID",
+            "in": "header",
+            "description": "Resume after this event (EventSource sends it on reconnecting).",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "`text/event-stream`. Each event's id is its `seq`, its name its `kind`, its data a `LiveOut`.",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "$ref": "#/components/schemas/LiveOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "A topic names something that does not exist, or that you cannot see",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many streams open at once",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/health": {
       "get": {
         "tags": [
@@ -4879,6 +4952,48 @@
           }
         }
       },
+      "LiveOut": {
+        "type": "object",
+        "description": "What each event's `data` is.",
+        "required": [
+          "seq",
+          "kind",
+          "at",
+          "event"
+        ],
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "change": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "For a push: `created`, `deleted`, `forced` or `updated`."
+          },
+          "event": {
+            "type": "object",
+            "description": "The event itself."
+          },
+          "kind": {
+            "type": "string",
+            "description": "`push`, `change_request_opened`, `change_request_updated`, …"
+          },
+          "repo": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`owner/name`"
+          },
+          "seq": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
       "Me": {
         "type": "object",
         "description": "The signed-in account.",
@@ -6112,6 +6227,10 @@
     {
       "name": "code",
       "description": "A repository's code: refs, trees, files, history, diffs, compare and blame. `?ref=` takes a branch, tag or commit sha; answers name the commit it resolved to."
+    },
+    {
+      "name": "events",
+      "description": "Live events as Server-Sent Events: what changed in the repositories and change requests a screen shows, as it happens, resumable with `Last-Event-ID`."
     },
     {
       "name": "change_requests",

@@ -452,6 +452,18 @@ impl Store {
         Ok(())
     }
 
+    /// The newest event's `seq` (0 when there is none).
+    pub async fn latest_event_seq(&self) -> Result<i64, Error> {
+        Ok(events::Entity::find()
+            .select_only()
+            .column_as(events::Column::Seq.max(), "max")
+            .into_tuple::<Option<i64>>()
+            .one(&self.db)
+            .await?
+            .flatten()
+            .unwrap_or(0))
+    }
+
     /// Up to `limit` events after `after_seq`, in order.
     pub async fn events_after(
         &self,

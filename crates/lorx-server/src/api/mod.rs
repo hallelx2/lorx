@@ -9,7 +9,7 @@ mod health;
 mod keys;
 pub mod me;
 mod pushes;
-mod repos;
+pub(crate) mod repos;
 mod step_up;
 mod tokens;
 mod user;
@@ -48,6 +48,7 @@ pub fn api_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(user::security_events))
         .routes(routes!(tokens::list, tokens::create))
         .routes(routes!(keys::list, keys::create))
+        .routes(routes!(crate::live::stream))
         .routes(routes!(change_requests::list, change_requests::create))
         .routes(routes!(change_requests::get, change_requests::update))
         .routes(routes!(change_requests::close))

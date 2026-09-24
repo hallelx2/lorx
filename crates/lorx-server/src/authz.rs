@@ -134,6 +134,45 @@ impl Principal {
 }
 
 /// 401 for a bad token.
+/// The same caller, checked afresh: a token still live (its device still signed in), a
+/// session not revoked or expired, a key still registered, the account still enabled. `None`
+/// once that access has gone. For anything long-lived (a live event stream) that must not
+/// outlive the access that opened it.
+pub async fn revalidate(
+    state: &AppState,
+    principal: &Principal,
+) -> Result<Option<Principal>, lorx_db::Error> {
+    Ok(match principal {
+        Principal::Anonymous => Some(Principal::Anonymous),
+        Principal::Token { token, .. } => match state.store.token_by_id(&token.id).await? {
+            Some(t) => Principal::for_token(state, t).await.ok().flatten(),
+            None => None,
+        },
+        Principal::Session { session, .. } => match state.store.live_session(&session.id).await? {
+            Some(session) => match state.store.user_by_id(&session.user_id).await? {
+                Some(user) if user.disabled_at.is_none() => {
+                    Some(Principal::Session { user, session })
+                }
+                _ => None,
+            },
+            None => None,
+        },
+        Principal::SshKey { key, .. } => {
+            match state.store.ssh_key_by_fingerprint(&key.fingerprint).await? {
+                Some(k) if k.id == key.id && k.usage.authenticates() => {
+                    match state.store.user_by_id(&k.user_id).await? {
+                        Some(user) if user.disabled_at.is_none() => {
+                            Some(Principal::SshKey { user, key: k })
+                        }
+                        _ => None,
+                    }
+                }
+                _ => None,
+            }
+        }
+    })
+}
+
 pub fn invalid_token() -> ApiError {
     ApiError::new(
         StatusCode::UNAUTHORIZED,

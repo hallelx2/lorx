@@ -338,6 +338,21 @@ Built for Step 2 (HAL-1432): `git clone git@<host>:<owner>/<repo>.git`, fetch an
 - shells, commands that are not git and `git-upload-archive` refused;
 - branch rules enforced on SSH pushes.
 
+## Live events
+
+Built for Step 3 (HAL-1495): what changed, pushed to open web and mobile screens as it happens. A push from a terminal reaches an open stream within a second of `git push` returning (the tests measure it).
+
+**The stream.** `GET /api/v1/events?topics=…` is Server-Sent Events. Topics are `repo:<owner>/<name>` (pushes, branches, tags, change requests) and `cr:<owner>/<name>#<n>` (one change request). Its events are the outbox's (see "Push checks, ref history and events"): durable, and ordered by `seq`, which is each event's SSE id.
+- A client that reconnects with `Last-Event-ID` gets everything after it, read back from the outbox, then the live stream, with nothing missed or repeated.
+- `ready` comes first, with the topics and where the stream starts. A keep-alive comment goes every 15 s.
+
+**Delivery.** One tail per server (`EventBus::tail`, a subscription with no cursor) reads new outbox rows as they commit and fans them out in memory. Each stream subscribes to the fan-out before catching up from the outbox, so an event committed in between is in one or the other; a stream skips what it has already sent by `seq`. A stream that falls behind the fan-out goes back to the outbox from its last `seq`, so a slow client costs a query, never a lost event. Outbox writers are serialized (`lock_outbox`), so `seq` commits in order. Swapping the bus (NATS, for several nodes) swaps the tail; the streams do not change.
+
+**Access.**
+- Each topic is authorised when the stream opens, as a read of that repository would be. A topic you cannot see is "not found", exactly like one that does not exist.
+- Every `live.recheck_secs` (60 s) the caller is checked again (`authz::revalidate`: the token still live and its device signed in, the session not revoked or expired, the account enabled), and so is every topic. When that fails, the stream sends `revoked` and ends. A stream never outlives the access that opened it.
+- At most `live.max_streams` (10,000) streams are open at once, and `live.max_streams_per_client` (16) per account or, anonymously, per address.
+
 ## Change requests
 
 Built for Step 3 (HAL-1435): Lorx's pull requests, from one branch to another in the same repository.

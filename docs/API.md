@@ -308,6 +308,11 @@ Tables: `repo` (and its redirects), `ref_update`, `star`, `subscription`, `fork`
 
 ## Step 3: live sync, change requests, conflicts, inbox
 
+**Built:** live events (HAL-1495): `GET /events?topics=repo:<owner>/<name>,cr:<owner>/<name>#<n>` as Server-Sent Events, resumable with `Last-Event-ID`; see docs/ARCHITECTURE.md, "Live events".
+- Each event's id is its outbox `seq`, its name its kind (`push`, `change_request_opened`, `change_request_updated`), and its data `{ seq, kind, repo, at, change, event }`. `change` is `created`, `deleted`, `forced` or `updated` for a push.
+- `ready` comes first; `revoked` ends a stream whose access has gone.
+- The user inbox topic and run topics arrive with the inbox (HAL-1500) and runs (Step 5).
+
 **Built:** change requests (HAL-1435); see docs/ARCHITECTURE.md, "Change requests".
 - `GET/POST /repos/{owner}/{repo}/crs`, `GET/PATCH /repos/{owner}/{repo}/crs/{n}`, `POST …/crs/{n}/close` and `/reopen`, `GET …/crs/{n}/files` (`?revision=`, `?since_revision=`, `?file=`) and `GET …/crs/{n}/commits`, as in the table below.
 - Differences from the table so far:
