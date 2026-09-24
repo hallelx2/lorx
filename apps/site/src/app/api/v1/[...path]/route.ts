@@ -12,7 +12,9 @@
 // client talking to Next directly could put anything there. This route therefore never passes
 // the header through: it takes the entry the proxies in front of it appended, counting
 // LORX_TRUSTED_PROXY_HOPS of them from the right (Cloudflare, Caddy, nginx: 1 each), and sends
-// that single address. Run lorx-server with auth.proxy_hops = 1 (this hop). With no trusted
+// that single address. Run lorx-server with auth.proxy_hops counting the hops between this
+// site and it: 1 when it calls lorx-server directly, 2 behind the lorx-relay Worker and its
+// tunnel (docs/DEPLOY.md). With no trusted
 // proxy in front (hops 0, local development) nothing is forwarded and the API sees this server.
 
 import type { NextRequest } from "next/server";
@@ -51,10 +53,14 @@ async function forward(request: NextRequest, { params }: { params: Promise<{ pat
   const headers = new Headers();
   request.headers.forEach((value, key) => {
     const k = key.toLowerCase();
-    if (!DROP.has(k) && k !== "x-forwarded-for" && k !== "x-real-ip" && k !== "forwarded") headers.set(key, value);
+    if (!DROP.has(k) && !["x-forwarded-for", "x-real-ip", "forwarded", "x-lorx-relay-key"].includes(k)) headers.set(key, value);
   });
   const client = clientAddress(request.headers.get("x-forwarded-for"), trustedHops());
   if (client) headers.set("x-forwarded-for", client);
+  // Behind the lorx-relay Worker (deploy/relay), this proves the address above came from this
+  // site; the relay ignores forwarded addresses from anyone else.
+  const relayKey = process.env.LORX_RELAY_KEY;
+  if (relayKey) headers.set("x-lorx-relay-key", relayKey);
   const hasBody = !["GET", "HEAD"].includes(request.method);
   const connect = new AbortController();
   const timer = setTimeout(() => connect.abort(), CONNECT_TIMEOUT_MS);
