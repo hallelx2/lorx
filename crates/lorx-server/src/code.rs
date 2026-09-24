@@ -1217,28 +1217,8 @@ pub fn compare(
         Err(gix::repository::merge_base::Error::NotFound { .. }) => None,
         Err(e) => return Err(git_err(e)),
     };
-    let ahead = count_range(repo, head, base)?;
+    let (commits, ahead) = range_commits(repo, base, head)?;
     let behind = count_range(repo, base, head)?;
-    // Oldest first, and the first 250 of them: the start of the change, as a reviewer reads it.
-    let walk = repo
-        .rev_walk([head])
-        .with_hidden([base])
-        .sorting(gix::revision::walk::Sorting::ByCommitTime(
-            Default::default(),
-        ))
-        .all()
-        .map_err(git_err)?;
-    let mut ids = Vec::new();
-    for info in walk {
-        if ids.len() % 256 == 0 {
-            budget::check()?;
-        }
-        ids.push(info.map_err(git_err)?.id);
-    }
-    let mut commits = Vec::new();
-    for id in ids.iter().rev().take(250) {
-        commits.push(commit_out(repo, *id)?);
-    }
     let new = repo
         .find_commit(head)
         .map_err(git_err)?
@@ -1266,6 +1246,73 @@ pub fn compare(
         files,
         files_truncated,
     })
+}
+
+/// The commits `head` has that `base` does not: the first 250, oldest first (the start of the
+/// change, as a reviewer reads it), and how many there are in all.
+pub fn range_commits(
+    repo: &Repository,
+    base: ObjectId,
+    head: ObjectId,
+) -> Result<(Vec<CommitOut>, u64)> {
+    let walk = repo
+        .rev_walk([head])
+        .with_hidden([base])
+        .sorting(gix::revision::walk::Sorting::ByCommitTime(
+            Default::default(),
+        ))
+        .all()
+        .map_err(git_err)?;
+    let mut ids = Vec::new();
+    for info in walk {
+        if ids.len() % 256 == 0 {
+            budget::check()?;
+        }
+        ids.push(info.map_err(git_err)?.id);
+    }
+    let mut commits = Vec::new();
+    for id in ids.iter().rev().take(250) {
+        commits.push(commit_out(repo, *id)?);
+    }
+    Ok((commits, ids.len() as u64))
+}
+
+// ---- change requests -------------------------------------------------------------------------
+
+/// A branch's tip: `refs/heads/<name>` only, never a tag or a sha.
+pub fn branch_tip(repo: &Repository, name: &str) -> Result<Option<ObjectId>> {
+    if name.is_empty() || gix::validate::reference::name_partial(name.as_bytes().into()).is_err() {
+        return Ok(None);
+    }
+    match repo.try_find_reference(format!("refs/heads/{name}").as_str()) {
+        Ok(Some(mut r)) => Ok(Some(r.peel_to_id().map_err(git_err)?.detach())),
+        Ok(None) => Ok(None),
+        Err(e) => Err(git_err(e)),
+    }
+}
+
+/// A commit's tree.
+pub fn tree_of(repo: &Repository, commit: ObjectId) -> Result<ObjectId> {
+    Ok(repo
+        .find_commit(commit)
+        .map_err(git_err)?
+        .tree_id()
+        .map_err(git_err)?
+        .detach())
+}
+
+/// The best common ancestor of two commits, if they share history.
+pub fn merge_base_of(repo: &Repository, a: ObjectId, b: ObjectId) -> Result<Option<ObjectId>> {
+    match repo.merge_base(a, b) {
+        Ok(id) => Ok(Some(id.detach())),
+        Err(gix::repository::merge_base::Error::NotFound { .. }) => Ok(None),
+        Err(e) => Err(git_err(e)),
+    }
+}
+
+/// Whether `ancestor` is `of` or in its history.
+pub fn is_ancestor(repo: &Repository, ancestor: ObjectId, of: ObjectId) -> Result<bool> {
+    Ok(ancestor == of || merge_base_of(repo, ancestor, of)? == Some(ancestor))
 }
 
 // ---- blame -----------------------------------------------------------------------------------

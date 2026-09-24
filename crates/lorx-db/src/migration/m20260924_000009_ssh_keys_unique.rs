@@ -121,8 +121,11 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let url = format!("sqlite://{}?mode=rwc", dir.path().join("t.db").display());
         let db = Database::connect(&url).await.unwrap();
-        // Everything before this migration.
-        let before = Migrator::migrations().len() as u32 - 1;
+        // Everything before this migration (found by name: later ones come after it).
+        let before = Migrator::migrations()
+            .iter()
+            .position(|m| m.name() == "m20260924_000009_ssh_keys_unique")
+            .expect("this migration is listed") as u32;
         Migrator::up(&db, Some(before)).await.unwrap();
         for (id, name) in [("u1", "anna"), ("u2", "bob")] {
             db.execute_unprepared(&format!(

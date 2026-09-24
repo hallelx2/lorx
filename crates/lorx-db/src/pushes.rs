@@ -147,15 +147,28 @@ impl Store {
     /// handed out before commit, so two transactions could commit seq 11 before seq 10, and a
     /// consumer that had read up to 11 would never see 10. Serialising the writers closes that.
     /// SQLite has one writer at a time already.
-    async fn lock_outbox(&self, txn: &DatabaseTransaction) -> Result<(), Error> {
-        if self.backend() == Backend::Postgres {
-            txn.execute_unprepared(&format!("SELECT pg_advisory_xact_lock({EVENTS_LOCK})"))
-                .await?;
+    pub(crate) async fn lock_outbox(&self, txn: &DatabaseTransaction) -> Result<(), Error> {
+        match self.backend() {
+            Backend::Postgres => {
+                txn.execute_unprepared(&format!("SELECT pg_advisory_xact_lock({EVENTS_LOCK})"))
+                    .await?;
+            }
+            // SQLite has one writer at a time. A transaction that reads before it writes
+            // cannot become the writer once another has committed since its read (in WAL mode
+            // that fails at once, whatever the busy timeout). Writing first takes the lock up
+            // front, where the busy timeout does wait: this matches no rows, but still makes
+            // the transaction the writer. It must be the transaction's first statement.
+            Backend::Sqlite => {
+                txn.execute_unprepared("DELETE FROM events WHERE 0").await?;
+            }
         }
         Ok(())
     }
 
-    async fn insert_events(txn: &DatabaseTransaction, list: Vec<NewEvent>) -> Result<(), Error> {
+    pub(crate) async fn insert_events(
+        txn: &DatabaseTransaction,
+        list: Vec<NewEvent>,
+    ) -> Result<(), Error> {
         let now = Utc::now();
         // Inserted in order, one at a time: `seq` is assigned per row, and a multi-row insert
         // does not promise to assign it in list order on every backend.

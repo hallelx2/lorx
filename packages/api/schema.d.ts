@@ -525,6 +525,113 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/repos/{owner}/{repo}/crs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A repository's change requests. */
+        get: operations["list"];
+        put?: never;
+        /** Opens a change request from `head` to `base`. */
+        post: operations["create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/repos/{owner}/{repo}/crs/{number}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One change request: its revisions and its timeline. */
+        get: operations["get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Changes a request's title, body, draft state or base. */
+        patch: operations["update"];
+        trace?: never;
+    };
+    "/api/v1/repos/{owner}/{repo}/crs/{number}/close": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Closes an open request without merging it. */
+        post: operations["close"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/repos/{owner}/{repo}/crs/{number}/commits": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A request's commits: what its head has that its base does not. */
+        get: operations["commits"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/repos/{owner}/{repo}/crs/{number}/files": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The files a request changes: its head against the merge base with its base, as
+         *     `git diff base...head` shows them, for any revision.
+         */
+        get: operations["files"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/repos/{owner}/{repo}/crs/{number}/reopen": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Reopens a closed request. */
+        post: operations["reopen"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/repos/{owner}/{repo}/raw": {
         parameters: {
             query?: never;
@@ -924,6 +1031,12 @@ export interface components {
             block_force_push?: boolean | null;
             require_change_request?: boolean | null;
         };
+        BranchSide: {
+            /** @description The branch name. */
+            ref: string;
+            /** @description Where it stood at the request's last update. */
+            sha: string;
+        };
         Check: {
             /** @description For the database: `sqlite` or `postgres`. */
             backend?: string | null;
@@ -946,6 +1059,10 @@ export interface components {
              *     port 22. Absent when the server does not serve git over SSH.
              */
             ssh?: string | null;
+        };
+        CloseRequest: {
+            /** @description Shown on the timeline. */
+            reason?: string | null;
         };
         CommitDetail: {
             /** Format: int32 */
@@ -1001,10 +1118,80 @@ export interface components {
             token: string;
             username: string;
         };
+        CrCommits: {
+            /** @description The head's commits that the base does not have, oldest first (the first 250). */
+            items: components["schemas"]["CommitOut"][];
+            /**
+             * Format: int64
+             * @description How many there are in all.
+             */
+            total: number;
+        };
+        CrDetail: components["schemas"]["CrSummary"] & {
+            body: string;
+            /** @description `None` when the head and base share no history. */
+            merge_base?: string | null;
+            /** @description The base's tip when the request was merged. */
+            merge_sha?: string | null;
+            merged_by?: string | null;
+            revisions: components["schemas"]["RevisionOut"][];
+            timeline: components["schemas"]["TimelineEntry"][];
+            viewer: components["schemas"]["CrViewer"];
+        };
         CreatedToken: {
             /** @description Shown once. Store it now: it cannot be retrieved again. */
             secret: string;
             token: components["schemas"]["TokenOut"];
+        };
+        CrFiles: {
+            /** Format: int32 */
+            additions: number;
+            /** Format: int32 */
+            deletions: number;
+            files: components["schemas"]["DiffFile"][];
+            /** @description More files changed than are listed (over 3,000). */
+            files_truncated: boolean;
+            /** @description What the files are compared against: the merge base, or the earlier revision's head. */
+            from: string;
+            /** Format: int32 */
+            revision: number;
+            to: string;
+        };
+        CrList: {
+            items: components["schemas"]["CrSummary"][];
+            next_cursor?: string | null;
+            /** @description Counts per state for the same filters (whatever `state` asked for). */
+            totals: components["schemas"]["CrTotalsOut"];
+        };
+        CrSummary: {
+            author?: string | null;
+            base: components["schemas"]["BranchSide"];
+            /** Format: date-time */
+            closed_at?: string | null;
+            /** Format: date-time */
+            created_at: string;
+            head: components["schemas"]["HeadSide"];
+            /** Format: date-time */
+            merged_at?: string | null;
+            /** Format: int64 */
+            number: number;
+            /** @description `open`, `draft`, `merged` or `closed` */
+            state: string;
+            title: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        CrTotalsOut: {
+            /** Format: int64 */
+            closed: number;
+            /** Format: int64 */
+            merged: number;
+            /** Format: int64 */
+            open: number;
+        };
+        CrViewer: {
+            /** @description Edit the title, body, draft state and base; close and reopen. */
+            can_edit: boolean;
         };
         CsrfToken: {
             /** @description Send this in the `x-csrf-token` header on every POST, PUT, PATCH and DELETE. */
@@ -1123,6 +1310,14 @@ export interface components {
             /** @description The line's text, without its line ending (a carriage return before it is kept). */
             text: string;
         };
+        EditCrRequest: {
+            /** @description A new base branch. */
+            base?: string | null;
+            body?: string | null;
+            /** @description `true` to make it a draft again, `false` to mark it ready for review. */
+            draft?: boolean | null;
+            title?: string | null;
+        };
         EmailRequest: {
             email: string;
         };
@@ -1151,6 +1346,12 @@ export interface components {
              * @description For `rate_limited`: seconds until trying again is worthwhile.
              */
             retry_after?: number | null;
+        };
+        HeadSide: {
+            /** @description The branch was deleted; the request keeps its last state. */
+            deleted: boolean;
+            ref: string;
+            sha: string;
         };
         Health: {
             database: components["schemas"]["Check"];
@@ -1254,6 +1455,15 @@ export interface components {
             address: string;
             primary: boolean;
             verified: boolean;
+        };
+        NewCrRequest: {
+            /** @description The branch to merge into; the repository's default branch if absent. */
+            base?: string | null;
+            body?: string;
+            draft?: boolean;
+            /** @description The branch with the change. */
+            head: string;
+            title: string;
         };
         NewKeyRequest: {
             /** @description The public key: one line, as in `~/.ssh/id_ed25519.pub`. */
@@ -1400,6 +1610,21 @@ export interface components {
             password: string;
             token: string;
         };
+        RevisionOut: {
+            base_sha: string;
+            /** Format: date-time */
+            created_at: string;
+            /** @description The push rewrote the head's history. */
+            forced: boolean;
+            head_sha: string;
+            merge_base?: string | null;
+            /**
+             * Format: int32
+             * @description 1 for the state it was opened with, then one per push to the head.
+             */
+            number: number;
+            pushed_by?: string | null;
+        };
         RevokeRequest: {
             /** @description An access or refresh token of this device. */
             token: string;
@@ -1493,6 +1718,21 @@ export interface components {
         };
         StepUpRequest: {
             password: string;
+        };
+        TimelineEntry: {
+            actor?: string | null;
+            /** Format: date-time */
+            at: string;
+            /**
+             * @description What changed: `{ revision, head, before, forced }` for a revision, `{ from, to }` for a
+             *     new title or base, `{ sha }` for a merge, `{ reason }` for a close.
+             */
+            data: Record<string, never>;
+            /**
+             * @description `opened`, `revision`, `retitled`, `edited`, `ready`, `draft`, `base_changed`, `closed`,
+             *     `reopened`, `merged`, `head_deleted`, `head_restored`
+             */
+            kind: string;
         };
         TokenList: {
             items: components["schemas"]["TokenOut"][];
@@ -2677,6 +2917,358 @@ export interface operations {
                 };
             };
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    list: {
+        parameters: {
+            query?: {
+                /** @description A username. */
+                author?: string | null;
+                cursor?: string | null;
+                /** @description Up to 100; 30 by default. */
+                limit?: number | null;
+                /** @description Words in the title. */
+                q?: string | null;
+                /** @description `new` (default), `old` or `updated`. */
+                sort?: string | null;
+                /** @description `open` (with drafts), `draft`, `merged`, `closed` or `all`; `open` by default. */
+                state?: string | null;
+            };
+            header?: never;
+            path: {
+                owner: string;
+                repo: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CrList"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                owner: string;
+                repo: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewCrRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CrDetail"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description `change_request_exists`: one is already open for these branches (its number is in the message) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description A branch is missing, the branches are the same or share no history, or the head has nothing new */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                number: number;
+                owner: string;
+                repo: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CrDetail"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                number: number;
+                owner: string;
+                repo: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EditCrRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CrDetail"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description `change_request_closed` (merged or closed requests keep their base), or `change_request_exists` for the new base */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    close: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                number: number;
+                owner: string;
+                repo: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CloseRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CrDetail"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    commits: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                number: number;
+                owner: string;
+                repo: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CrCommits"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    files: {
+        parameters: {
+            query?: {
+                /** @description Only this file, with all its hunks. */
+                file?: string | null;
+                /** @description The revision to show (the latest by default). */
+                revision?: number | null;
+                /** @description Only what changed since this revision: the head then against the head now. */
+                since_revision?: number | null;
+            };
+            header?: never;
+            path: {
+                number: number;
+                owner: string;
+                repo: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CrFiles"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    reopen: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                number: number;
+                owner: string;
+                repo: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CrDetail"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

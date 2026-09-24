@@ -12,6 +12,7 @@ mod m20260923_000006_identities;
 mod m20260924_000007_pushes;
 mod m20260924_000008_code_cache;
 mod m20260924_000009_ssh_keys_unique;
+mod m20260924_000010_change_requests;
 
 pub struct Migrator;
 
@@ -28,6 +29,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20260924_000007_pushes::Migration),
             Box::new(m20260924_000008_code_cache::Migration),
             Box::new(m20260924_000009_ssh_keys_unique::Migration),
+            Box::new(m20260924_000010_change_requests::Migration),
         ]
     }
 }
