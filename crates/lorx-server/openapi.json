@@ -1476,6 +1476,657 @@
         }
       }
     },
+    "/api/v1/repos/{owner}/{repo}/crs": {
+      "get": {
+        "tags": [
+          "change_requests"
+        ],
+        "summary": "A repository's change requests.",
+        "operationId": "list",
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "repo",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "state",
+            "in": "query",
+            "description": "`open` (with drafts), `draft`, `merged`, `closed` or `all`; `open` by default.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "author",
+            "in": "query",
+            "description": "A username.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Words in the title.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "description": "`new` (default), `old` or `updated`.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Up to 100; 30 by default.",
+            "required": false,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int64",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CrList"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "change_requests"
+        ],
+        "summary": "Opens a change request from `head` to `base`.",
+        "operationId": "create",
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "repo",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewCrRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CrDetail"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`change_request_exists`: one is already open for these branches (its number is in the message)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A branch is missing, the branches are the same or share no history, or the head has nothing new",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/repos/{owner}/{repo}/crs/{number}": {
+      "get": {
+        "tags": [
+          "change_requests"
+        ],
+        "summary": "One change request: its revisions and its timeline.",
+        "operationId": "get",
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "repo",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "number",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CrDetail"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "change_requests"
+        ],
+        "summary": "Changes a request's title, body, draft state or base.",
+        "operationId": "update",
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "repo",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "number",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EditCrRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CrDetail"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`change_request_closed` (merged or closed requests keep their base), or `change_request_exists` for the new base",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/repos/{owner}/{repo}/crs/{number}/close": {
+      "post": {
+        "tags": [
+          "change_requests"
+        ],
+        "summary": "Closes an open request without merging it.",
+        "operationId": "close",
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "repo",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "number",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CloseRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CrDetail"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/repos/{owner}/{repo}/crs/{number}/commits": {
+      "get": {
+        "tags": [
+          "change_requests"
+        ],
+        "summary": "A request's commits: what its head has that its base does not.",
+        "operationId": "commits",
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "repo",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "number",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CrCommits"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/repos/{owner}/{repo}/crs/{number}/files": {
+      "get": {
+        "tags": [
+          "change_requests"
+        ],
+        "summary": "The files a request changes: its head against the merge base with its base, as\n`git diff base...head` shows them, for any revision.",
+        "operationId": "files",
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "repo",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "number",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "revision",
+            "in": "query",
+            "description": "The revision to show (the latest by default).",
+            "required": false,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int32"
+            }
+          },
+          {
+            "name": "since_revision",
+            "in": "query",
+            "description": "Only what changed since this revision: the head then against the head now.",
+            "required": false,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int32"
+            }
+          },
+          {
+            "name": "file",
+            "in": "query",
+            "description": "Only this file, with all its hunks.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CrFiles"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/repos/{owner}/{repo}/crs/{number}/reopen": {
+      "post": {
+        "tags": [
+          "change_requests"
+        ],
+        "summary": "Reopens a closed request.",
+        "operationId": "reopen",
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "repo",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "number",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CrDetail"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/repos/{owner}/{repo}/raw": {
       "get": {
         "tags": [
@@ -3049,6 +3700,23 @@
           }
         }
       },
+      "BranchSide": {
+        "type": "object",
+        "required": [
+          "ref",
+          "sha"
+        ],
+        "properties": {
+          "ref": {
+            "type": "string",
+            "description": "The branch name."
+          },
+          "sha": {
+            "type": "string",
+            "description": "Where it stood at the request's last update."
+          }
+        }
+      },
       "Check": {
         "type": "object",
         "required": [
@@ -3107,6 +3775,18 @@
               "null"
             ],
             "description": "`git@<host>:{owner}/{repo}.git`, or `ssh://git@<host>:<port>/{owner}/{repo}.git` off\nport 22. Absent when the server does not serve git over SSH."
+          }
+        }
+      },
+      "CloseRequest": {
+        "type": "object",
+        "properties": {
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Shown on the timeline."
           }
         }
       },
@@ -3292,6 +3972,250 @@
           },
           "username": {
             "type": "string"
+          }
+        }
+      },
+      "CrCommits": {
+        "type": "object",
+        "required": [
+          "items",
+          "total"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CommitOut"
+            },
+            "description": "The head's commits that the base does not have, oldest first (the first 250)."
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many there are in all.",
+            "minimum": 0
+          }
+        }
+      },
+      "CrDetail": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/CrSummary"
+          },
+          {
+            "type": "object",
+            "required": [
+              "body",
+              "revisions",
+              "timeline",
+              "viewer"
+            ],
+            "properties": {
+              "body": {
+                "type": "string"
+              },
+              "merge_base": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "`None` when the head and base share no history."
+              },
+              "merge_sha": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The base's tip when the request was merged."
+              },
+              "merged_by": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "revisions": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/RevisionOut"
+                }
+              },
+              "timeline": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/TimelineEntry"
+                }
+              },
+              "viewer": {
+                "$ref": "#/components/schemas/CrViewer"
+              }
+            }
+          }
+        ]
+      },
+      "CrFiles": {
+        "type": "object",
+        "required": [
+          "revision",
+          "from",
+          "to",
+          "additions",
+          "deletions",
+          "files",
+          "files_truncated"
+        ],
+        "properties": {
+          "additions": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "deletions": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DiffFile"
+            }
+          },
+          "files_truncated": {
+            "type": "boolean",
+            "description": "More files changed than are listed (over 3,000)."
+          },
+          "from": {
+            "type": "string",
+            "description": "What the files are compared against: the merge base, or the earlier revision's head."
+          },
+          "revision": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "to": {
+            "type": "string"
+          }
+        }
+      },
+      "CrList": {
+        "type": "object",
+        "required": [
+          "items",
+          "totals"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CrSummary"
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "totals": {
+            "$ref": "#/components/schemas/CrTotalsOut",
+            "description": "Counts per state for the same filters (whatever `state` asked for)."
+          }
+        }
+      },
+      "CrSummary": {
+        "type": "object",
+        "required": [
+          "number",
+          "title",
+          "state",
+          "base",
+          "head",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "author": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "base": {
+            "$ref": "#/components/schemas/BranchSide"
+          },
+          "closed_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "head": {
+            "$ref": "#/components/schemas/HeadSide"
+          },
+          "merged_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "number": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "state": {
+            "type": "string",
+            "description": "`open`, `draft`, `merged` or `closed`"
+          },
+          "title": {
+            "type": "string"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "CrTotalsOut": {
+        "type": "object",
+        "required": [
+          "open",
+          "merged",
+          "closed"
+        ],
+        "properties": {
+          "closed": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "merged": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "open": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        }
+      },
+      "CrViewer": {
+        "type": "object",
+        "required": [
+          "can_edit"
+        ],
+        "properties": {
+          "can_edit": {
+            "type": "boolean",
+            "description": "Edit the title, body, draft state and base; close and reopen."
           }
         }
       },
@@ -3628,6 +4552,37 @@
           }
         }
       },
+      "EditCrRequest": {
+        "type": "object",
+        "properties": {
+          "base": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A new base branch."
+          },
+          "body": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "draft": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "`true` to make it a draft again, `false` to mark it ready for review."
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
       "EmailRequest": {
         "type": "object",
         "required": [
@@ -3693,6 +4648,26 @@
             "format": "int64",
             "description": "For `rate_limited`: seconds until trying again is worthwhile.",
             "minimum": 0
+          }
+        }
+      },
+      "HeadSide": {
+        "type": "object",
+        "required": [
+          "ref",
+          "sha",
+          "deleted"
+        ],
+        "properties": {
+          "deleted": {
+            "type": "boolean",
+            "description": "The branch was deleted; the request keeps its last state."
+          },
+          "ref": {
+            "type": "string"
+          },
+          "sha": {
+            "type": "string"
           }
         }
       },
@@ -3990,6 +4965,35 @@
           },
           "verified": {
             "type": "boolean"
+          }
+        }
+      },
+      "NewCrRequest": {
+        "type": "object",
+        "required": [
+          "head",
+          "title"
+        ],
+        "properties": {
+          "base": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The branch to merge into; the repository's default branch if absent."
+          },
+          "body": {
+            "type": "string"
+          },
+          "draft": {
+            "type": "boolean"
+          },
+          "head": {
+            "type": "string",
+            "description": "The branch with the change."
+          },
+          "title": {
+            "type": "string"
           }
         }
       },
@@ -4453,6 +5457,49 @@
           }
         }
       },
+      "RevisionOut": {
+        "type": "object",
+        "required": [
+          "number",
+          "head_sha",
+          "base_sha",
+          "forced",
+          "created_at"
+        ],
+        "properties": {
+          "base_sha": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "forced": {
+            "type": "boolean",
+            "description": "The push rewrote the head's history."
+          },
+          "head_sha": {
+            "type": "string"
+          },
+          "merge_base": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "number": {
+            "type": "integer",
+            "format": "int32",
+            "description": "1 for the state it was opened with, then one per push to the head."
+          },
+          "pushed_by": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
       "RevokeRequest": {
         "type": "object",
         "required": [
@@ -4696,6 +5743,34 @@
         "properties": {
           "password": {
             "type": "string"
+          }
+        }
+      },
+      "TimelineEntry": {
+        "type": "object",
+        "required": [
+          "kind",
+          "data",
+          "at"
+        ],
+        "properties": {
+          "actor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "data": {
+            "type": "object",
+            "description": "What changed: `{ revision, head, before, forced }` for a revision, `{ from, to }` for a\nnew title or base, `{ sha }` for a merge, `{ reason }` for a close."
+          },
+          "kind": {
+            "type": "string",
+            "description": "`opened`, `revision`, `retitled`, `edited`, `ready`, `draft`, `base_changed`, `closed`,\n`reopened`, `merged`, `head_deleted`, `head_restored`"
           }
         }
       },
@@ -5037,6 +6112,10 @@
     {
       "name": "code",
       "description": "A repository's code: refs, trees, files, history, diffs, compare and blame. `?ref=` takes a branch, tag or commit sha; answers name the commit it resolved to."
+    },
+    {
+      "name": "change_requests",
+      "description": "Change requests: a branch proposed for merging into another, with a revision per push to it, compared against the merge base as `git diff base...head` is."
     }
   ]
 }

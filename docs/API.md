@@ -308,6 +308,15 @@ Tables: `repo` (and its redirects), `ref_update`, `star`, `subscription`, `fork`
 
 ## Step 3: live sync, change requests, conflicts, inbox
 
+**Built:** change requests (HAL-1435); see docs/ARCHITECTURE.md, "Change requests".
+- `GET/POST /repos/{owner}/{repo}/crs`, `GET/PATCH /repos/{owner}/{repo}/crs/{n}`, `POST …/crs/{n}/close` and `/reopen`, `GET …/crs/{n}/files` (`?revision=`, `?since_revision=`, `?file=`) and `GET …/crs/{n}/commits`, as in the table below.
+- Differences from the table so far:
+  - opening takes `{ base?, head, title, body, draft }` (reviewers, stacks, labels and assignees arrive with their issues);
+  - the full request carries `revisions` and `timeline` but not yet reviewers, checks, findings or mergeability;
+  - `files/viewed`, comments, reviews, conflicts, merge, auto-merge and revert are still to come.
+- 409 `change_request_exists` when one is already open for the same head and base (the message names it). 422 when a branch is missing, the two are the same, they share no history, or the head has nothing new.
+- Tables: `change_requests`, `cr_revisions`, `cr_events` (the timeline).
+
 | Method | Path | Request → Response | Screens |
 |---|---|---|---|
 | GET | `/events` | SSE, topics as above | every live screen |

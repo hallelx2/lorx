@@ -130,7 +130,7 @@ async fn run<T: Send + 'static>(
 }
 
 /// Runs `f` with the repository open, on a blocking thread, for this request.
-async fn with_repo<T: Send + 'static>(
+pub(crate) async fn with_repo<T: Send + 'static>(
     state: &AppState,
     repo: &Repo,
     f: impl FnOnce(&gix::Repository) -> Result<T, CodeError> + Send + 'static,
@@ -746,7 +746,7 @@ pub async fn stats(
 }
 
 /// Who signed each commit: the key lookups and email checks a blocking read cannot do.
-async fn resolve_commits<'a>(
+pub(crate) async fn resolve_commits<'a>(
     state: &AppState,
     commits: impl IntoIterator<Item = &'a mut CommitOut>,
 ) -> ApiResult<()> {

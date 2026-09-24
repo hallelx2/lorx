@@ -11,6 +11,7 @@
 
 mod accounts;
 pub mod admin;
+mod change_requests;
 mod code_cache;
 mod devices;
 mod entity;
@@ -24,6 +25,10 @@ mod tokens;
 
 pub use accounts::{
     NewAuditEvent, NewPendingSignup, NewSession, PendingSignup, key as normalise_key,
+};
+pub use change_requests::{
+    ChangeRequest, CrEdit, CrEvent, CrFilter, CrState, CrTotals, NewChangeRequest, NewRevision,
+    Revision,
 };
 pub use devices::{
     DeviceAuthorization, DeviceClient, DeviceStatus, NewDeviceAuthorization, NewDeviceSession,

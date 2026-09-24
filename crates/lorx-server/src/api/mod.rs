@@ -1,6 +1,7 @@
 //! The HTTP API, mounted at `/api/v1`, and the top-level router.
 
 pub(crate) mod auth;
+mod change_requests;
 mod code;
 mod device;
 mod github;
@@ -47,6 +48,12 @@ pub fn api_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(user::security_events))
         .routes(routes!(tokens::list, tokens::create))
         .routes(routes!(keys::list, keys::create))
+        .routes(routes!(change_requests::list, change_requests::create))
+        .routes(routes!(change_requests::get, change_requests::update))
+        .routes(routes!(change_requests::close))
+        .routes(routes!(change_requests::reopen))
+        .routes(routes!(change_requests::files))
+        .routes(routes!(change_requests::commits))
         .routes(routes!(keys::update, keys::delete))
         .routes(routes!(tokens::renew))
         .routes(routes!(tokens::delete))

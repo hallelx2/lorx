@@ -30,6 +30,8 @@ pub enum Error {
     LastSignInMethod,
     #[error("the repository already has a rule for that pattern")]
     BranchRuleExists,
+    #[error("change request #{0} is already open from that branch to that base")]
+    ChangeRequestExists(i64),
 }
 
 /// Which database this server runs on.

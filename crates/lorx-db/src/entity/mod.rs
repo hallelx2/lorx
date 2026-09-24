@@ -1,6 +1,9 @@
 pub mod audit_events;
 pub mod branch_rules;
+pub mod change_requests;
 pub mod code_cache;
+pub mod cr_events;
+pub mod cr_revisions;
 pub mod device_authorizations;
 pub mod emails;
 pub mod event_consumers;
