@@ -256,6 +256,23 @@ Tables: `org`, `membership`, `invite`, `team`, `team_member`, `repo_grant`, `org
 - Ahead of Step 4: `GET/POST /repos/{owner}/{repo}/rules` and `PATCH/DELETE /repos/{owner}/{repo}/rules/{id}`, with the fields `pattern`, `block_force_push`, `block_deletion` and `require_change_request`. Step 4 adds required reviews and checks to the same rules.
 - Tables: `branch_rules`, `ref_updates`, `events`, `event_consumers`.
 
+**Built:** the code API (HAL-1492); see docs/ARCHITECTURE.md, "Reading code".
+- `GET /repos/{owner}/{repo}/refs`, `/tree`, `/blob`, `/raw`, `/commits`, `/commits/{sha}`, `/compare` and `/blame`, as in the table below.
+- Plus `GET /repos/{owner}/{repo}/stats`: commit count, branches, tags and the language breakdown. These are kept out of `GET /repos/{owner}/{repo}` so that call stays cheap.
+- Differences from the table:
+  - tree entries carry `sha` and `executable`, and `last_commit` is `{ sha, summary, author, at }`;
+  - `commits/{sha}` and `compare` take `?file=` for one file's full hunks;
+  - `refs` has no linked change request or run yet (Steps 3 and 5);
+  - compare has no `mergeable` or `existing_cr` yet (Step 3);
+  - diff files carry `large` (over 1 MB, no hunks), and lines carry `no_newline`. A diff lists at most 3,000 files; beyond that `files_truncated` is true;
+  - blame follows renames, as `git blame` does.
+- Errors specific to reading code:
+  - `404 ref_not_found` / `path_not_found`;
+  - `409 empty_repository`;
+  - `413 file_too_large`: blame over 1 MB, or `/raw` over 50 MB;
+  - `503 too_expensive`: the server is saturated, or the read ran past its 25 s budget.
+- Caches live in one table, `code_cache` (repository, kind, key with the commit id), rather than separate `tree_last_commit` and `language_stat` tables. Nothing in it can go stale, and entries unread for 30 days are swept.
+
 **Built ahead of the rest of this step (HAL-1433):** `POST /repos` (without `ci_template`, which arrives with actions in Step 5), `GET` and `DELETE /repos/{owner}/{repo}`, `POST /repos/{owner}/{repo}/restore`, and `GET /users/{username}/repos`. Repositories carry `viewer.can` (`read`, `push`, `admin`) and `clone_urls.https`; the counts, languages and "on main" block arrive with the code API (HAL-1492).
 
 | Method | Path | Request → Response | Screens |

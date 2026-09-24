@@ -30,6 +30,7 @@ crc32fast.workspace = true
 futures-util.workspace = true
 nix.workspace = true
 figment.workspace = true
+gix.workspace = true
 hex.workspace = true
 lettre.workspace = true
 hmac.workspace = true

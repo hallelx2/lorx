@@ -143,6 +143,16 @@ pub fn spawn_retention(state: AppState) {
                 Ok(n) => tracing::warn!(swept = n, "removed orphaned repository directories"),
                 Err(e) => tracing::error!(error = %e, "orphan sweep failed"),
             }
+            // Code cache entries are keyed by commit and never stale, only unused.
+            match state
+                .store
+                .code_cache_sweep(chrono::Utc::now() - chrono::Duration::days(30))
+                .await
+            {
+                Ok(0) => {}
+                Ok(n) => tracing::info!(removed = n, "code cache sweep"),
+                Err(e) => tracing::error!(error = %e, "code cache sweep failed"),
+            }
             if let Err(e) = state.store.delete_old_oauth_flows().await {
                 tracing::error!(error = %e, "OAuth flow cleanup failed");
             }

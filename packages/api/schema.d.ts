@@ -437,6 +437,131 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/repos/{owner}/{repo}/blame": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Which commit last changed each line of a file. */
+        get: operations["blame"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/repos/{owner}/{repo}/blob": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A file: size, language, line count, and its text when it is text and at most 1 MB. */
+        get: operations["blob"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/repos/{owner}/{repo}/commits": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** History, newest first, like `git log`; only commits that changed `path` when it is given. */
+        get: operations["commits"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/repos/{owner}/{repo}/commits/{sha}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One commit and its diff against its first parent. */
+        get: operations["commit"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/repos/{owner}/{repo}/compare": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * `base...head`: the commits `head` has that `base` does not, and the diff from their merge
+         *     base, as a change request would show it.
+         */
+        get: operations["compare"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/repos/{owner}/{repo}/raw": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A file's bytes. Served as plain text or as an attachment, never as HTML, and sandboxed, so
+         *     a pushed web page can never run on the API's origin.
+         */
+        get: operations["raw"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/repos/{owner}/{repo}/refs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Branches (the default first, then the most recently committed) or tags. */
+        get: operations["refs"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/repos/{owner}/{repo}/refs/history": {
         parameters: {
             query?: never;
@@ -505,6 +630,40 @@ export interface paths {
         head?: never;
         /** Changes a branch rule. Needs admin and step-up. */
         patch: operations["update_rule"];
+        trace?: never;
+    };
+    "/api/v1/repos/{owner}/{repo}/stats": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Counts and the language breakdown, for the repository page. */
+        get: operations["stats"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/repos/{owner}/{repo}/tree": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A directory: its entries with the last commit that changed each, and its README. */
+        get: operations["tree"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/v1/user/identities": {
@@ -652,6 +811,43 @@ export interface components {
              */
             add_ssh_key?: boolean;
         };
+        BlameOut: {
+            /** @description Each commit the ranges name, once. */
+            commits: components["schemas"]["CommitOut"][];
+            path: string;
+            ranges: components["schemas"]["BlameRange"][];
+        };
+        BlameRange: {
+            commit: string;
+            /**
+             * Format: int32
+             * @description Last line, inclusive.
+             */
+            end: number;
+            /**
+             * Format: int32
+             * @description First line, 1-based, in the file at the requested commit.
+             */
+            start: number;
+        };
+        BlobOut: {
+            binary: boolean;
+            language?: string | null;
+            /** Format: int64 */
+            lines?: number | null;
+            path: string;
+            sha: string;
+            /** Format: int64 */
+            size: number;
+            text?: string | null;
+            /** @description Over `MAX_INLINE_BYTES`: `text` is left out; fetch the raw file. */
+            truncated: boolean;
+        };
+        BlobResponse: components["schemas"]["BlobOut"] & {
+            commit: components["schemas"]["CommitOut"];
+            /** @description The raw bytes, from the API. */
+            raw_url: string;
+        };
         BranchRuleList: {
             items: components["schemas"]["BranchRuleOut"][];
         };
@@ -703,6 +899,52 @@ export interface components {
         CloneUrls: {
             /** @description `https://<host>/{owner}/{repo}.git` */
             https: string;
+        };
+        CommitDetail: {
+            /** Format: int32 */
+            additions: number;
+            commit: components["schemas"]["CommitOut"];
+            /** Format: int32 */
+            deletions: number;
+            files: components["schemas"]["DiffFile"][];
+            /** @description More files changed than are listed (over 3,000). */
+            files_truncated: boolean;
+        };
+        CommitList: {
+            items: components["schemas"]["CommitOut"][];
+            next_cursor?: string | null;
+        };
+        CommitOut: {
+            author: components["schemas"]["Signature"];
+            /** @description The rest of the message, after the blank line. */
+            body: string;
+            committer: components["schemas"]["Signature"];
+            parents: string[];
+            sha: string;
+            short_sha: string;
+            /** @description The first line of the message. */
+            summary: string;
+        };
+        Comparison: {
+            /**
+             * Format: int64
+             * @description Commits in `head` that `base` does not have.
+             */
+            ahead: number;
+            base: string;
+            /**
+             * Format: int64
+             * @description Commits in `base` that `head` does not have.
+             */
+            behind: number;
+            /** @description The first 250 of the `ahead` commits, oldest first. */
+            commits: components["schemas"]["CommitOut"][];
+            files: components["schemas"]["DiffFile"][];
+            /** @description More files changed than are listed. */
+            files_truncated: boolean;
+            head: string;
+            /** @description None when the two share no history. */
+            merge_base?: string | null;
         };
         CompleteRequest: {
             /** @description Your name; GitHub's by default. */
@@ -791,6 +1033,48 @@ export interface components {
             /** @description `WDJB-MJHT` */
             user_code: string;
         };
+        DiffFile: {
+            /** Format: int32 */
+            additions: number;
+            binary: boolean;
+            /** Format: int32 */
+            deletions: number;
+            hunks: components["schemas"]["DiffHunk"][];
+            /**
+             * @description The file's hunks were left out: the diff ran past the inline limit, or the file's own
+             *     diff is too long to show. Fetch them with `?file=`.
+             */
+            hunks_omitted: boolean;
+            /** @description Too large to diff (over 1 MB on either side): no line counts, no hunks. */
+            large?: boolean;
+            old_path?: string | null;
+            path: string;
+            /** @description `added`, `modified`, `deleted` or `renamed` */
+            status: string;
+        };
+        DiffHunk: {
+            /** @description `@@ -a,b +c,d @@` */
+            header: string;
+            lines: components["schemas"]["DiffLine"][];
+        };
+        DiffLine: {
+            /** @description `ctx`, `add` or `del` */
+            kind: string;
+            /**
+             * Format: int32
+             * @description Line number in the new file (context and additions).
+             */
+            new?: number | null;
+            /** @description The file ends here without a newline (git's "\\ No newline at end of file"). */
+            no_newline?: boolean;
+            /**
+             * Format: int32
+             * @description Line number in the old file (context and deletions).
+             */
+            old?: number | null;
+            /** @description The line's text, without its line ending (a carriage return before it is kept). */
+            text: string;
+        };
         EmailRequest: {
             email: string;
         };
@@ -852,6 +1136,23 @@ export interface components {
             /** @description `github` */
             provider: string;
         };
+        LanguageShare: {
+            /** Format: int64 */
+            bytes: number;
+            name: string;
+            /**
+             * Format: double
+             * @description Of all the bytes counted, to one decimal place.
+             */
+            percent: number;
+        };
+        LastCommit: {
+            /** Format: date-time */
+            at: string;
+            author: string;
+            sha: string;
+            summary: string;
+        };
         /** @description The signed-in account. */
         Me: {
             /** Format: date-time */
@@ -908,6 +1209,26 @@ export interface components {
         Providers: {
             /** @description Whether "Continue with GitHub" should be shown. */
             github: boolean;
+        };
+        Readme: {
+            path: string;
+            text: string;
+        };
+        RefList: {
+            items: components["schemas"]["RefOut"][];
+        };
+        RefOut: {
+            /** Format: date-time */
+            committed_at?: string | null;
+            default: boolean;
+            /** @description `branch` or `tag` */
+            kind: string;
+            /** @description `main`, `feature/login`, `v1.2.0` */
+            name: string;
+            /** @description A branch rule applies to it. */
+            protected: boolean;
+            /** @description The commit it points at (a tag is peeled to its commit). */
+            sha: string;
         };
         RefUpdateList: {
             items: components["schemas"]["RefUpdateOut"][];
@@ -980,6 +1301,18 @@ export interface components {
         } | {
             org: string;
         };
+        RepoStats: {
+            /** Format: int64 */
+            branches: number;
+            /** @description The commit these describe: the tip of `ref` (the default branch by default). */
+            commit: string;
+            /** Format: int64 */
+            commits: number;
+            /** @description By bytes, largest first; vendored, generated and lock files left out. */
+            languages: components["schemas"]["LanguageShare"][];
+            /** Format: int64 */
+            tags: number;
+        };
         RepoViewer: {
             /** @description What you may do: `read`, `push`, `admin`. */
             can: string[];
@@ -1010,6 +1343,15 @@ export interface components {
         SecurityEvents: {
             items: components["schemas"]["SecurityEvent"][];
             next_cursor?: string | null;
+        };
+        Signature: {
+            /**
+             * Format: date-time
+             * @description RFC 3339, in UTC.
+             */
+            at: string;
+            email: string;
+            name: string;
         };
         SigninRequest: {
             password: string;
@@ -1120,6 +1462,27 @@ export interface components {
             kind: string;
             /** @description `owner/name` for a repository scope (absent if that repository has since gone). */
             repo?: string | null;
+        };
+        TreeEntry: {
+            executable: boolean;
+            /** @description `dir`, `file`, `symlink` or `submodule` */
+            kind: string;
+            last_commit?: components["schemas"]["LastCommit"] | null;
+            name: string;
+            path: string;
+            sha: string;
+            /**
+             * Format: int64
+             * @description Bytes, for files and symlinks.
+             */
+            size?: number | null;
+        };
+        TreeOut: {
+            /** @description The commit `ref` resolved to. */
+            commit: components["schemas"]["CommitOut"];
+            entries: components["schemas"]["TreeEntry"][];
+            path: string;
+            readme?: components["schemas"]["Readme"] | null;
         };
         VerifyEmailRequest: {
             /** @example 482913 */
@@ -2014,6 +2377,272 @@ export interface operations {
             };
         };
     };
+    blame: {
+        parameters: {
+            query?: {
+                /** @description A path in the tree, `/`-separated. The root when left out. */
+                path?: string | null;
+                /** @description A branch, tag or commit sha. The default branch when left out. */
+                ref?: string | null;
+            };
+            header?: never;
+            path: {
+                owner: string;
+                repo: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BlameOut"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    blob: {
+        parameters: {
+            query?: {
+                /** @description A path in the tree, `/`-separated. The root when left out. */
+                path?: string | null;
+                /** @description A branch, tag or commit sha. The default branch when left out. */
+                ref?: string | null;
+            };
+            header?: never;
+            path: {
+                owner: string;
+                repo: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BlobResponse"];
+                };
+            };
+            /** @description `ref_not_found`, `path_not_found`, or no such repository */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description `empty_repository` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    commits: {
+        parameters: {
+            query?: {
+                /** @description The `next_cursor` of the previous page. */
+                cursor?: string | null;
+                /** @description Up to 100; 30 by default. */
+                limit?: number | null;
+                /** @description Only commits that changed this path. */
+                path?: string | null;
+                ref?: string | null;
+            };
+            header?: never;
+            path: {
+                owner: string;
+                repo: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CommitList"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    commit: {
+        parameters: {
+            query?: {
+                /** @description Only this file's diff, with all its hunks. */
+                file?: string | null;
+            };
+            header?: never;
+            path: {
+                owner: string;
+                repo: string;
+                sha: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CommitDetail"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    compare: {
+        parameters: {
+            query: {
+                /** @description What the changes would land on: a branch, tag or sha. */
+                base: string;
+                /** @description Only this file's diff, with all its hunks. */
+                file?: string | null;
+                /** @description Where the changes are. */
+                head: string;
+            };
+            header?: never;
+            path: {
+                owner: string;
+                repo: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Comparison"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    raw: {
+        parameters: {
+            query?: {
+                /** @description A path in the tree, `/`-separated. The root when left out. */
+                path?: string | null;
+                /** @description A branch, tag or commit sha. The default branch when left out. */
+                ref?: string | null;
+            };
+            header?: never;
+            path: {
+                owner: string;
+                repo: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The file's bytes */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    refs: {
+        parameters: {
+            query?: {
+                /** @description `branch` (default) or `tag`. */
+                kind?: string | null;
+                /** @description Only names containing this, ignoring case. */
+                q?: string | null;
+            };
+            header?: never;
+            path: {
+                owner: string;
+                repo: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RefList"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     ref_history: {
         parameters: {
             query?: {
@@ -2254,6 +2883,94 @@ export interface operations {
                 };
             };
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    stats: {
+        parameters: {
+            query?: {
+                /** @description A path in the tree, `/`-separated. The root when left out. */
+                path?: string | null;
+                /** @description A branch, tag or commit sha. The default branch when left out. */
+                ref?: string | null;
+            };
+            header?: never;
+            path: {
+                owner: string;
+                repo: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RepoStats"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    tree: {
+        parameters: {
+            query?: {
+                /** @description A path in the tree, `/`-separated. The root when left out. */
+                path?: string | null;
+                /** @description A branch, tag or commit sha. The default branch when left out. */
+                ref?: string | null;
+            };
+            header?: never;
+            path: {
+                owner: string;
+                repo: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TreeOut"];
+                };
+            };
+            /** @description `ref_not_found`, `path_not_found`, or no such repository */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description `empty_repository` */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

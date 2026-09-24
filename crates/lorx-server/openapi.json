@@ -1075,6 +1075,543 @@
         }
       }
     },
+    "/api/v1/repos/{owner}/{repo}/blame": {
+      "get": {
+        "tags": [
+          "code"
+        ],
+        "summary": "Which commit last changed each line of a file.",
+        "operationId": "blame",
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "repo",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "ref",
+            "in": "query",
+            "description": "A branch, tag or commit sha. The default branch when left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "path",
+            "in": "query",
+            "description": "A path in the tree, `/`-separated. The root when left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BlameOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/repos/{owner}/{repo}/blob": {
+      "get": {
+        "tags": [
+          "code"
+        ],
+        "summary": "A file: size, language, line count, and its text when it is text and at most 1 MB.",
+        "operationId": "blob",
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "repo",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "ref",
+            "in": "query",
+            "description": "A branch, tag or commit sha. The default branch when left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "path",
+            "in": "query",
+            "description": "A path in the tree, `/`-separated. The root when left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BlobResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`ref_not_found`, `path_not_found`, or no such repository",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`empty_repository`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/repos/{owner}/{repo}/commits": {
+      "get": {
+        "tags": [
+          "code"
+        ],
+        "summary": "History, newest first, like `git log`; only commits that changed `path` when it is given.",
+        "operationId": "commits",
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "repo",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "ref",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "path",
+            "in": "query",
+            "description": "Only commits that changed this path.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `next_cursor` of the previous page.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Up to 100; 30 by default.",
+            "required": false,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommitList"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/repos/{owner}/{repo}/commits/{sha}": {
+      "get": {
+        "tags": [
+          "code"
+        ],
+        "summary": "One commit and its diff against its first parent.",
+        "operationId": "commit",
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "repo",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sha",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "file",
+            "in": "query",
+            "description": "Only this file's diff, with all its hunks.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommitDetail"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/repos/{owner}/{repo}/compare": {
+      "get": {
+        "tags": [
+          "code"
+        ],
+        "summary": "`base...head`: the commits `head` has that `base` does not, and the diff from their merge\nbase, as a change request would show it.",
+        "operationId": "compare",
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "repo",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "base",
+            "in": "query",
+            "description": "What the changes would land on: a branch, tag or sha.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "head",
+            "in": "query",
+            "description": "Where the changes are.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "file",
+            "in": "query",
+            "description": "Only this file's diff, with all its hunks.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Comparison"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/repos/{owner}/{repo}/raw": {
+      "get": {
+        "tags": [
+          "code"
+        ],
+        "summary": "A file's bytes. Served as plain text or as an attachment, never as HTML, and sandboxed, so\na pushed web page can never run on the API's origin.",
+        "operationId": "raw",
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "repo",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "ref",
+            "in": "query",
+            "description": "A branch, tag or commit sha. The default branch when left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "path",
+            "in": "query",
+            "description": "A path in the tree, `/`-separated. The root when left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The file's bytes"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/repos/{owner}/{repo}/refs": {
+      "get": {
+        "tags": [
+          "code"
+        ],
+        "summary": "Branches (the default first, then the most recently committed) or tags.",
+        "operationId": "refs",
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "repo",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "description": "`branch` (default) or `tag`.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Only names containing this, ignoring case.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefList"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/repos/{owner}/{repo}/refs/history": {
       "get": {
         "tags": [
@@ -1468,6 +2005,168 @@
             }
           },
           "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/repos/{owner}/{repo}/stats": {
+      "get": {
+        "tags": [
+          "code"
+        ],
+        "summary": "Counts and the language breakdown, for the repository page.",
+        "operationId": "stats",
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "repo",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "ref",
+            "in": "query",
+            "description": "A branch, tag or commit sha. The default branch when left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "path",
+            "in": "query",
+            "description": "A path in the tree, `/`-separated. The root when left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RepoStats"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/repos/{owner}/{repo}/tree": {
+      "get": {
+        "tags": [
+          "code"
+        ],
+        "summary": "A directory: its entries with the last commit that changed each, and its README.",
+        "operationId": "tree",
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "repo",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "ref",
+            "in": "query",
+            "description": "A branch, tag or commit sha. The default branch when left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "path",
+            "in": "query",
+            "description": "A path in the tree, `/`-separated. The root when left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TreeOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`ref_not_found`, `path_not_found`, or no such repository",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`empty_repository`",
             "content": {
               "application/json": {
                 "schema": {
@@ -1905,6 +2604,130 @@
           }
         }
       },
+      "BlameOut": {
+        "type": "object",
+        "required": [
+          "path",
+          "ranges",
+          "commits"
+        ],
+        "properties": {
+          "commits": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CommitOut"
+            },
+            "description": "Each commit the ranges name, once."
+          },
+          "path": {
+            "type": "string"
+          },
+          "ranges": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BlameRange"
+            }
+          }
+        }
+      },
+      "BlameRange": {
+        "type": "object",
+        "required": [
+          "start",
+          "end",
+          "commit"
+        ],
+        "properties": {
+          "commit": {
+            "type": "string"
+          },
+          "end": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Last line, inclusive.",
+            "minimum": 0
+          },
+          "start": {
+            "type": "integer",
+            "format": "int32",
+            "description": "First line, 1-based, in the file at the requested commit.",
+            "minimum": 0
+          }
+        }
+      },
+      "BlobOut": {
+        "type": "object",
+        "required": [
+          "path",
+          "sha",
+          "size",
+          "binary",
+          "truncated"
+        ],
+        "properties": {
+          "binary": {
+            "type": "boolean"
+          },
+          "language": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "lines": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          },
+          "path": {
+            "type": "string"
+          },
+          "sha": {
+            "type": "string"
+          },
+          "size": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "text": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "truncated": {
+            "type": "boolean",
+            "description": "Over `MAX_INLINE_BYTES`: `text` is left out; fetch the raw file."
+          }
+        }
+      },
+      "BlobResponse": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/BlobOut"
+          },
+          {
+            "type": "object",
+            "required": [
+              "commit",
+              "raw_url"
+            ],
+            "properties": {
+              "commit": {
+                "$ref": "#/components/schemas/CommitOut"
+              },
+              "raw_url": {
+                "type": "string",
+                "description": "The raw bytes, from the API."
+              }
+            }
+          }
+        ]
+      },
       "BranchRuleList": {
         "type": "object",
         "required": [
@@ -2055,6 +2878,157 @@
           "https": {
             "type": "string",
             "description": "`https://<host>/{owner}/{repo}.git`"
+          }
+        }
+      },
+      "CommitDetail": {
+        "type": "object",
+        "required": [
+          "commit",
+          "additions",
+          "deletions",
+          "files",
+          "files_truncated"
+        ],
+        "properties": {
+          "additions": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "commit": {
+            "$ref": "#/components/schemas/CommitOut"
+          },
+          "deletions": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DiffFile"
+            }
+          },
+          "files_truncated": {
+            "type": "boolean",
+            "description": "More files changed than are listed (over 3,000)."
+          }
+        }
+      },
+      "CommitList": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CommitOut"
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "CommitOut": {
+        "type": "object",
+        "required": [
+          "sha",
+          "short_sha",
+          "parents",
+          "summary",
+          "body",
+          "author",
+          "committer"
+        ],
+        "properties": {
+          "author": {
+            "$ref": "#/components/schemas/Signature"
+          },
+          "body": {
+            "type": "string",
+            "description": "The rest of the message, after the blank line."
+          },
+          "committer": {
+            "$ref": "#/components/schemas/Signature"
+          },
+          "parents": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "sha": {
+            "type": "string"
+          },
+          "short_sha": {
+            "type": "string"
+          },
+          "summary": {
+            "type": "string",
+            "description": "The first line of the message."
+          }
+        }
+      },
+      "Comparison": {
+        "type": "object",
+        "required": [
+          "base",
+          "head",
+          "ahead",
+          "behind",
+          "commits",
+          "files",
+          "files_truncated"
+        ],
+        "properties": {
+          "ahead": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Commits in `head` that `base` does not have.",
+            "minimum": 0
+          },
+          "base": {
+            "type": "string"
+          },
+          "behind": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Commits in `base` that `head` does not have.",
+            "minimum": 0
+          },
+          "commits": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CommitOut"
+            },
+            "description": "The first 250 of the `ahead` commits, oldest first."
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DiffFile"
+            }
+          },
+          "files_truncated": {
+            "type": "boolean",
+            "description": "More files changed than are listed."
+          },
+          "head": {
+            "type": "string"
+          },
+          "merge_base": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "None when the two share no history."
           }
         }
       },
@@ -2302,6 +3276,118 @@
           }
         }
       },
+      "DiffFile": {
+        "type": "object",
+        "required": [
+          "path",
+          "status",
+          "additions",
+          "deletions",
+          "binary",
+          "hunks_omitted",
+          "hunks"
+        ],
+        "properties": {
+          "additions": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "binary": {
+            "type": "boolean"
+          },
+          "deletions": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "hunks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DiffHunk"
+            }
+          },
+          "hunks_omitted": {
+            "type": "boolean",
+            "description": "The file's hunks were left out: the diff ran past the inline limit, or the file's own\ndiff is too long to show. Fetch them with `?file=`."
+          },
+          "large": {
+            "type": "boolean",
+            "description": "Too large to diff (over 1 MB on either side): no line counts, no hunks."
+          },
+          "old_path": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "path": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "description": "`added`, `modified`, `deleted` or `renamed`"
+          }
+        }
+      },
+      "DiffHunk": {
+        "type": "object",
+        "required": [
+          "header",
+          "lines"
+        ],
+        "properties": {
+          "header": {
+            "type": "string",
+            "description": "`@@ -a,b +c,d @@`"
+          },
+          "lines": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DiffLine"
+            }
+          }
+        }
+      },
+      "DiffLine": {
+        "type": "object",
+        "required": [
+          "kind",
+          "text"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "description": "`ctx`, `add` or `del`"
+          },
+          "new": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Line number in the new file (context and additions).",
+            "minimum": 0
+          },
+          "no_newline": {
+            "type": "boolean",
+            "description": "The file ends here without a newline (git's \"\\\\ No newline at end of file\")."
+          },
+          "old": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Line number in the old file (context and deletions).",
+            "minimum": 0
+          },
+          "text": {
+            "type": "string",
+            "description": "The line's text, without its line ending (a carriage return before it is kept)."
+          }
+        }
+      },
       "EmailRequest": {
         "type": "object",
         "required": [
@@ -2459,6 +3545,53 @@
           "provider": {
             "type": "string",
             "description": "`github`"
+          }
+        }
+      },
+      "LanguageShare": {
+        "type": "object",
+        "required": [
+          "name",
+          "bytes",
+          "percent"
+        ],
+        "properties": {
+          "bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "name": {
+            "type": "string"
+          },
+          "percent": {
+            "type": "number",
+            "format": "double",
+            "description": "Of all the bytes counted, to one decimal place."
+          }
+        }
+      },
+      "LastCommit": {
+        "type": "object",
+        "required": [
+          "sha",
+          "summary",
+          "author",
+          "at"
+        ],
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "author": {
+            "type": "string"
+          },
+          "sha": {
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
           }
         }
       },
@@ -2622,6 +3755,73 @@
           "github": {
             "type": "boolean",
             "description": "Whether \"Continue with GitHub\" should be shown."
+          }
+        }
+      },
+      "Readme": {
+        "type": "object",
+        "required": [
+          "path",
+          "text"
+        ],
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          }
+        }
+      },
+      "RefList": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RefOut"
+            }
+          }
+        }
+      },
+      "RefOut": {
+        "type": "object",
+        "required": [
+          "name",
+          "kind",
+          "sha",
+          "default",
+          "protected"
+        ],
+        "properties": {
+          "committed_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "default": {
+            "type": "boolean"
+          },
+          "kind": {
+            "type": "string",
+            "description": "`branch` or `tag`"
+          },
+          "name": {
+            "type": "string",
+            "description": "`main`, `feature/login`, `v1.2.0`"
+          },
+          "protected": {
+            "type": "boolean",
+            "description": "A branch rule applies to it."
+          },
+          "sha": {
+            "type": "string",
+            "description": "The commit it points at (a tag is peeled to its commit)."
           }
         }
       },
@@ -2845,6 +4045,44 @@
         ],
         "description": "Which repositories the token reaches: `\"all_mine\"`, `{ \"repo\": \"owner/name\" }` or\n`{ \"org\": \"handle\" }` (organisations arrive in Step 1c)."
       },
+      "RepoStats": {
+        "type": "object",
+        "required": [
+          "commit",
+          "commits",
+          "branches",
+          "tags",
+          "languages"
+        ],
+        "properties": {
+          "branches": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "commit": {
+            "type": "string",
+            "description": "The commit these describe: the tip of `ref` (the default branch by default)."
+          },
+          "commits": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "languages": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LanguageShare"
+            },
+            "description": "By bytes, largest first; vendored, generated and lock files left out."
+          },
+          "tags": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        }
+      },
       "RepoViewer": {
         "type": "object",
         "required": [
@@ -2954,6 +4192,27 @@
               "string",
               "null"
             ]
+          }
+        }
+      },
+      "Signature": {
+        "type": "object",
+        "required": [
+          "name",
+          "email",
+          "at"
+        ],
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "RFC 3339, in UTC."
+          },
+          "email": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
           }
         }
       },
@@ -3265,6 +4524,88 @@
           }
         }
       },
+      "TreeEntry": {
+        "type": "object",
+        "required": [
+          "name",
+          "path",
+          "kind",
+          "executable",
+          "sha"
+        ],
+        "properties": {
+          "executable": {
+            "type": "boolean"
+          },
+          "kind": {
+            "type": "string",
+            "description": "`dir`, `file`, `symlink` or `submodule`"
+          },
+          "last_commit": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/LastCommit",
+                "description": "The last commit that changed this entry (first-parent history)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "sha": {
+            "type": "string"
+          },
+          "size": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Bytes, for files and symlinks.",
+            "minimum": 0
+          }
+        }
+      },
+      "TreeOut": {
+        "type": "object",
+        "required": [
+          "commit",
+          "path",
+          "entries"
+        ],
+        "properties": {
+          "commit": {
+            "$ref": "#/components/schemas/CommitOut",
+            "description": "The commit `ref` resolved to."
+          },
+          "entries": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TreeEntry"
+            }
+          },
+          "path": {
+            "type": "string"
+          },
+          "readme": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Readme",
+                "description": "The directory's README, when it has one of at most 256 KB."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
       "VerifyEmailRequest": {
         "type": "object",
         "required": [
@@ -3295,6 +4636,10 @@
     {
       "name": "auth",
       "description": "Sign up, verify, sign in and out, reset a password. Unsafe requests carry `x-csrf-token` (from `GET /auth/csrf`) unless they use a bearer token."
+    },
+    {
+      "name": "code",
+      "description": "A repository's code: refs, trees, files, history, diffs, compare and blame. `?ref=` takes a branch, tag or commit sha; answers name the commit it resolved to."
     }
   ]
 }

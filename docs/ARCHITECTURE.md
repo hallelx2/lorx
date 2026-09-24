@@ -357,6 +357,46 @@ Built for Step 2 (HAL-1491, HAL-1434).
 
 Both belong in `hooks::refusal`, the one place rules are decided.
 
+## Reading code
+
+Built for Step 2 (HAL-1492): what the repository pages on web and mobile read. The code is in `crates/lorx-server/src/code.rs` (git) and `api/code.rs` (HTTP).
+
+**In-process with gix.** Reads use gix 0.87 on a blocking thread, with the repository opened isolated (no system, global or environment config). No `git` process is started to read code; pushes still go through `git receive-pack`.
+
+**Refs.** `?ref=` is a branch, a tag, a full ref or a commit sha of 7 characters or more. Revision syntax (`main~1`, `a..b`, `@{1}`, `:path`) is refused, and so is `refs/lorx/`. Every answer names the commit it resolved to, so a page can link to exactly what it showed.
+
+**Semantics, where git offers a choice:**
+- **Last commit per entry** follows first parents, as `git log --first-parent -1 -- path` does. One walk attributes a whole directory, and skips any commit whose directory tree equals its parent's.
+- **History of a path:** a commit counts if its version of the path differs from every parent's, so a merge that kept one side's version does not.
+- **A commit's diff** is against its first parent, with rename detection. Hunks use Myers with 3 lines of context, so line for line they match `git show`.
+- **Compare** is three-dot, as a change request is: ahead and behind, the commits, and the diff from the merge base.
+- **Blame** uses gix's blame.
+
+**Tests** check all of this against the git CLI on a fixture repository (`tests/code_api.rs`): log with and without a path, numstat and hunks, blame, last commits, ahead and behind, and commit counts.
+
+**Limits:**
+- **Files:** over 1 MB, or binary, a file is returned without its text; `/raw` still serves it.
+- **Diffs:** hunks are inline up to 3,000 lines per response. After that, files carry stats only and `?file=` fetches one file in full. A single file's diff over 20,000 lines is summarised.
+- **READMEs** are included up to 256 KB.
+- **`/raw`** answers `text/plain` or an attachment, never HTML, with `nosniff` and a sandbox CSP, so a pushed web page cannot run on the API's origin.
+
+**Every read has limits**, because a blocking thread is not stopped by the request that started it going away:
+- **Concurrency:** at most twice the core count run at once. When they are all busy, a request waits up to 10 s and then gets `503 too_expensive`.
+- **Deadline:** each read has 25 s, under the API's 30 s timeout, and a cancel flag that trips when its request is dropped. Every history walk, tree walk and diff loop checks both, so abandoned work stops.
+- **Sizes:**
+  - blame refuses files over 1 MB (`413 file_too_large`);
+  - `/raw` refuses over 50 MB;
+  - diffs don't count lines in files over 1 MB (`large: true`);
+  - one diff lists at most 3,000 files (`files_truncated`).
+- **Hunks** match `git show` exactly: `-1` rather than `-1,1`, a kept `\r`, and `no_newline` where git prints "No newline at end of file".
+- **Shas and names:** a full 40- or 64-character sha always names the object, never a branch that happens to share the name.
+
+**Caching:** a directory listing (entries, sizes, last commits, README) and a commit's stats never change for a given commit. They are computed once and stored in `code_cache`, keyed by repository, kind and a key containing the commit id.
+- A warm listing is served from the stored JSON without decoding it. A 10,000-entry directory answers in under 200 ms warm (the test measures it).
+- Entries unread for 30 days are swept hourly.
+- An uncached listing is computed once however many readers ask at the same moment. It runs detached, so it is finished and stored even if they all leave.
+- Follow-ups are HAL-1537: git's exact history simplification, repository handle caching, limits on cache writes, and a streamed `/raw`.
+
 ## Device sign-in
 
 Built in Step 1a (HAL-1480): how `bit auth login` and the phone app sign in, by RFC 8628.
