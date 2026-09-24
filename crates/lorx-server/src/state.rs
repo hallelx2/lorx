@@ -28,6 +28,8 @@ pub struct AppState {
     /// Cancelled when the server stops serving: background work (the hook socket, sweeps)
     /// ends with it.
     pub shutdown: tokio_util::sync::CancellationToken,
+    /// Where git over SSH is listening, once it is (unset when SSH is off).
+    pub ssh_addr: Arc<std::sync::OnceLock<std::net::SocketAddr>>,
 }
 
 impl AppState {
@@ -44,6 +46,7 @@ impl AppState {
             hooks: Arc::new(crate::hooks::Hooks::new(data.root())),
             events: Arc::new(crate::events::DbEventBus::new(store.clone())),
             shutdown: tokio_util::sync::CancellationToken::new(),
+            ssh_addr: Arc::new(std::sync::OnceLock::new()),
             config: Arc::new(config),
             store,
             data,

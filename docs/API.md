@@ -251,6 +251,8 @@ Tables: `org`, `membership`, `invite`, `team`, `team_member`, `repo_grant`, `org
 
 **Built:** git over HTTPS (HAL-1429, HAL-1431): `https://<host>/{owner}/{repo}.git` for clone, fetch and push with an access token as the password; see docs/ARCHITECTURE.md, "Git over HTTPS".
 
+**Built:** git over SSH (HAL-1432): `git@<host>:{owner}/{repo}.git` (or `ssh://git@<host>:<port>/…`) with a key registered for `auth`, when `ssh.listen` is set. Repositories then carry `clone_urls.ssh`. See docs/ARCHITECTURE.md, "Git over SSH".
+
 **Built:** push checks, ref history and push events (HAL-1491, HAL-1434); see docs/ARCHITECTURE.md, "Push checks, ref history and events".
 - Ahead of Step 3: `GET /repos/{owner}/{repo}/refs/history` (every ref, or `?name=`).
 - Ahead of Step 4: `GET/POST /repos/{owner}/{repo}/rules` and `PATCH/DELETE /repos/{owner}/{repo}/rules/{id}`, with the fields `pattern`, `block_force_push`, `block_deletion` and `require_change_request`. Step 4 adds required reviews and checks to the same rules.

@@ -941,6 +941,11 @@ export interface components {
         CloneUrls: {
             /** @description `https://<host>/{owner}/{repo}.git` */
             https: string;
+            /**
+             * @description `git@<host>:{owner}/{repo}.git`, or `ssh://git@<host>:<port>/{owner}/{repo}.git` off
+             *     port 22. Absent when the server does not serve git over SSH.
+             */
+            ssh?: string | null;
         };
         CommitDetail: {
             /** Format: int32 */

@@ -87,7 +87,8 @@ pub async fn me_for(state: &AppState, user_id: &str) -> ApiResult<Me> {
 )]
 pub async fn me(State(state): State<AppState>, principal: Principal) -> ApiResult<Json<Me>> {
     match &principal {
-        Principal::Anonymous => Err(ApiError::unauthenticated()),
+        // An SSH key only ever reaches git, never this API.
+        Principal::Anonymous | Principal::SshKey { .. } => Err(ApiError::unauthenticated()),
         Principal::Session { user, .. } => Ok(Json(me_for(&state, &user.id).await?)),
         // A device signed in through the device flow is the person at that device: it sees
         // the whole profile, like a browser session.

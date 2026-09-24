@@ -72,6 +72,11 @@ impl DataDir {
         }
     }
 
+    /// The SSH server's host key, `<root>/ssh_host_ed25519_key` (OpenSSH format, owner-only).
+    pub fn ssh_host_key(&self) -> PathBuf {
+        self.root.join("ssh_host_ed25519_key")
+    }
+
     /// Proves the directory is writable: writes, reads back and removes a probe file.
     pub async fn check_writable(&self) -> std::io::Result<()> {
         // Unique per call: concurrent health checks must not delete each other's probe.
