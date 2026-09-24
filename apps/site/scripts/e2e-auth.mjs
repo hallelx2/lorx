@@ -1,6 +1,8 @@
 // End to end against a real lorx-server: sign up in the browser, verify with the emailed code,
 // land on the dashboard; sign out and back in through the sign-in gate; approve `bit auth login`
-// on /device. Needs `cargo build -p lorx-server -p bit` and `bun run build` first.
+// on /device, confirming with the password; then stop the API and check the site says so.
+// The browser sends a forged X-Forwarded-For throughout: the API must never believe it.
+// Needs `cargo build -p lorx-server -p bit` and `bun run build` first.
 //
 //   node scripts/e2e-auth.mjs
 import { spawn } from "node:child_process";
@@ -19,7 +21,7 @@ const dir = mkdtempSync(join(tmpdir(), "lorx-e2e-"));
 const config = join(dir, "lorx.toml");
 writeFileSync(
   config,
-  `listen = "127.0.0.1:${API_PORT}"\npublic_url = "${SITE}"\nweb_url = "${SITE}"\n[auth]\nbreach_check = false\nproxy_hops = 1\ndevice_poll_interval_secs = 1\n`,
+  `listen = "127.0.0.1:${API_PORT}"\npublic_url = "${SITE}"\nweb_url = "${SITE}"\n[auth]\nbreach_check = false\nproxy_hops = 1\ndevice_poll_interval_secs = 1\nstep_up_grace_secs = 0\n`,
 );
 const apiLog = join(dir, "api.log");
 const api = spawn(join(REPO, "target/debug/lorx"), ["serve", "--config", config, "--data", join(dir, "data")], {
@@ -62,7 +64,10 @@ const codeFor = async (email) => {
 };
 
 const browser = await chromium.launch();
-const page = await (await browser.newContext()).newPage();
+// No trusted proxy in front of the site here (LORX_TRUSTED_PROXY_HOPS unset), so the site must
+// drop this header and the API see the site's own address.
+const FORGED = "6.6.6.6";
+const page = await (await browser.newContext({ extraHTTPHeaders: { "x-forwarded-for": FORGED } })).newPage();
 const step = (name) => console.log(`ok   ${name}`);
 
 // 1. Signed out, the app sends you to sign in.
@@ -128,11 +133,28 @@ await page.goto(`${SITE}/device?code=${userCode}`);
 await page.waitForSelector("[data-code]");
 await page.click("[data-cf] .btn-dark");
 await page.waitForSelector("[data-allow]");
+const confirmText = await page.locator("[data-card]").innerText();
+if (confirmText.includes(FORGED)) fail("the forged X-Forwarded-For reached the API");
+if (confirmText.includes("different network")) fail(`bit and the browser, both on this machine, were told apart:\n${confirmText}`);
+// No step-up grace here: approving asks for the password first.
+await page.click("[data-allow]");
+await page.waitForSelector("#su-pw", { state: "visible", timeout: 10000 }).catch(() => fail("approving did not ask for the password"));
+await page.fill("#su-pw", "a sensible passphrase");
 await page.click("[data-allow]");
 await page.waitForSelector("text=bit is signed in", { timeout: 10000 }).catch(() => fail("the device page did not confirm"));
 const exited = await new Promise((r) => bit.on("exit", r));
 if (exited !== 0 || !bitOut.includes("Signed in as anna")) fail(`bit auth login did not finish:\n${bitOut}`);
-step("bit auth login, approved on /device");
+step("bit auth login, approved on /device with the password; the forged address was ignored");
+
+// 5. The API stops answering: the proxy says so in the API's error shape, and app pages show
+// the design's 500 screen, not Next's.
+api.kill();
+await new Promise((r) => api.on("exit", r));
+const down = await page.evaluate(() => fetch("/api/v1/me").then(async (r) => [r.status, (await r.json()).error?.code]));
+if (down[0] !== 502 || down[1] !== "api_unreachable") fail(`with the API down, /api/v1/me answered ${down}`);
+await page.goto(`${SITE}/dashboard`);
+await page.waitForSelector("text=Lorx hit an error loading this page", { timeout: 10000 }).catch(() => fail("no error screen with the API down"));
+step("API down: 502 api_unreachable from the proxy, the error screen in the app");
 
 await browser.close();
 stop();

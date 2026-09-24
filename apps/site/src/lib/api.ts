@@ -31,8 +31,12 @@ let csrfToken: Promise<string> | undefined;
 /** This browser's CSRF token, fetched once (GET /auth/csrf also sets it as a cookie). */
 function csrf(origin: string): Promise<string> {
   csrfToken ??= fetch(`${origin}/api/v1/auth/csrf`, { credentials: "include" })
-    .then((r) => r.json() as Promise<{ token: string }>)
-    .then((b) => b.token)
+    .then(async (r) => {
+      const body = (await r.json().catch(() => null)) as { token?: string } | null;
+      // An error answer (a rate limit, a proxy's 5xx) must not be cached as the token.
+      if (!r.ok || !body?.token) throw new LorxApiError(r.status, "csrf_unavailable", "Couldn't reach Lorx. Try again.", r.headers.get("x-request-id") ?? "");
+      return body.token;
+    })
     .catch((e: unknown) => {
       csrfToken = undefined;
       throw e;
@@ -40,10 +44,13 @@ function csrf(origin: string): Promise<string> {
   return csrfToken;
 }
 
+const UNSAFE_RETRY = new WeakMap<Request, Request>();
+
 /**
  * A client for one API origin. The browser sends the session cookie with every call, and the
  * CSRF header with every unsafe one (the API refuses cookie-authenticated POST, PUT, PATCH and
- * DELETE without it).
+ * DELETE without it). If the API refuses the token (the cookie was cleared, say in another
+ * tab), the token is fetched again and the call retried once.
  */
 export function createLorxClient(origin: string = API_ORIGIN) {
   const client = createClient<paths>({ baseUrl: origin, credentials: "include" });
@@ -51,7 +58,18 @@ export function createLorxClient(origin: string = API_ORIGIN) {
     async onRequest({ request }) {
       if (["GET", "HEAD", "OPTIONS"].includes(request.method)) return request;
       request.headers.set("x-csrf-token", await csrf(origin));
+      UNSAFE_RETRY.set(request, request.clone());
       return request;
+    },
+    async onResponse({ request, response }) {
+      const retry = UNSAFE_RETRY.get(request);
+      UNSAFE_RETRY.delete(request);
+      if (!retry || response.status !== 403) return response;
+      const body = (await response.clone().json().catch(() => null)) as { error?: { code?: string } } | null;
+      if (body?.error?.code !== "csrf_failed") return response;
+      csrfToken = undefined;
+      retry.headers.set("x-csrf-token", await csrf(origin));
+      return fetch(retry);
     },
   });
   return client;

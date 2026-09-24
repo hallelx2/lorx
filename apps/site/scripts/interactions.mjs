@@ -173,7 +173,7 @@ await check("register: signing in goes back to ?return", async (page) => {
   await page.waitForURL(`${BASE}/inbox?filter=mine`, { timeout: 5000 });
 });
 
-for (const evil of ["//evil.example/steal", "/\t/evil.example/steal", "/\\evil.example/steal", "https://evil.example/steal"]) {
+for (const evil of ["//evil.example/steal", "/.//evil.example/steal", "/a/..//evil.example/steal", "/\t/evil.example/steal", "/\\evil.example/steal", "https://evil.example/steal"]) {
   await check(`register: ?return=${JSON.stringify(evil)} never leaves the site`, async (page) => {
     await page.goto(`${BASE}/register?return=${encodeURIComponent(evil)}#signin`);
     await ready(page);

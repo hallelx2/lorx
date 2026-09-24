@@ -60,9 +60,23 @@ const design = createServer(async (req, res) => {
 }).listen(DESIGN_PORT);
 
 // SITE_URL=https://lorx.hallelx2.com bun run verify checks a deployment instead of a local build.
+// App pages there need a real signed-in session: sign in to a test account and pass its session
+// cookie as VERIFY_SESSION=<name>=<value> (never commit it). Without one, only the marketing
+// pages can be checked.
 const SITE_BASE = process.env.SITE_URL ?? `http://localhost:${SITE_PORT}`;
 const SITE_ORIGIN = SITE_BASE;
-const stubApi = startStubApi(4047);
+let session = SESSION_COOKIE;
+if (process.env.SITE_URL) {
+  const given = process.env.VERIFY_SESSION;
+  if (given) {
+    const at = given.indexOf("=");
+    session = { name: given.slice(0, at), value: given.slice(at + 1) };
+  } else if (pages.some(([k]) => k.startsWith("app:"))) {
+    console.error("SITE_URL checks app pages only with VERIFY_SESSION=<cookie name>=<value> from a signed-in test account; or run PAGES=site.");
+    process.exit(2);
+  }
+}
+const stubApi = process.env.SITE_URL ? { close() {} } : startStubApi(4047);
 const site = process.env.SITE_URL ? null : spawn("bunx", ["next", "start", "-p", String(SITE_PORT)], { cwd: ROOT, stdio: "ignore", env: { ...process.env, LORX_API_ORIGIN: stubApi.origin } });
 for (let i = 0; ; i++) {
   try {
@@ -107,7 +121,7 @@ for (const [key, file, route] of pages) {
   for (const width of widths) {
     for (const theme of themes) {
       const ctx = await browser.newContext({ viewport: { width, height: 900 }, deviceScaleFactor: 1, reducedMotion: "reduce" });
-  await ctx.addCookies([{ ...SESSION_COOKIE, url: SITE_ORIGIN }]);
+  await ctx.addCookies([{ ...session, url: SITE_ORIGIN }]);
       const errors = [];
       const d = await shoot(ctx, `http://localhost:${DESIGN_PORT}/site/${withParams(file, theme)}`);
       const p = await shoot(ctx, `${SITE_BASE}${withParams(route, theme)}`, errors, pairsFor(key, SITE_BASE));

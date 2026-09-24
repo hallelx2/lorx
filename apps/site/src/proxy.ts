@@ -4,6 +4,9 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { NAV_BY_ROUTE } from "./module/app/routes";
 
+/** Mirrors RETURN_HEADER in lib/session.server.ts (which is server-only, so not imported here). */
+const RETURN_HEADER = "x-lorx-return";
+
 const SESSION_COOKIES = ["__Host-lorx_session", "lorx_session"];
 
 /** The app's pages (the (app) route group): every route the app bar knows. */
@@ -12,8 +15,13 @@ const APP_PREFIXES = Object.keys(NAV_BY_ROUTE);
 export function proxy(request: NextRequest) {
   const { pathname, search } = request.nextUrl;
   const inApp = APP_PREFIXES.some((p) => pathname === p || pathname.startsWith(`${p}/`));
-  if (!inApp || SESSION_COOKIES.some((name) => request.cookies.get(name)?.value)) {
-    return NextResponse.next();
+  if (!inApp) return NextResponse.next();
+  if (SESSION_COOKIES.some((name) => request.cookies.get(name)?.value)) {
+    // The page confirms the session; if it has ended, it sends the visitor to sign in and back
+    // here, query and all. Always set, so a client cannot supply its own.
+    const forwarded = new Headers(request.headers);
+    forwarded.set(RETURN_HEADER, pathname + search);
+    return NextResponse.next({ request: { headers: forwarded } });
   }
   const url = request.nextUrl.clone();
   url.pathname = "/register";

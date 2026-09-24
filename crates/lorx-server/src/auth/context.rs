@@ -31,7 +31,18 @@ impl FromRequestParts<AppState> for RequestContext {
 /// entry those proxies appended to `X-Forwarded-For`. Entries further left are whatever the
 /// client sent and are never believed. Anything that does not parse as an IP falls back to the
 /// peer.
+///
+/// IPv4-mapped IPv6 addresses (`::ffff:1.2.3.4`, what a dual-stack listener reports for an IPv4
+/// client) come back as plain IPv4, so the same client compares equal however it arrived.
 pub fn client_ip(
+    forwarded_for: Option<&str>,
+    peer: Option<IpAddr>,
+    proxy_hops: usize,
+) -> Option<IpAddr> {
+    raw_client_ip(forwarded_for, peer, proxy_hops).map(|ip| ip.to_canonical())
+}
+
+fn raw_client_ip(
     forwarded_for: Option<&str>,
     peer: Option<IpAddr>,
     proxy_hops: usize,
@@ -154,6 +165,23 @@ mod tests {
             request_id: String::new(),
         }
         .device_name()
+    }
+
+    #[test]
+    fn client_ip_reads_ipv4_mapped_addresses_as_ipv4() {
+        use super::client_ip;
+        let mapped = Some("::ffff:127.0.0.1".parse().unwrap());
+        let v4 = Some("127.0.0.1".parse().unwrap());
+        assert_eq!(client_ip(None, mapped, 0), v4);
+        assert_eq!(
+            client_ip(Some("::ffff:203.0.113.9"), v4, 1),
+            Some("203.0.113.9".parse().unwrap())
+        );
+        // A real IPv6 address is left alone.
+        assert_eq!(
+            client_ip(None, Some("2001:db8::1".parse().unwrap()), 0),
+            Some("2001:db8::1".parse().unwrap())
+        );
     }
 
     #[test]

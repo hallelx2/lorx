@@ -8,7 +8,7 @@
 //   ONLY=inbox,run bun run test:app            # a subset
 import { chromium } from "playwright";
 import { spawn } from "node:child_process";
-import { startStubApi, SESSION_COOKIE, STUB_PASSWORD, STUB_DEVICE_CODE, STUB_EXPIRED_CODE } from "./stub-api.mjs";
+import { startStubApi, SESSION_COOKIE, STUB_PASSWORD, STUB_DEVICE_CODE, STUB_EXPIRED_CODE, REVOKED_SESSION } from "./stub-api.mjs";
 import { wiredPairs, toDesign } from "./wired-text.mjs";
 import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
@@ -192,11 +192,11 @@ for (const [name, [start, steps, opts]] of Object.entries(SCENARIOS)) {
 }
 // Wired pages: behaviour against the API rather than against the design's prototype script.
 // The stand-in answers with the real server's statuses and messages (see stub-api.mjs).
-async function wired(name, fn) {
+async function wired(name, fn, { cookie = SESSION_COOKIE.value, headers } = {}) {
   if (only && !only.some((o) => name.includes(o))) return;
   stubApi.reset();
-  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, reducedMotion: "reduce" });
-  await ctx.addCookies([{ ...SESSION_COOKIE, url: SITE_ORIGIN }]);
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, reducedMotion: "reduce", extraHTTPHeaders: headers });
+  await ctx.addCookies([{ ...SESSION_COOKIE, value: cookie, url: SITE_ORIGIN }]);
   const page = await ctx.newPage();
   const errors = [];
   page.on("pageerror", (e) => errors.push(String(e)));
@@ -278,6 +278,92 @@ await wired("device (wired): allow asks for the password, then signs the device 
   if (!text.includes("Added hallelx2-mbp's key for signing")) throw new Error(`done step lacks the key line: ${text}`);
   const approve = stubApi.calls.filter((c) => c === `POST /device/${STUB_DEVICE_CODE}/approve`).length;
   is(approve, 2, "approve attempts (one refused for step-up, one allowed)");
+  is(stubApi.bodies[`POST /device/${STUB_DEVICE_CODE}/approve`]?.add_ssh_key, true, "key added by default");
+});
+await wired("device (wired): the capabilities are the server's, and the key is a choice", async (page) => {
+  await openDevice(page, `?code=${STUB_DEVICE_CODE}`);
+  await page.click("[data-cf] button");
+  await page.locator("[data-allow]").waitFor({ timeout: 5000 });
+  const text = await card(page);
+  for (const want of ["Clone and push to repositories you can write to", "Open and update change requests, and run bit review", "Run ci on hosted runners and read job logs", "It can't change settings, secrets or who has access."]) {
+    if (!text.includes(want)) throw new Error(`missing "${want}": ${text.slice(0, 400)}`);
+  }
+  await page.uncheck("[data-add-key]");
+  await page.click("[data-allow]");
+  await page.fill("#su-pw", STUB_PASSWORD);
+  await page.click("[data-allow]");
+  await page.getByText("bit is signed in").waitFor({ timeout: 5000 });
+  is(stubApi.bodies[`POST /device/${STUB_DEVICE_CODE}/approve`]?.add_ssh_key, false, "key left out when unticked");
+  if ((await card(page)).includes("key for signing")) throw new Error("done step claims a key was added");
+});
+await wired("device (wired): a GitHub-only account confirms with GitHub and comes back approved", async (page) => {
+  stubApi.set({ passwordless: true });
+  await openDevice(page, `?code=${STUB_DEVICE_CODE}`);
+  await page.click("[data-cf] button");
+  await page.click("[data-allow]");
+  await page.locator("#su-pw").waitFor({ state: "visible", timeout: 5000 });
+  await page.fill("#su-pw", "anything");
+  await page.click("[data-allow]");
+  is(await toast(page), "Your account signs in with GitHub. Confirm it's you there, then allow the device.", "no-password toast");
+  is(await page.locator("[data-allow]").innerText(), "Confirm with GitHub", "button switches to GitHub");
+  is(await page.locator("#su-pw").isVisible(), false, "password box hidden");
+  await page.click("[data-allow]");
+  await page.getByText("bit is signed in").waitFor({ timeout: 10000 });
+  const u = new URL(page.url());
+  is(u.pathname + u.search, `/device?code=${STUB_DEVICE_CODE}`, "step_up removed from the address bar");
+  if (!stubApi.calls.some((c) => c.startsWith("GET /auth/github/start"))) throw new Error("never went to GitHub");
+});
+await wired("device (wired): a refused CSRF token is fetched again and the call retried", async (page) => {
+  await openDevice(page, `?code=${STUB_DEVICE_CODE}`);
+  await page.click("[data-cf] button");
+  // The first unsafe call caches the token (and is refused for step-up).
+  await page.click("[data-allow]");
+  await page.locator("#su-pw").waitFor({ state: "visible", timeout: 5000 });
+  stubApi.set({ csrf: "rotated" }); // e.g. the cookie was cleared in another tab
+  await page.fill("#su-pw", STUB_PASSWORD);
+  await page.click("[data-allow]");
+  await page.getByText("bit is signed in").waitFor({ timeout: 5000 });
+  is(stubApi.calls.filter((c) => c === "POST /auth/step-up").length, 2, "step-up attempts (refused for CSRF, then retried)");
+  is(stubApi.calls.filter((c) => c === "GET /auth/csrf").length, 2, "token fetches");
+});
+await wired("device (wired): a failed deny says so and keeps the request open", async (page) => {
+  await openDevice(page, `?code=${STUB_DEVICE_CODE}`);
+  await page.click("[data-cf] button");
+  await page.locator("[data-deny]").waitFor({ timeout: 5000 });
+  await page.route("**/api/v1/device/*/deny", (r) => r.abort());
+  await page.click("[data-deny]");
+  const t = await toast(page);
+  if (!t.startsWith("Couldn't deny it")) throw new Error(`toast: ${t}`);
+  is(await page.locator("[data-deny]").isEnabled(), true, "deny can be tried again");
+  if ((await card(page)).includes("Denied")) throw new Error("claimed denied");
+});
+await wired("gate: an ended session goes to sign-in and keeps the query", async (page) => {
+  await page.goto(`${SITE_ORIGIN}/device?code=${STUB_DEVICE_CODE}`);
+  const u = new URL(page.url());
+  is(u.pathname, "/register", "sent to sign in");
+  is(u.searchParams.get("return"), `/device?code=${STUB_DEVICE_CODE}`, "return keeps the query");
+}, { cookie: REVOKED_SESSION });
+await wired("gate: a client's own return header is ignored", async (page) => {
+  await page.goto(`${SITE_ORIGIN}/device`);
+  is(new URL(page.url()).searchParams.get("return"), "/device", "return");
+}, { cookie: REVOKED_SESSION, headers: { "x-lorx-return": "/dashboard?evil" } });
+await wired("app bar: the account menu names the signed-in account", async (page) => {
+  await page.goto(`${SITE_ORIGIN}/dashboard`);
+  is(await page.locator("#m-me .menu-h").textContent(), "Signed in as hallelx2", "menu header");
+});
+await wired("app bar: sign-out waits for the server", async (page) => {
+  stubApi.set({ signoutFails: true });
+  await page.goto(`${SITE_ORIGIN}/dashboard`);
+  await page.locator("#main[data-behaviors='ready']").waitFor({ state: "attached", timeout: 10000 });
+  await page.click("[data-dd='m-me']");
+  await page.getByRole("link", { name: "Sign out" }).click();
+  const t = await toast(page);
+  if (!t.startsWith("Couldn't sign you out")) throw new Error(`toast: ${t}`);
+  is(new URL(page.url()).pathname, "/dashboard", "stayed");
+  stubApi.set({ signoutFails: false });
+  await page.getByRole("link", { name: "Sign out" }).click({ force: true });
+  await page.waitForURL((u) => u.pathname !== "/dashboard", { timeout: 5000 });
+  is(stubApi.calls.filter((c) => c === "POST /auth/signout").length, 2, "sign-out calls");
 });
 await wired("device (wired): deny stops the code", async (page) => {
   await openDevice(page, `?code=${STUB_DEVICE_CODE}`);

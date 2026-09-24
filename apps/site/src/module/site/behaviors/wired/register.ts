@@ -34,7 +34,9 @@ function returnPath(params: URLSearchParams): string {
   if (!r.startsWith("/")) return "/dashboard";
   try {
     const u = new URL(r, location.origin);
-    if (u.origin === location.origin) return `${u.pathname}${u.search}${u.hash}`;
+    // The parser also collapses dot segments, so `/.//evil.example` has this origin but the
+    // path `//evil.example`, which is protocol-relative again once navigated to.
+    if (u.origin === location.origin && !u.pathname.startsWith("//")) return `${u.pathname}${u.search}${u.hash}`;
   } catch {
     // not a URL at all
   }
@@ -174,6 +176,10 @@ export default function init({ setTimeout, setInterval, clearInterval }: PageTim
   // GitHub sign-up: choose a username, then finish (no email or password: GitHub vouched).
   const githubToken = params.get("github_token");
   if (githubToken) {
+    // Keep the one-time token out of the address bar and history once it is read.
+    const clean = new URL(location.href);
+    clean.searchParams.delete("github_token");
+    history.replaceState(history.state, "", clean);
     $("#tab-create")?.click();
     for (const hide of [inputs.email, inputs.password]) {
       const field = hide?.closest<HTMLElement>(".field") ?? hide?.parentElement;
@@ -359,8 +365,12 @@ export default function init({ setTimeout, setInterval, clearInterval }: PageTim
   const passkeyButton = $<HTMLElement>('[data-onclick-toast^="Passkey sign-in"]');
   passkeyButton?.setAttribute("data-onclick-toast", "Passkey sign-in is coming soon. Use your password for now.");
   if (githubButton) {
-    githubButton.removeAttribute("data-onclick-toast");
-    githubButton.addEventListener("click", async (e) => {
+    // The design's script has already bound its "coming soon" toast to this button; a clone
+    // drops that listener along with the attribute.
+    const github = githubButton.cloneNode(true) as HTMLElement;
+    github.removeAttribute("data-onclick-toast");
+    githubButton.replaceWith(github);
+    github.addEventListener("click", async (e) => {
       e.preventDefault();
       try {
         const providers = unwrap(await api().GET("/api/v1/auth/providers", {}));
