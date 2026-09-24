@@ -36,6 +36,10 @@ pub trait EventBus: Send + Sync {
     /// A durable subscription under `consumer`: it starts after the last event that consumer
     /// acknowledged, or at the beginning.
     async fn subscribe(&self, consumer: &str) -> Result<Box<dyn Subscription>, lorx_db::Error>;
+
+    /// Everything after `seq`, as it arrives, with no cursor kept: for fanning events out to
+    /// live screens, which resume from their own last event.
+    async fn tail(&self, after: i64) -> Result<Box<dyn Subscription>, lorx_db::Error>;
 }
 
 #[async_trait]
@@ -80,6 +84,18 @@ impl EventBus for DbEventBus {
             poll: self.poll,
             consumer: consumer.to_owned(),
             read,
+            buffer: VecDeque::new(),
+        }))
+    }
+
+    async fn tail(&self, after: i64) -> Result<Box<dyn Subscription>, lorx_db::Error> {
+        Ok(Box::new(DbSubscription {
+            store: self.store.clone(),
+            wake: self.wake.clone(),
+            poll: self.poll,
+            // No consumer: acknowledging records nothing.
+            consumer: String::new(),
+            read: after,
             buffer: VecDeque::new(),
         }))
     }
@@ -133,6 +149,9 @@ impl Subscription for DbSubscription {
     }
 
     async fn ack(&mut self, seq: i64) -> Result<(), lorx_db::Error> {
+        if self.consumer.is_empty() {
+            return Ok(());
+        }
         self.store.advance_event_cursor(&self.consumer, seq).await
     }
 }

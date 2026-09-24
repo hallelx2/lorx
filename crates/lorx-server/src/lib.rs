@@ -15,6 +15,7 @@ pub mod git;
 pub mod git_http;
 pub mod hook_client;
 pub mod hooks;
+pub mod live;
 pub mod mail;
 pub mod middleware;
 pub mod openapi;
@@ -132,6 +133,8 @@ pub async fn build(config: Config, opts: BuildOptions) -> anyhow::Result<App> {
     audit::spawn_retention(state.clone());
     // Change requests follow pushes to their branches (HAL-1435).
     change_requests::spawn(state.clone());
+    // New events, fanned out to live streams (HAL-1495).
+    live::spawn_tail(state.clone());
     // git left running by a server that died, this one's predecessor included (HAL-1536).
     reaper::spawn(state.clone());
     let router = api::router(state.clone(), opts.extra_api_routes, opts.extra_routes);
@@ -145,6 +148,13 @@ pub async fn serve(
     shutdown: impl Future<Output = ()> + Send + 'static,
 ) -> anyhow::Result<()> {
     let stop = app.state.shutdown.clone();
+    // Live streams never finish on their own: end them the moment the stop begins, so the
+    // graceful shutdown below (which waits for every connection) can complete.
+    let draining = app.state.draining.clone();
+    let shutdown = async move {
+        shutdown.await;
+        draining.cancel();
+    };
     // Connect info gives handlers the peer address (sessions and audit record the client IP).
     let served = axum::serve(
         listener,

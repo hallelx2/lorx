@@ -40,6 +40,11 @@ impl WebClient {
         Self::with_user_agent(self.base.clone(), &self.user_agent)
     }
 
+    /// The underlying client, with this browser's cookies (for streaming responses).
+    pub fn http_client(&self) -> &reqwest::Client {
+        &self.http
+    }
+
     pub fn url(&self, path: &str) -> String {
         format!("{}{}", self.base, path)
     }

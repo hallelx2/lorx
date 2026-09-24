@@ -57,6 +57,8 @@ pub struct Config {
     pub git: GitConfig,
     /// git over SSH. Off unless `ssh.listen` is set.
     pub ssh: SshConfig,
+    /// Live event streams (`GET /events`).
+    pub live: LiveConfig,
     /// Sign in with GitHub. Absent: the option is not offered.
     pub github: Option<GitHubConfig>,
 }
@@ -173,6 +175,28 @@ impl Default for GitConfig {
             hook_program: None,
             max_ref_updates: 1000,
             settle_grace_secs: 60,
+        }
+    }
+}
+
+/// Live event streams (HAL-1495).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LiveConfig {
+    /// How often an open stream's access is checked again.
+    pub recheck_secs: u64,
+    /// Streams open at once, server-wide.
+    pub max_streams: usize,
+    /// Streams open at once per account (or, anonymously, per address).
+    pub max_streams_per_client: usize,
+}
+
+impl Default for LiveConfig {
+    fn default() -> Self {
+        Self {
+            recheck_secs: 60,
+            max_streams: 10_000,
+            max_streams_per_client: 16,
         }
     }
 }
@@ -380,6 +404,7 @@ impl Default for Config {
             repos: RepoConfig::default(),
             git: GitConfig::default(),
             ssh: SshConfig::default(),
+            live: LiveConfig::default(),
             github: None,
         }
     }
