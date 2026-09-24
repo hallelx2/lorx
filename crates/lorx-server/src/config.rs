@@ -150,6 +150,14 @@ pub struct GitConfig {
     pub max_concurrent: usize,
     /// Git requests at once from one account (or, anonymously, one address).
     pub max_per_client: usize,
+    /// The program git runs as the server's receive hooks: the `lorx` binary, run as
+    /// `lorx hook pre-receive` and `lorx hook post-receive`. Unset: the running `lorx`.
+    pub hook_program: Option<std::path::PathBuf>,
+    /// The most refs one push may create, update or delete.
+    pub max_ref_updates: usize,
+    /// How long after the longest a git request can run (`max_duration_secs`) a ref update
+    /// that no hook reported is settled against the repository's refs.
+    pub settle_grace_secs: u64,
 }
 
 impl Default for GitConfig {
@@ -160,6 +168,9 @@ impl Default for GitConfig {
             max_duration_secs: 3600,
             max_concurrent: 64,
             max_per_client: 8,
+            hook_program: None,
+            max_ref_updates: 1000,
+            settle_grace_secs: 60,
         }
     }
 }

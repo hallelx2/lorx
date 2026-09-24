@@ -1075,6 +1075,91 @@
         }
       }
     },
+    "/api/v1/repos/{owner}/{repo}/refs/history": {
+      "get": {
+        "tags": [
+          "repos"
+        ],
+        "summary": "What pushes did to this repository's refs, newest first: every ref, or one (`?name=`).",
+        "operationId": "ref_history",
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "repo",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "query",
+            "description": "Only this ref: a full name (`refs/heads/main`) or a branch name (`main`).",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `next_cursor` of the previous page.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Up to 100; 30 by default.",
+            "required": false,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int64",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefUpdateList"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/repos/{owner}/{repo}/restore": {
       "post": {
         "tags": [
@@ -1121,6 +1206,268 @@
           },
           "409": {
             "description": "Not deleted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/repos/{owner}/{repo}/rules": {
+      "get": {
+        "tags": [
+          "repos"
+        ],
+        "summary": "A repository's branch rules.",
+        "operationId": "list_rules",
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "repo",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BranchRuleList"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "repos"
+        ],
+        "summary": "Adds a branch rule. Needs admin and step-up.",
+        "operationId": "create_rule",
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "repo",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BranchRuleRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BranchRuleOut"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`step_up_required`, or not an admin",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A rule for this pattern exists",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`validation_failed` (pattern)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/repos/{owner}/{repo}/rules/{id}": {
+      "delete": {
+        "tags": [
+          "repos"
+        ],
+        "summary": "Removes a branch rule. Needs admin and step-up.",
+        "operationId": "delete_rule",
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "repo",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "403": {
+            "description": "`step_up_required`, or not an admin",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "repos"
+        ],
+        "summary": "Changes a branch rule. Needs admin and step-up.",
+        "operationId": "update_rule",
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "repo",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BranchRuleUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BranchRuleOut"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`step_up_required`, or not an admin",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
             "content": {
               "application/json": {
                 "schema": {
@@ -1555,6 +1902,105 @@
           "add_ssh_key": {
             "type": "boolean",
             "description": "Add the SSH key the device offered for signing (true by default; ignored if it offered\nnone)."
+          }
+        }
+      },
+      "BranchRuleList": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BranchRuleOut"
+            }
+          }
+        }
+      },
+      "BranchRuleOut": {
+        "type": "object",
+        "required": [
+          "id",
+          "pattern",
+          "block_force_push",
+          "block_deletion",
+          "require_change_request",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "block_deletion": {
+            "type": "boolean",
+            "description": "Refuse deleting the branch. Implied by `block_force_push` and\n`require_change_request`: a protected branch deleted and pushed again could otherwise\ncarry any history."
+          },
+          "block_force_push": {
+            "type": "boolean",
+            "description": "Refuse pushes that are not fast-forwards."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "id": {
+            "type": "string"
+          },
+          "pattern": {
+            "type": "string",
+            "description": "A branch name, or a glob: `*` within one path segment, `**` across segments."
+          },
+          "require_change_request": {
+            "type": "boolean",
+            "description": "Refuse direct pushes that update the branch (creating it is allowed)."
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "BranchRuleRequest": {
+        "type": "object",
+        "required": [
+          "pattern"
+        ],
+        "properties": {
+          "block_deletion": {
+            "type": "boolean"
+          },
+          "block_force_push": {
+            "type": "boolean"
+          },
+          "pattern": {
+            "type": "string"
+          },
+          "require_change_request": {
+            "type": "boolean"
+          }
+        }
+      },
+      "BranchRuleUpdate": {
+        "type": "object",
+        "description": "Only the fields given change.",
+        "properties": {
+          "block_deletion": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "block_force_push": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "require_change_request": {
+            "type": [
+              "boolean",
+              "null"
+            ]
           }
         }
       },
@@ -2176,6 +2622,86 @@
           "github": {
             "type": "boolean",
             "description": "Whether \"Continue with GitHub\" should be shown."
+          }
+        }
+      },
+      "RefUpdateList": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RefUpdateOut"
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "RefUpdateOut": {
+        "type": "object",
+        "required": [
+          "id",
+          "push_id",
+          "ref",
+          "before",
+          "after",
+          "forced",
+          "status",
+          "created_at"
+        ],
+        "properties": {
+          "after": {
+            "type": "string",
+            "description": "All zeros when the push deleted the ref."
+          },
+          "before": {
+            "type": "string",
+            "description": "All zeros when the push created the ref."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "forced": {
+            "type": "boolean",
+            "description": "Not a fast-forward (or a moved tag)."
+          },
+          "history_ref": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Where the old head is kept, when a force-push or deletion left it behind:\n`refs/lorx/history/<id>`."
+          },
+          "id": {
+            "type": "string"
+          },
+          "push_id": {
+            "type": "string",
+            "description": "Every update of one push shares this."
+          },
+          "pusher": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The pusher's username, if the account still exists."
+          },
+          "ref": {
+            "type": "string",
+            "description": "The full ref name, e.g. `refs/heads/main`."
+          },
+          "status": {
+            "type": "string",
+            "description": "`pending`, `applied` or `failed`."
           }
         }
       },

@@ -1,12 +1,16 @@
 pub mod audit_events;
+pub mod branch_rules;
 pub mod device_authorizations;
 pub mod emails;
+pub mod event_consumers;
+pub mod events;
 pub mod identities;
 pub mod instance;
 pub mod oauth_flows;
 pub mod password_credentials;
 pub mod password_resets;
 pub mod pending_signups;
+pub mod ref_updates;
 pub mod refresh_tokens;
 pub mod repos;
 pub mod sessions;

@@ -25,6 +25,7 @@ use crate::{
 };
 
 /// The caller.
+#[derive(Clone)]
 #[allow(
     clippy::large_enum_variant,
     reason = "built once per request, never stored in bulk"
@@ -58,6 +59,38 @@ impl Principal {
         }
     }
 
+    /// The caller a stored token stands for, if it still stands for anyone: live, its device
+    /// session (for a device's access token) still signed in, its account enabled. The one
+    /// definition, used when a token is presented and again when a long request (a push)
+    /// reaches the point of no return.
+    pub async fn for_token(
+        state: &AppState,
+        token: lorx_core::Token,
+    ) -> Result<Option<Principal>, ApiError> {
+        if !token.live_at(chrono::Utc::now()) {
+            return Ok(None);
+        }
+        // A device's access token lives only as long as its session: signing the device out
+        // (or a password reset) stops it at once.
+        if token.kind == TokenKind::Access {
+            let Some(session_id) = token.session_id.as_deref() else {
+                return Ok(None);
+            };
+            if state.store.live_session(session_id).await?.is_none() {
+                return Ok(None);
+            }
+        }
+        let Some(user) = state
+            .store
+            .user_by_id(&token.user_id)
+            .await?
+            .filter(|u| u.disabled_at.is_none())
+        else {
+            return Ok(None);
+        };
+        Ok(Some(Principal::Token { user, token }))
+    }
+
     /// Authenticates a secret presented as a bearer token (or, from HAL-1431, as a git
     /// password). Anything but a live token of a known kind, belonging to an enabled account,
     /// is `None`.
@@ -75,25 +108,10 @@ impl Principal {
         let Some(token) = state.store.token_by_hash(&sha256_hex(secret)).await? else {
             return Ok(None);
         };
-        if token.kind != kind || !token.live_at(chrono::Utc::now()) {
+        if token.kind != kind {
             return Ok(None);
         }
-        // A device's access token lives only as long as its session: signing the device out
-        // (or a password reset) stops it at once.
-        if kind == TokenKind::Access {
-            let Some(session_id) = token.session_id.as_deref() else {
-                return Ok(None);
-            };
-            if state.store.live_session(session_id).await?.is_none() {
-                return Ok(None);
-            }
-        }
-        let Some(user) = state
-            .store
-            .user_by_id(&token.user_id)
-            .await?
-            .filter(|u| u.disabled_at.is_none())
-        else {
+        let Some(Principal::Token { user, token }) = Self::for_token(state, token).await? else {
             return Ok(None);
         };
         // Recorded at most once a minute, and never at the cost of the request: the in-memory

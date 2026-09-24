@@ -5,6 +5,7 @@ mod device;
 mod github;
 mod health;
 pub mod me;
+mod pushes;
 mod repos;
 mod step_up;
 mod tokens;
@@ -61,6 +62,9 @@ pub fn api_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(repos::get, repos::delete))
         .routes(routes!(repos::restore))
         .routes(routes!(repos::list_for_user))
+        .routes(routes!(pushes::list_rules, pushes::create_rule))
+        .routes(routes!(pushes::update_rule, pushes::delete_rule))
+        .routes(routes!(pushes::ref_history))
 }
 
 /// The whole app. Layer order, outermost first: request id, tracing, panic catcher, routes.

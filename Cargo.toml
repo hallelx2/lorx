@@ -31,7 +31,7 @@ futures-util = "0.3"
 hex = "0.4"
 keyring = "4"
 hmac = "0.13"
-nix = { version = "0.31", default-features = false, features = ["signal"] }
+nix = { version = "0.31", default-features = false, features = ["signal", "socket", "user", "fs"] }
 opentelemetry = "0.33"
 opentelemetry-otlp = { version = "0.33", features = ["grpc-tonic", "trace"] }
 opentelemetry_sdk = { version = "0.33", features = ["rt-tokio", "trace"] }

@@ -122,7 +122,10 @@ pub fn spawn_retention(state: AppState) {
         // Hourly: pending sign-ups live 15 minutes at a time, the audit window is a year.
         let mut tick = tokio::time::interval(std::time::Duration::from_secs(3600));
         loop {
-            tick.tick().await;
+            tokio::select! {
+                () = state.shutdown.cancelled() => break,
+                _ = tick.tick() => {}
+            }
             let cutoff =
                 chrono::Utc::now() - chrono::Duration::days(state.config.auth.audit_retention_days);
             match state.store.delete_audit_before(cutoff).await {

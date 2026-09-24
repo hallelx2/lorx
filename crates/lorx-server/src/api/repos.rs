@@ -122,7 +122,7 @@ fn repo_not_found() -> ApiError {
 }
 
 /// Loads a repository and checks `action` on it; unknown and invisible look the same.
-async fn load(
+pub(crate) async fn load(
     state: &AppState,
     principal: &Principal,
     owner: &str,

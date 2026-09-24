@@ -97,14 +97,8 @@ impl Builder {
             Some(admin) => Some(PgDatabase::create(&admin).await),
             None => None,
         };
-        // The port first, so the server knows its own address (OAuth redirects, clone URLs).
-        let listener = TcpListener::bind("127.0.0.1:0")
-            .await
-            .expect("bind a free port");
-        let addr = listener.local_addr().expect("local addr");
         let mut config = Config {
             data_dir: dir.path().join("data"),
-            public_url: Some(format!("http://{addr}")),
             ..Config::default()
         };
         if let Some(pg) = &pg {
@@ -115,25 +109,72 @@ impl Builder {
         }
         // Tests never call out to the breached-password service.
         config.auth.breach_check = false;
+        // Pushes run the server's receive hooks: the `lorx` binary of this build.
+        config.git.hook_program = Some(hook_program());
         for f in self.configure {
             f(&mut config);
         }
+        let boot = Boot {
+            config,
+            mailer: self.mailer,
+            extra_api_routes: self.extra_api_routes,
+            extra_routes: self.extra_routes,
+        };
+        let running = boot.run().await;
+        TestServer {
+            addr: running.addr,
+            mail: running.mail,
+            state: running.state,
+            shutdown: Some(running.shutdown),
+            handle: Some(running.handle),
+            boot,
+            pg,
+            dir,
+        }
+    }
+}
+
+/// Everything needed to start the server again on the same storage.
+struct Boot {
+    config: Config,
+    mailer: Option<std::sync::Arc<dyn lorx_server::mail::Mailer>>,
+    extra_api_routes: Option<Router<AppState>>,
+    extra_routes: Option<Router<AppState>>,
+}
+
+struct Running {
+    addr: SocketAddr,
+    mail: MemoryMailer,
+    state: AppState,
+    shutdown: oneshot::Sender<()>,
+    handle: JoinHandle<()>,
+}
+
+impl Boot {
+    async fn run(&self) -> Running {
+        // The port first, so the server knows its own address (OAuth redirects, clone URLs).
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind a free port");
+        let addr = listener.local_addr().expect("local addr");
+        let mut config = self.config.clone();
+        config.public_url = Some(format!("http://{addr}"));
         let mail = MemoryMailer::default();
         let app = lorx_server::build(
             config,
             BuildOptions {
                 mailer: Some(
                     self.mailer
+                        .clone()
                         .unwrap_or_else(|| std::sync::Arc::new(mail.clone())),
                 ),
-                extra_api_routes: self.extra_api_routes,
-                extra_routes: self.extra_routes,
+                extra_api_routes: self.extra_api_routes.clone(),
+                extra_routes: self.extra_routes.clone(),
             },
         )
         .await
         .expect("server builds");
         let state = app.state.clone();
-
         let (tx, rx) = oneshot::channel::<()>();
         let handle = tokio::spawn(async move {
             lorx_server::serve(listener, app, async {
@@ -142,16 +183,94 @@ impl Builder {
             .await
             .expect("server runs");
         });
-        TestServer {
+        Running {
             addr,
             mail,
             state,
-            shutdown: Some(tx),
-            handle: Some(handle),
-            pg,
-            dir,
+            shutdown: tx,
+            handle,
         }
     }
+}
+
+/// The `lorx` binary git runs as the receive hooks: `target/<profile>/lorx`, next to this test.
+/// Built by `cargo build` once per test run (per `cargo nextest` run, or per test process
+/// under `cargo test`), under a lock shared by every test process: a hook from an older build
+/// would test the wrong code. `LORX_TEST_HOOK_PROGRAM` names one instead.
+pub fn hook_program() -> std::path::PathBuf {
+    static PROGRAM: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+    PROGRAM
+        .get_or_init(|| {
+            if let Some(p) = std::env::var_os("LORX_TEST_HOOK_PROGRAM") {
+                return p.into();
+            }
+            let exe = std::env::current_exe().expect("test executable");
+            // target/[<triple>/]<profile>/deps/<test>  →  target/[<triple>/]<profile>/lorx
+            let profile_dir = exe
+                .parent()
+                .and_then(Path::parent)
+                .expect("test runs from target/<profile>/deps")
+                .to_path_buf();
+            let program = profile_dir.join("lorx");
+            let run = std::env::var("NEXTEST_RUN_ID")
+                .unwrap_or_else(|_| format!("pid-{}", std::process::id()));
+            let stamp = profile_dir.join(format!(".lorx-hook-built-{run}"));
+            let lock = std::fs::File::create(profile_dir.join(".lorx-hook-build.lock"))
+                .expect("hook build lock");
+            lock.lock().expect("take the hook build lock");
+            if !stamp.exists() {
+                let manifest = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Cargo.toml");
+                let mut cmd = std::process::Command::new(
+                    std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()),
+                );
+                cmd.args([
+                    "build",
+                    "--quiet",
+                    "-p",
+                    "lorx-server",
+                    "--bin",
+                    "lorx",
+                    "--manifest-path",
+                ])
+                .arg(&manifest);
+                let profile = profile_dir
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("debug");
+                match profile {
+                    "debug" => {}
+                    "release" => {
+                        cmd.arg("--release");
+                    }
+                    other => {
+                        cmd.args(["--profile", other]);
+                    }
+                }
+                // target/<triple>/<profile>: a cross-compiled test run.
+                let target_root = profile_dir.parent().expect("target dir");
+                if target_root.file_name().is_some_and(|n| n != "target")
+                    && let Some(triple) = target_root.file_name().and_then(|n| n.to_str())
+                {
+                    cmd.args(["--target", triple]);
+                }
+                let status = cmd.status().expect("run cargo build for the hook program");
+                assert!(status.success(), "building the lorx hook program failed");
+                // Earlier runs' stamps are finished with.
+                if let Ok(entries) = std::fs::read_dir(&profile_dir) {
+                    for e in entries.flatten() {
+                        let name = e.file_name();
+                        if name.to_string_lossy().starts_with(".lorx-hook-built-") {
+                            let _ = std::fs::remove_file(e.path());
+                        }
+                    }
+                }
+                std::fs::write(&stamp, b"").expect("hook build stamp");
+            }
+            drop(lock);
+            assert!(program.exists(), "no lorx binary at {}", program.display());
+            program
+        })
+        .clone()
 }
 
 /// A running server. Stops, and removes its storage, when dropped.
@@ -161,6 +280,7 @@ pub struct TestServer {
     pub state: AppState,
     shutdown: Option<oneshot::Sender<()>>,
     handle: Option<JoinHandle<()>>,
+    boot: Boot,
     pg: Option<PgDatabase>,
     dir: TempDir,
 }
@@ -245,6 +365,24 @@ impl TestServer {
     /// Which database this server runs on.
     pub fn backend(&self) -> lorx_db::Backend {
         self.state.store.backend()
+    }
+
+    /// Stops the server and starts it again on the same data directory and database, on a
+    /// new port: what a crash or a deploy looks like to everything stored.
+    pub async fn restart(mut self) -> TestServer {
+        if let Some(tx) = self.shutdown.take() {
+            let _ = tx.send(());
+        }
+        if let Some(h) = self.handle.take() {
+            let _ = h.await;
+        }
+        let running = self.boot.run().await;
+        self.addr = running.addr;
+        self.mail = running.mail;
+        self.state = running.state;
+        self.shutdown = Some(running.shutdown);
+        self.handle = Some(running.handle);
+        self
     }
 
     /// Stops the server and waits for it to finish in-flight requests.

@@ -437,6 +437,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/repos/{owner}/{repo}/refs/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What pushes did to this repository's refs, newest first: every ref, or one (`?name=`). */
+        get: operations["ref_history"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/repos/{owner}/{repo}/restore": {
         parameters: {
             query?: never;
@@ -452,6 +469,42 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/api/v1/repos/{owner}/{repo}/rules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A repository's branch rules. */
+        get: operations["list_rules"];
+        put?: never;
+        /** Adds a branch rule. Needs admin and step-up. */
+        post: operations["create_rule"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/repos/{owner}/{repo}/rules/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Removes a branch rule. Needs admin and step-up. */
+        delete: operations["delete_rule"];
+        options?: never;
+        head?: never;
+        /** Changes a branch rule. Needs admin and step-up. */
+        patch: operations["update_rule"];
         trace?: never;
     };
     "/api/v1/user/identities": {
@@ -598,6 +651,40 @@ export interface components {
              *     none).
              */
             add_ssh_key?: boolean;
+        };
+        BranchRuleList: {
+            items: components["schemas"]["BranchRuleOut"][];
+        };
+        BranchRuleOut: {
+            /**
+             * @description Refuse deleting the branch. Implied by `block_force_push` and
+             *     `require_change_request`: a protected branch deleted and pushed again could otherwise
+             *     carry any history.
+             */
+            block_deletion: boolean;
+            /** @description Refuse pushes that are not fast-forwards. */
+            block_force_push: boolean;
+            /** Format: date-time */
+            created_at: string;
+            id: string;
+            /** @description A branch name, or a glob: `*` within one path segment, `**` across segments. */
+            pattern: string;
+            /** @description Refuse direct pushes that update the branch (creating it is allowed). */
+            require_change_request: boolean;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        BranchRuleRequest: {
+            block_deletion?: boolean;
+            block_force_push?: boolean;
+            pattern: string;
+            require_change_request?: boolean;
+        };
+        /** @description Only the fields given change. */
+        BranchRuleUpdate: {
+            block_deletion?: boolean | null;
+            block_force_push?: boolean | null;
+            require_change_request?: boolean | null;
         };
         Check: {
             /** @description For the database: `sqlite` or `postgres`. */
@@ -821,6 +908,34 @@ export interface components {
         Providers: {
             /** @description Whether "Continue with GitHub" should be shown. */
             github: boolean;
+        };
+        RefUpdateList: {
+            items: components["schemas"]["RefUpdateOut"][];
+            next_cursor?: string | null;
+        };
+        RefUpdateOut: {
+            /** @description All zeros when the push deleted the ref. */
+            after: string;
+            /** @description All zeros when the push created the ref. */
+            before: string;
+            /** Format: date-time */
+            created_at: string;
+            /** @description Not a fast-forward (or a moved tag). */
+            forced: boolean;
+            /**
+             * @description Where the old head is kept, when a force-push or deletion left it behind:
+             *     `refs/lorx/history/<id>`.
+             */
+            history_ref?: string | null;
+            id: string;
+            /** @description Every update of one push shares this. */
+            push_id: string;
+            /** @description The pusher's username, if the account still exists. */
+            pusher?: string | null;
+            /** @description The full ref name, e.g. `refs/heads/main`. */
+            ref: string;
+            /** @description `pending`, `applied` or `failed`. */
+            status: string;
         };
         RepoList: {
             items: components["schemas"]["RepoOut"][];
@@ -1899,6 +2014,43 @@ export interface operations {
             };
         };
     };
+    ref_history: {
+        parameters: {
+            query?: {
+                /** @description The `next_cursor` of the previous page. */
+                cursor?: string | null;
+                /** @description Up to 100; 30 by default. */
+                limit?: number | null;
+                /** @description Only this ref: a full name (`refs/heads/main`) or a branch name (`main`). */
+                name?: string | null;
+            };
+            header?: never;
+            path: {
+                owner: string;
+                repo: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RefUpdateList"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     restore: {
         parameters: {
             query?: never;
@@ -1929,6 +2081,179 @@ export interface operations {
             };
             /** @description Not deleted */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    list_rules: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                owner: string;
+                repo: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BranchRuleList"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    create_rule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                owner: string;
+                repo: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BranchRuleRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BranchRuleOut"];
+                };
+            };
+            /** @description `step_up_required`, or not an admin */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description A rule for this pattern exists */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description `validation_failed` (pattern) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    delete_rule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                owner: string;
+                repo: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description `step_up_required`, or not an admin */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    update_rule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                owner: string;
+                repo: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BranchRuleUpdate"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BranchRuleOut"];
+                };
+            };
+            /** @description `step_up_required`, or not an admin */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

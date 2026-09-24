@@ -8,8 +8,11 @@ pub mod authz;
 pub mod config;
 pub mod data;
 pub mod error;
+pub mod events;
 pub mod git;
 pub mod git_http;
+pub mod hook_client;
+pub mod hooks;
 pub mod mail;
 pub mod middleware;
 pub mod openapi;
@@ -86,7 +89,19 @@ pub async fn build(config: Config, opts: BuildOptions) -> anyhow::Result<App> {
         }
         None => data.secret_key().await?,
     };
+    let hook_program = match &config.git.hook_program {
+        Some(p) => p.clone(),
+        None => std::env::current_exe()?,
+    };
     let state = AppState::new(config, store, data, mailer, http, secret);
+    // Pushes are checked and recorded through git's receive hooks (HAL-1491). A server whose
+    // hooks git would not run does not start: its pushes would go unchecked.
+    state.hooks.install(&hook_program).await?;
+    state.hooks.self_test(&state.data.tmp()).await?;
+    state.hooks.listen(state.clone()).await?;
+    // Settles updates no hook reported, once they are older than any push can run: at start
+    // (a previous run stopped mid-push) and every few minutes.
+    hooks::spawn_reconciler(state.clone());
     audit::spawn_retention(state.clone());
     let router = api::router(state.clone(), opts.extra_api_routes, opts.extra_routes);
     Ok(App { state, router })
@@ -98,13 +113,17 @@ pub async fn serve(
     app: App,
     shutdown: impl Future<Output = ()> + Send + 'static,
 ) -> anyhow::Result<()> {
+    let stop = app.state.shutdown.clone();
     // Connect info gives handlers the peer address (sessions and audit record the client IP).
-    axum::serve(
+    let served = axum::serve(
         listener,
         app.router
             .into_make_service_with_connect_info::<std::net::SocketAddr>(),
     )
     .with_graceful_shutdown(shutdown)
-    .await?;
+    .await;
+    // Background work (the hook socket, sweeps) stops with the server.
+    stop.cancel();
+    served?;
     Ok(())
 }
