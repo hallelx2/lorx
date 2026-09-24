@@ -24,6 +24,7 @@ git, bit ──> lorx-relay.halleluyaholudele.workers.dev (Worker, deploy/relay)
 
 **Addresses.**
 - The web app is `https://lorx.hallelx2.com`.
+- No git over SSH while Lorx runs here: quick tunnels and the relay carry HTTP only. `ssh.listen` stays unset, and repositories show no SSH clone address. It comes with the server below, on its own port.
 - The API and git over HTTPS are `https://lorx-relay.halleluyaholudele.workers.dev`. That is `public_url`, so clone URLs and `bit auth login <host>` use it.
 
 **The client's address** (measured 2026-09-24 with an echo server behind the same path):
@@ -69,3 +70,4 @@ Addresses and the switch:
 - `api.lorx.hallelx2.com` goes through Cloudflare's proxy. `git.lorx.hallelx2.com` stays DNS-only, because Cloudflare's proxy caps request bodies at 100 MB on the Free and Pro plans.
 - Moving `hallelx2.com`'s DNS to Cloudflare comes first.
 - Then point `LORX_API_ORIGIN` at the server and retire the relay.
+- git over SSH: set `ssh.listen = "0.0.0.0:2222"` and forward port 22 to it (or set `ssh.public_port = 2222`), DNS-only like `git.`; Cloudflare's proxy does not carry SSH.

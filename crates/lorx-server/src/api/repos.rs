@@ -38,6 +38,34 @@ pub struct RepoOwner {
 pub struct CloneUrls {
     /// `https://<host>/{owner}/{repo}.git`
     pub https: String,
+    /// `git@<host>:{owner}/{repo}.git`, or `ssh://git@<host>:<port>/{owner}/{repo}.git` off
+    /// port 22. Absent when the server does not serve git over SSH.
+    pub ssh: Option<String>,
+}
+
+/// Where people clone from over SSH, if the server serves it.
+pub fn ssh_clone_url(state: &AppState, full_name: &str) -> Option<String> {
+    let listen = state.config.ssh.listen?;
+    let host = match &state.config.ssh.public_host {
+        Some(h) => h.clone(),
+        // The public URL's host, parsed as a URL: an IPv6 literal keeps its brackets.
+        None => reqwest::Url::parse(&state.config.public_base())
+            .ok()
+            .and_then(|u| u.host_str().map(str::to_owned))
+            .unwrap_or_else(|| "localhost".into()),
+    };
+    let port = state
+        .config
+        .ssh
+        .public_port
+        .or_else(|| state.ssh_addr.get().map(|a| a.port()))
+        .unwrap_or(listen.port());
+    // The short form cannot carry an IPv6 literal unambiguously; the URL form can.
+    Some(if port == 22 && !host.starts_with('[') {
+        format!("git@{host}:{full_name}.git")
+    } else {
+        format!("ssh://git@{host}:{port}/{full_name}.git")
+    })
 }
 
 #[derive(Serialize, ToSchema)]
@@ -82,6 +110,7 @@ async fn repo_out(state: &AppState, principal: &Principal, r: Repo) -> RepoOut {
         },
         clone_urls: CloneUrls {
             https: format!("{}/{full_name}.git", state.config.public_base()),
+            ssh: ssh_clone_url(state, &full_name),
         },
         id: r.id,
         owner: RepoOwner {

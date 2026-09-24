@@ -42,13 +42,20 @@ pub enum Principal {
         user: User,
         token: Token,
     },
+    /// git over SSH with a registered key: its user's access to code, and nothing else.
+    SshKey {
+        user: User,
+        key: lorx_db::SshKey,
+    },
 }
 
 impl Principal {
     pub fn user(&self) -> Option<&User> {
         match self {
             Principal::Anonymous => None,
-            Principal::Session { user, .. } | Principal::Token { user, .. } => Some(user),
+            Principal::Session { user, .. }
+            | Principal::Token { user, .. }
+            | Principal::SshKey { user, .. } => Some(user),
         }
     }
 
@@ -240,6 +247,19 @@ pub fn permit(
 ) -> Result<(), Denied> {
     if let Principal::Token { user, token } = principal {
         return permit_token(user, token, action, resource);
+    }
+    // An SSH key reaches code as its user does, and nothing else: no settings, no accounts,
+    // and (as for tokens) nothing of a deleted repository, which only the web app restores.
+    if matches!(principal, Principal::SshKey { .. }) {
+        match resource {
+            Resource::Repo(repo) if repo.deleted_at.is_some() => return Err(Denied::NotFound),
+            Resource::Repo(_)
+                if matches!(
+                    action,
+                    Action::View | Action::Read(Area::Code) | Action::Write(Area::Code)
+                ) => {}
+            _ => return Err(Denied::Forbidden),
+        }
     }
     let user = principal.user();
     match resource {

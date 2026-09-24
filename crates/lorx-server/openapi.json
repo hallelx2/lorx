@@ -3100,6 +3100,13 @@
           "https": {
             "type": "string",
             "description": "`https://<host>/{owner}/{repo}.git`"
+          },
+          "ssh": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`git@<host>:{owner}/{repo}.git`, or `ssh://git@<host>:<port>/{owner}/{repo}.git` off\nport 22. Absent when the server does not serve git over SSH."
           }
         }
       },

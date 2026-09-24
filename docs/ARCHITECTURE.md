@@ -306,6 +306,38 @@ Built for Step 2 (HAL-1429) with token authentication (HAL-1431).
 
 **Isolation.** git runs with the server's controlled environment (no system or global config, no prompts), against `<data>/repos/<id>.git` by id. The pusher's username is the reflog identity, with a `users.noreply` address.
 
+## Git over SSH
+
+Built for Step 2 (HAL-1432): `git clone git@<host>:<owner>/<repo>.git`, fetch and push with a key registered on the account for `auth` (see "SSH keys and signatures").
+
+**An embedded server, not sshd.** `lorx serve` listens itself (russh) when `ssh.listen` is set, e.g. `0.0.0.0:2222`. Nothing on it can run anything but git:
+- **User and method.** The user name is `git`, and the only method is public-key authentication. A key counts only if it is registered on an enabled account for `auth` or `both`; a signing-only key is turned away. Unknown keys are refused before the client proves it holds them. A failed attempt takes a second, and a connection gets six attempts.
+- **Connections.** Lorx runs its own accept loop, which an accept error (out of file descriptors, say) only pauses. At most `ssh.max_connections` (1024) connections are open at once, and `ssh.max_connections_per_address` (32) from one address. A connection must sign in within `ssh.login_timeout_secs` (30 s), the version exchange included.
+- **Commands.** Each channel runs exactly one command, `git-upload-pack` or `git-receive-pack` on `<owner>/<repo>[.git]`. The path is parsed as git quotes it and nothing else: no shell ever sees it.
+- **Everything else is refused.** Shells get a greeting naming the key's account ("Hi anna! … Lorx does not provide shell access") and exit 1. Terminals, subsystems (sftp), forwarding, agents and `git-upload-archive` are refused. Only `GIT_PROTOCOL` is taken from the client's environment.
+
+**The same checks as HTTPS:**
+- **Access.** A key is `Principal::SshKey`: its account's access to code and nothing else (no settings, no accounts, nothing of a deleted repository). `authz::permit` decides, and a repository the account cannot see answers exactly like one that does not exist.
+- **Re-checked every time.** The key and its account are checked again for every command, as HTTPS checks a token on every request, so a connection kept open (ControlPersist) outlives neither.
+- **git's configuration.** git runs with the same per-request configuration (`git_http::transport_settings`: hidden `refs/lorx`, fsck, the size limit, Lorx's hooks), as `upload-pack --strict --timeout=<idle>` or `receive-pack` on the bare directory.
+- **Pushes.** They go through the same receive hooks. The hook re-checks mid-push that the key is still registered for `auth` and its account still enabled, and records the account as the pusher. Branch rules hold. After git exits, the push is settled as over HTTPS (`hooks::finish_push`).
+- **Limits.** The same concurrency slots per account and time limit apply. Each git runs in its own process group, killed when its channel or connection closes, when it overruns, or with the server (and, should the server die, by the parent-death signal and the orphan sweep).
+- **Flow control.** The connection hands client input to git without waiting, up to 32 MiB outstanding, because git's answer travels on the same connection and waiting on git there could deadlock. git never sends that much both ways at once. Keepalives notice a dead client within 90 s, and a long clone that sends nothing is still alive.
+- **Silent pushes.** A push that sends nothing within `git.idle_timeout_secs` is stopped, as over HTTPS, and so is one silent in both directions for ten times that.
+
+**Host key.** `<data>/ssh_host_ed25519_key`, made on first start (owner-only; linked into place, so two servers starting at once agree on one key).
+
+**Clone URLs.** When SSH is on, repositories carry `clone_urls.ssh`: `git@<host>:<owner>/<repo>.git` on port 22, else `ssh://git@<host>:<port>/…`. The host is `ssh.public_host`, or the public URL's host. The port is `ssh.public_port`, or the one listened on.
+
+**Tests** (`tests/git_ssh.rs`) drive stock OpenSSH and git against the embedded server:
+- clone over protocol v2 and v0, push and fetch, recorded with the account as the pusher;
+- unregistered and signing-only keys refused;
+- the private-repository answer identical to a missing one;
+- a read-only pusher told so;
+- a removed key shut out;
+- shells, commands that are not git and `git-upload-archive` refused;
+- branch rules enforced on SSH pushes.
+
 ## Push checks, ref history and events
 
 Built for Step 2 (HAL-1491, HAL-1434).

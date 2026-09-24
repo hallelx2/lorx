@@ -277,7 +277,11 @@ impl GitSlots {
     }
 
     /// A slot for `key`, if both limits allow one now.
-    fn take(self: &std::sync::Arc<Self>, key: &str, per_client: usize) -> Option<GitSlot> {
+    pub(crate) fn take(
+        self: &std::sync::Arc<Self>,
+        key: &str,
+        per_client: usize,
+    ) -> Option<GitSlot> {
         let global = self.global.clone().try_acquire_owned().ok()?;
         let mut map = self.per_client.lock().expect("git slots lock");
         let n = map.entry(key.to_owned()).or_insert(0);
@@ -291,6 +295,29 @@ impl GitSlots {
             slots: self.clone(),
         })
     }
+}
+
+/// git configuration for one request, over HTTPS or SSH. Lorx has already decided the caller
+/// may push; git then enforces the size limit on the decompressed pack (so gzip cannot inflate
+/// past it), checks every object, and refuses the costly sparse filters.
+pub(crate) fn transport_settings(state: &AppState) -> Vec<(&'static str, String)> {
+    vec![
+        ("http.receivepack", "true".into()),
+        (
+            "receive.maxInputSize",
+            state.config.git.max_request_bytes.to_string(),
+        ),
+        ("receive.fsckObjects", "true".into()),
+        ("uploadpack.allowFilter", "true".into()),
+        ("uploadpackfilter.sparse:oid.allow", "false".into()),
+        // Lorx's own hooks, never the repository's: they check each push and record it.
+        (
+            "core.hooksPath",
+            state.hooks.dir.to_string_lossy().into_owned(),
+        ),
+        // History Lorx keeps is its own: never advertised, fetched or pushed over git.
+        ("transfer.hideRefs", "refs/lorx".into()),
+    ]
 }
 
 fn busy() -> Response {
@@ -361,22 +388,7 @@ async fn run_backend(
         return too_large(max);
     }
 
-    // Settings for this request only. Lorx has already decided the caller may push; git then
-    // enforces the size limit on the decompressed pack (so gzip cannot inflate past it),
-    // checks every object, and refuses the costly sparse filters.
-    let max_s = max.to_string();
-    let hooks_dir = state.hooks.dir.to_string_lossy().into_owned();
-    let settings: [(&str, &str); 7] = [
-        ("http.receivepack", "true"),
-        ("receive.maxInputSize", &max_s),
-        ("receive.fsckObjects", "true"),
-        ("uploadpack.allowFilter", "true"),
-        ("uploadpackfilter.sparse:oid.allow", "false"),
-        // Lorx's own hooks, never the repository's: they check each push and record it.
-        ("core.hooksPath", &hooks_dir),
-        // History Lorx keeps is its own: never advertised, fetched or pushed over git.
-        ("transfer.hideRefs", "refs/lorx"),
-    ];
+    let settings = transport_settings(state);
     // A push (not the ref advertisement before it) runs the receive hooks, which call back to
     // the server with this token to learn who is pushing where.
     let receiving = rest == "git-receive-pack";
@@ -513,22 +525,7 @@ async fn run_backend(
         // git has finished: anything its post-receive did not report is settled against the
         // refs as they now stand. Then the push's token stops working.
         if let Some(reg) = push {
-            match settle_state
-                .store
-                .pending_ref_updates(Some(&reg.session.push_id), None)
-                .await
-            {
-                Ok(left) if !left.is_empty() => {
-                    if let Err(e) = crate::hooks::reconcile(&settle_state, left).await {
-                        tracing::error!(error = %e, repo = %repo_id, "settling a push failed");
-                    }
-                }
-                Ok(_) => {}
-                Err(e) => {
-                    tracing::error!(error = %e, repo = %repo_id, "listing a push's updates failed")
-                }
-            }
-            drop(reg);
+            crate::hooks::finish_push(&settle_state, reg).await;
         }
     });
 

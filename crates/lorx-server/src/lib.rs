@@ -20,6 +20,7 @@ pub mod openapi;
 pub mod reaper;
 pub mod repos;
 pub mod signatures;
+pub mod ssh;
 pub mod ssh_keys;
 pub mod state;
 pub mod telemetry;
@@ -122,6 +123,8 @@ pub async fn build(config: Config, opts: BuildOptions) -> anyhow::Result<App> {
     state.hooks.install(&hook_program).await?;
     state.hooks.self_test(&state.data.tmp()).await?;
     state.hooks.listen(state.clone()).await?;
+    // git over SSH, when configured (HAL-1432).
+    ssh::start(state.clone()).await?;
     // Settles updates no hook reported, once they are older than any push can run: at start
     // (a previous run stopped mid-push) and every few minutes.
     hooks::spawn_reconciler(state.clone());

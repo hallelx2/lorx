@@ -55,6 +55,8 @@ pub struct Config {
     pub mail: MailConfig,
     pub repos: RepoConfig,
     pub git: GitConfig,
+    /// git over SSH. Off unless `ssh.listen` is set.
+    pub ssh: SshConfig,
     /// Sign in with GitHub. Absent: the option is not offered.
     pub github: Option<GitHubConfig>,
 }
@@ -171,6 +173,38 @@ impl Default for GitConfig {
             hook_program: None,
             max_ref_updates: 1000,
             settle_grace_secs: 60,
+        }
+    }
+}
+
+/// git over SSH (HAL-1432): clone, fetch and push with a registered key, as `git@<host>`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SshConfig {
+    /// Where to listen, e.g. `0.0.0.0:2222`. Unset: no SSH, and repositories show no SSH clone
+    /// address.
+    pub listen: Option<SocketAddr>,
+    /// The host people connect to, when it is not the public URL's (a TCP proxy in front, say).
+    pub public_host: Option<String>,
+    /// The port people connect to, when it is not the one listened on (22 forwarded to 2222).
+    pub public_port: Option<u16>,
+    /// From connecting to being signed in, at most (the version exchange included).
+    pub login_timeout_secs: u64,
+    /// Connections at once, server-wide.
+    pub max_connections: usize,
+    /// Connections at once from one address.
+    pub max_connections_per_address: usize,
+}
+
+impl Default for SshConfig {
+    fn default() -> Self {
+        Self {
+            listen: None,
+            public_host: None,
+            public_port: None,
+            login_timeout_secs: 30,
+            max_connections: 1024,
+            max_connections_per_address: 32,
         }
     }
 }
@@ -345,6 +379,7 @@ impl Default for Config {
             mail: MailConfig::default(),
             repos: RepoConfig::default(),
             git: GitConfig::default(),
+            ssh: SshConfig::default(),
             github: None,
         }
     }

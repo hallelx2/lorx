@@ -124,6 +124,28 @@ pub struct Registration {
     pub session: Arc<PushSession>,
 }
 
+/// After git has finished a push (over HTTPS or SSH): anything its post-receive did not report
+/// is settled against the refs as they now stand. Then the push's token stops working.
+pub async fn finish_push(state: &AppState, reg: Registration) {
+    let repo_id = reg.session.repo.id.clone();
+    match state
+        .store
+        .pending_ref_updates(Some(&reg.session.push_id), None)
+        .await
+    {
+        Ok(left) if !left.is_empty() => {
+            if let Err(e) = reconcile(state, left).await {
+                tracing::error!(error = %e, repo = %repo_id, "settling a push failed");
+            }
+        }
+        Ok(_) => {}
+        Err(e) => {
+            tracing::error!(error = %e, repo = %repo_id, "listing a push's updates failed")
+        }
+    }
+    drop(reg);
+}
+
 impl Drop for Registration {
     fn drop(&mut self) {
         self.hooks
@@ -511,8 +533,25 @@ async fn still_allowed(
                 }
             }
         }
-        // git over HTTPS only takes tokens; anything else never reaches a push.
-        _ => return Ok(Err("Pushing needs an access token.".into())),
+        // The same test an SSH key passes at login: still on the account and allowed to
+        // authenticate, the account enabled.
+        Principal::SshKey { key, .. } => {
+            match state.store.ssh_key_by_fingerprint(&key.fingerprint).await? {
+                Some(k) if k.id == key.id && k.usage.authenticates() => {
+                    match state.store.user_by_id(&k.user_id).await? {
+                        Some(user) if user.disabled_at.is_none() => {
+                            Principal::SshKey { user, key: k }
+                        }
+                        _ => return Ok(Err("Your account can no longer push.".into())),
+                    }
+                }
+                _ => {
+                    return Ok(Err("Your SSH key was removed during the push.".into()));
+                }
+            }
+        }
+        // git over HTTPS takes tokens and SSH takes keys; nothing else reaches a push.
+        _ => return Ok(Err("Pushing needs an access token or an SSH key.".into())),
     };
     if permit(
         &principal,
@@ -568,7 +607,9 @@ async fn pre_receive(
     }
     let (pusher, token) = match &session.principal {
         Principal::Token { user, token } => (Some(user.id.as_str()), Some(token.id.as_str())),
-        Principal::Session { user, .. } => (Some(user.id.as_str()), None),
+        Principal::Session { user, .. } | Principal::SshKey { user, .. } => {
+            (Some(user.id.as_str()), None)
+        }
         Principal::Anonymous => (None, None),
     };
     let new: Vec<NewRefUpdate<'_>> = updates
