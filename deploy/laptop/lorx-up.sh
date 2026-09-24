@@ -8,8 +8,8 @@
 #   1. builds `lorx` (release) and writes ~/.config/lorx/lorx.toml the first time;
 #   2. starts `lorx serve` on 127.0.0.1:4040, data in ~/.local/share/lorx;
 #   3. opens a Cloudflare quick tunnel to it and publishes the tunnel's address to the relay's
-#      KV, refreshing it every 5 minutes (the relay stops using an address not refreshed for
-#      15), so https://lorx-relay.halleluyaholudele.workers.dev and lorx.hallelx2.com's API
+#      KV, refreshing it every 5 minutes, and every 30 s after a failed one (the relay
+#      stops using an address not refreshed for 15), so https://lorx-relay.halleluyaholudele.workers.dev and lorx.hallelx2.com's API
 #      reach this machine;
 #   4. stops when either process dies, and on exit stops both and withdraws the address.
 #
@@ -76,7 +76,9 @@ LORX="$REPO/target/release/lorx"
 publish() { # url: writes { url, published_at } for the relay
   local value
   value="$(printf '{"url":"%s","published_at":%s}' "$1" "$(($(date +%s) * 1000))")"
-  (cd "$REPO/deploy/relay" && "${WRANGLER[@]}" kv key put --binding RELAY --remote origin "$value" >/dev/null)
+  # Bounded: a network blip can leave wrangler hanging on a half-open connection, and a hung
+  # refresh must count as a failed one.
+  (cd "$REPO/deploy/relay" && timeout 60 "${WRANGLER[@]}" kv key put --binding RELAY --remote origin "$value" >/dev/null)
 }
 
 pids=()
@@ -87,8 +89,11 @@ cleanup() {
   echo
   echo "stopping..."
   for p in "${pids[@]}"; do kill "$p" 2>/dev/null || true; done
+  # A refresh already under way finishes first (at most 60 s): one landing after the delete
+  # below would put a dead tunnel's address back for 15 minutes.
+  if [[ -n "${HEARTBEAT:-}" ]]; then wait "$HEARTBEAT" 2>/dev/null || true; fi
   # Withdraw the address, so the relay stops forwarding to a tunnel that is gone.
-  if ! (cd "$REPO/deploy/relay" && "${WRANGLER[@]}" kv key delete --binding RELAY --remote origin >/dev/null 2>&1); then
+  if ! (cd "$REPO/deploy/relay" && timeout 60 "${WRANGLER[@]}" kv key delete --binding RELAY --remote origin >/dev/null 2>&1); then
     echo "warning: could not withdraw the relay's address; it expires on its own within 15 minutes" >&2
   fi
   wait 2>/dev/null || true
@@ -142,13 +147,44 @@ for _ in $(seq 1 90); do
 done
 [[ -n "$up" ]] || fail "the relay did not reach this machine within 90 s"
 
-# Heartbeat: keeps the address fresh while both processes live.
-(
-  while sleep 300; do
-    publish "$TUNNEL" || echo "warning: could not refresh the relay's address" >&2
+# Heartbeat: keeps the address fresh while both processes live. The relay drops an address 15
+# minutes after its last refresh, so a failed refresh (a network blip, a lapsed wrangler login)
+# is retried every 30 s rather than left for the next 5-minute beat: three misses in a row
+# would otherwise take the API offline with the laptop and tunnel perfectly healthy.
+# LORX_HEARTBEAT_SECS and LORX_HEARTBEAT_RETRY_SECS change the two intervals (for testing).
+heartbeat() {
+  local every="${LORX_HEARTBEAT_SECS:-300}" retry="${LORX_HEARTBEAT_RETRY_SECS:-30}"
+  local stop="" nap="" last_ok wait_s age
+  # Stopping: end the nap at once, but let a refresh under way finish (cleanup waits for it).
+  trap 'stop=1; [[ -n "$nap" ]] && kill "$nap" 2>/dev/null' TERM
+  last_ok=$(date +%s)
+  wait_s="$every"
+  while [[ -z "$stop" ]]; do
+    sleep "$wait_s" &
+    nap=$!
+    wait "$nap" 2>/dev/null || true
+    nap=""
+    [[ -n "$stop" ]] && break
+    if publish "$TUNNEL"; then
+      if [[ "$wait_s" != "$every" ]]; then
+        echo "relay address refreshed again after $(($(date +%s) - last_ok)) s" >&2
+      fi
+      last_ok=$(date +%s)
+      wait_s="$every"
+    else
+      age=$(($(date +%s) - last_ok))
+      if ((age >= 900)); then
+        echo "error: the relay's address expired $((age - 900)) s ago, so $WEB_URL's API is offline. Retrying every ${retry} s; if this keeps failing, check the Cloudflare login: npx wrangler@4.137.0 login" >&2
+      else
+        echo "warning: could not refresh the relay's address (last refreshed ${age} s ago; the relay drops it at 900 s); retrying in ${retry} s" >&2
+      fi
+      wait_s="$retry"
+    fi
   done
-) &
-pids+=($!)
+}
+heartbeat &
+HEARTBEAT=$!
+pids+=("$HEARTBEAT")
 
 echo
 echo "Lorx is up:"
