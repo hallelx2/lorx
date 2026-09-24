@@ -12,7 +12,9 @@
 // client talking to Next directly could put anything there. This route therefore never passes
 // the header through: it takes the entry the proxies in front of it appended, counting
 // LORX_TRUSTED_PROXY_HOPS of them from the right (Cloudflare, Caddy, nginx: 1 each), and sends
-// that single address. Run lorx-server with auth.proxy_hops = 1 (this hop). With no trusted
+// that single address. Run lorx-server with auth.proxy_hops counting the hops between this
+// site and it: 1 when it calls lorx-server directly, 2 behind the lorx-relay Worker and its
+// tunnel (docs/DEPLOY.md). With no trusted
 // proxy in front (hops 0, local development) nothing is forwarded and the API sees this server.
 
 import type { NextRequest } from "next/server";
