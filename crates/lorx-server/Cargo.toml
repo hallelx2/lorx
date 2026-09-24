@@ -29,6 +29,7 @@ cookie.workspace = true
 crc32fast.workspace = true
 futures-util.workspace = true
 nix.workspace = true
+rustix.workspace = true
 figment.workspace = true
 gix.workspace = true
 hex.workspace = true

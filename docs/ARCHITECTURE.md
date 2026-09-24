@@ -290,7 +290,9 @@ Built for Step 2 (HAL-1429) with token authentication (HAL-1431).
 - **Process trees:** git runs the backend, which runs upload-pack or receive-pack; each request's tree gets its own process group, and stopping a request kills the whole group, so nothing is orphaned.
 - **When the server itself dies** (a crash, `kill -9`), nothing of its own clean-up runs. Two things stop git outliving it (HAL-1536):
   - On Linux, every git the server starts asks the kernel for SIGKILL when the server goes (`PR_SET_PDEATHSIG`, set in `git::command`).
-  - That signal does not pass to what git starts in turn. So every git also carries `LORX_GIT_OWNER=<server pid>:<start time>`, which its descendants inherit. Any running server sweeps `/proc` at start and every minute (`reaper`), and kills processes whose owner is gone. The start time makes a reused pid harmless.
+  - That signal does not pass to what git starts in turn. So every git also carries `LORX_GIT_OWNER=<server pid>:<start time>:<pid namespace>`, which its descendants inherit. Any running server sweeps `/proc` at start and every minute (`reaper`), and kills processes whose owner is gone. The start time makes a reused pid harmless.
+  - The sweep only touches its own user's processes in its own pid namespace, so a server on the host never judges a container's git.
+  - Each target is pinned as a pidfd and re-checked before the kill, so a pid reused in between is never signalled.
   - This is the one place the workspace allows `unsafe`, for `pre_exec`.
 - **Objects:** every pushed object is checked (`receive.fsckObjects`), and the costly `sparse:oid` partial-clone filter is refused.
 

@@ -34,6 +34,7 @@ keyring = "4"
 lettre = { version = "0.11.23", default-features = false, features = ["builder", "smtp-transport", "hostname", "pool", "tokio1-rustls-tls"] }
 hmac = "0.13"
 nix = { version = "0.31", default-features = false, features = ["signal", "socket", "user", "fs", "process"] }
+rustix = { version = "1.1", default-features = false, features = ["std", "process"] }
 opentelemetry = "0.33"
 opentelemetry-otlp = { version = "0.33", features = ["grpc-tonic", "trace"] }
 opentelemetry_sdk = { version = "0.33", features = ["rt-tokio", "trace"] }
