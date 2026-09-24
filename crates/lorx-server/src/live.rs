@@ -40,6 +40,10 @@ use crate::{
 /// Events held for streams that are momentarily behind; past this they catch up from the
 /// database.
 const FANOUT: usize = 4096;
+/// How far back a reconnecting stream is replayed; further, and it is told to reload.
+const MAX_CATCH_UP: i64 = 50_000;
+/// How long a client may stop reading before its stream is dropped.
+const SEND_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// One outbox event, as the fan-out carries it.
 #[derive(Debug, Clone)]
@@ -106,20 +110,27 @@ impl Fanout {
     }
 }
 
-/// Starts the tail: new outbox events, from now on, into the fan-out.
+/// Starts the tail: new outbox events, from now on, into the fan-out. After an error it
+/// resumes from the last event it forwarded, never from the outbox's end, so nothing committed
+/// meanwhile is skipped.
 pub fn spawn_tail(state: AppState) {
     tokio::spawn(async move {
+        let mut last: Option<i64> = None;
         loop {
-            let from = match state.store.latest_event_seq().await {
-                Ok(s) => s,
-                Err(e) => {
-                    tracing::error!(error = %e, "reading the outbox's end failed");
-                    tokio::select! {
-                        () = state.shutdown.cancelled() => return,
-                        () = tokio::time::sleep(Duration::from_secs(2)) => continue,
+            let from = match last {
+                Some(seq) => seq,
+                None => match state.store.latest_event_seq().await {
+                    Ok(s) => s,
+                    Err(e) => {
+                        tracing::error!(error = %e, "reading the outbox's end failed");
+                        tokio::select! {
+                            () = state.shutdown.cancelled() => return,
+                            () = tokio::time::sleep(Duration::from_secs(2)) => continue,
+                        }
                     }
-                }
+                },
             };
+            last = Some(from);
             let mut sub = match state.events.tail(from).await {
                 Ok(s) => s,
                 Err(e) => {
@@ -137,6 +148,7 @@ pub fn spawn_tail(state: AppState) {
                 };
                 match next {
                     Ok(d) => {
+                        last = Some(d.seq);
                         // Nobody listening is fine.
                         let _ = state.live.tx.send(Arc::new(Live {
                             seq: d.seq,
@@ -148,6 +160,7 @@ pub fn spawn_tail(state: AppState) {
                     }
                     Err(e) => {
                         tracing::error!(error = %e, "reading the outbox for live events failed");
+                        tokio::time::sleep(Duration::from_secs(1)).await;
                         break;
                     }
                 }
@@ -200,6 +213,127 @@ impl Topic {
             },
         }
     }
+}
+
+/// The part of a repository an event is about: a reader needs access to that part to see it
+/// (a token for code alone sees pushes, not change requests).
+fn area_of(event: &Event) -> Area {
+    match event {
+        Event::Push { .. } => Area::Code,
+        Event::ChangeRequestOpened { .. } | Event::ChangeRequestUpdated { .. } => {
+            Area::ChangeRequests
+        }
+        Event::Schedule { .. } | Event::Manual { .. } => Area::Runs,
+    }
+}
+
+const AREAS: [Area; 3] = [Area::Code, Area::ChangeRequests, Area::Runs];
+
+/// What a stream may see: its topics, and per topic the areas the caller can read there.
+struct Access {
+    principal: Principal,
+    topics: Vec<Topic>,
+    readable: Vec<Vec<Area>>,
+}
+
+/// The outcome of checking a stream's access again.
+enum Check {
+    Kept,
+    Revoked,
+    /// The check itself failed (a database error): keep the stream, check again later.
+    Unknown,
+}
+
+impl Access {
+    fn new(principal: Principal, topics: Vec<Topic>) -> Self {
+        let readable = topics
+            .iter()
+            .map(|t| readable_areas(&principal, t.repo()))
+            .collect();
+        Self {
+            principal,
+            topics,
+            readable,
+        }
+    }
+
+    fn repo_ids(&self) -> Vec<String> {
+        let mut ids: Vec<String> = self.topics.iter().map(|t| t.repo().id.clone()).collect();
+        ids.sort();
+        ids.dedup();
+        ids
+    }
+
+    /// The event as this stream sends it, if one of its topics carries it and the caller may
+    /// read the part of the repository it is about.
+    fn render(&self, live: &Live) -> Option<SseEvent> {
+        let area = area_of(&live.event);
+        let (topic, _) = self
+            .topics
+            .iter()
+            .zip(&self.readable)
+            .find(|(t, areas)| t.matches(live) && areas.contains(&area))?;
+        SseEvent::default()
+            .id(live.seq.to_string())
+            .event(live.kind.clone())
+            .json_data(out(live, topic.repo()))
+            .ok()
+    }
+
+    /// Checks the caller and every topic afresh.
+    async fn recheck(&mut self, state: &AppState) -> Check {
+        let fresh = match crate::authz::revalidate(state, &self.principal).await {
+            Ok(Some(p)) => p,
+            Ok(None) => return Check::Revoked,
+            Err(e) => {
+                tracing::warn!(error = %e, "rechecking a live stream's access failed; keeping it");
+                return Check::Unknown;
+            }
+        };
+        let mut topics = Vec::with_capacity(self.topics.len());
+        let mut readable = Vec::with_capacity(self.topics.len());
+        for t in &self.topics {
+            let repo = match state.store.repo_by_id(&t.repo().id).await {
+                Ok(Some(r)) => r,
+                Ok(None) => return Check::Revoked,
+                Err(e) => {
+                    tracing::warn!(error = %e, "rechecking a live stream's access failed; keeping it");
+                    return Check::Unknown;
+                }
+            };
+            if crate::authz::permit(&fresh, t.action(), &crate::authz::Resource::Repo(&repo))
+                .is_err()
+            {
+                return Check::Revoked;
+            }
+            readable.push(readable_areas(&fresh, &repo));
+            topics.push(match t {
+                Topic::Repo { .. } => Topic::Repo { repo },
+                Topic::Cr { number, .. } => Topic::Cr {
+                    repo,
+                    number: *number,
+                },
+            });
+        }
+        self.principal = fresh;
+        self.topics = topics;
+        self.readable = readable;
+        Check::Kept
+    }
+}
+
+fn readable_areas(principal: &Principal, repo: &Repo) -> Vec<Area> {
+    AREAS
+        .into_iter()
+        .filter(|a| {
+            crate::authz::permit(
+                principal,
+                Action::Read(*a),
+                &crate::authz::Resource::Repo(repo),
+            )
+            .is_ok()
+        })
+        .collect()
 }
 
 /// Parses `repo:owner/name` or `cr:owner/name#n`.
@@ -346,15 +480,28 @@ pub async fn stream(
         .ok_or_else(|| ApiError::rate_limited(Duration::from_secs(5)))?;
     // Listening before looking back: an event committed in between is in one or the other.
     let mut rx = state.live.tx.subscribe();
-    let after = match headers
+    let latest = state.store.latest_event_seq().await?;
+    let (after, reset) = match headers
         .get("last-event-id")
         .and_then(|v| v.to_str().ok())
         .map(str::trim)
     {
-        Some(id) => id.parse::<i64>().map_err(|_| {
-            ApiError::field("Last-Event-ID", "Use the id of an event this stream sent.")
-        })?,
-        None => state.store.latest_event_seq().await?,
+        None => (latest, None),
+        Some(id) => {
+            let id = id.parse::<i64>().ok().filter(|n| *n >= 0).ok_or_else(|| {
+                ApiError::field("Last-Event-ID", "Use the id of an event this stream sent.")
+            })?;
+            if id > latest {
+                // Ahead of the outbox (restored from an older backup, or not ours): start
+                // from now, and say the screen should reload.
+                (latest, Some("ahead"))
+            } else if latest - id > MAX_CATCH_UP {
+                // Away too long to replay: start from now, and say so.
+                (latest, Some("too_far_behind"))
+            } else {
+                (id, None)
+            }
+        }
     };
     let (tx, out_rx) = tokio::sync::mpsc::channel::<SseEvent>(64);
     let ready = SseEvent::default()
@@ -366,27 +513,39 @@ pub async fn stream(
     if let Ok(ev) = ready {
         let _ = tx.send(ev).await;
     }
+    if let Some(why) = reset
+        && let Ok(ev) = SseEvent::default()
+            .event("reset")
+            .json_data(serde_json::json!({
+                "reason": why,
+                "message": "Some events could not be replayed. Reload to see the current state.",
+            }))
+    {
+        let _ = tx.send(ev).await;
+    }
     let recheck_every = Duration::from_secs(state.config.live.recheck_secs.max(1));
+    let mut access = Access::new(principal, topics);
     tokio::spawn(async move {
         let _slot = slot;
-        let mut principal = principal;
         let mut cursor = after;
-        let send = |live: &Live, topics: &[Topic]| -> Option<SseEvent> {
-            let topic = topics.iter().find(|t| t.matches(live))?;
-            SseEvent::default()
-                .id(live.seq.to_string())
-                .event(live.kind.clone())
-                .json_data(out(live, topic.repo()))
-                .ok()
-        };
+        // One deadline for the whole stream, whatever it is doing: catching up, waiting, or
+        // behind the fan-out.
+        let mut recheck_at = tokio::time::Instant::now() + recheck_every;
         'stream: loop {
-            // Catching up from the outbox: everything after the cursor, in order.
+            // Catching up from the outbox: its topics' repositories, after the cursor, in order.
+            let repo_ids = access.repo_ids();
             loop {
-                let rows = match state.store.events_after(cursor, 500).await {
+                if tokio::time::Instant::now() >= recheck_at {
+                    if !recheck(&mut access, &state, &tx).await {
+                        return;
+                    }
+                    recheck_at = tokio::time::Instant::now() + recheck_every;
+                }
+                let rows = match state.store.repo_events_after(cursor, &repo_ids, 500).await {
                     Ok(r) => r,
                     Err(e) => {
                         tracing::warn!(error = %e, "catching a live stream up failed");
-                        break 'stream;
+                        return;
                     }
                 };
                 if rows.is_empty() {
@@ -404,32 +563,23 @@ pub async fn stream(
                         event,
                         at: r.created_at,
                     };
-                    if let Some(ev) = send(&live, &topics)
-                        && tx.send(ev).await.is_err()
+                    if let Some(ev) = access.render(&live)
+                        && !deliver(&state, &tx, ev).await
                     {
-                        break 'stream;
+                        return;
                     }
                 }
             }
-            let recheck = tokio::time::sleep(recheck_every);
-            tokio::pin!(recheck);
             loop {
                 tokio::select! {
-                    () = state.shutdown.cancelled() => break 'stream,
-                    () = tx.closed() => break 'stream,
-                    () = &mut recheck => {
-                        match still_allowed(&state, &principal, &topics).await {
-                            Some(p) => principal = p,
-                            None => {
-                                if let Ok(ev) = SseEvent::default().event("revoked").json_data(
-                                    serde_json::json!({ "message": "You can no longer see this. Sign in again or reload." }),
-                                ) {
-                                    let _ = tx.send(ev).await;
-                                }
-                                break 'stream;
-                            }
+                    () = state.draining.cancelled() => return,
+                    () = state.shutdown.cancelled() => return,
+                    () = tx.closed() => return,
+                    () = tokio::time::sleep_until(recheck_at) => {
+                        if !recheck(&mut access, &state, &tx).await {
+                            return;
                         }
-                        recheck.as_mut().reset(tokio::time::Instant::now() + recheck_every);
+                        recheck_at = tokio::time::Instant::now() + recheck_every;
                     }
                     msg = rx.recv() => match msg {
                         Ok(live) => {
@@ -437,15 +587,15 @@ pub async fn stream(
                                 continue;
                             }
                             cursor = live.seq;
-                            if let Some(ev) = send(&live, &topics)
-                                && tx.send(ev).await.is_err()
+                            if let Some(ev) = access.render(&live)
+                                && !deliver(&state, &tx, ev).await
                             {
-                                break 'stream;
+                                return;
                             }
                         }
                         // Behind the fan-out: back to the outbox from the cursor.
                         Err(broadcast::error::RecvError::Lagged(_)) => continue 'stream,
-                        Err(broadcast::error::RecvError::Closed) => break 'stream,
+                        Err(broadcast::error::RecvError::Closed) => return,
                     },
                 }
             }
@@ -457,17 +607,35 @@ pub async fn stream(
     Ok(Sse::new(stream).keep_alive(KeepAlive::new().interval(Duration::from_secs(15))))
 }
 
-/// The caller's access, checked afresh: its token or session still live, and every topic
-/// still visible to it.
-async fn still_allowed(
-    state: &AppState,
-    principal: &Principal,
-    topics: &[Topic],
-) -> Option<Principal> {
-    let fresh = crate::authz::revalidate(state, principal).await.ok()??;
-    for t in topics {
-        let repo = state.store.repo_by_id(&t.repo().id).await.ok()??;
-        crate::authz::permit(&fresh, t.action(), &crate::authz::Resource::Repo(&repo)).ok()?;
+/// Hands an event to the client's connection, unless the client has stopped reading for
+/// longer than [`SEND_TIMEOUT`] or the server is stopping. Whether the stream goes on.
+async fn deliver(state: &AppState, tx: &tokio::sync::mpsc::Sender<SseEvent>, ev: SseEvent) -> bool {
+    tokio::select! {
+        sent = tx.send(ev) => sent.is_ok(),
+        () = state.draining.cancelled() => false,
+        () = state.shutdown.cancelled() => false,
+        () = tokio::time::sleep(SEND_TIMEOUT) => {
+            tracing::info!("dropping a live stream whose client stopped reading");
+            false
+        }
     }
-    Some(fresh)
+}
+
+/// Checks a stream's access again; on revocation tells the client and says to stop.
+async fn recheck(
+    access: &mut Access,
+    state: &AppState,
+    tx: &tokio::sync::mpsc::Sender<SseEvent>,
+) -> bool {
+    match access.recheck(state).await {
+        Check::Kept | Check::Unknown => true,
+        Check::Revoked => {
+            if let Ok(ev) = SseEvent::default().event("revoked").json_data(
+                serde_json::json!({ "message": "You can no longer see this. Sign in again or reload." }),
+            ) {
+                let _ = tokio::time::timeout(SEND_TIMEOUT, tx.send(ev)).await;
+            }
+            false
+        }
+    }
 }

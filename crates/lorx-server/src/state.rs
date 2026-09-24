@@ -28,6 +28,9 @@ pub struct AppState {
     /// Cancelled when the server stops serving: background work (the hook socket, sweeps)
     /// ends with it.
     pub shutdown: tokio_util::sync::CancellationToken,
+    /// Cancelled as soon as a graceful stop begins, before in-flight requests finish: what
+    /// never finishes on its own (a live event stream) ends here, so the stop can complete.
+    pub draining: tokio_util::sync::CancellationToken,
     /// New events fanned out to live streams (`GET /events`).
     pub live: Arc<crate::live::Fanout>,
     /// Where git over SSH is listening, once it is (unset when SSH is off).
@@ -48,6 +51,7 @@ impl AppState {
             hooks: Arc::new(crate::hooks::Hooks::new(data.root())),
             events: Arc::new(crate::events::DbEventBus::new(store.clone())),
             shutdown: tokio_util::sync::CancellationToken::new(),
+            draining: tokio_util::sync::CancellationToken::new(),
             ssh_addr: Arc::new(std::sync::OnceLock::new()),
             live: Arc::new(crate::live::Fanout::new(&config.live)),
             config: Arc::new(config),

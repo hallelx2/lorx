@@ -464,6 +464,35 @@ impl Store {
             .unwrap_or(0))
     }
 
+    /// Up to `limit` events of these repositories after `after_seq`, in order.
+    pub async fn repo_events_after(
+        &self,
+        after_seq: i64,
+        repo_ids: &[String],
+        limit: u64,
+    ) -> Result<Vec<StoredEvent>, Error> {
+        if repo_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        Ok(events::Entity::find()
+            .filter(events::Column::Seq.gt(after_seq))
+            .filter(events::Column::RepoId.is_in(repo_ids.iter().cloned()))
+            .order_by_asc(events::Column::Seq)
+            .limit(limit)
+            .all(&self.db)
+            .await?
+            .into_iter()
+            .map(|m| StoredEvent {
+                seq: m.seq,
+                id: m.id,
+                kind: m.kind,
+                repo_id: m.repo_id,
+                payload: m.payload,
+                created_at: m.created_at,
+            })
+            .collect())
+    }
+
     /// Up to `limit` events after `after_seq`, in order.
     pub async fn events_after(
         &self,

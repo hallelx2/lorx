@@ -133,7 +133,6 @@ impl Principal {
     }
 }
 
-/// 401 for a bad token.
 /// The same caller, checked afresh: a token still live (its device still signed in), a
 /// session not revoked or expired, a key still registered, the account still enabled. `None`
 /// once that access has gone. For anything long-lived (a live event stream) that must not
@@ -173,6 +172,7 @@ pub async fn revalidate(
     })
 }
 
+/// 401 for a bad token.
 pub fn invalid_token() -> ApiError {
     ApiError::new(
         StatusCode::UNAUTHORIZED,

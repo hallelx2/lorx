@@ -400,3 +400,100 @@ async fn one_client_cannot_hold_every_stream() {
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_server_with_open_streams_still_stops() {
+    let f = fixture(|_| {}).await;
+    let mut stream =
+        Reader::new(open_stream(&f.server, Some(&f.anna), "repo:anna/app", None).await);
+    stream.next(Duration::from_secs(5)).await.expect("ready");
+    let Fixture { server, .. } = f;
+    tokio::time::timeout(Duration::from_secs(10), server.stop())
+        .await
+        .expect("the stop does not wait on an open stream");
+    assert!(
+        stream.next(Duration::from_secs(3)).await.is_none(),
+        "the stream ended"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn each_event_needs_access_to_its_own_part_of_the_repository() {
+    let f = fixture(|_| {}).await;
+    let res = f
+        .anna
+        .post(
+            "/api/v1/repos",
+            json!({ "name": "secret", "visibility": "private", "init_readme": true }),
+        )
+        .await;
+    assert_eq!(res.status(), 201);
+    // A token for code only.
+    let res = f
+        .anna
+        .post("/api/v1/user/tokens", json!({ "name": "code", "expires_in_days": 7, "repo_scope": "all_mine", "permissions": { "code": "write" } }))
+        .await;
+    let code_only = res.json::<Value>().await.unwrap()["secret"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let url = f
+        .server
+        .base_url()
+        .replacen("http://", &format!("http://x-token:{}@", f.secret), 1)
+        + "/anna/secret.git";
+    Git::new(f.server.scratch()).run(&["clone", "-q", &url, "secret"]);
+    let work = Git::new(f.server.scratch().join("secret"));
+    let res = reqwest::Client::new()
+        .get(f.server.url("/api/v1/events?topics=repo%3Aanna%2Fsecret"))
+        .bearer_auth(&code_only)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200);
+    let mut stream = Reader::new(res);
+    stream.next(Duration::from_secs(5)).await.expect("ready");
+    // A branch and a change request on it.
+    work.run(&["switch", "-qc", "topic"]);
+    push(&work, "t.txt");
+    let res = f
+        .anna
+        .post(
+            "/api/v1/repos/anna/secret/crs",
+            json!({ "head": "topic", "title": "t" }),
+        )
+        .await;
+    assert_eq!(res.status(), 201);
+    push(&work, "t2.txt");
+    // Pushes reach it; the change request events do not.
+    let mut kinds = Vec::new();
+    while let Some(ev) = stream.next(Duration::from_millis(1500)).await {
+        kinds.push(ev.event);
+    }
+    assert!(kinds.contains(&"push".to_owned()), "{kinds:?}");
+    assert!(
+        !kinds.iter().any(|k| k.starts_with("change_request")),
+        "{kinds:?}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_id_the_outbox_cannot_replay_is_reset_not_silenced() {
+    let f = fixture(|_| {}).await;
+    let res = open_stream(&f.server, Some(&f.anna), "repo:anna/app", Some("-1")).await;
+    assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let mut stream = Reader::new(
+        open_stream(&f.server, Some(&f.anna), "repo:anna/app", Some("999999999")).await,
+    );
+    stream.next(Duration::from_secs(5)).await.expect("ready");
+    let reset = stream.next(Duration::from_secs(5)).await.expect("reset");
+    assert_eq!(reset.event, "reset");
+    assert_eq!(reset.data["reason"], "ahead");
+    // And then live, from now.
+    let sha = push(&f.work, "after-reset.txt");
+    let ev = stream
+        .next_of("push", Duration::from_secs(5))
+        .await
+        .unwrap();
+    assert_eq!(ev.data["event"]["after"], sha.as_str());
+}

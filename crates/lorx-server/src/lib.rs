@@ -148,6 +148,13 @@ pub async fn serve(
     shutdown: impl Future<Output = ()> + Send + 'static,
 ) -> anyhow::Result<()> {
     let stop = app.state.shutdown.clone();
+    // Live streams never finish on their own: end them the moment the stop begins, so the
+    // graceful shutdown below (which waits for every connection) can complete.
+    let draining = app.state.draining.clone();
+    let shutdown = async move {
+        shutdown.await;
+        draining.cancel();
+    };
     // Connect info gives handlers the peer address (sessions and audit record the client IP).
     let served = axum::serve(
         listener,
