@@ -10,28 +10,36 @@
       "ios": {
         "simulator": true
       },
-      "extends": "base"
+      "extends": "base",
+      "channel": "development",
+      "environment": "development"
     },
     "simulator": {
       "distribution": "internal",
       "ios": {
         "simulator": true
       },
-      "extends": "base"
+      "extends": "base",
+      "channel": "simulator"
     },
     "preview": {
       "distribution": "internal",
       "android": {
         "buildType": "apk"
       },
-      "extends": "base"
+      "extends": "base",
+      "channel": "preview",
+      "environment": "preview"
     },
     "production": {
       "autoIncrement": true,
-      "extends": "base"
+      "extends": "base",
+      "channel": "production",
+      "environment": "production"
     },
     "base": {
-      "bun": "1.4.2"
+      "bun": "1.4.2",
+      "channel": "base"
     }
   },
   "submit": {

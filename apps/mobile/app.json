@@ -24,8 +24,13 @@
       "package": "com.hallelx2.lorx",
       "permissions": [
         "android.permission.USE_BIOMETRIC",
+        "android.permission.USE_FINGERPRINT",
+        "android.permission.USE_BIOMETRIC",
         "android.permission.USE_FINGERPRINT"
-      ]
+      ],
+      "runtimeVersion": {
+        "policy": "appVersion"
+      }
     },
     "web": {
       "favicon": "./assets/favicon.png"
@@ -88,6 +93,12 @@
         "projectId": "c0db7766-fc33-42b9-9a92-55d24c182dae"
       }
     },
-    "owner": "holudele"
+    "owner": "holudele",
+    "updates": {
+      "url": "https://u.expo.dev/c0db7766-fc33-42b9-9a92-55d24c182dae"
+    },
+    "runtimeVersion": {
+      "policy": "fingerprint"
+    }
   }
 }
