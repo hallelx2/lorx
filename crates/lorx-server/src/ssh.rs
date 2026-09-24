@@ -25,7 +25,7 @@ use std::{collections::HashMap, net::SocketAddr, process::Stdio, sync::Arc, time
 use russh::{
     Channel, ChannelId, MethodKind, MethodSet,
     keys::{HashAlg, PrivateKey, PublicKey},
-    server::{Auth, ChannelOpenHandle, Handle, Handler, Msg, Server, Session},
+    server::{Auth, ChannelOpenHandle, Handle, Handler, Msg, Session},
 };
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -39,8 +39,10 @@ use crate::{
     state::AppState,
 };
 
-/// Bytes of a client's input held for git before the connection stops reading more.
-const INPUT_BUFFER_CHUNKS: usize = 256;
+/// Bytes of a client's input held for git before the connection waits for git to catch up.
+/// git never sends this much in both directions at once, so the wait cannot deadlock against
+/// git's answer, which travels on the same connection.
+const INPUT_BUFFER_BYTES: usize = 32 << 20;
 
 /// Starts listening when `ssh.listen` is set. Returns where.
 pub async fn start(state: AppState) -> anyhow::Result<Option<SocketAddr>> {
@@ -66,26 +68,133 @@ pub async fn start(state: AppState) -> anyhow::Result<Option<SocketAddr>> {
         // that sends nothing while a large pack arrives is still alive.
         keepalive_interval: Some(Duration::from_secs(30)),
         keepalive_max: 3,
+        // The login deadline bounds a connection until it signs in; after that, keepalives
+        // decide whether the client is there.
         inactivity_timeout: None,
         nodelay: true,
         ..Default::default()
     });
-    let shutdown = state.shutdown.clone();
-    let mut server = GitSsh { state };
-    tokio::spawn(async move {
-        let running = server.run_on_socket(config, &listener);
-        let handle = running.handle();
-        tokio::select! {
-            res = running => {
-                if let Err(e) = res {
-                    tracing::error!(error = %e, "the SSH server stopped");
-                }
-            }
-            () = shutdown.cancelled() => handle.shutdown("the server is stopping".into()),
-        }
-    });
+    tokio::spawn(accept_loop(state, listener, config));
     tracing::info!(address = %addr, "git over SSH is listening");
     Ok(Some(addr))
+}
+
+/// Accepts connections until the server stops: within the connection caps, each with a login
+/// deadline. An accept error (running out of file descriptors, say) is logged and waited out,
+/// never the end of SSH.
+async fn accept_loop(state: AppState, listener: TcpListener, config: Arc<russh::server::Config>) {
+    let limits = state.config.ssh.clone();
+    // From connecting to being signed in: the version exchange, key exchange and
+    // authentication.
+    let login_deadline = Duration::from_secs(limits.login_timeout_secs.max(1));
+    let slots = Arc::new(tokio::sync::Semaphore::new(limits.max_connections.max(1)));
+    let per_address: Arc<std::sync::Mutex<HashMap<std::net::IpAddr, usize>>> = Arc::default();
+    let sessions: Arc<std::sync::Mutex<HashMap<u64, Handle>>> = Arc::default();
+    let mut next_id = 0u64;
+    loop {
+        let (stream, peer) = tokio::select! {
+            () = state.shutdown.cancelled() => break,
+            accepted = listener.accept() => match accepted {
+                Ok(a) => a,
+                Err(e) => {
+                    tracing::warn!(error = %e, "accepting an SSH connection failed");
+                    tokio::time::sleep(Duration::from_millis(250)).await;
+                    continue;
+                }
+            },
+        };
+        let Ok(slot) = slots.clone().try_acquire_owned() else {
+            tracing::warn!(peer = %peer, "too many SSH connections; turning one away");
+            continue;
+        };
+        {
+            let mut map = per_address.lock().expect("ssh addresses");
+            let n = map.entry(peer.ip()).or_insert(0);
+            if *n >= limits.max_connections_per_address.max(1) {
+                tracing::warn!(peer = %peer, "too many SSH connections from one address");
+                continue;
+            }
+            *n += 1;
+        }
+        let _ = stream.set_nodelay(true);
+        let signed_in = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let handler = Connection {
+            state: state.clone(),
+            peer: Some(peer),
+            principal: None,
+            signed_in: signed_in.clone(),
+            protocol: HashMap::new(),
+            running: HashMap::new(),
+        };
+        let (config, per_address, sessions) =
+            (config.clone(), per_address.clone(), sessions.clone());
+        next_id += 1;
+        let id = next_id;
+        tokio::spawn(async move {
+            let _slot = slot;
+            let started = tokio::time::timeout(
+                login_deadline,
+                russh::server::run_stream(config, stream, handler),
+            )
+            .await;
+            if let Ok(Ok(session)) = started {
+                let handle = session.handle();
+                sessions
+                    .lock()
+                    .expect("ssh sessions")
+                    .insert(id, handle.clone());
+                let deadline = tokio::time::sleep(login_deadline);
+                tokio::pin!(session, deadline);
+                let mut watching = true;
+                loop {
+                    tokio::select! {
+                        res = &mut session => {
+                            if let Err(e) = res {
+                                tracing::debug!(error = %e, peer = %peer, "an SSH connection ended with an error");
+                            }
+                            break;
+                        }
+                        () = &mut deadline, if watching => {
+                            watching = false;
+                            if !signed_in.load(std::sync::atomic::Ordering::SeqCst) {
+                                let _ = handle
+                                    .disconnect(
+                                        russh::Disconnect::ByApplication,
+                                        "sign-in took too long".into(),
+                                        String::new(),
+                                    )
+                                    .await;
+                            }
+                        }
+                    }
+                }
+                sessions.lock().expect("ssh sessions").remove(&id);
+            }
+            let mut map = per_address.lock().expect("ssh addresses");
+            if let Some(n) = map.get_mut(&peer.ip()) {
+                *n -= 1;
+                if *n == 0 {
+                    map.remove(&peer.ip());
+                }
+            }
+        });
+    }
+    // Stopping: every connection is told, and its git stopped with it.
+    let open: Vec<Handle> = sessions
+        .lock()
+        .expect("ssh sessions")
+        .values()
+        .cloned()
+        .collect();
+    for h in open {
+        let _ = h
+            .disconnect(
+                russh::Disconnect::ByApplication,
+                "the server is stopping".into(),
+                String::new(),
+            )
+            .await;
+    }
 }
 
 /// The host key, made on first start. Written to a unique file and linked into place, so two
@@ -207,39 +316,30 @@ fn unquote(s: &str) -> Option<String> {
     Some(out)
 }
 
-#[derive(Clone)]
-struct GitSsh {
-    state: AppState,
-}
-
-impl Server for GitSsh {
-    type Handler = Connection;
-
-    fn new_client(&mut self, peer: Option<SocketAddr>) -> Connection {
-        Connection {
-            state: self.state.clone(),
-            peer,
-            principal: None,
-            protocol: HashMap::new(),
-            running: HashMap::new(),
-        }
-    }
-
-    fn handle_session_error(&mut self, error: russh::Error) {
-        tracing::debug!(error = %error, "an SSH connection ended with an error");
-    }
-}
-
 /// One running git: where the client's input goes, and its process group.
 struct Running {
-    input: Option<mpsc::Sender<Vec<u8>>>,
+    input: Option<mpsc::UnboundedSender<(Vec<u8>, tokio::sync::OwnedSemaphorePermit)>>,
+    /// Bounds the input held for git (see [`INPUT_BUFFER_BYTES`]).
+    budget: Arc<tokio::sync::Semaphore>,
     pgid: Option<u32>,
+    /// Set once git is reaped: its group id may then belong to someone else.
+    reaped: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl Running {
+    fn stop(&self) {
+        if !self.reaped.load(std::sync::atomic::Ordering::SeqCst) {
+            kill_group(self.pgid);
+        }
+    }
 }
 
 pub struct Connection {
     state: AppState,
     peer: Option<SocketAddr>,
     principal: Option<Principal>,
+    /// Set on signing in; the login deadline looks at it.
+    signed_in: Arc<std::sync::atomic::AtomicBool>,
     /// `GIT_PROTOCOL` per channel, from the client's environment request.
     protocol: HashMap<ChannelId, String>,
     running: HashMap<ChannelId, Running>,
@@ -248,7 +348,7 @@ pub struct Connection {
 impl Drop for Connection {
     fn drop(&mut self) {
         for (_, r) in self.running.drain() {
-            kill_group(r.pgid);
+            r.stop();
         }
     }
 }
@@ -265,8 +365,15 @@ fn kill_group(pgid: Option<u32>) {
 impl Connection {
     /// The registered key with this fingerprint, if it may sign in, and its account.
     async fn key_owner(&self, key: &PublicKey) -> Option<(lorx_core::User, lorx_db::SshKey)> {
-        let fingerprint = key.fingerprint(HashAlg::Sha256).to_string();
-        let found = match self.state.store.ssh_key_by_fingerprint(&fingerprint).await {
+        self.key_by_fingerprint(&key.fingerprint(HashAlg::Sha256).to_string())
+            .await
+    }
+
+    async fn key_by_fingerprint(
+        &self,
+        fingerprint: &str,
+    ) -> Option<(lorx_core::User, lorx_db::SshKey)> {
+        let found = match self.state.store.ssh_key_by_fingerprint(fingerprint).await {
             Ok(k) => k,
             Err(e) => {
                 tracing::error!(error = %e, "looking up an SSH key failed");
@@ -304,8 +411,19 @@ impl Connection {
         command: &str,
         session: &mut Session,
     ) -> Result<(), String> {
-        let Some(principal) = self.principal.clone() else {
+        let Some(signed_in_as) = self.principal.clone() else {
             return Err("Not signed in.".into());
+        };
+        // Checked again for every command, as HTTPS checks a token on every request: a
+        // connection kept open (ControlPersist) outlives neither its key nor its account.
+        let principal = match &signed_in_as {
+            Principal::SshKey { key, .. } => {
+                match self.key_by_fingerprint(&key.fingerprint).await {
+                    Some((user, k)) if k.id == key.id => Principal::SshKey { user, key: k },
+                    _ => return Err("This key can no longer sign in to Lorx.".into()),
+                }
+            }
+            _ => return Err("Not signed in.".into()),
         };
         let user = principal
             .user()
@@ -400,18 +518,59 @@ impl Connection {
         })?;
         let pgid = child.id();
 
-        // Client → git, through a bounded buffer so the connection never waits on git: git
-        // may be busy writing its answer, which this same connection has to carry.
-        let (tx, mut rx) = mpsc::channel::<Vec<u8>>(INPUT_BUFFER_CHUNKS);
+        // Client → git. The connection hands input over without waiting for git (git may be
+        // busy writing its answer, which this same connection carries), up to a byte budget.
+        // A push that sends nothing at first, or goes silent both ways for long, is stopped.
+        let (tx, mut rx) =
+            mpsc::unbounded_channel::<(Vec<u8>, tokio::sync::OwnedSemaphorePermit)>();
+        let budget = Arc::new(tokio::sync::Semaphore::new(INPUT_BUFFER_BYTES));
         let mut stdin = child.stdin.take().expect("piped stdin");
-        tokio::spawn(async move {
-            while let Some(chunk) = rx.recv().await {
-                if stdin.write_all(&chunk).await.is_err() {
-                    break;
+        let reaped = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let activity = Arc::new(std::sync::Mutex::new(std::time::Instant::now()));
+        let idle = Duration::from_secs(limits.idle_timeout_secs.max(1));
+        {
+            let (reaped, activity) = (reaped.clone(), activity.clone());
+            let handle = session.handle();
+            tokio::spawn(async move {
+                let mut first = true;
+                loop {
+                    // Before the first byte: the idle limit, as over HTTPS. After it: silence in
+                    // both directions for ten times that (git working quietly is not silence
+                    // for long).
+                    let wait = if first { idle } else { idle * 10 };
+                    match tokio::time::timeout(wait, rx.recv()).await {
+                        Ok(Some((chunk, _permit))) => {
+                            first = false;
+                            *activity.lock().expect("activity") = std::time::Instant::now();
+                            if stdin.write_all(&chunk).await.is_err() {
+                                break;
+                            }
+                        }
+                        Ok(None) => break,
+                        Err(_) => {
+                            let quiet = activity.lock().expect("activity").elapsed();
+                            if !first && quiet < wait {
+                                continue;
+                            }
+                            if receiving && !reaped.load(std::sync::atomic::Ordering::SeqCst) {
+                                tracing::warn!(channel = ?channel, "stopping a silent push over SSH");
+                                let _ = handle
+                                    .extended_data(
+                                        channel,
+                                        1,
+                                        b"Lorx stopped this push: nothing arrived for too long.\r\n"
+                                            .to_vec(),
+                                    )
+                                    .await;
+                                kill_group(pgid);
+                                break;
+                            }
+                        }
+                    }
                 }
-            }
-            let _ = stdin.shutdown().await;
-        });
+                let _ = stdin.shutdown().await;
+            });
+        }
 
         // git → client, stdout as data and stderr as extended data; then the exit status.
         let handle = session.handle();
@@ -421,16 +580,21 @@ impl Connection {
         let state = self.state.clone();
         let repo_name = format!("{owner}/{name}");
         let username = user.username.clone();
+        let (reaped_after, activity_out) = (reaped.clone(), activity.clone());
         let key_id = match &principal {
             Principal::SshKey { key, .. } => Some(key.id.clone()),
             _ => None,
         };
         tokio::spawn(async move {
             let _slot = slot;
-            let out = forward(&handle, channel, &mut stdout, None);
-            let err = forward(&handle, channel, &mut stderr, Some(1));
+            let out = forward(&handle, channel, &mut stdout, None, &activity_out);
+            let err = forward(&handle, channel, &mut stderr, Some(1), &activity_out);
             let waited = tokio::time::timeout(deadline, async {
-                let (_, _, status) = tokio::join!(out, err, child.wait());
+                let (_, _, status) = tokio::join!(out, err, async {
+                    let status = child.wait().await;
+                    reaped_after.store(true, std::sync::atomic::Ordering::SeqCst);
+                    status
+                });
                 status
             })
             .await;
@@ -444,6 +608,7 @@ impl Connection {
                     tracing::warn!(repo = %repo_name, "stopping git over SSH: it ran too long");
                     kill_group(pgid);
                     let _ = child.wait().await;
+                    reaped_after.store(true, std::sync::atomic::Ordering::SeqCst);
                     let _ = handle
                         .extended_data(
                             channel,
@@ -471,7 +636,9 @@ impl Connection {
             channel,
             Running {
                 input: Some(tx),
+                budget,
                 pgid,
+                reaped,
             },
         );
         Ok(())
@@ -484,6 +651,7 @@ async fn forward(
     channel: ChannelId,
     from: &mut (impl tokio::io::AsyncRead + Unpin),
     ext: Option<u32>,
+    activity: &std::sync::Mutex<std::time::Instant>,
 ) {
     let mut buf = vec![0u8; 32 * 1024];
     loop {
@@ -491,6 +659,7 @@ async fn forward(
             Ok(0) | Err(_) => return,
             Ok(n) => n,
         };
+        *activity.lock().expect("activity") = std::time::Instant::now();
         let chunk = buf[..n].to_vec();
         let sent = match ext {
             None => handle.data(channel, chunk).await,
@@ -525,6 +694,8 @@ impl Handler for Connection {
             Some((user, key)) => {
                 tracing::debug!(user = %user.username, key = %key.fingerprint, peer = ?self.peer, "signed in over SSH");
                 self.principal = Some(Principal::SshKey { user, key });
+                self.signed_in
+                    .store(true, std::sync::atomic::Ordering::SeqCst);
                 Ok(Auth::Accept)
             }
             None => Ok(Auth::reject()),
@@ -640,11 +811,17 @@ impl Handler for Connection {
         _session: &mut Session,
     ) -> Result<(), Self::Error> {
         if let Some(Running {
-            input: Some(tx), ..
+            input: Some(tx),
+            budget,
+            ..
         }) = self.running.get(&channel)
         {
-            // Full: git is not reading. Wait for it rather than hold unbounded input.
-            let _ = tx.send(data.to_vec()).await;
+            let n = u32::try_from(data.len().min(INPUT_BUFFER_BYTES)).unwrap_or(u32::MAX);
+            // Within the budget this never waits; past it, git is not reading and the
+            // connection waits for it (see INPUT_BUFFER_BYTES).
+            if let Ok(permit) = budget.clone().acquire_many_owned(n).await {
+                let _ = tx.send((data.to_vec(), permit));
+            }
         }
         Ok(())
     }
@@ -667,7 +844,7 @@ impl Handler for Connection {
         _session: &mut Session,
     ) -> Result<(), Self::Error> {
         if let Some(r) = self.running.remove(&channel) {
-            kill_group(r.pgid);
+            r.stop();
         }
         self.protocol.remove(&channel);
         Ok(())

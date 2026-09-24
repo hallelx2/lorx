@@ -248,17 +248,18 @@ pub fn permit(
     if let Principal::Token { user, token } = principal {
         return permit_token(user, token, action, resource);
     }
-    // An SSH key reaches code as its user does, and nothing else: no settings, no accounts.
-    if matches!(principal, Principal::SshKey { .. })
-        && !matches!(
-            (action, resource),
-            (
-                Action::View | Action::Read(Area::Code) | Action::Write(Area::Code),
-                Resource::Repo(_)
-            )
-        )
-    {
-        return Err(Denied::Forbidden);
+    // An SSH key reaches code as its user does, and nothing else: no settings, no accounts,
+    // and (as for tokens) nothing of a deleted repository, which only the web app restores.
+    if matches!(principal, Principal::SshKey { .. }) {
+        match resource {
+            Resource::Repo(repo) if repo.deleted_at.is_some() => return Err(Denied::NotFound),
+            Resource::Repo(_)
+                if matches!(
+                    action,
+                    Action::View | Action::Read(Area::Code) | Action::Write(Area::Code)
+                ) => {}
+            _ => return Err(Denied::Forbidden),
+        }
     }
     let user = principal.user();
     match resource {

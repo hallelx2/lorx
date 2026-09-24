@@ -48,14 +48,11 @@ pub fn ssh_clone_url(state: &AppState, full_name: &str) -> Option<String> {
     let listen = state.config.ssh.listen?;
     let host = match &state.config.ssh.public_host {
         Some(h) => h.clone(),
-        None => {
-            let base = state.config.public_base();
-            let host = base.split("://").nth(1).unwrap_or(&base);
-            host.split(['/', ':'])
-                .next()
-                .unwrap_or("localhost")
-                .to_owned()
-        }
+        // The public URL's host, parsed as a URL: an IPv6 literal keeps its brackets.
+        None => reqwest::Url::parse(&state.config.public_base())
+            .ok()
+            .and_then(|u| u.host_str().map(str::to_owned))
+            .unwrap_or_else(|| "localhost".into()),
     };
     let port = state
         .config
@@ -63,7 +60,8 @@ pub fn ssh_clone_url(state: &AppState, full_name: &str) -> Option<String> {
         .public_port
         .or_else(|| state.ssh_addr.get().map(|a| a.port()))
         .unwrap_or(listen.port());
-    Some(if port == 22 {
+    // The short form cannot carry an IPv6 literal unambiguously; the URL form can.
+    Some(if port == 22 && !host.starts_with('[') {
         format!("git@{host}:{full_name}.git")
     } else {
         format!("ssh://git@{host}:{port}/{full_name}.git")

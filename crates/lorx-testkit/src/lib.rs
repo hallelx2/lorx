@@ -158,7 +158,10 @@ impl Boot {
             .expect("bind a free port");
         let addr = listener.local_addr().expect("local addr");
         let mut config = self.config.clone();
-        config.public_url = Some(format!("http://{addr}"));
+        // Unless a test says where the server claims to be (clone-URL tests do).
+        if config.public_url.is_none() {
+            config.public_url = Some(format!("http://{addr}"));
+        }
         let mail = MemoryMailer::default();
         let app = lorx_server::build(
             config,

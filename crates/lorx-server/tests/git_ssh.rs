@@ -375,3 +375,177 @@ async fn branch_rules_hold_for_ssh_pushes_too() {
     let out = git(&work, &key, port, &["push", "-q", "origin", ":main"]);
     assert!(!out.status.success(), "deleting main is refused");
 }
+
+/// Reads from a raw TCP connection until it closes; how long that took.
+async fn closed_within(
+    mut s: tokio::net::TcpStream,
+    limit: std::time::Duration,
+) -> Option<std::time::Duration> {
+    use tokio::io::AsyncReadExt;
+    let started = std::time::Instant::now();
+    let mut buf = [0u8; 1024];
+    loop {
+        match tokio::time::timeout(limit.saturating_sub(started.elapsed()), s.read(&mut buf)).await
+        {
+            Ok(Ok(0)) | Ok(Err(_)) => return Some(started.elapsed()),
+            Ok(Ok(_)) => {}
+            Err(_) => return None,
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn connections_that_never_sign_in_are_dropped_and_capped_per_address() {
+    let server = TestServer::builder()
+        .configure(|c| {
+            c.ssh.listen = Some("127.0.0.1:0".parse().unwrap());
+            c.ssh.login_timeout_secs = 1;
+            c.ssh.max_connections_per_address = 2;
+        })
+        .start()
+        .await;
+    let addr = *server.state.ssh_addr.get().unwrap();
+    // Two silent connections are held only until the login deadline.
+    let a = tokio::net::TcpStream::connect(addr).await.unwrap();
+    let b = tokio::net::TcpStream::connect(addr).await.unwrap();
+    // A third from the same address is turned away at once.
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    let c = tokio::net::TcpStream::connect(addr).await.unwrap();
+    let third = closed_within(c, std::time::Duration::from_secs(1)).await;
+    assert!(
+        third.is_some(),
+        "the third connection is closed straight away"
+    );
+    for s in [a, b] {
+        let t = closed_within(s, std::time::Duration::from_secs(5))
+            .await
+            .expect("a connection that never signs in is dropped");
+        assert!(t < std::time::Duration::from_secs(4), "{t:?}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_kept_open_connection_outlives_neither_its_key_nor_the_repository() {
+    require_git();
+    let server = server().await;
+    let port = port(&server);
+    let anna = server.sign_up("anna").await;
+    repo(&anna, "app", "private").await;
+    let keys = tempfile::tempdir().unwrap();
+    let (key, public) = keygen(keys.path(), "anna");
+    let key_id = add_key(&anna, &public, "auth").await;
+    let url = format!("ssh://git@127.0.0.1:{port}/anna/app.git");
+    let root = server.scratch().to_owned();
+    // One multiplexed connection, kept open between commands (ControlPersist).
+    let control = keys.path().join("cm");
+    let mux = |args: &[&str]| {
+        Command::new("git")
+            .current_dir(&root)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env(
+                "GIT_SSH_COMMAND",
+                format!(
+                    "{} -o ControlMaster=auto -o ControlPath={} -o ControlPersist=60",
+                    ssh_command(&key, port),
+                    control.display()
+                ),
+            )
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    ok(mux(&["ls-remote", &url]));
+    assert!(control.exists(), "the connection is kept open");
+    anna.send(Method::DELETE, &format!("/api/v1/user/keys/{key_id}"), None)
+        .await;
+    let out = mux(&["ls-remote", &url]);
+    assert!(!out.status.success(), "the removed key reads nothing more");
+    assert!(err(&out).contains("can no longer sign in"), "{}", err(&out));
+    let _ = Command::new("ssh")
+        .args(["-O", "exit", "-o"])
+        .arg(format!("ControlPath={}", control.display()))
+        .arg("git@127.0.0.1")
+        .output();
+
+    // A deleted repository is gone over SSH too (the web app restores it).
+    let (key2, public2) = keygen(keys.path(), "anna2");
+    add_key(&anna, &public2, "auth").await;
+    ok(git(&root, &key2, port, &["ls-remote", &url]));
+    let res = anna
+        .send(Method::DELETE, "/api/v1/repos/anna/app", None)
+        .await;
+    assert!(res.status().is_success(), "{}", res.status());
+    let out = git(&root, &key2, port, &["ls-remote", &url]);
+    assert!(!out.status.success());
+    assert!(err(&out).contains("not found"), "{}", err(&out));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_push_that_sends_nothing_is_stopped() {
+    require_git();
+    let server = TestServer::builder()
+        .configure(|c| {
+            c.ssh.listen = Some("127.0.0.1:0".parse().unwrap());
+            c.git.idle_timeout_secs = 1;
+        })
+        .start()
+        .await;
+    let port = port(&server);
+    let anna = server.sign_up("anna").await;
+    repo(&anna, "app", "private").await;
+    let keys = tempfile::tempdir().unwrap();
+    let (key, public) = keygen(keys.path(), "anna");
+    add_key(&anna, &public, "auth").await;
+    // receive-pack started, its input left open and empty.
+    let base = ssh_command(&key, port);
+    let mut words = base.split_whitespace();
+    let mut child = Command::new(words.next().unwrap())
+        .args(words)
+        .args(["-T", "git@127.0.0.1", "git-receive-pack", "'anna/app.git'"])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let _held = child.stdin.take();
+    let started = std::time::Instant::now();
+    loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            assert!(!status.success());
+            break;
+        }
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(15),
+            "a silent push holds its slot"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    let mut stderr = String::new();
+    std::io::Read::read_to_string(&mut child.stderr.take().unwrap(), &mut stderr).unwrap();
+    assert!(stderr.contains("nothing arrived"), "{stderr}");
+}
+
+#[tokio::test]
+async fn the_ssh_clone_address_follows_the_public_host() {
+    let server = TestServer::builder()
+        .configure(|c| {
+            c.ssh.listen = Some("127.0.0.1:0".parse().unwrap());
+            c.public_url = Some("http://[::1]:9".into());
+        })
+        .start()
+        .await;
+    let port = port(&server);
+    let anna = server.sign_up("anna").await;
+    repo(&anna, "app", "public").await;
+    let r: Value = anna
+        .get("/api/v1/repos/anna/app")
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(
+        r["clone_urls"]["ssh"],
+        format!("ssh://git@[::1]:{port}/anna/app.git")
+    );
+}
