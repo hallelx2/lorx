@@ -349,9 +349,12 @@ Built for Step 3 (HAL-1435): Lorx's pull requests, from one branch to another in
 **Following pushes.** The `change_requests` consumer reads push events from the outbox (see "Push checks, ref history and events") and updates the open requests on that branch. Each change writes its `change_request_updated` event in the same transaction.
 - A push to the head makes the next revision, keyed by the push event, so a push delivered twice makes one revision.
 - A push to the base moves the base and its merge base. When the head is then in the base's history, the request is merged, by whoever pushed.
-- Deleting the head marks the request (it stays open), and pushing the head again brings it back.
+- Deleting the head marks the request (it stays open), and pushing the head again brings it back (at the same sha, as restored rather than a new revision).
+- The same step (`sync`) runs after opening, reopening and moving to another base, so a push landing in between is caught up. A reopened request catches up with pushes made while it was closed, and a closed draft comes back a draft. A request whose head reached its base while closed cannot be reopened (`already_merged`).
+- One request's failure does not hold up the others. An event that keeps failing is retried five times, then skipped with an error in the log; the next push brings its requests up to date.
+- Moving the base or the draft state is checked in the update itself, so a close or merge in between wins (`change_request_closed`).
 
-**Diffs** compare the head with the merge base, as `git diff base...head` does, so later commits on the base never show as the request's changes. Commits are the head's commits the base lacks, oldest first. Both run in the code-reading layer, under its budget and limits. The tests compare Lorx's file list (status, paths, renames, line counts, binaries) and commit list with git's own.
+**Diffs** compare the head with the merge base, as `git diff base...head` does, so later commits on the base never show as the request's changes. The latest revision uses the merge base as it is now (after a new base, or the base taking in some of the head); earlier revisions keep theirs. Commits are the head's commits the base lacks, oldest first. Both run in the code-reading layer, under its budget and limits. The tests compare Lorx's file list (status, paths, renames, line counts, binaries) and commit list with git's own.
 
 **The timeline** (`cr_events`) records opened, each revision, retitled, edited, draft and ready, base changed, closed with its reason, reopened, merged, and head deleted or restored. Entries from one edit keep their order.
 

@@ -338,10 +338,22 @@ async fn each_push_to_the_head_is_a_revision_with_its_own_diff_and_event() {
     .await;
     assert_eq!(c["state"], "open");
     work.run(&["push", "-q", "origin", "feature"]);
-    until(&anna, 1, "the head is back", |c| {
+    let c = until(&anna, 1, "the head is back", |c| {
         c["head"]["deleted"] == false
     })
     .await;
+    assert_eq!(
+        c["revisions"].as_array().unwrap().len(),
+        3,
+        "the same head again is no new revision"
+    );
+    assert!(
+        c["timeline"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["kind"] == "head_restored")
+    );
 
     // Pushing the head into the base merges the request, by whoever pushed.
     work.run(&["switch", "-q", "main"]);
@@ -557,7 +569,39 @@ async fn editing_closing_reopening_and_listing() {
             .iter()
             .any(|e| e["kind"] == "base_changed")
     );
-    drop(server);
+    // Its files now compare against the new base, as git does.
+    work.run(&["fetch", "-q", "origin"]);
+    let files: Value = anna
+        .get("/api/v1/repos/anna/app/crs/1/files")
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(
+        lorx_view(&files),
+        git_view(&work, "origin/release...origin/feature")
+    );
+    assert_eq!(
+        c["merge_base"],
+        work.run(&["merge-base", "origin/release", "origin/feature"])
+    );
+    // The event says where it went.
+    let events = server.state.store.events_after(0, 1000).await.unwrap();
+    let last = events
+        .iter()
+        .rev()
+        .find(|e| e.kind == "change_request_updated")
+        .unwrap();
+    assert!(last.payload.contains("\"release\""), "{}", last.payload);
+    // A closed request keeps its base.
+    let res = anna
+        .send(
+            Method::PATCH,
+            "/api/v1/repos/anna/app/crs/2",
+            Some(json!({ "base": "release" })),
+        )
+        .await;
+    assert_eq!(res.status(), StatusCode::CONFLICT);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -604,4 +648,56 @@ async fn who_may_see_and_change_change_requests() {
         anna.get("/api/v1/repos/anna/app/crs/99").await.status(),
         404
     );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_reopened_request_catches_up_and_a_closed_draft_comes_back_a_draft() {
+    let Fixture {
+        server: _s,
+        anna,
+        work,
+    } = fixture().await;
+    branches(&work);
+    let res = anna
+        .post(
+            "/api/v1/repos/anna/app/crs",
+            json!({ "head": "feature", "title": "Draft", "draft": true }),
+        )
+        .await;
+    assert_eq!(res.status(), 201);
+    assert_eq!(
+        anna.post("/api/v1/repos/anna/app/crs/1/close", json!({}))
+            .await
+            .status(),
+        200
+    );
+    // Pushed while closed: not followed then.
+    work.run(&["switch", "-q", "feature"]);
+    write(&work, "while-closed.txt", b"x\n");
+    let pushed = commit(&work, "while closed");
+    work.run(&["push", "-q", "origin", "feature"]);
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert_eq!(cr(&anna, 1).await["revisions"].as_array().unwrap().len(), 1);
+    // Reopened: a draft again, and up to date.
+    let res = anna
+        .post("/api/v1/repos/anna/app/crs/1/reopen", json!({}))
+        .await;
+    assert_eq!(res.status(), 200);
+    let c: Value = res.json().await.unwrap();
+    assert_eq!(c["state"], "draft");
+    assert_eq!(c["head"]["sha"], pushed.as_str());
+    assert_eq!(c["revisions"].as_array().unwrap().len(), 2);
+
+    // Closed, then its head merged into the base: it cannot be reopened.
+    anna.post("/api/v1/repos/anna/app/crs/1/close", json!({}))
+        .await;
+    work.run(&["switch", "-q", "main"]);
+    work.run(&["merge", "-q", "--no-edit", "feature"]);
+    work.run(&["push", "-q", "origin", "main"]);
+    let res = anna
+        .post("/api/v1/repos/anna/app/crs/1/reopen", json!({}))
+        .await;
+    assert_eq!(res.status(), StatusCode::CONFLICT);
+    let body: Value = res.json().await.unwrap();
+    assert_eq!(body["error"]["code"], "already_merged");
 }

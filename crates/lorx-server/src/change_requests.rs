@@ -8,9 +8,14 @@
 //!   the base's history, the request is merged: whoever pushed merged it, as on other hosts;
 //! - deleting the head marks the request (it stays open, and a push restores it).
 //!
+//! The same step, [`sync`], runs when a request is opened, reopened or moved to another base,
+//! so a push that lands in between is never missed.
+//!
 //! Each change writes its own outbox event (`change_request_updated`) in the same transaction.
 //! Handling is idempotent: a revision records the push event that made it, so a push handled
-//! twice (after a restart before the acknowledgement) makes one revision.
+//! twice (after a restart before the acknowledgement) makes one revision. One request's
+//! failure does not hold up the others; an event that keeps failing is retried five times,
+//! then skipped with an error in the log, so it cannot stall every repository behind it.
 
 use lorx_core::{Event, Repo};
 use lorx_db::{ChangeRequest, NewEvent, NewRevision};
@@ -21,10 +26,6 @@ use crate::{code, state::AppState};
 pub const CONSUMER: &str = "change_requests";
 
 const ZERO: &str = "0000000000000000000000000000000000000000";
-
-fn is_zero(sha: &str) -> bool {
-    !sha.is_empty() && sha.bytes().all(|b| b == b'0')
-}
 
 /// The outbox event for a change to a request.
 pub fn updated_event(repo: &Repo, cr: &ChangeRequest) -> NewEvent {
@@ -56,9 +57,14 @@ async fn git<T: Send + 'static>(
     .map_err(|e| code::CodeError::Git(e.to_string()))?
 }
 
+/// How many times an event is handled before it is skipped.
+const ATTEMPTS: u32 = 5;
+
 /// Reads pushes from the outbox until the server stops.
 pub fn spawn(state: AppState) {
     tokio::spawn(async move {
+        // The event that failed last, and how often.
+        let mut failing: Option<(i64, u32)> = None;
         loop {
             let mut sub = match state.events.subscribe(CONSUMER).await {
                 Ok(s) => s,
@@ -83,11 +89,23 @@ pub fn spawn(state: AppState) {
                     }
                 };
                 if let Err(e) = handle(&state, &delivered).await {
-                    // Not acknowledged: delivered again once the subscription is renewed.
-                    tracing::error!(error = %e, event = %delivered.id, "updating change requests after a push failed");
-                    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-                    break;
+                    let tries = match failing {
+                        Some((seq, n)) if seq == delivered.seq => n + 1,
+                        _ => 1,
+                    };
+                    if tries < ATTEMPTS {
+                        // Not acknowledged: delivered again once the subscription is renewed.
+                        tracing::warn!(error = %e, event = %delivered.id, attempt = tries, "updating change requests after a push failed; retrying");
+                        failing = Some((delivered.seq, tries));
+                        tokio::select! {
+                            () = state.shutdown.cancelled() => return,
+                            () = tokio::time::sleep(std::time::Duration::from_secs(u64::from(tries))) => {}
+                        }
+                        break;
+                    }
+                    tracing::error!(error = %e, event = %delivered.id, "giving up updating change requests after a push; the next push brings them up to date");
                 }
+                failing = None;
                 if let Err(e) = sub.ack(delivered.seq).await {
                     tracing::error!(error = %e, "acknowledging an event failed");
                     break;
@@ -103,7 +121,6 @@ async fn handle(
 ) -> Result<(), anyhow::Error> {
     let Event::Push {
         r#ref,
-        after,
         forced,
         pusher,
         ..
@@ -131,135 +148,167 @@ async fn handle(
         Some(name) => state.store.user_by_username(name).await?.map(|u| u.id),
         None => None,
     };
+    // Each request on its own: one that cannot be brought up to date (its repository damaged,
+    // say) does not hold up the others.
+    let mut failed = None;
     for cr in open {
-        if cr.head_ref == branch {
-            on_head_push(
-                state,
-                &repo,
-                &cr,
-                after,
-                *forced,
-                pusher_id.as_deref(),
-                &delivered.id,
-            )
-            .await?;
-        }
-        if cr.base_ref == branch && !is_zero(after) {
-            on_base_push(state, &repo, &cr, after, pusher_id.as_deref()).await?;
+        let cause = Cause::Push {
+            source: &delivered.id,
+            pusher_id: pusher_id.as_deref(),
+            forced: *forced && cr.head_ref == branch,
+            to_base: cr.base_ref == branch,
+        };
+        if let Err(e) = sync(state, &repo, &cr, cause).await {
+            tracing::warn!(error = %e, repo = %repo.id, number = cr.number, "bringing a change request up to date failed");
+            failed = Some(e);
         }
     }
-    Ok(())
+    match failed {
+        Some(e) => Err(e),
+        None => Ok(()),
+    }
 }
 
-async fn on_head_push(
+/// Why a request is being brought up to date.
+#[derive(Debug, Clone, Copy)]
+pub enum Cause<'a> {
+    /// A push to one of its branches (the outbox event's id makes the revision idempotent).
+    Push {
+        source: &'a str,
+        pusher_id: Option<&'a str>,
+        forced: bool,
+        /// The push was to the base: if it brought the head in, the pusher merged it.
+        to_base: bool,
+    },
+    /// Opened, reopened or moved to another base: catch up with anything pushed meanwhile.
+    Catch { actor_id: Option<&'a str> },
+}
+
+/// What the branches look like now.
+struct Tips {
+    head: Option<gix::ObjectId>,
+    base: Option<gix::ObjectId>,
+    /// Of the head (or its last known state) and the base (or its last known state).
+    merge_base: Option<gix::ObjectId>,
+    /// The head (or its last known state) is in the base's history.
+    head_in_base: bool,
+}
+
+/// Brings an open request up to date with its branches as they stand now: a new revision if
+/// the head moved, the head marked deleted or restored, the base moved, or the request merged
+/// if its head reached its base.
+pub async fn sync(
     state: &AppState,
     repo: &Repo,
     cr: &ChangeRequest,
-    after: &str,
-    forced: bool,
-    pusher_id: Option<&str>,
-    source: &str,
+    cause: Cause<'_>,
 ) -> Result<(), anyhow::Error> {
-    if is_zero(after) {
-        let marked = state
-            .store
-            .set_head_deleted(&cr.id, true, pusher_id, vec![updated_event(repo, cr)])
-            .await?;
-        if marked {
-            state.events.notify();
-        }
-        return Ok(());
-    }
-    // The branch as it stands now (a later push may have moved it again; that push makes its
-    // own revision).
-    let base_ref = cr.base_ref.clone();
-    let head_ref = cr.head_ref.clone();
+    let (head_ref, base_ref) = (cr.head_ref.clone(), cr.base_ref.clone());
+    let (known_head, known_base) = (cr.head_sha.clone(), cr.base_sha.clone());
     let tips = git(state, repo, move |r| {
         let head = code::branch_tip(r, &head_ref)?;
         let base = code::branch_tip(r, &base_ref)?;
-        let merge_base = match (head, base) {
-            (Some(h), Some(b)) => code::merge_base_of(r, b, h)?,
-            _ => None,
+        let known = |s: &str| {
+            gix::ObjectId::from_hex(s.as_bytes())
+                .ok()
+                .filter(|id| r.has_object(*id))
         };
-        Ok((head, base, merge_base))
+        let h = head.or_else(|| known(&known_head));
+        let b = base.or_else(|| known(&known_base));
+        let (merge_base, head_in_base) = match (h, b) {
+            (Some(h), Some(b)) => (code::merge_base_of(r, b, h)?, code::is_ancestor(r, h, b)?),
+            _ => (None, false),
+        };
+        Ok(Tips {
+            head,
+            base,
+            merge_base,
+            head_in_base,
+        })
     })
     .await?;
-    let (Some(head), Some(base)) = (tips.0, tips.1) else {
-        return Ok(());
-    };
-    let head = head.to_string();
-    if head == cr.head_sha && !cr.head_deleted {
-        return Ok(());
-    }
-    let base = base.to_string();
     let merge_base = tips
-        .2
+        .merge_base
         .map(|m| m.to_string())
         .unwrap_or_else(|| ZERO.to_owned());
-    let added = state
-        .store
-        .add_revision(
-            &cr.id,
-            NewRevision {
-                head_sha: &head,
-                base_sha: &base,
-                merge_base_sha: &merge_base,
-                pusher_id,
-                forced,
-                source,
-            },
-            vec![updated_event(repo, cr)],
-        )
-        .await?;
-    if added.is_some() {
+    let base_now = tips
+        .base
+        .map(|b| b.to_string())
+        .unwrap_or_else(|| cr.base_sha.clone());
+    let (pusher, forced, to_base) = match cause {
+        Cause::Push {
+            pusher_id,
+            forced,
+            to_base,
+            ..
+        } => (pusher_id, forced, to_base),
+        Cause::Catch { actor_id } => (actor_id, false, false),
+    };
+    let mut changed = false;
+    match tips.head {
+        None => {
+            if !cr.head_deleted {
+                changed |= state
+                    .store
+                    .set_head_deleted(&cr.id, true, pusher, vec![updated_event(repo, cr)])
+                    .await?;
+            }
+        }
+        Some(head) => {
+            let head = head.to_string();
+            if head == cr.head_sha {
+                if cr.head_deleted {
+                    changed |= state
+                        .store
+                        .set_head_deleted(&cr.id, false, pusher, vec![updated_event(repo, cr)])
+                        .await?;
+                }
+            } else {
+                let source = match cause {
+                    Cause::Push { source, .. } => source.to_owned(),
+                    Cause::Catch { .. } => format!("catch:{}", lorx_db::new_id()),
+                };
+                changed |= state
+                    .store
+                    .add_revision(
+                        &cr.id,
+                        NewRevision {
+                            head_sha: &head,
+                            base_sha: &base_now,
+                            merge_base_sha: &merge_base,
+                            pusher_id: pusher,
+                            forced,
+                            source: &source,
+                        },
+                        vec![updated_event(repo, cr)],
+                    )
+                    .await?
+                    .is_some();
+            }
+        }
+    }
+    if let Some(base) = tips.base {
+        let base = base.to_string();
+        if tips.head_in_base && base != cr.base_sha {
+            // The head reached the base: merged, by whoever pushed it there.
+            changed |= state
+                .store
+                .mark_merged(
+                    &cr.id,
+                    &base,
+                    if to_base { pusher } else { None },
+                    vec![updated_event(repo, cr)],
+                )
+                .await?;
+        } else {
+            changed |= state
+                .store
+                .move_base(&cr.id, &base, &merge_base, vec![updated_event(repo, cr)])
+                .await?;
+        }
+    }
+    if changed {
         state.events.notify();
     }
-    Ok(())
-}
-
-async fn on_base_push(
-    state: &AppState,
-    repo: &Repo,
-    cr: &ChangeRequest,
-    after: &str,
-    pusher_id: Option<&str>,
-) -> Result<(), anyhow::Error> {
-    let head_sha = cr.head_sha.clone();
-    let base_now = after.to_owned();
-    let (merged, merge_base) = git(state, repo, move |r| {
-        let (Ok(head), Ok(base)) = (
-            gix::ObjectId::from_hex(head_sha.as_bytes()),
-            gix::ObjectId::from_hex(base_now.as_bytes()),
-        ) else {
-            return Ok((false, None));
-        };
-        if !r.has_object(head) || !r.has_object(base) {
-            return Ok((false, None));
-        }
-        Ok((
-            code::is_ancestor(r, head, base)?,
-            code::merge_base_of(r, base, head)?,
-        ))
-    })
-    .await?;
-    if merged {
-        // The head reached the base: merged, by whoever pushed it there.
-        if state
-            .store
-            .mark_merged(&cr.id, after, pusher_id, vec![updated_event(repo, cr)])
-            .await?
-        {
-            state.events.notify();
-        }
-        return Ok(());
-    }
-    let merge_base = merge_base
-        .map(|m| m.to_string())
-        .unwrap_or_else(|| ZERO.to_owned());
-    state
-        .store
-        .move_base(&cr.id, after, &merge_base, vec![updated_event(repo, cr)])
-        .await?;
-    state.events.notify();
     Ok(())
 }

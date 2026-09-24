@@ -498,7 +498,7 @@ impl Store {
         base_sha: &str,
         merge_base_sha: &str,
         events: Vec<NewEvent>,
-    ) -> Result<(), Error> {
+    ) -> Result<bool, Error> {
         let txn = self.db.begin().await?;
         self.lock_outbox(&txn).await?;
         let res = change_requests::Entity::update_many()
@@ -517,7 +517,7 @@ impl Store {
             Self::insert_events(&txn, events).await?;
         }
         txn.commit().await?;
-        Ok(())
+        Ok(res.rows_affected == 1)
     }
 
     /// The head branch was deleted (or came back): recorded on the request and its timeline.
@@ -580,6 +580,7 @@ impl Store {
             .col_expr(change_requests::Column::UpdatedAt, Expr::value(now))
             .filter(change_requests::Column::Id.eq(cr_id));
         let mut changed = false;
+        let mut needs_open = false;
         // Several entries from one edit keep their order: each a microsecond after the last.
         let mut tick = 0i64;
         let mut at = || {
@@ -631,6 +632,7 @@ impl Store {
                 Expr::value(if draft { "draft" } else { "open" }),
             );
             changed = true;
+            needs_open = true;
         }
         let new_base = edit
             .base
@@ -657,9 +659,19 @@ impl Store {
                     Expr::value(merge_base),
                 );
             changed = true;
+            needs_open = true;
         }
         if changed {
+            // Moving the base or the draft state needs the request still open, checked in the
+            // update itself: a close or merge in between wins.
+            if needs_open {
+                q = q.filter(change_requests::Column::State.is_in(["open", "draft"]));
+            }
             match q.exec(&txn).await {
+                Ok(r) if needs_open && r.rows_affected == 0 => {
+                    txn.rollback().await?;
+                    return Err(Error::ChangeRequestNotOpen);
+                }
                 Ok(_) => {}
                 Err(e) if matches!(e.sql_err(), Some(SqlErr::UniqueConstraintViolation(_))) => {
                     txn.rollback().await?;
@@ -692,10 +704,34 @@ impl Store {
         let txn = self.db.begin().await?;
         self.lock_outbox(&txn).await?;
         let now = Utc::now();
+        let Some(current) = change_requests::Entity::find_by_id(cr_id.to_owned())
+            .one(&txn)
+            .await?
+        else {
+            return Ok(false);
+        };
+        // A draft closed and reopened comes back a draft: the close remembers.
+        let was_draft = current.state == "draft";
+        let reopen_as = if close {
+            "open"
+        } else {
+            let last_close = cr_events::Entity::find()
+                .filter(cr_events::Column::CrId.eq(cr_id))
+                .filter(cr_events::Column::Kind.eq("closed"))
+                .order_by_desc(cr_events::Column::CreatedAt)
+                .order_by_desc(cr_events::Column::Id)
+                .one(&txn)
+                .await?;
+            let draft = last_close
+                .and_then(|e| serde_json::from_str::<serde_json::Value>(&e.data).ok())
+                .and_then(|d| d["draft"].as_bool())
+                .unwrap_or(false);
+            if draft { "draft" } else { "open" }
+        };
         let (from, to): (&[&str], &str) = if close {
             (&["open", "draft"], "closed")
         } else {
-            (&["closed"], "open")
+            (&["closed"], reopen_as)
         };
         let res = change_requests::Entity::update_many()
             .col_expr(change_requests::Column::State, Expr::value(to))
@@ -729,7 +765,11 @@ impl Store {
                 cr_id,
                 if close { "closed" } else { "reopened" },
                 Some(actor_id),
-                serde_json::json!({ "reason": reason }),
+                if close {
+                    serde_json::json!({ "reason": reason, "draft": was_draft })
+                } else {
+                    serde_json::json!({})
+                },
                 now,
             )
             .await?;

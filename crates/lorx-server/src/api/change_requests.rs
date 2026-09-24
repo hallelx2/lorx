@@ -482,6 +482,20 @@ pub async fn create(
         Err(e) => return Err(e.into()),
     };
     state.events.notify();
+    // A push to either branch between reading them and opening: caught up now.
+    if let Err(e) = crate::change_requests::sync(
+        &state,
+        &repo,
+        &cr,
+        crate::change_requests::Cause::Catch {
+            actor_id: Some(&user.id),
+        },
+    )
+    .await
+    {
+        tracing::warn!(error = %e, "catching a new change request up failed");
+    }
+    let cr = find(&state, &repo, cr.number).await?;
     audit::record_after(
         &state,
         &ctx,
@@ -591,6 +605,12 @@ pub async fn update(
         }
         None => None,
     };
+    let moved_base = base.is_some();
+    // The event names the request as it will be.
+    let mut after = cr.clone();
+    if let Some((b, _, _)) = &base {
+        after.base_ref = b.clone();
+    }
     let edited = state
         .store
         .edit_change_request(
@@ -602,12 +622,19 @@ pub async fn update(
                 draft: req.draft,
                 base,
             },
-            vec![updated_event(&repo, &cr)],
+            vec![updated_event(&repo, &after)],
         )
         .await;
     let cr = match edited {
         Ok(Some(cr)) => cr,
         Ok(None) => return Err(ApiError::not_found("Change request not found.")),
+        Err(lorx_db::Error::ChangeRequestNotOpen) => {
+            return Err(ApiError::new(
+                StatusCode::CONFLICT,
+                "change_request_closed",
+                "The change request was closed or merged meanwhile; its base and draft state stay as they were.",
+            ));
+        }
         Err(lorx_db::Error::ChangeRequestExists(n)) => {
             return Err(ApiError::new(
                 StatusCode::CONFLICT,
@@ -618,6 +645,24 @@ pub async fn update(
         Err(e) => return Err(e.into()),
     };
     state.events.notify();
+    let cr = if moved_base {
+        // The new base may have moved since it was read.
+        if let Err(e) = crate::change_requests::sync(
+            &state,
+            &repo,
+            &cr,
+            crate::change_requests::Cause::Catch {
+                actor_id: Some(&user.id),
+            },
+        )
+        .await
+        {
+            tracing::warn!(error = %e, "catching a change request up failed");
+        }
+        find(&state, &repo, number).await?
+    } else {
+        cr
+    };
     Ok(Json(detail(&state, &principal, &repo, cr).await?))
 }
 
@@ -652,6 +697,36 @@ async fn set_closed(
     let reason = reason
         .map(|r| r.trim().chars().take(500).collect::<String>())
         .filter(|r| !r.is_empty());
+    if !close && cr.state == CrState::Closed {
+        // Its head may have reached its base while it was closed.
+        let (head_ref, base_ref, last_head) = (
+            cr.head_ref.clone(),
+            cr.base_ref.clone(),
+            cr.head_sha.clone(),
+        );
+        let merged = with_repo(&state, &repo, move |r| {
+            let head = code::branch_tip(r, &head_ref)?.or_else(|| {
+                gix::ObjectId::from_hex(last_head.as_bytes())
+                    .ok()
+                    .filter(|id| r.has_object(*id))
+            });
+            match (head, code::branch_tip(r, &base_ref)?) {
+                (Some(h), Some(b)) => code::is_ancestor(r, h, b),
+                _ => Ok(false),
+            }
+        })
+        .await?;
+        if merged {
+            return Err(ApiError::new(
+                StatusCode::CONFLICT,
+                "already_merged",
+                format!(
+                    "{} is already in {}: there is nothing left to merge.",
+                    cr.head_ref, cr.base_ref
+                ),
+            ));
+        }
+    }
     let moved = state
         .store
         .set_closed(
@@ -684,7 +759,23 @@ async fn set_closed(
         }
         Err(e) => return Err(e.into()),
     }
-    let cr = find(&state, &repo, number).await?;
+    let mut cr = find(&state, &repo, number).await?;
+    if !close {
+        // Pushes made while it was closed were not followed: catch up.
+        if let Err(e) = crate::change_requests::sync(
+            &state,
+            &repo,
+            &cr,
+            crate::change_requests::Cause::Catch {
+                actor_id: Some(&user.id),
+            },
+        )
+        .await
+        {
+            tracing::warn!(error = %e, "catching a reopened change request up failed");
+        }
+        cr = find(&state, &repo, number).await?;
+    }
     Ok(Json(detail(&state, &principal, &repo, cr).await?))
 }
 
@@ -798,16 +889,24 @@ pub async fn files(
         }
     };
     let rev = pick(q.revision)?;
+    let latest = revisions.last().is_some_and(|l| l.number == rev.number);
+    // The latest revision is compared with the merge base as it is now (the base may have
+    // moved, or taken in some of the head); an earlier one with the merge base it had.
+    let merge_base = if latest {
+        cr.merge_base_sha.clone()
+    } else {
+        rev.merge_base_sha.clone()
+    };
     let from = match q.since_revision {
         Some(n) => pick(Some(n))?.head_sha,
-        None if rev.merge_base_sha == ZERO => {
+        None if merge_base == ZERO => {
             return Err(ApiError::new(
                 StatusCode::CONFLICT,
                 "unrelated_histories",
                 "The head and base of this revision share no history.",
             ));
         }
-        None => rev.merge_base_sha.clone(),
+        None => merge_base,
     };
     let only = match q.file.as_deref() {
         Some(f) => Some(code::clean_path(Some(f))?),
