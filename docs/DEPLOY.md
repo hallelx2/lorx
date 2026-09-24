@@ -16,7 +16,7 @@ git, bit ──> lorx-relay.halleluyaholudele.workers.dev (Worker, deploy/relay)
 
 **Start it:** `deploy/laptop/lorx-up.sh`.
 - It builds `lorx` (release), writes `~/.config/lorx/lorx.toml` the first time, and starts `lorx serve`, with data in `~/.local/share/lorx` and logs in `~/.local/state/lorx`.
-- It opens a quick tunnel, checks that the tunnel reaches `lorx serve`, and writes the address to the relay's KV as `{ url, published_at }`. It refreshes it every 5 minutes.
+- It opens a quick tunnel, checks that the tunnel reaches `lorx serve`, and writes the address to the relay's KV as `{ url, published_at }`. It refreshes it every 5 minutes, retries a failed refresh every 30 s (each attempt capped at 60 s), and says in its log when the address has expired. On exit it waits for a refresh already under way before withdrawing the address.
 - Every wait fails loudly: the script says "up" only after the relay itself answers.
 - If `lorx serve` or the tunnel dies, the script stops. On exit it withdraws the address.
 - The relay uses an address only if it was refreshed in the last 15 minutes, is a `*.trycloudflare.com` origin, and is not `api.trycloudflare.com`. A laptop that crashed or slept therefore never leaves the relay pointing at a tunnel name that might later be someone else's.
