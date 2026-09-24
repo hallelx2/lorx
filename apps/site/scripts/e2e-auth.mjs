@@ -154,7 +154,7 @@ await page.fill("#rs-email", "anna@lorx.test");
 await page.click("#reset-form button[type=submit]");
 let resetLink;
 for (let i = 0; i < 40 && !resetLink; i++) {
-  resetLink = [...logText.matchAll(/https?:\/\/[^\s"]*\/reset-password\?token=[A-Za-z0-9_-]+/g)].pop()?.[0];
+  resetLink = [...logText.matchAll(/https?:\/\/[^\s"]*\/reset-password#token=[A-Za-z0-9_-]+/g)].pop()?.[0];
   await new Promise((r) => setTimeout(r, 250));
 }
 if (!resetLink) fail("no reset link was mailed");

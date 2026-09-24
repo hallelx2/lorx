@@ -7,7 +7,7 @@
 // - ?return=/path: where to go after signing in (a path on this site);
 // - ?error=<code>: an outcome of "Continue with GitHub";
 // - ?github_token=…&username=…&name=…: finish signing up with GitHub (choose a username);
-// - ?reset=<token>: choose a new password (the link in a reset email, via /reset-password).
+// - #reset=<token>: choose a new password (the link in a reset email, via /reset-password).
 
 import { api, LorxApiError, unwrap } from "@/lib/api";
 import type { PageTimers } from "@/lib/wire-page";
@@ -431,43 +431,53 @@ export default function init({
     }
   });
 
-  // Choose a new password: the reset view, rewritten for the second step. Same markup and
-  // classes as the design's reset form; the token leaves the address bar at once.
-  const resetToken = params.get("reset");
+  // Choose a new password: the second step of a reset, in the reset view. The link in the
+  // email carries the token after `#`, which browsers never send to a server; /reset-password
+  // hands it here as #reset=<token> (an older ?reset= still works). A form of its own, beside
+  // the design's request-a-link form, so either can be shown again.
+  const hashToken = /^#reset=([^&]+)/.exec(location.hash)?.[1];
+  const resetToken = hashToken ? decodeURIComponent(hashToken) : params.get("reset");
   if (resetToken) {
     const clean = new URL(location.href);
     clean.searchParams.delete("reset");
+    clean.hash = "signin";
     history.replaceState(history.state, "", clean);
+    $("#tab-signin")?.click();
     const view = $("[data-reset-view]")!;
+    const heading = view.querySelector("h1")!;
+    const sub = view.querySelector(".sub")!;
+    const requestForm = view.querySelector<HTMLFormElement>("#reset-form")!;
+    const saved = { heading: heading.textContent, sub: sub.textContent };
+    requestForm.insertAdjacentHTML(
+      "afterend",
+      `<form class="form" id="new-password-form" novalidate>
+        <div class="field-wrap">
+          <label class="label" for="np-pw">New password</label>
+          <input class="input" id="np-pw" type="password" required minlength="8" autocomplete="new-password" />
+          <p class="err">Use at least 8 characters.</p>
+        </div>
+        <div class="form-actions">
+          <button type="button" class="btn btn-ghost btn-lg" data-np-cancel>Cancel</button>
+          <button class="btn btn-accent btn-lg" type="submit">Set new password</button>
+        </div>
+      </form>`,
+    );
+    const form = $<HTMLFormElement>("#new-password-form")!;
+    const showSignIn = () => {
+      form.remove();
+      requestForm.hidden = false;
+      heading.textContent = saved.heading;
+      sub.textContent = saved.sub;
+      view.hidden = true;
+      $("[data-signin-view]")!.hidden = false;
+    };
+    requestForm.hidden = true;
+    heading.textContent = "Choose a new password";
+    sub.textContent = "It replaces your old one, and signs you out everywhere else.";
     $("[data-signin-view]")!.hidden = true;
     view.hidden = false;
-    view.querySelector("h1")!.textContent = "Choose a new password";
-    view.querySelector(".sub")!.textContent =
-      "It replaces your old one, and signs you out everywhere else.";
-    // A fresh copy: the request-a-link handler stays on the original.
-    const original = view.querySelector<HTMLFormElement>("form")!;
-    const form = original.cloneNode(true) as HTMLFormElement;
-    original.replaceWith(form);
-    form.id = "new-password-form";
-    form.querySelector(".field-wrap")!.outerHTML = `<div class="field-wrap">
-        <label class="label" for="np-pw">New password</label>
-        <input class="input" id="np-pw" type="password" required minlength="8" autocomplete="new-password" />
-        <p class="err">Use at least 8 characters.</p>
-      </div>`;
-    const submit = form.querySelector<HTMLButtonElement>(
-      "button[type=submit]",
-    )!;
-    submit.textContent = "Set new password";
-    const back = form.querySelector<HTMLButtonElement>("[data-back-signin]");
-    // A clone drops the listener that would reopen sign-in with a half-finished reset.
-    const cancel = back?.cloneNode(true) as HTMLButtonElement | undefined;
-    if (back && cancel) {
-      back.replaceWith(cancel);
-      cancel.addEventListener("click", () => {
-        location.href = "/register#signin";
-      });
-    }
     $<HTMLInputElement>("#np-pw")!.focus();
+    form.querySelector("[data-np-cancel]")!.addEventListener("click", showSignIn);
     form.addEventListener("submit", async (e) => {
       e.preventDefault();
       if (!validate(form)) return;
@@ -475,25 +485,19 @@ export default function init({
       try {
         unwrap(
           await api().POST("/api/v1/auth/password/reset", {
-            body: {
-              token: resetToken,
-              password: $<HTMLInputElement>("#np-pw")!.value,
-            },
+            body: { token: resetToken, password: $<HTMLInputElement>("#np-pw")!.value },
           }),
         );
+        showSignIn();
         toast("Password changed. Sign in with your new password.");
-        view.hidden = true;
-        $("[data-signin-view]")!.hidden = false;
         $("#s-email")?.focus();
       } catch (err) {
         busy(form, false);
         if (err instanceof LorxApiError && err.fields.password) {
           fieldError($<HTMLInputElement>("#np-pw"), err.fields.password);
-        } else if (
-          err instanceof LorxApiError &&
-          err.code === "invalid_token"
-        ) {
-          location.href = "/register?error=reset_expired#signin";
+        } else if (err instanceof LorxApiError && err.code === "invalid_token") {
+          showSignIn();
+          toast(GITHUB_ERRORS.reset_expired);
         } else {
           toast(message(err));
         }

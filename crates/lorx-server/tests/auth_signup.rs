@@ -465,7 +465,7 @@ async fn reset_link(server: &TestServer, email: &str) -> String {
     let url = mail
         .text
         .split_whitespace()
-        .find(|w| w.contains("/reset-password?token="))
+        .find(|w| w.contains("/reset-password#token="))
         .expect("link")
         .to_owned();
     url.split("token=").nth(1).unwrap().to_owned()

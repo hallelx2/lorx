@@ -241,7 +241,9 @@ pub mod templates {
     const INK: &str = "#1e1e1e"; // --fg
     const MUTED: &str = "#606f74"; // --muted
     const BORDER: &str = "#e2ecec"; // --border
-    const ACCENT: &str = "#008d51"; // --accent, Lorx green
+    // --accent is #008d51 (4.26:1 on white), under WCAG AA's 4.5:1 for text: mail uses the
+    // same green one step darker (5.42:1), for the button label and links alike.
+    const ACCENT: &str = "#007a46";
     const TINT: &str = "#eef9f4"; // --tint, mint panels
     const TINT_EDGE: &str = "#cfe9dc";
     const PAGE: &str = "#f3f6f5";
@@ -249,6 +251,14 @@ pub mod templates {
     const SANS: &str =
         "-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif";
     const MONO: &str = "ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace";
+
+    /// Font properties spelled out: Outlook's Word engine drops the `font:` shorthand, and with
+    /// it the size and line height.
+    fn font(weight: u16, size: u16, line: &str, family: &str) -> String {
+        format!(
+            "font-family:{family};font-size:{size}px;font-weight:{weight};line-height:{line};mso-line-height-rule:exactly;"
+        )
+    }
 
     fn escape(s: &str) -> String {
         s.replace('&', "&amp;")
@@ -264,11 +274,13 @@ pub mod templates {
     }
 
     fn p(html: &str) -> String {
-        format!(r#"<p style="margin:0 0 16px;font:400 15px/1.6 {SANS};color:{INK};">{html}</p>"#)
+        let f = font(400, 15, "24px", SANS);
+        format!(r#"<p style="margin:0 0 16px;{f}color:{INK};">{html}</p>"#)
     }
 
     fn small(html: &str) -> String {
-        format!(r#"<p style="margin:0 0 12px;font:400 13px/1.55 {SANS};color:{MUTED};">{html}</p>"#)
+        let f = font(400, 13, "20px", SANS);
+        format!(r#"<p style="margin:0 0 12px;{f}color:{MUTED};">{html}</p>"#)
     }
 
     fn link(href: &str, label: &str) -> String {
@@ -280,14 +292,18 @@ pub mod templates {
     }
 
     /// A button made of a table (it shows with images off), with its link written out below.
+    /// The padding sits on the cell, not the link: Outlook ignores padding on links, and the
+    /// whole green area should be the button.
     fn button(href: &str, label: &str) -> String {
         let h = escape(href);
+        let label_font = font(600, 15, "20px", SANS);
+        let note_font = font(400, 12, "18px", SANS);
         format!(
             r#"<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:8px 0 12px;"><tr>
-<td bgcolor="{ACCENT}" style="border-radius:999px;background:{ACCENT};">
-<a href="{h}" style="display:inline-block;padding:12px 22px;font:600 15px/1 {SANS};color:#ffffff;text-decoration:none;border-radius:999px;">{}</a>
+<td bgcolor="{ACCENT}" style="border-radius:999px;background:{ACCENT};padding:12px 24px;">
+<a href="{h}" style="display:block;{label_font}color:#ffffff;text-decoration:none;">{}</a>
 </td></tr></table>
-<p style="margin:0 0 20px;font:400 12px/1.5 {SANS};color:{MUTED};word-break:break-all;">Or open this link: <a href="{h}" style="color:{MUTED};">{h}</a></p>"#,
+<p style="margin:0 0 20px;{note_font}color:{MUTED};word-break:break-all;">Or open this link: <a href="{h}" style="color:{MUTED};">{h}</a></p>"#,
             escape(label)
         )
     }
@@ -297,8 +313,9 @@ pub mod templates {
         format!(
             r#"<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:4px 0 20px;"><tr>
 <td align="center" bgcolor="{TINT}" style="background:{TINT};border:1px solid {TINT_EDGE};border-radius:12px;padding:18px 12px;">
-<span style="font:600 30px/1.2 {MONO};letter-spacing:8px;color:{INK};">{}</span>
+<span style="{}letter-spacing:8px;color:{INK};">{}</span>
 </td></tr></table>"#,
+            font(600, 30, "36px", MONO),
             escape(code)
         )
     }
@@ -311,7 +328,8 @@ pub mod templates {
             .map(|(i, t)| {
                 let line = if i == 0 { "0" } else { "1px solid" };
                 format!(
-                    r#"<tr><td style="padding:8px 12px;border-top:{line} {BORDER};font:500 13px/1.4 {MONO};color:{INK};">{}</td></tr>"#,
+                    r#"<tr><td style="padding:8px 12px;border-top:{line} {BORDER};{}color:{INK};">{}</td></tr>"#,
+                    font(500, 13, "18px", MONO),
                     escape(t)
                 )
             })
@@ -342,31 +360,51 @@ pub mod templates {
 <div style="display:none;max-height:0;max-width:0;overflow:hidden;opacity:0;mso-hide:all;">{pre}{pad}</div>
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="{PAGE}" style="background:{PAGE};">
 <tr><td align="center" style="padding:32px 16px 40px;">
+<!--[if mso]><table role="presentation" width="520" cellpadding="0" cellspacing="0" border="0"><tr><td><![endif]-->
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:520px;">
-<tr><td style="padding:0 4px 18px;">
-<a href="{site}" style="text-decoration:none;"><img src="{site}/press/lorx-logo-email.png" width="120" height="32" alt="Lorx" style="display:block;border:0;outline:none;height:32px;width:120px;font:600 22px {SANS};color:{INK};"></a>
-</td></tr>
-<tr><td bgcolor="{WHITE}" style="background:{WHITE};border:1px solid {BORDER};border-radius:16px;padding:32px 32px 20px;">
-<h1 style="margin:0 0 18px;font:600 22px/1.3 {SANS};color:{INK};letter-spacing:-0.2px;">{title_e}</h1>
+<tr><td bgcolor="{WHITE}" style="background:{WHITE};border:1px solid {BORDER};border-radius:16px;padding:28px 32px 20px;">
+<a href="{site}" style="text-decoration:none;"><img src="{site}/press/lorx-logo-email.png" width="120" height="32" alt="Lorx" style="display:block;border:0;outline:none;height:32px;width:120px;margin:0 0 24px;{logo_font}color:{INK};"></a>
+<h1 style="margin:0 0 18px;{h1_font}color:{INK};">{title_e}</h1>
 {body}
 </td></tr>
-<tr><td style="padding:18px 8px 0;font:400 12px/1.6 {SANS};color:{MUTED};">
+<tr><td style="padding:18px 8px 0;{foot_font}color:{MUTED};">
 {why}<br>
 <a href="{site}" style="color:{MUTED};text-decoration:underline;">{host}</a> &middot; Lorx, the code forge
 </td></tr>
 </table>
+<!--[if mso]></td></tr></table><![endif]-->
 </td></tr>
 </table>
 </body>
 </html>"#,
             title_e = escape(title),
             pre = escape(preheader),
+            logo_font = font(600, 22, "32px", SANS),
+            h1_font = font(600, 22, "29px", SANS),
+            foot_font = font(400, 12, "19px", SANS),
         )
     }
 
+    /// The greeting's name, unless it could pass for a link: anyone can sign up with any
+    /// address, and a name like "verify at evil.example" would arrive as a link in the
+    /// recipient's own mail.
+    fn greeting(name: &str) -> String {
+        let looks_like_link = name.contains("://")
+            || name.contains("www")
+            || name
+                .split_whitespace()
+                .any(|w| w.contains('.') && w.len() > 3 && !w.ends_with('.'));
+        if name.trim().is_empty() || looks_like_link {
+            "Hi,".into()
+        } else {
+            format!("Hi {},", name.trim())
+        }
+    }
+
     pub fn signup_code(to: &str, name: &str, code: &str, minutes: i64, web: &str) -> Email {
+        let hello = greeting(name);
         let body = [
-            p(&format!("Hi {},", escape(name))),
+            p(&escape(&hello)),
             p("Enter this code to finish creating your Lorx account:"),
             code_panel(code),
             small(&format!(
@@ -378,7 +416,7 @@ pub mod templates {
             to: to.into(),
             subject: format!("{code} is your Lorx code"),
             text: format!(
-                "Hi {name},\n\nYour code to finish creating your Lorx account is {code}. It works for {minutes} minutes.\n\nIf you didn't sign up, ignore this email: no account is created without the code.\n"
+                "{hello}\n\nYour code to finish creating your Lorx account is {code}. It works for {minutes} minutes.\n\nIf you didn't sign up, ignore this email: no account is created without the code.\n"
             ),
             html: Some(page(
                 web,
@@ -575,9 +613,39 @@ pub mod templates {
                         .strip_prefix(WEB)
                         .unwrap_or_else(|| panic!("{l} leaves the site"));
                     let page = path.split('?').next().unwrap();
+                    // The reset token rides in the fragment; the page is /reset-password.
+                    let page = if page.starts_with("/reset-password#token=") {
+                        "/reset-password"
+                    } else {
+                        page
+                    };
                     assert!(served.contains(&page), "{:?} links to {l}", e.subject);
                 }
             }
+        }
+
+        #[test]
+        fn the_logo_the_emails_load_is_one_the_site_serves() {
+            let logo = concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../apps/site/public/press/lorx-logo-email.png"
+            );
+            assert!(std::path::Path::new(logo).exists(), "{logo}");
+        }
+
+        #[test]
+        fn a_name_that_could_pass_for_a_link_is_not_repeated() {
+            for name in [
+                "verify at evil.example",
+                "https://x.io",
+                "www bank",
+                "go to paypal.com now",
+            ] {
+                let e = signup_code("a@x.io", name, "111111", 15, WEB);
+                assert!(e.text.starts_with("Hi,\n"), "{name}: {}", e.text);
+            }
+            let e = signup_code("a@x.io", "Anna Okafor", "111111", 15, WEB);
+            assert!(e.text.starts_with("Hi Anna Okafor,"));
         }
 
         #[test]
@@ -607,7 +675,7 @@ pub mod templates {
                     "password-reset",
                     password_reset(
                         "a@x.io",
-                        &format!("{web}/reset-password?token=Qm9vZ2llLXRva2VuLWV4YW1wbGU"),
+                        &format!("{web}/reset-password#token=Qm9vZ2llLXRva2VuLWV4YW1wbGU"),
                         30,
                         &web,
                     ),
@@ -645,6 +713,7 @@ pub mod templates {
                 );
                 assert!(!html.contains(".svg"), "Gmail shows no SVG");
                 assert!(!html.contains("oklch"), "Gmail does not know oklch");
+                assert!(!html.contains("font:"), "Outlook drops the font shorthand");
                 assert!(html.contains("lorx-logo-email.png"));
                 assert!(html.contains(r#"alt="Lorx""#));
                 assert!(html.len() < 100_000, "Gmail clips messages over 102 KB");

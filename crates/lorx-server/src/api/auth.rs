@@ -929,7 +929,8 @@ pub async fn password_forgot(
                 ctx.ip.as_deref(),
             )
             .await?;
-        let link = format!("{}/reset-password?token={token}", state.config.web_base());
+        // After `#`: browsers never send the fragment to a server, so the token reaches no log.
+        let link = format!("{}/reset-password#token={token}", state.config.web_base());
         send_later(
             &state,
             templates::password_reset(&addr.address, &link, ttl / 60, &state.config.web_base()),
