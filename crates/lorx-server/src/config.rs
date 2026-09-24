@@ -194,13 +194,71 @@ impl Default for RepoConfig {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct MailConfig {
     pub provider: MailProvider,
     /// The From header, e.g. `Lorx <noreply@lorx.example.com>`.
     pub from: String,
     pub resend_api_key: Option<String>,
+    /// For `provider = "smtp"`: a mailbox's outgoing server.
+    pub smtp: Option<SmtpConfig>,
+}
+
+/// An SMTP server to send through, e.g. a hosted mailbox (Hostinger: `smtp.hostinger.com`,
+/// port 465, the mailbox's address and password).
+#[derive(Clone, Serialize, Deserialize)]
+pub struct SmtpConfig {
+    pub host: String,
+    /// 465 (TLS from the start) by default; 587 upgrades with STARTTLS.
+    #[serde(default = "default_smtp_port")]
+    pub port: u16,
+    pub username: String,
+    pub password: String,
+    /// `tls` (implicit TLS), `starttls`, or `none` (only for a server on this machine).
+    /// Unset: `tls` on port 465, `starttls` otherwise.
+    #[serde(default)]
+    pub security: Option<SmtpSecurity>,
+}
+
+/// Never shows the API key.
+impl std::fmt::Debug for MailConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MailConfig")
+            .field("provider", &self.provider)
+            .field("from", &self.from)
+            .field(
+                "resend_api_key",
+                &self.resend_api_key.as_ref().map(|_| "<redacted>"),
+            )
+            .field("smtp", &self.smtp)
+            .finish()
+    }
+}
+
+fn default_smtp_port() -> u16 {
+    465
+}
+
+/// Never shows the password (configs get logged when they fail to load).
+impl std::fmt::Debug for SmtpConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SmtpConfig")
+            .field("host", &self.host)
+            .field("port", &self.port)
+            .field("username", &self.username)
+            .field("password", &"<redacted>")
+            .field("security", &self.security)
+            .finish()
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SmtpSecurity {
+    Tls,
+    Starttls,
+    None,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -209,6 +267,8 @@ pub enum MailProvider {
     /// Write mail to the log (the default until a provider is configured).
     Log,
     Resend,
+    /// Any SMTP server, e.g. a hosted mailbox (see `mail.smtp`).
+    Smtp,
 }
 
 impl Default for AuthConfig {
@@ -247,6 +307,7 @@ impl Default for MailConfig {
             provider: MailProvider::Log,
             from: "Lorx <noreply@localhost>".into(),
             resend_api_key: None,
+            smtp: None,
         }
     }
 }

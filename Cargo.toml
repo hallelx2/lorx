@@ -30,6 +30,7 @@ flate2 = "1"
 futures-util = "0.3"
 hex = "0.4"
 keyring = "4"
+lettre = { version = "0.11.23", default-features = false, features = ["builder", "smtp-transport", "hostname", "pool", "tokio1-rustls-tls"] }
 hmac = "0.13"
 nix = { version = "0.31", default-features = false, features = ["signal", "socket", "user", "fs"] }
 opentelemetry = "0.33"
