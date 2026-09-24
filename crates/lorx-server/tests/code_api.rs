@@ -540,7 +540,9 @@ async fn edge_case_diffs_match_git() {
     f.work.run(&["push", "-q", "origin", "main"]);
     for file in ["one.txt", "crlf.txt"] {
         // Raw output: `run` trims, which would take the last line's \r with it.
-        let out = f.work.output(&["show", "--format=", "-U3", &sha, "--", file]);
+        let out = f
+            .work
+            .output(&["show", "--format=", "-U3", &sha, "--", file]);
         let patch = String::from_utf8_lossy(&out.stdout).into_owned();
         let want: Vec<String> = patch
             .trim_end_matches('\n')

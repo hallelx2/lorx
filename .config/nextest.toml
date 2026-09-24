@@ -1,3 +1,6 @@
+# Setup scripts are stable in use but still gated behind this flag in nextest.
+experimental = ["setup-scripts"]
+
 # cargo nextest runs every test in its own process, many at once. The timing tests measure
 # how long answers take, so each claims every test slot and runs alone, with no password
 # hashing beside it.
@@ -14,3 +17,13 @@ slow-timeout = { period = "60s", terminate-after = 4 }
 [[profile.default.overrides]]
 filter = "binary(code_api) & test(a_ten_thousand_file_tree_lists_quickly)"
 threads-required = "num-test-threads"
+
+# Tests that run git against a server need the `lorx` binary as the receive hooks. lorx-server's
+# tests get the one cargo built with them; everyone else's is built once, before the run.
+[scripts.setup.lorx-hook-program]
+command = "scripts/nextest-build-lorx.sh"
+slow-timeout = { period = "60s", terminate-after = 20 }
+
+[[profile.default.scripts]]
+filter = "not package(lorx-server)"
+setup = "lorx-hook-program"
