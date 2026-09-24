@@ -1,0 +1,13 @@
+# lorx-relay: the fixed public address for a Lorx server running behind a quick tunnel
+# (HAL-1527). Deploy: npx wrangler deploy. Secret: npx wrangler secret put RELAY_KEY.
+name = "lorx-relay"
+main = "src/index.js"
+compatibility_date = "2026-09-01"
+workers_dev = true
+
+[[kv_namespaces]]
+binding = "RELAY"
+id = "947694f395f840df80509fdfccf4e385"
+
+[observability]
+enabled = true

@@ -51,10 +51,14 @@ async function forward(request: NextRequest, { params }: { params: Promise<{ pat
   const headers = new Headers();
   request.headers.forEach((value, key) => {
     const k = key.toLowerCase();
-    if (!DROP.has(k) && k !== "x-forwarded-for" && k !== "x-real-ip" && k !== "forwarded") headers.set(key, value);
+    if (!DROP.has(k) && !["x-forwarded-for", "x-real-ip", "forwarded", "x-lorx-relay-key"].includes(k)) headers.set(key, value);
   });
   const client = clientAddress(request.headers.get("x-forwarded-for"), trustedHops());
   if (client) headers.set("x-forwarded-for", client);
+  // Behind the lorx-relay Worker (deploy/relay), this proves the address above came from this
+  // site; the relay ignores forwarded addresses from anyone else.
+  const relayKey = process.env.LORX_RELAY_KEY;
+  if (relayKey) headers.set("x-lorx-relay-key", relayKey);
   const hasBody = !["GET", "HEAD"].includes(request.method);
   const connect = new AbortController();
   const timer = setTimeout(() => connect.abort(), CONNECT_TIMEOUT_MS);
