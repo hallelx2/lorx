@@ -146,7 +146,30 @@ const exited = await new Promise((r) => bit.on("exit", r));
 if (exited !== 0 || !bitOut.includes("Signed in as anna")) fail(`bit auth login did not finish:\n${bitOut}`);
 step("bit auth login, approved on /device with the password; the forged address was ignored");
 
-// 5. The API stops answering: the proxy says so in the API's error shape, and app pages show
+// 5. Forgot the password: the emailed link opens the reset step, and the new password works.
+await page.goto(`${SITE}/register#signin`);
+await page.waitForSelector('#main[data-behaviors="ready"]');
+await page.click("[data-forgot]");
+await page.fill("#rs-email", "anna@lorx.test");
+await page.click("#reset-form button[type=submit]");
+let resetLink;
+for (let i = 0; i < 40 && !resetLink; i++) {
+  resetLink = [...logText.matchAll(/https?:\/\/[^\s"]*\/reset-password#token=[A-Za-z0-9_-]+/g)].pop()?.[0];
+  await new Promise((r) => setTimeout(r, 250));
+}
+if (!resetLink) fail("no reset link was mailed");
+await page.goto(resetLink);
+await page.waitForSelector("#np-pw", { timeout: 10000 }).catch(() => fail(`the reset link opened ${page.url()}, not the reset step`));
+await page.fill("#np-pw", "an even better passphrase");
+await page.click("#new-password-form button[type=submit]");
+await page.waitForSelector("[data-signin-view]:not([hidden])", { timeout: 10000 }).catch(() => fail("setting the new password did not return to sign-in"));
+await page.fill("#s-email", "anna@lorx.test");
+await page.fill("#s-pw", "an even better passphrase");
+await page.click("#signin-form .btn-dark, #signin-form button[type=submit]");
+await page.waitForURL(`${SITE}/dashboard`, { timeout: 10000 }).catch(() => fail(`signing in with the new password landed on ${page.url()}`));
+step("forgot password: the emailed link sets a new one, and it signs in");
+
+// 6. The API stops answering: the proxy says so in the API's error shape, and app pages show
 // the design's 500 screen, not Next's.
 api.kill();
 await new Promise((r) => api.on("exit", r));

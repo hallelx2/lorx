@@ -31,7 +31,7 @@ async function check(name, fn) {
   page.on("pageerror", (e) => errors.push(`${name}: ${e}`));
   // an intentional 404 makes the browser log the document's own status; that one is expected
   // and a check that expects the API to refuse something sees the browser log that response
-  page.on("console", (m) => m.type() === "error" && !(name.includes("404") && /status of 404/.test(m.text())) && !(/refused/.test(name) && /status of 401/.test(m.text())) && errors.push(`${name}: ${m.text()}`));
+  page.on("console", (m) => m.type() === "error" && !(name.includes("404") && /status of 404/.test(m.text())) && !(/refused/.test(name) && /status of 401/.test(m.text())) && !(/reset link \(expired\)/.test(name) && /status of 400/.test(m.text())) && !(/choose a new password/.test(name) && /status of 422/.test(m.text())) && errors.push(`${name}: ${m.text()}`));
   try {
     await fn(page);
     console.log(`PASS ${name}`);
@@ -183,6 +183,48 @@ for (const evil of ["//evil.example/steal", "/.//evil.example/steal", "/a/..//ev
     await page.waitForURL(`${BASE}/dashboard`, { timeout: 5000 });
   });
 }
+
+await check("reset link: choose a new password, then sign in", async (page) => {
+  await page.goto(`${BASE}/reset-password#token=stub-good`);
+  await page.waitForURL((u) => u.pathname === "/register", { timeout: 5000 });
+  await ready(page);
+  await page.locator("#np-pw").waitFor({ timeout: 5000 });
+  expectEq(new URL(page.url()).hash, "#signin", "token left the address bar");
+  expectEq(await page.locator("[data-reset-view] h1").textContent(), "Choose a new password", "heading");
+  await page.fill("#np-pw", "short");
+  await page.locator("#new-password-form [type=submit]").click();
+  expectEq(await page.locator("#np-pw").getAttribute("aria-invalid"), "true", "short password flagged");
+  await page.fill("#np-pw", "a much better passphrase");
+  await page.locator("#new-password-form [type=submit]").click();
+  expectEq(await toastText(page), "Password changed. Sign in with your new password.", "toast");
+  expectEq(await page.locator("[data-signin-view]").isVisible(), true, "back on sign-in");
+  // The design's request-a-link step still works afterwards.
+  await page.click("[data-forgot]");
+  expectEq(await page.locator("[data-reset-view] h1").textContent(), "Reset your password", "request step restored");
+  expectEq(await page.locator("#rs-email").isVisible(), true, "email field back");
+});
+
+await check("reset link: an old ?token= link still works, and Cancel returns to sign-in", async (page) => {
+  await page.goto(`${BASE}/reset-password?token=stub-good`);
+  await page.waitForURL((u) => u.pathname === "/register", { timeout: 5000 });
+  await ready(page);
+  await page.locator("#np-pw").waitFor({ timeout: 5000 });
+  await page.click("[data-np-cancel]");
+  expectEq(await page.locator("[data-signin-view]").isVisible(), true, "sign-in shown");
+  expectEq(await page.locator("#new-password-form").count(), 0, "new-password form gone");
+});
+
+await check("reset link (expired): says so", async (page) => {
+  await page.goto(`${BASE}/reset-password#token=stub-used`);
+  await page.waitForURL((u) => u.pathname === "/register", { timeout: 5000 });
+  await ready(page);
+  await page.locator("#np-pw").waitFor({ timeout: 5000 });
+  await page.fill("#np-pw", "a much better passphrase");
+  await page.locator("#new-password-form [type=submit]").click();
+  const t = await toastText(page);
+  if (!t.startsWith("That reset link has expired")) throw new Error(`toast: ${t}`);
+  expectEq(await page.locator("[data-signin-view]").isVisible(), true, "back on sign-in");
+});
 
 await check("unknown URLs get the design's 404 in the app shell", async (page) => {
   const res = await page.goto(`${BASE}/lorx/lorx/blob/main/nope`);

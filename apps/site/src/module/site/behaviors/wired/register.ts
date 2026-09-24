@@ -6,7 +6,8 @@
 // Deep links: #signin, ?plan=, ?type= (as the design), plus
 // - ?return=/path: where to go after signing in (a path on this site);
 // - ?error=<code>: an outcome of "Continue with GitHub";
-// - ?github_token=…&username=…&name=…: finish signing up with GitHub (choose a username).
+// - ?github_token=…&username=…&name=…: finish signing up with GitHub (choose a username);
+// - #reset=<token>: choose a new password (the link in a reset email, via /reset-password).
 
 import { api, LorxApiError, unwrap } from "@/lib/api";
 import type { PageTimers } from "@/lib/wire-page";
@@ -17,11 +18,14 @@ const GITHUB_ERRORS: Record<string, string> = {
   github_denied: "GitHub sign-in was cancelled.",
   github_email_exists:
     "Your GitHub email already has a Lorx account. Sign in with your password, then link GitHub in account settings.",
-  github_no_verified_email: "Verify your email address on GitHub first, then try again.",
+  github_no_verified_email:
+    "Verify your email address on GitHub first, then try again.",
   github_failed: "GitHub sign-in failed. Try again.",
   github_unreachable: "Couldn't reach GitHub. Try again in a moment.",
   account_disabled: "That account is disabled.",
   signup_closed: "This server creates accounts by invitation only.",
+  reset_expired:
+    'That reset link has expired or was already used. Choose "Forgot password?" to get a new one.',
 };
 
 /**
@@ -36,7 +40,8 @@ function returnPath(params: URLSearchParams): string {
     const u = new URL(r, location.origin);
     // The parser also collapses dot segments, so `/.//evil.example` has this origin but the
     // path `//evil.example`, which is protocol-relative again once navigated to.
-    if (u.origin === location.origin && !u.pathname.startsWith("//")) return `${u.pathname}${u.search}${u.hash}`;
+    if (u.origin === location.origin && !u.pathname.startsWith("//"))
+      return `${u.pathname}${u.search}${u.hash}`;
   } catch {
     // not a URL at all
   }
@@ -45,7 +50,9 @@ function returnPath(params: URLSearchParams): string {
 
 function message(e: unknown): string {
   if (e instanceof LorxApiError) {
-    return e.code === "rate_limited" ? "Too many attempts. Wait a moment and try again." : e.message;
+    return e.code === "rate_limited"
+      ? "Too many attempts. Wait a moment and try again."
+      : e.message;
   }
   return "Something went wrong. Check your connection and try again.";
 }
@@ -58,12 +65,21 @@ function fieldError(input: HTMLInputElement | null, text: string) {
   }
   input.setCustomValidity(text);
   input.reportValidity();
-  input.addEventListener("input", () => input.setCustomValidity(""), { once: true });
+  input.addEventListener("input", () => input.setCustomValidity(""), {
+    once: true,
+  });
 }
 
-export default function init({ setTimeout, setInterval, clearInterval }: PageTimers) {
-  const $ = <T extends Element = HTMLElement>(s: string) => document.querySelector<T>(s);
-  const $$ = <T extends Element = HTMLElement>(s: string) => [...document.querySelectorAll<T>(s)];
+export default function init({
+  setTimeout,
+  setInterval,
+  clearInterval,
+}: PageTimers) {
+  const $ = <T extends Element = HTMLElement>(s: string) =>
+    document.querySelector<T>(s);
+  const $$ = <T extends Element = HTMLElement>(s: string) => [
+    ...document.querySelectorAll<T>(s),
+  ];
   const params = new URLSearchParams(location.search);
   const goBack = returnPath(params);
 
@@ -74,10 +90,13 @@ export default function init({ setTimeout, setInterval, clearInterval }: PageTim
   });
   const plan = params.get("plan");
   if (plan) {
-    const r = $<HTMLInputElement>(`input[name="plan"][value="${CSS.escape(plan)}"]`);
+    const r = $<HTMLInputElement>(
+      `input[name="plan"][value="${CSS.escape(plan)}"]`,
+    );
     if (r) r.checked = true;
   }
-  if (params.get("type") === "team") $<HTMLInputElement>('input[name="type"][value="team"]')!.checked = true;
+  if (params.get("type") === "team")
+    $<HTMLInputElement>('input[name="type"][value="team"]')!.checked = true;
   const githubError = params.get("error");
   if (githubError) {
     $("#tab-signin")?.click();
@@ -90,7 +109,9 @@ export default function init({ setTimeout, setInterval, clearInterval }: PageTim
   const syncType = () => {
     company.hidden = kind() !== "team";
   };
-  $$('input[name="type"]').forEach((r) => r.addEventListener("change", syncType));
+  $$('input[name="type"]').forEach((r) =>
+    r.addEventListener("change", syncType),
+  );
   syncType();
 
   // password reveal + strength
@@ -116,7 +137,13 @@ export default function init({ setTimeout, setInterval, clearInterval }: PageTim
     if (!v) s = 0;
     else if (v.length < 8) s = Math.min(s, 1) || 1;
     meter.dataset.s = String(s);
-    lbl.textContent = ["Use 8+ characters with a mix of letters, numbers and symbols.", "Weak password", "Fair password", "Good password", "Strong password"][s];
+    lbl.textContent = [
+      "Use 8+ characters with a mix of letters, numbers and symbols.",
+      "Weak password",
+      "Fair password",
+      "Good password",
+      "Strong password",
+    ][s];
   });
 
   const inputs = {
@@ -131,8 +158,14 @@ export default function init({ setTimeout, setInterval, clearInterval }: PageTim
   const steps = $$<HTMLFormElement>("[data-step]");
   const bars = $$("[data-p]");
   const titles = [
-    ["Create your Lorx account", "It takes a minute. Then add Lorx as a remote and push."],
-    ["Where should Lorx run?", "You can move between self-hosted and Cloud later with a mirror push."],
+    [
+      "Create your Lorx account",
+      "It takes a minute. Then add Lorx as a remote and push.",
+    ],
+    [
+      "Where should Lorx run?",
+      "You can move between self-hosted and Cloud later with a mirror push.",
+    ],
     ["Verify your email", "One last step to secure your account."],
   ];
   let cur = 1;
@@ -167,10 +200,16 @@ export default function init({ setTimeout, setInterval, clearInterval }: PageTim
     }
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
-  $$("[data-back]").forEach((b) => b.addEventListener("click", () => go(cur - 1)));
+  $$("[data-back]").forEach((b) =>
+    b.addEventListener("click", () => go(cur - 1)),
+  );
 
   const busy = (form: HTMLFormElement, on: boolean) => {
-    form.querySelectorAll<HTMLButtonElement>("button[type=submit], button:not([type])").forEach((b) => (b.disabled = on));
+    form
+      .querySelectorAll<HTMLButtonElement>(
+        "button[type=submit], button:not([type])",
+      )
+      .forEach((b) => (b.disabled = on));
   };
 
   // GitHub sign-up: choose a username, then finish (no email or password: GitHub vouched).
@@ -186,12 +225,17 @@ export default function init({ setTimeout, setInterval, clearInterval }: PageTim
       if (field) field.hidden = true;
       if (hide) hide.required = false;
     }
-    $<HTMLElement>(".strength")?.closest<HTMLElement>(".field")?.setAttribute("hidden", "");
-    $$<HTMLInputElement>('input[name="type"]').forEach((r) => r.closest<HTMLElement>("label")?.setAttribute("hidden", ""));
+    $<HTMLElement>(".strength")
+      ?.closest<HTMLElement>(".field")
+      ?.setAttribute("hidden", "");
+    $$<HTMLInputElement>('input[name="type"]').forEach((r) =>
+      r.closest<HTMLElement>("label")?.setAttribute("hidden", ""),
+    );
     if (inputs.name) inputs.name.value = params.get("name") ?? "";
     if (inputs.username) inputs.username.value = params.get("username") ?? "";
     $("[data-step-title]")!.textContent = "Choose your username";
-    $("[data-step-sub]")!.textContent = "GitHub verified your email. Pick how you'll appear on Lorx.";
+    $("[data-step-sub]")!.textContent =
+      "GitHub verified your email. Pick how you'll appear on Lorx.";
   }
 
   const signup = async (form: HTMLFormElement) => {
@@ -203,7 +247,8 @@ export default function init({ setTimeout, setInterval, clearInterval }: PageTim
             kind: kind(),
             name: inputs.name!.value.trim(),
             username: inputs.username!.value.trim(),
-            team_name: kind() === "team" ? inputs.team_name!.value.trim() : null,
+            team_name:
+              kind() === "team" ? inputs.team_name!.value.trim() : null,
             email: inputs.email!.value.trim(),
             password: inputs.password!.value,
             plan: $<HTMLInputElement>('input[name="plan"]:checked')!.value,
@@ -217,7 +262,8 @@ export default function init({ setTimeout, setInterval, clearInterval }: PageTim
         go(1);
         const fields = e.fields;
         const [first] = Object.entries(fields);
-        if (first) fieldError(inputs[first[0] as keyof typeof inputs] ?? null, first[1]);
+        if (first)
+          fieldError(inputs[first[0] as keyof typeof inputs] ?? null, first[1]);
         else toast(e.message);
       } else {
         toast(message(e));
@@ -232,7 +278,11 @@ export default function init({ setTimeout, setInterval, clearInterval }: PageTim
     try {
       unwrap(
         await api().POST("/api/v1/auth/github/complete", {
-          body: { token: githubToken!, username: inputs.username!.value.trim(), name: inputs.name!.value.trim() || null },
+          body: {
+            token: githubToken!,
+            username: inputs.username!.value.trim(),
+            name: inputs.name!.value.trim() || null,
+          },
         }),
       );
       location.href = goBack;
@@ -240,7 +290,10 @@ export default function init({ setTimeout, setInterval, clearInterval }: PageTim
       if (e instanceof LorxApiError && e.code === "validation_failed") {
         const fields = e.fields;
         const [first] = Object.entries(fields);
-        fieldError(first ? (inputs[first[0] as keyof typeof inputs] ?? null) : null, first ? first[1] : e.message);
+        fieldError(
+          first ? (inputs[first[0] as keyof typeof inputs] ?? null) : null,
+          first ? first[1] : e.message,
+        );
       } else {
         toast(message(e));
       }
@@ -253,10 +306,16 @@ export default function init({ setTimeout, setInterval, clearInterval }: PageTim
     const code = otp.map((i) => i.value).join("");
     busy(form, true);
     try {
-      unwrap(await api().POST("/api/v1/auth/verify-email", { body: { email: inputs.email!.value.trim(), code } }));
+      unwrap(
+        await api().POST("/api/v1/auth/verify-email", {
+          body: { email: inputs.email!.value.trim(), code },
+        }),
+      );
       $("[data-name]")!.textContent = inputs.name!.value.trim();
       $("[data-plan-name]")!.textContent =
-        $<HTMLInputElement>('input[name="plan"]:checked')!.value === "cloud" ? "Lorx Cloud waitlist" : "self-hosted";
+        $<HTMLInputElement>('input[name="plan"]:checked')!.value === "cloud"
+          ? "Lorx Cloud waitlist"
+          : "self-hosted";
       $("[data-step-wrap]")!.hidden = true;
       $("[data-done]")!.hidden = false;
       clearInterval(timerId);
@@ -298,7 +357,10 @@ export default function init({ setTimeout, setInterval, clearInterval }: PageTim
       if (e.key === "Backspace" && !i.value && otp[k - 1]) otp[k - 1].focus();
     });
     i.addEventListener("paste", (e) => {
-      const d = (e.clipboardData?.getData("text").match(/\d/g) || []).slice(0, 6);
+      const d = (e.clipboardData?.getData("text").match(/\d/g) || []).slice(
+        0,
+        6,
+      );
       if (!d.length) return;
       e.preventDefault();
       d.forEach((v, j) => {
@@ -324,10 +386,16 @@ export default function init({ setTimeout, setInterval, clearInterval }: PageTim
     if (!validate(signinForm)) return;
     busy(signinForm, true);
     try {
-      const remember = signinForm.querySelector<HTMLInputElement>('input[type="checkbox"]')?.checked ?? false;
+      const remember =
+        signinForm.querySelector<HTMLInputElement>('input[type="checkbox"]')
+          ?.checked ?? false;
       unwrap(
         await api().POST("/api/v1/auth/signin", {
-          body: { username_or_email: $<HTMLInputElement>("#s-email")!.value.trim(), password: $<HTMLInputElement>("#s-pw")!.value, remember },
+          body: {
+            username_or_email: $<HTMLInputElement>("#s-email")!.value.trim(),
+            password: $<HTMLInputElement>("#s-pw")!.value,
+            remember,
+          },
         }),
       );
       location.href = goBack;
@@ -339,7 +407,8 @@ export default function init({ setTimeout, setInterval, clearInterval }: PageTim
   $("[data-forgot]")!.addEventListener("click", () => {
     $("[data-signin-view]")!.hidden = true;
     $("[data-reset-view]")!.hidden = false;
-    $<HTMLInputElement>("#rs-email")!.value = $<HTMLInputElement>("#s-email")!.value;
+    $<HTMLInputElement>("#rs-email")!.value =
+      $<HTMLInputElement>("#s-email")!.value;
     $("#rs-email")!.focus();
   });
   $("[data-back-signin]")!.addEventListener("click", () => {
@@ -352,7 +421,9 @@ export default function init({ setTimeout, setInterval, clearInterval }: PageTim
     if (!validate(resetForm)) return;
     const email = $<HTMLInputElement>("#rs-email")!.value.trim();
     try {
-      unwrap(await api().POST("/api/v1/auth/password/forgot", { body: { email } }));
+      unwrap(
+        await api().POST("/api/v1/auth/password/forgot", { body: { email } }),
+      );
       toast(`If ${email} has an account, a reset link is on its way.`);
       $("[data-back-signin]")!.click();
     } catch (err) {
@@ -360,10 +431,89 @@ export default function init({ setTimeout, setInterval, clearInterval }: PageTim
     }
   });
 
+  // Choose a new password: the second step of a reset, in the reset view. The link in the
+  // email carries the token after `#`, which browsers never send to a server; /reset-password
+  // hands it here as #reset=<token> (an older ?reset= still works). A form of its own, beside
+  // the design's request-a-link form, so either can be shown again.
+  const hashToken = /^#reset=([^&]+)/.exec(location.hash)?.[1];
+  const resetToken = hashToken ? decodeURIComponent(hashToken) : params.get("reset");
+  if (resetToken) {
+    const clean = new URL(location.href);
+    clean.searchParams.delete("reset");
+    clean.hash = "signin";
+    history.replaceState(history.state, "", clean);
+    $("#tab-signin")?.click();
+    const view = $("[data-reset-view]")!;
+    const heading = view.querySelector("h1")!;
+    const sub = view.querySelector(".sub")!;
+    const requestForm = view.querySelector<HTMLFormElement>("#reset-form")!;
+    const saved = { heading: heading.textContent, sub: sub.textContent };
+    requestForm.insertAdjacentHTML(
+      "afterend",
+      `<form class="form" id="new-password-form" novalidate>
+        <div class="field-wrap">
+          <label class="label" for="np-pw">New password</label>
+          <input class="input" id="np-pw" type="password" required minlength="8" autocomplete="new-password" />
+          <p class="err">Use at least 8 characters.</p>
+        </div>
+        <div class="form-actions">
+          <button type="button" class="btn btn-ghost btn-lg" data-np-cancel>Cancel</button>
+          <button class="btn btn-accent btn-lg" type="submit">Set new password</button>
+        </div>
+      </form>`,
+    );
+    const form = $<HTMLFormElement>("#new-password-form")!;
+    const showSignIn = () => {
+      form.remove();
+      requestForm.hidden = false;
+      heading.textContent = saved.heading;
+      sub.textContent = saved.sub;
+      view.hidden = true;
+      $("[data-signin-view]")!.hidden = false;
+    };
+    requestForm.hidden = true;
+    heading.textContent = "Choose a new password";
+    sub.textContent = "It replaces your old one, and signs you out everywhere else.";
+    $("[data-signin-view]")!.hidden = true;
+    view.hidden = false;
+    $<HTMLInputElement>("#np-pw")!.focus();
+    form.querySelector("[data-np-cancel]")!.addEventListener("click", showSignIn);
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      if (!validate(form)) return;
+      busy(form, true);
+      try {
+        unwrap(
+          await api().POST("/api/v1/auth/password/reset", {
+            body: { token: resetToken, password: $<HTMLInputElement>("#np-pw")!.value },
+          }),
+        );
+        showSignIn();
+        toast("Password changed. Sign in with your new password.");
+        $("#s-email")?.focus();
+      } catch (err) {
+        busy(form, false);
+        if (err instanceof LorxApiError && err.fields.password) {
+          fieldError($<HTMLInputElement>("#np-pw"), err.fields.password);
+        } else if (err instanceof LorxApiError && err.code === "invalid_token") {
+          showSignIn();
+          toast(GITHUB_ERRORS.reset_expired);
+        } else {
+          toast(message(err));
+        }
+      }
+    });
+  }
+
   // Continue with GitHub: a real sign-in when the server offers it. Passkeys arrive in Step 1b.
   const githubButton = $<HTMLElement>('[data-onclick-toast^="GitHub sign-in"]');
-  const passkeyButton = $<HTMLElement>('[data-onclick-toast^="Passkey sign-in"]');
-  passkeyButton?.setAttribute("data-onclick-toast", "Passkey sign-in is coming soon. Use your password for now.");
+  const passkeyButton = $<HTMLElement>(
+    '[data-onclick-toast^="Passkey sign-in"]',
+  );
+  passkeyButton?.setAttribute(
+    "data-onclick-toast",
+    "Passkey sign-in is coming soon. Use your password for now.",
+  );
   if (githubButton) {
     // The design's script has already bound its "coming soon" toast to this button; a clone
     // drops that listener along with the attribute.
