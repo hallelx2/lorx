@@ -8,8 +8,8 @@
 #   1. builds `lorx` (release) and writes ~/.config/lorx/lorx.toml the first time;
 #   2. starts `lorx serve` on 127.0.0.1:4040, data in ~/.local/share/lorx;
 #   3. opens a Cloudflare quick tunnel to it and publishes the tunnel's address to the relay's
-#      KV, refreshing it every 5 minutes (the relay stops using an address not refreshed for
-#      15), so https://lorx-relay.halleluyaholudele.workers.dev and lorx.hallelx2.com's API
+#      KV, refreshing it every 5 minutes, and every 30 s after a failed refresh (the relay
+#      stops using an address not refreshed for 15), so https://lorx-relay.halleluyaholudele.workers.dev and lorx.hallelx2.com's API
 #      reach this machine;
 #   4. stops when either process dies, and on exit stops both and withdraws the address.
 #
@@ -142,10 +142,25 @@ for _ in $(seq 1 90); do
 done
 [[ -n "$up" ]] || fail "the relay did not reach this machine within 90 s"
 
-# Heartbeat: keeps the address fresh while both processes live.
+# Heartbeat: keeps the address fresh while both processes live. The relay drops an address 15
+# minutes after its last refresh, so a failed refresh (a network blip, a lapsed wrangler login)
+# is retried every 30 s rather than left for the next 5-minute beat: three misses in a row
+# would otherwise take the API offline with the laptop and tunnel perfectly healthy.
 (
-  while sleep 300; do
-    publish "$TUNNEL" || echo "warning: could not refresh the relay's address" >&2
+  last_ok=$(date +%s)
+  wait_s=300
+  while sleep "$wait_s"; do
+    if publish "$TUNNEL"; then
+      if (( wait_s != 300 )); then
+        echo "relay address refreshed again after $(( $(date +%s) - last_ok )) s" >&2
+      fi
+      last_ok=$(date +%s)
+      wait_s=300
+    else
+      age=$(( $(date +%s) - last_ok ))
+      echo "warning: could not refresh the relay's address (last refreshed ${age} s ago; the relay drops it at 900 s); retrying in 30 s" >&2
+      wait_s=30
+    fi
   done
 ) &
 pids+=($!)
