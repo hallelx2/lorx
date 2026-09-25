@@ -15,7 +15,7 @@ use axum::{
     extract::{Path, State},
     http::StatusCode,
 };
-use lorx_core::{Actor, Event};
+use lorx_core::{Actor, Event, Repo};
 use lorx_db::NewEvent;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -31,7 +31,7 @@ use crate::{
     state::AppState,
 };
 
-#[derive(Deserialize, ToSchema)]
+#[derive(Deserialize, ToSchema, Clone)]
 pub struct MergeRequest {
     /// `merge`, `squash` or `rebase`
     pub method: String,
@@ -88,6 +88,28 @@ pub async fn merge(
         Action::Write(Area::ChangeRequests),
     )
     .await?;
+    perform(&state, &ctx, &principal, &repo, number, req, false)
+        .await
+        .map(Json)
+}
+
+/// Merges request `number` as `principal`: for the endpoint, and for an armed auto-merge
+/// (`auto`) firing as the one who armed it.
+pub(crate) async fn perform(
+    state: &AppState,
+    ctx: &RequestContext,
+    principal: &Principal,
+    repo: &Repo,
+    number: i64,
+    req: MergeRequest,
+    auto: bool,
+) -> ApiResult<Merged> {
+    permit(
+        principal,
+        Action::Write(Area::ChangeRequests),
+        &Resource::Repo(repo),
+    )
+    .map_err(|d| d.into_error("this repository's change requests"))?;
     // It moves the base branch: that needs write access to the code.
     permit(
         &principal,
@@ -345,12 +367,12 @@ pub async fn merge(
         },
         "change_request.merge",
         Some(&repo.owner_id),
-        serde_json::json!({ "repo": repo.id, "number": cr.number, "method": req.method, "sha": new, "branch_deleted": branch_deleted }),
+        serde_json::json!({ "repo": repo.id, "number": cr.number, "method": req.method, "sha": new, "branch_deleted": branch_deleted, "auto": auto }),
     )
     .await;
-    Ok(Json(Merged {
+    Ok(Merged {
         merge_sha: new,
         method: req.method,
         branch_deleted,
-    }))
+    })
 }

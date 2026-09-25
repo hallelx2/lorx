@@ -47,6 +47,10 @@ pub enum Principal {
         user: User,
         key: lorx_db::SshKey,
     },
+    /// Something the user asked the server to do later, done now with nobody connected (an
+    /// armed auto-merge firing): their account's own access, checked as it runs, never more
+    /// than that. Only ever built by the server, from an account re-read just before.
+    OnBehalf { user: User },
 }
 
 impl Principal {
@@ -55,7 +59,8 @@ impl Principal {
             Principal::Anonymous => None,
             Principal::Session { user, .. }
             | Principal::Token { user, .. }
-            | Principal::SshKey { user, .. } => Some(user),
+            | Principal::SshKey { user, .. }
+            | Principal::OnBehalf { user } => Some(user),
         }
     }
 
@@ -155,6 +160,10 @@ pub async fn revalidate(
                 _ => None,
             },
             None => None,
+        },
+        Principal::OnBehalf { user } => match state.store.user_by_id(&user.id).await? {
+            Some(user) if user.disabled_at.is_none() => Some(Principal::OnBehalf { user }),
+            _ => None,
         },
         Principal::SshKey { key, .. } => {
             match state.store.ssh_key_by_fingerprint(&key.fingerprint).await? {
