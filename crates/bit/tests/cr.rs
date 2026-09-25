@@ -293,7 +293,7 @@ async fn create_pushes_the_branch_and_takes_the_commit_message() {
         let editor = g.machine.path("editor.sh");
         std::fs::write(
             &editor,
-            "#!/bin/sh\ngrep -q 'add c' \"$1\" && grep -q 'add d' \"$1\" || exit 1\nprintf 'Add c and d\\n\\nTwo files.\\n# a comment\\n' > \"$1\"\n",
+            "#!/bin/sh\ngrep -q 'add c' \"$1\" && grep -q 'add d' \"$1\" || exit 1\n{ printf 'Add c and d\\n\\n## Testing\\n\\nTwo files.\\n'; cat \"$1\"; } > \"$1.new\" && mv \"$1.new\" \"$1\"\n",
         )
         .unwrap();
         std::fs::set_permissions(
@@ -327,7 +327,12 @@ async fn create_pushes_the_branch_and_takes_the_commit_message() {
             cr["body"].as_str(),
             cr["state"].as_str()
         ),
-        (Some("Add c and d"), Some("Two files."), Some("draft"))
+        // The heading stays: only what is below the scissors line is left out.
+        (
+            Some("Add c and d"),
+            Some("## Testing\n\nTwo files."),
+            Some("draft")
+        )
     );
 
     // Flags win over the commit, and a body can come from stdin.
@@ -361,6 +366,39 @@ async fn create_pushes_the_branch_and_takes_the_commit_message() {
         (cr["title"].as_str(), cr["body"].as_str()),
         (Some("Custom"), Some("From stdin.\n"))
     );
+
+    // A description from stdin on a branch of several commits: the editor would have no
+    // terminal, so bit asks for --title instead, before pushing anything.
+    let g = f.clone();
+    let out = blocking(move || {
+        g.git(&["switch", "-qc", "four", "main"]);
+        g.write("f.txt", "f\n");
+        g.commit("add f");
+        g.write("g.txt", "g\n");
+        g.commit("add g");
+        let mut c = Command::new(env!("CARGO_BIN_EXE_bit"));
+        g.machine.env(&mut c);
+        let mut child = c
+            .current_dir(&g.app)
+            .args(["cr", "create", "-F", "-"])
+            .env("GIT_EDITOR", "false")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child.stdin.take().unwrap().write_all(b"Notes.\n").unwrap();
+        let out = child.wait_with_output().unwrap();
+        (
+            out.status.success(),
+            text(&out),
+            g.git(&["ls-remote", "origin", "four"]),
+        )
+    })
+    .await;
+    assert!(!out.0, "{}", out.1);
+    assert!(out.1.contains("with -F -, pass --title too"), "{}", out.1);
+    assert!(out.2.is_empty(), "nothing is pushed: {}", out.2);
 
     // On the base itself, there is nothing to open.
     let g = f.clone();

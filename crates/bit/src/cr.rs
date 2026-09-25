@@ -279,6 +279,9 @@ fn commits_between(base: &str, head: &str) -> Result<Vec<Commit>> {
         .collect())
 }
 
+/// Where the editor template's instructions start (git's own, from `commit --cleanup=scissors`).
+const SCISSORS: &str = "# ------------------------ >8 ------------------------";
+
 /// Title and body from the editor, starting from `title` and `body`.
 fn title_and_body_in_editor(
     title: &str,
@@ -289,10 +292,12 @@ fn title_and_body_in_editor(
 ) -> Result<(String, String)> {
     let git_dir = git_out(&["rev-parse", "--absolute-git-dir"])?;
     let path = std::path::Path::new(&git_dir).join("LORX_CR_EDITMSG");
-    let mut text = format!("{title}\n\n{body}\n\n");
-    text.push_str("# Write the change request's title on the first line, then a blank line\n");
-    text.push_str("# and its description. Lines starting with '#' are left out, and an empty\n");
-    text.push_str("# title cancels.\n#\n");
+    // Everything below the scissors line is left out, and nothing above it: a description may
+    // well have Markdown headings, which start with '#'.
+    let mut text = format!("{title}\n\n{body}\n\n{SCISSORS}\n");
+    text.push_str("# Do not change or remove the line above: everything below it is left out.\n");
+    text.push_str("# Write the change request's title on the first line, then a blank line and\n");
+    text.push_str("# its description. An empty title cancels.\n#\n");
     text.push_str(&format!(
         "# {branch} into {base}, {} commits:\n",
         commits.len()
@@ -306,7 +311,7 @@ fn title_and_body_in_editor(
     let _ = std::fs::remove_file(&path);
     let kept: Vec<&str> = written
         .lines()
-        .filter(|l| !l.starts_with('#'))
+        .take_while(|l| l.trim_end() != SCISSORS)
         .collect::<Vec<_>>();
     let mut lines = kept.iter().skip_while(|l| l.trim().is_empty());
     let title = lines
@@ -417,6 +422,11 @@ pub fn create(ctx: &Ctx, opts: CreateOptions) -> Result<()> {
         (None, Some(c)) => (
             c.subject.clone(),
             body_given.unwrap_or_else(|| c.body.clone()),
+        ),
+        // The description came from stdin, so the editor would get no terminal to read from.
+        (None, None) if opts.body_file.as_deref() == Some("-") => bail!(
+            "{branch} has {} commits, so bit cannot take the title from one: with -F -, pass --title too",
+            commits.len()
         ),
         (None, None) => title_and_body_in_editor(
             "",

@@ -112,6 +112,9 @@ fn is_loopback(authority: &str) -> bool {
             .is_ok_and(|ip| ip.is_loopback())
 }
 
+/// The local development server (`lorx serve` with its defaults).
+pub const LOCAL: &str = "http://localhost:4040";
+
 /// The host to use: given, or `LORX_HOST`, or the default from `bit auth login`, or the local
 /// development server.
 pub fn resolve(given: Option<&str>) -> Result<String> {
@@ -126,7 +129,7 @@ pub fn resolve(given: Option<&str>) -> Result<String> {
     if let Some(h) = Hosts::load()?.default {
         return Ok(h);
     }
-    Ok("http://localhost:4040".into())
+    Ok(LOCAL.into())
 }
 
 #[cfg(test)]

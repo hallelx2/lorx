@@ -209,7 +209,11 @@ fn candidate_hosts(host: Option<&str>) -> Result<Vec<String>> {
     if host.is_some() || std::env::var("LORX_HOST").is_ok_and(|h| !h.is_empty()) {
         return Ok(vec![hosts::resolve(host)?]);
     }
-    let all = Hosts::load()?;
+    Ok(signed_in_then_local(&Hosts::load()?))
+}
+
+/// Every host signed in to, the default first, then the local development server.
+fn signed_in_then_local(all: &Hosts) -> Vec<String> {
     let mut out = Vec::new();
     out.extend(all.default.clone());
     for h in all.hosts.keys() {
@@ -217,11 +221,12 @@ fn candidate_hosts(host: Option<&str>) -> Result<Vec<String>> {
             out.push(h.clone());
         }
     }
-    let local = hosts::resolve(None)?;
-    if !out.contains(&local) {
-        out.push(local);
+    // The local server itself, not resolve(None): that answers the default host whenever one is
+    // set, and the local server would never be tried.
+    if !out.iter().any(|h| h == hosts::LOCAL) {
+        out.push(hosts::LOCAL.to_owned());
     }
-    Ok(out)
+    out
 }
 
 /// The repository to act on: `--repo`, or this checkout's remote on a Lorx host.
@@ -283,6 +288,23 @@ pub fn resolve(repo: Option<&RepoSlug>, host: Option<&str>) -> Result<Target> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_local_server_is_tried_last_even_with_a_default_host() {
+        let none = Hosts {
+            default: None,
+            hosts: Default::default(),
+        };
+        assert_eq!(signed_in_then_local(&none), vec![hosts::LOCAL.to_owned()]);
+        let with_default = Hosts {
+            default: Some("https://lorx.dev".into()),
+            hosts: Default::default(),
+        };
+        assert_eq!(
+            signed_in_then_local(&with_default),
+            vec!["https://lorx.dev".to_owned(), hosts::LOCAL.to_owned()]
+        );
+    }
 
     fn p(url: &str) -> Option<(Option<String>, Option<String>, String, String)> {
         parse_remote_url(url).map(|u| (u.http_base, u.ssh_host, u.owner, u.name))
