@@ -313,6 +313,11 @@ Tables: `repo` (and its redirects), `ref_update`, `star`, `subscription`, `fork`
 - `ready` comes first; `revoked` ends a stream whose access has gone.
 - The user inbox topic and run topics arrive with the inbox (HAL-1500) and runs (Step 5).
 
+**Built:** comments and reviews on change requests (HAL-1436); see docs/ARCHITECTURE.md, "Comments and reviews".
+- `GET/POST …/crs/{n}/comments` (`{ body, anchor?: { revision?, path, side?: new|old, line, end_line? } }`), `POST …/comments/{id}/replies`, `PATCH/DELETE …/comments/{id}`, `POST …/comments/{id}/resolve` and `/unresolve`, `GET/POST …/crs/{n}/reviews` (`{ verdict: approve|request_changes|comment, body, comments: [{ body, anchor }] }`).
+- A thread carries `anchor` (where it was written), `position` (where those lines are in the latest revision) and `outdated`.
+- Reactions and viewed files are still to come.
+
 **Built:** change requests (HAL-1435); see docs/ARCHITECTURE.md, "Change requests".
 - `GET/POST /repos/{owner}/{repo}/crs`, `GET/PATCH /repos/{owner}/{repo}/crs/{n}`, `POST …/crs/{n}/close` and `/reopen`, `GET …/crs/{n}/files` (`?revision=`, `?since_revision=`, `?file=`) and `GET …/crs/{n}/commits`, as in the table below.
 - Differences from the table so far:

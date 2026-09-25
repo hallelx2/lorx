@@ -599,6 +599,93 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/repos/{owner}/{repo}/crs/{number}/comments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A request's threads: general and inline, with where each inline one is now. */
+        get: operations["list"];
+        put?: never;
+        /** Starts a thread: general, or on lines of a file. */
+        post: operations["create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/repos/{owner}/{repo}/crs/{number}/comments/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Deletes a comment (its author, or the repository's admins). Its place in the thread stays. */
+        delete: operations["delete"];
+        options?: never;
+        head?: never;
+        /** Edits your comment. */
+        patch: operations["edit"];
+        trace?: never;
+    };
+    "/api/v1/repos/{owner}/{repo}/crs/{number}/comments/{id}/replies": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Replies in a thread (to any of its comments). */
+        post: operations["reply"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/repos/{owner}/{repo}/crs/{number}/comments/{id}/resolve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Resolves a thread. */
+        post: operations["resolve"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/repos/{owner}/{repo}/crs/{number}/comments/{id}/unresolve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Reopens a resolved thread. */
+        post: operations["unresolve"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/repos/{owner}/{repo}/crs/{number}/commits": {
         parameters: {
             query?: never;
@@ -647,6 +734,27 @@ export interface paths {
         put?: never;
         /** Reopens a closed request. */
         post: operations["reopen"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/repos/{owner}/{repo}/crs/{number}/reviews": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A request's reviews, oldest first. */
+        get: operations["reviews"];
+        put?: never;
+        /**
+         * Reviews the latest revision: approve, request changes or just comment, with inline
+         *     comments. The request's author may only comment.
+         */
+        post: operations["review"];
         delete?: never;
         options?: never;
         head?: never;
@@ -974,6 +1082,36 @@ export interface components {
     schemas: {
         /** @enum {string} */
         AccessLevel: "none" | "read" | "write";
+        AnchorIn: {
+            /**
+             * Format: int32
+             * @description The last line, inclusive; `line` by default.
+             */
+            end_line?: number | null;
+            /**
+             * Format: int32
+             * @description The first line, 1-based.
+             */
+            line: number;
+            path: string;
+            /**
+             * Format: int32
+             * @description The revision the lines are in; the latest by default.
+             */
+            revision?: number | null;
+            /** @description `new` (the head's version, by default) or `old` (the merge base's). */
+            side?: string | null;
+        };
+        AnchorOut: {
+            /** Format: int32 */
+            end_line: number;
+            /** Format: int32 */
+            line: number;
+            path: string;
+            /** Format: int32 */
+            revision: number;
+            side: string;
+        };
         ApproveRequest: {
             /**
              * @description Add the SSH key the device offered for signing (true by default; ignored if it offered
@@ -1084,6 +1222,19 @@ export interface components {
         CloseRequest: {
             /** @description Shown on the timeline. */
             reason?: string | null;
+        };
+        CommentOut: {
+            author?: string | null;
+            /** @description Empty once deleted. */
+            body: string;
+            /** Format: date-time */
+            created_at: string;
+            deleted: boolean;
+            /** Format: date-time */
+            edited_at?: string | null;
+            id: string;
+            /** @description Written as part of this review. */
+            review?: string | null;
         };
         CommitDetail: {
             /** Format: int32 */
@@ -1331,6 +1482,9 @@ export interface components {
             /** @description The line's text, without its line ending (a carriage return before it is kept). */
             text: string;
         };
+        EditCommentRequest: {
+            body: string;
+        };
         EditCrRequest: {
             /** @description A new base branch. */
             base?: string | null;
@@ -1492,6 +1646,10 @@ export interface components {
             primary: boolean;
             verified: boolean;
         };
+        NewCommentRequest: {
+            anchor?: components["schemas"]["AnchorIn"] | null;
+            body: string;
+        };
         NewCrRequest: {
             /** @description The branch to merge into; the repository's default branch if absent. */
             base?: string | null;
@@ -1520,6 +1678,13 @@ export interface components {
             /** @description `public` or `private` */
             visibility: string;
         };
+        NewReviewRequest: {
+            body?: string;
+            /** @description Inline comments that go with it, each starting a thread. */
+            comments?: components["schemas"]["ReviewComment"][];
+            /** @description `approve`, `request_changes` or `comment` */
+            verdict: string;
+        };
         NewTokenRequest: {
             /**
              * Format: int64
@@ -1529,6 +1694,13 @@ export interface components {
             name: string;
             permissions: components["schemas"]["TokenPermissions"];
             repo_scope: components["schemas"]["RepoScopeRequest"];
+        };
+        Position: {
+            /** Format: int32 */
+            end_line: number;
+            /** Format: int32 */
+            line: number;
+            path: string;
         };
         Providers: {
             /** @description Whether "Continue with GitHub" should be shown. */
@@ -1582,6 +1754,9 @@ export interface components {
             ref: string;
             /** @description `pending`, `applied` or `failed`. */
             status: string;
+        };
+        ReplyRequest: {
+            body: string;
         };
         RepoList: {
             items: components["schemas"]["RepoOut"][];
@@ -1645,6 +1820,28 @@ export interface components {
         ResetRequest: {
             password: string;
             token: string;
+        };
+        ReviewComment: {
+            anchor: components["schemas"]["AnchorIn"];
+            body: string;
+        };
+        ReviewList: {
+            items: components["schemas"]["ReviewOut"][];
+        };
+        ReviewOut: {
+            author?: string | null;
+            body: string;
+            /** Format: date-time */
+            created_at: string;
+            id: string;
+            /** Format: int32 */
+            revision: number;
+            /** @description Given on an earlier revision than the latest. */
+            stale: boolean;
+            /** @description The threads it opened. */
+            threads: string[];
+            /** @description `approve`, `request_changes` or `comment` */
+            verdict: string;
         };
         RevisionOut: {
             base_sha: string;
@@ -1754,6 +1951,30 @@ export interface components {
         };
         StepUpRequest: {
             password: string;
+        };
+        ThreadList: {
+            /**
+             * @description Whether `position` and `outdated` were worked out: not for callers without read access
+             *     to the code, nor when that takes too long on a vast change.
+             */
+            positions_computed: boolean;
+            /**
+             * Format: int32
+             * @description The revision positions are given in.
+             */
+            revision: number;
+            threads: components["schemas"]["ThreadOut"][];
+        };
+        ThreadOut: {
+            anchor?: components["schemas"]["AnchorOut"] | null;
+            comments: components["schemas"]["CommentOut"][];
+            /** @description The thread's first comment. */
+            id: string;
+            /** @description Its lines were changed or removed since it was written. */
+            outdated: boolean;
+            position?: components["schemas"]["Position"] | null;
+            resolved: boolean;
+            resolved_by?: string | null;
         };
         TimelineEntry: {
             actor?: string | null;
@@ -3258,6 +3479,310 @@ export interface operations {
             };
         };
     };
+    list: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                number: number;
+                owner: string;
+                repo: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ThreadList"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                number: number;
+                owner: string;
+                repo: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewCommentRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ThreadList"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                number: number;
+                owner: string;
+                repo: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    edit: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                number: number;
+                owner: string;
+                repo: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EditCommentRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ThreadList"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    reply: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                number: number;
+                owner: string;
+                repo: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReplyRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ThreadList"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    resolve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                number: number;
+                owner: string;
+                repo: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ThreadList"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    unresolve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                number: number;
+                owner: string;
+                repo: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ThreadList"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     commits: {
         parameters: {
             query?: never;
@@ -3357,6 +3882,105 @@ export interface operations {
                 };
             };
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    reviews: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                number: number;
+                owner: string;
+                repo: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReviewList"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    review: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                number: number;
+                owner: string;
+                repo: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewReviewRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReviewList"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description `change_request_closed`: merged and closed requests take comments, not verdicts */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

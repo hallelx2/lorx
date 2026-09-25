@@ -1315,6 +1315,122 @@ pub fn is_ancestor(repo: &Repository, ancestor: ObjectId, of: ObjectId) -> Resul
     Ok(ancestor == of || merge_base_of(repo, ancestor, of)? == Some(ancestor))
 }
 
+// ---- comment anchors ---------------------------------------------------------------------------
+
+/// A file's text at a commit, if it is there and is text (a comment anchors to lines).
+pub fn text_at(repo: &Repository, commit: ObjectId, path: &str) -> Result<Option<Vec<u8>>> {
+    match raw(repo, commit, path) {
+        Ok((data, true)) => Ok(Some(data)),
+        Ok((_, false)) | Err(CodeError::PathNotFound) | Err(CodeError::TooLarge) => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+/// How files moved between two commits: renames (old path to new) and deletions. Worked out
+/// once per pair of commits, however many comments ask.
+#[derive(Debug, Clone, Default)]
+pub struct PathMoves {
+    renamed: HashMap<String, String>,
+    deleted: HashSet<String>,
+}
+
+impl PathMoves {
+    /// Where `path` in the first commit is in the second: the same path, a new one, or gone.
+    pub fn follow(&self, path: &str) -> Option<String> {
+        if let Some(to) = self.renamed.get(path) {
+            return Some(to.clone());
+        }
+        (!self.deleted.contains(path)).then(|| path.to_owned())
+    }
+}
+
+pub fn path_moves(repo: &Repository, from: ObjectId, to: ObjectId) -> Result<PathMoves> {
+    let mut moves = PathMoves::default();
+    if from == to {
+        return Ok(moves);
+    }
+    let old_tree = repo.find_tree(tree_of(repo, from)?).map_err(git_err)?;
+    let new_tree = repo.find_tree(tree_of(repo, to)?).map_err(git_err)?;
+    let mut options = gix::diff::Options::default();
+    options.track_path();
+    options.track_rewrites(Some(gix::diff::Rewrites::default()));
+    let changes = repo
+        .diff_tree_to_tree(Some(&old_tree), Some(&new_tree), Some(options))
+        .map_err(git_err)?;
+    use gix::object::tree::diff::ChangeDetached as C;
+    for change in changes {
+        budget::check()?;
+        match &change {
+            C::Rewrite {
+                source_location,
+                location,
+                copy: false,
+                ..
+            } => {
+                moves
+                    .renamed
+                    .insert(source_location.to_string(), location.to_string());
+            }
+            C::Deletion { location, .. } => {
+                moves.deleted.insert(location.to_string());
+            }
+            _ => {}
+        }
+    }
+    Ok(moves)
+}
+
+/// Where lines `start..=end` (1-based) of `old` are in `new`: moved by the changes above them,
+/// or `None` if any of them was changed or removed (a comment on them is outdated). For
+/// keeping comments on the lines they were written on as a change request gets new revisions.
+pub fn map_lines(old: &[u8], new: &[u8], start: u32, end: u32) -> Option<(u32, u32)> {
+    if start == 0 || end < start {
+        return None;
+    }
+    // Lines compare without their terminators: a last line gaining its newline (as lines are
+    // appended after it) is the same line.
+    let terminated = |t: &[u8]| {
+        let mut v = t.to_vec();
+        if !v.is_empty() && !v.ends_with(b"\n") {
+            v.push(b'\n');
+        }
+        v
+    };
+    let (old_t, new_t) = (terminated(old), terminated(new));
+    let (old, new) = (old_t.as_slice(), new_t.as_slice());
+    let input = InternedInput::new(old, new);
+    let mut diff = Diff::compute(Algorithm::Myers, &input);
+    diff.postprocess_lines(&input);
+    // 0-based, half-open, as the hunks are.
+    let (s, e) = (start - 1, end);
+    if e as usize > lines_of(old).len() {
+        return None;
+    }
+    let mut shift: i64 = 0;
+    for h in diff.hunks() {
+        if h.before.start >= e && h.before.start != h.before.end {
+            // A change entirely below the range: the lines stay where they are.
+            break;
+        }
+        if h.before.start == h.before.end && h.before.start >= e {
+            // A pure insertion at or below the range's end: below it.
+            break;
+        }
+        let touches = if h.before.start == h.before.end {
+            // An insertion inside the range splits it: the lines no longer read as written.
+            h.before.start > s && h.before.start < e
+        } else {
+            h.before.start < e && h.before.end > s
+        };
+        if touches {
+            return None;
+        }
+        shift += i64::from(h.after.end - h.after.start) - i64::from(h.before.end - h.before.start);
+    }
+    let map = |l: u32| u32::try_from(i64::from(l) + shift).ok();
+    Some((map(start)?, map(end)?))
+}
+
 // ---- blame -----------------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema, PartialEq, Eq)]
@@ -1434,6 +1550,31 @@ pub fn languages(repo: &Repository, commit: ObjectId) -> Result<Vec<(String, u64
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lines_follow_changes_above_and_go_when_touched() {
+        let old = b"a\nb\nc\nd\ne\n";
+        // Unchanged.
+        assert_eq!(map_lines(old, old, 2, 3), Some((2, 3)));
+        // Two lines inserted on top, one removed above: shifted by the difference.
+        assert_eq!(map_lines(old, b"x\ny\na\nb\nc\nd\ne\n", 3, 4), Some((5, 6)));
+        assert_eq!(map_lines(old, b"b\nc\nd\ne\n", 3, 3), Some((2, 2)));
+        // A change right below the range leaves it alone.
+        assert_eq!(map_lines(old, b"a\nb\nC\nd\ne\n", 1, 2), Some((1, 2)));
+        // A line of the range changed, removed, or split by an insertion: gone.
+        assert_eq!(map_lines(old, b"a\nB\nc\nd\ne\n", 2, 3), None);
+        assert_eq!(map_lines(old, b"a\nc\nd\ne\n", 2, 2), None);
+        assert_eq!(map_lines(old, b"a\nb\nx\nc\nd\ne\n", 2, 3), None);
+        // An insertion right after the range is below it.
+        assert_eq!(map_lines(old, b"a\nb\nx\nc\nd\ne\n", 1, 2), Some((1, 2)));
+        // A last line without its newline, with lines appended after it: unchanged.
+        assert_eq!(map_lines(b"a\nb\nc", b"a\nb\nc\nd\n", 3, 3), Some((3, 3)));
+        assert_eq!(map_lines(b"a\nb\nc", b"a\nb\nc\n", 3, 3), Some((3, 3)));
+        // Nonsense ranges.
+        assert_eq!(map_lines(old, old, 0, 1), None);
+        assert_eq!(map_lines(old, old, 3, 2), None);
+        assert_eq!(map_lines(old, old, 5, 6), None);
+    }
 
     #[test]
     fn revision_syntax_is_not_a_ref() {

@@ -3,6 +3,7 @@
 pub(crate) mod auth;
 mod change_requests;
 mod code;
+mod cr_comments;
 mod device;
 mod github;
 mod health;
@@ -55,6 +56,12 @@ pub fn api_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(change_requests::reopen))
         .routes(routes!(change_requests::files))
         .routes(routes!(change_requests::commits))
+        .routes(routes!(cr_comments::list, cr_comments::create))
+        .routes(routes!(cr_comments::reply))
+        .routes(routes!(cr_comments::edit, cr_comments::delete))
+        .routes(routes!(cr_comments::resolve))
+        .routes(routes!(cr_comments::unresolve))
+        .routes(routes!(cr_comments::review, cr_comments::reviews))
         .routes(routes!(keys::update, keys::delete))
         .routes(routes!(tokens::renew))
         .routes(routes!(tokens::delete))

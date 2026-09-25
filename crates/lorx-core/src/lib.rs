@@ -57,6 +57,28 @@ pub enum Event {
         head: String,
         base: String,
     },
+    /// A comment on a change request written, edited, deleted, or its thread resolved or
+    /// reopened (`action`). Not a change to the request itself: nothing that runs on pushes
+    /// and new revisions runs on this.
+    ChangeRequestCommented {
+        repo: RepoSlug,
+        number: u64,
+        /// `created` (a new thread or a reply), `edited`, `deleted`, `resolved`, `unresolved`.
+        #[serde(default = "created")]
+        action: String,
+        comment: String,
+        /// The thread's first comment, for a reply.
+        #[serde(default)]
+        thread: Option<String>,
+        author: String,
+    },
+    /// A review: `approve`, `request_changes` or `comment`.
+    ChangeRequestReviewed {
+        repo: RepoSlug,
+        number: u64,
+        verdict: String,
+        author: String,
+    },
     Schedule {
         repo: RepoSlug,
         cron: String,
@@ -74,6 +96,8 @@ impl Event {
             Event::Push { .. } => "push",
             Event::ChangeRequestOpened { .. } => "change_request_opened",
             Event::ChangeRequestUpdated { .. } => "change_request_updated",
+            Event::ChangeRequestCommented { .. } => "change_request_commented",
+            Event::ChangeRequestReviewed { .. } => "change_request_reviewed",
             Event::Schedule { .. } => "schedule",
             Event::Manual { .. } => "manual",
         }
@@ -84,10 +108,16 @@ impl Event {
             Event::Push { repo, .. }
             | Event::ChangeRequestOpened { repo, .. }
             | Event::ChangeRequestUpdated { repo, .. }
+            | Event::ChangeRequestCommented { repo, .. }
+            | Event::ChangeRequestReviewed { repo, .. }
             | Event::Schedule { repo, .. }
             | Event::Manual { repo, .. } => repo,
         }
     }
+}
+
+fn created() -> String {
+    "created".into()
 }
 
 /// The object id git uses for "no object": the `before` of a created ref, the `after` of a
