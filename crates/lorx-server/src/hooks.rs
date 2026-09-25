@@ -734,7 +734,12 @@ pub async fn server_move_branch(
         )
         .await?;
     // Only if the branch still holds `old`: git checks and moves it in one step.
-    let applied = match git::update_ref_if(&dir, &ref_name, new, old).await {
+    let moved = if is_zero_oid(new) {
+        git::delete_ref_if(&dir, &ref_name, old).await
+    } else {
+        git::update_ref_if(&dir, &ref_name, new, old).await
+    };
+    let applied = match moved {
         Ok(()) => true,
         Err(e) => {
             tracing::info!(error = %e, repo = %repo.id, branch, "a server-side branch move lost a race");

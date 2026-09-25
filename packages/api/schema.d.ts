@@ -743,6 +743,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/repos/{owner}/{repo}/crs/{number}/merge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Merges a change request into its base. */
+        post: operations["merge"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/repos/{owner}/{repo}/crs/{number}/reopen": {
         parameters: {
             query?: never;
@@ -1738,6 +1755,24 @@ export interface components {
             conflicts: string[];
             /** @description `unknown` (being worked out), `clean`, `conflicts` or `unrelated`. */
             state: string;
+        };
+        Merged: {
+            branch_deleted: boolean;
+            /** @description The base's new tip. */
+            merge_sha: string;
+            method: string;
+        };
+        MergeRequest: {
+            /** @description For `merge` and `squash`: the rest of the message. */
+            commit_message?: string | null;
+            /** @description For `merge` and `squash`: the commit's title (a default names the request). */
+            commit_title?: string | null;
+            /** @description Delete the head branch after merging. */
+            delete_branch?: boolean;
+            /** @description The head the caller saw: refused if it has moved since. */
+            head_sha?: string | null;
+            /** @description `merge`, `squash` or `rebase` */
+            method: string;
         };
         NewCommentRequest: {
             anchor?: components["schemas"]["AnchorIn"] | null;
@@ -4001,6 +4036,66 @@ export interface operations {
                 };
             };
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    merge: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                number: number;
+                owner: string;
+                repo: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MergeRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Merged"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description `conflicts` (with the files), `draft`, `change_request_closed`, `moved`, `nothing_to_merge`, `unrelated`, `rebase_conflicts`, `rebase_merge_commits`, `refused` (a branch rule), `branch_missing` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -820,6 +820,38 @@ impl Store {
         merged_by: Option<&str>,
         events: Vec<NewEvent>,
     ) -> Result<bool, Error> {
+        self.mark_merged_from(cr_id, merge_sha, merged_by, events, &["open", "draft"])
+            .await
+    }
+
+    /// Records a merge the server has already made: the base holds it, so the request is
+    /// merged even if it was closed in the meantime. Only an already-merged request stays as
+    /// it is.
+    pub async fn record_server_merge(
+        &self,
+        cr_id: &str,
+        merge_sha: &str,
+        merged_by: Option<&str>,
+        events: Vec<NewEvent>,
+    ) -> Result<bool, Error> {
+        self.mark_merged_from(
+            cr_id,
+            merge_sha,
+            merged_by,
+            events,
+            &["open", "draft", "closed"],
+        )
+        .await
+    }
+
+    async fn mark_merged_from(
+        &self,
+        cr_id: &str,
+        merge_sha: &str,
+        merged_by: Option<&str>,
+        events: Vec<NewEvent>,
+        from: &[&str],
+    ) -> Result<bool, Error> {
         let txn = self.db.begin().await?;
         self.lock_outbox(&txn).await?;
         let now = Utc::now();
@@ -830,7 +862,7 @@ impl Store {
             .col_expr(change_requests::Column::MergeSha, Expr::value(merge_sha))
             .col_expr(change_requests::Column::UpdatedAt, Expr::value(now))
             .filter(change_requests::Column::Id.eq(cr_id))
-            .filter(change_requests::Column::State.is_in(["open", "draft"]))
+            .filter(change_requests::Column::State.is_in(from.iter().copied()))
             .exec(&txn)
             .await?;
         if res.rows_affected == 1 {

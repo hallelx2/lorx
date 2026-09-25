@@ -382,6 +382,19 @@ pub async fn commit_tree(
     message: &str,
     who: &Ident<'_>,
 ) -> Result<String, GitError> {
+    commit_tree_as(dir, tree, parents, message, who, who).await
+}
+
+/// Writes a commit of `tree` with these parents, its author and committer given apart (a
+/// squash keeps the change's author; the one merging commits it). Its id.
+pub async fn commit_tree_as(
+    dir: &Path,
+    tree: &str,
+    parents: &[&str],
+    message: &str,
+    author: &Ident<'_>,
+    committer: &Ident<'_>,
+) -> Result<String, GitError> {
     let mut args = vec!["commit-tree", tree];
     for p in parents {
         args.push("-p");
@@ -391,14 +404,103 @@ pub async fn commit_tree(
         Some(dir),
         &args,
         &[
-            ("GIT_AUTHOR_NAME", who.name),
-            ("GIT_AUTHOR_EMAIL", who.email),
-            ("GIT_COMMITTER_NAME", who.name),
-            ("GIT_COMMITTER_EMAIL", who.email),
+            ("GIT_AUTHOR_NAME", author.name),
+            ("GIT_AUTHOR_EMAIL", author.email),
+            ("GIT_COMMITTER_NAME", committer.name),
+            ("GIT_COMMITTER_EMAIL", committer.email),
         ],
         Some(message.as_bytes()),
     )
     .await
+}
+
+/// Replays the commits of `upstream..head` onto `onto` (`git replay`, no working tree): each
+/// keeps its author, `committer` commits it. The new tip, or `None` when a commit does not
+/// apply cleanly.
+pub async fn replay(
+    dir: &Path,
+    onto: &str,
+    upstream: &str,
+    head: &str,
+    committer: &Ident<'_>,
+) -> Result<Option<String>, GitError> {
+    let mut c = command(Some(dir));
+    // `--ref` only names the result; with `print` nothing is moved.
+    c.args([
+        "replay",
+        "--ref=refs/lorx/replay",
+        "--ref-action=print",
+        &format!("--onto={onto}"),
+        &format!("{upstream}..{head}"),
+    ])
+    .env("GIT_COMMITTER_NAME", committer.name)
+    .env("GIT_COMMITTER_EMAIL", committer.email)
+    .stdout(Stdio::piped())
+    .stderr(Stdio::piped());
+    let out = c.output().await?;
+    match out.status.code() {
+        Some(0) => {}
+        // A conflict.
+        Some(1) => return Ok(None),
+        _ => {
+            return Err(GitError::Failed {
+                args: format!("replay --onto={onto} {upstream}..{head}"),
+                status: out.status.to_string(),
+                stderr: String::from_utf8_lossy(&out.stderr).trim().to_owned(),
+            });
+        }
+    }
+    // "update refs/lorx/replay <new> <old>"
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    Ok(stdout
+        .lines()
+        .find_map(|l| l.strip_prefix("update refs/lorx/replay "))
+        .and_then(|rest| rest.split_whitespace().next())
+        .map(str::to_owned))
+}
+
+/// The best common ancestor of `a` and `b`, or `None` if they share no history.
+pub async fn merge_base(dir: &Path, a: &str, b: &str) -> Result<Option<String>, GitError> {
+    let out = command(Some(dir))
+        .args(["merge-base", a, b])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output()
+        .await?;
+    match out.status.code() {
+        Some(0) => Ok(Some(String::from_utf8_lossy(&out.stdout).trim().to_owned())),
+        // No common ancestor.
+        Some(1) if out.stderr.is_empty() => Ok(None),
+        _ => Err(GitError::Failed {
+            args: format!("merge-base {a} {b}"),
+            status: out.status.to_string(),
+            stderr: String::from_utf8_lossy(&out.stderr).trim().to_owned(),
+        }),
+    }
+}
+
+/// Whether `upstream..head` holds a merge commit (which `git replay` cannot replay).
+pub async fn has_merge_commits(dir: &Path, upstream: &str, head: &str) -> Result<bool, GitError> {
+    let out = run(
+        Some(dir),
+        &[
+            "rev-list",
+            "--merges",
+            "--max-count=1",
+            &format!("{upstream}..{head}"),
+        ],
+        &[],
+        None,
+    )
+    .await?;
+    Ok(!out.trim().is_empty())
+}
+
+/// Deletes `name` only if it points at `old` now.
+pub async fn delete_ref_if(dir: &Path, name: &str, old: &str) -> Result<(), GitError> {
+    run(Some(dir), &["update-ref", "-d", name, old], &[], None)
+        .await
+        .map(|_| ())
 }
 
 /// Every ref of the repository and what it points at (unpeeled).
