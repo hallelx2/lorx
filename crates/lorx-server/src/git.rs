@@ -200,6 +200,18 @@ pub async fn merge_tree(
     theirs: &str,
     quarantine: Option<&Quarantine>,
 ) -> Result<MergeTree, GitError> {
+    merge_tree_from(dir, None, ours, theirs, quarantine).await
+}
+
+/// As [`merge_tree`], from `merge_base` instead of the one git would find: with the merge's
+/// result as the base and the tree before it as `theirs`, a revert.
+pub async fn merge_tree_from(
+    dir: &Path,
+    merge_base: Option<&str>,
+    ours: &str,
+    theirs: &str,
+    quarantine: Option<&Quarantine>,
+) -> Result<MergeTree, GitError> {
     let mut c = command(Some(dir));
     // diff3 markers: a conflicted file shows the merge base's lines too, for resolving.
     c.args([
@@ -209,12 +221,13 @@ pub async fn merge_tree(
         "--write-tree",
         "-z",
         "--no-messages",
-        "--",
-        ours,
-        theirs,
-    ])
-    .stdout(Stdio::piped())
-    .stderr(Stdio::piped());
+    ]);
+    if let Some(b) = merge_base {
+        c.arg(format!("--merge-base={b}"));
+    }
+    c.args(["--", ours, theirs])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
     if let Some(q) = quarantine {
         for (k, v) in q.env() {
             c.env(k, v);
@@ -494,6 +507,19 @@ pub async fn has_merge_commits(dir: &Path, upstream: &str, head: &str) -> Result
     )
     .await?;
     Ok(!out.trim().is_empty())
+}
+
+/// What `spec` names (`<commit>^{tree}` and the like).
+pub async fn rev_parse(dir: &Path, spec: &str) -> Result<String, GitError> {
+    Ok(run(
+        Some(dir),
+        &["rev-parse", "--verify", "--end-of-options", spec],
+        &[],
+        None,
+    )
+    .await?
+    .trim()
+    .to_owned())
 }
 
 /// Deletes `name` only if it points at `old` now.

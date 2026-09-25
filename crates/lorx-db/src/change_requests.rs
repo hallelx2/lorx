@@ -74,6 +74,8 @@ pub struct ChangeRequest {
     pub merged_at: Option<DateTime<Utc>>,
     pub merged_by_id: Option<String>,
     pub merge_sha: Option<String>,
+    /// Where the base stood just before the merge.
+    pub merged_from_sha: Option<String>,
     pub mergeability: Mergeability,
 }
 
@@ -114,6 +116,7 @@ fn cr(m: change_requests::Model) -> ChangeRequest {
         merged_at: m.merged_at,
         merged_by_id: m.merged_by_id,
         merge_sha: m.merge_sha,
+        merged_from_sha: m.merged_from_sha,
         mergeability: Mergeability {
             state: if current {
                 m.mergeable
@@ -287,6 +290,7 @@ impl Store {
                 mergeable_head: Set(None),
                 mergeable_base: Set(None),
                 mergeable_at: Set(None),
+                merged_from_sha: Set(None),
             }
             .insert(&txn)
             .await;
@@ -813,15 +817,24 @@ impl Store {
     }
 
     /// Marks an open request merged (its head reached its base, by a push or a merge).
+    /// Marks a request merged: the base went from `from` to `merge_sha`.
     pub async fn mark_merged(
         &self,
         cr_id: &str,
+        from: &str,
         merge_sha: &str,
         merged_by: Option<&str>,
         events: Vec<NewEvent>,
     ) -> Result<bool, Error> {
-        self.mark_merged_from(cr_id, merge_sha, merged_by, events, &["open", "draft"])
-            .await
+        self.mark_merged_from(
+            cr_id,
+            from,
+            merge_sha,
+            merged_by,
+            events,
+            &["open", "draft"],
+        )
+        .await
     }
 
     /// Records a merge the server has already made: the base holds it, so the request is
@@ -830,12 +843,14 @@ impl Store {
     pub async fn record_server_merge(
         &self,
         cr_id: &str,
+        from: &str,
         merge_sha: &str,
         merged_by: Option<&str>,
         events: Vec<NewEvent>,
     ) -> Result<bool, Error> {
         self.mark_merged_from(
             cr_id,
+            from,
             merge_sha,
             merged_by,
             events,
@@ -847,10 +862,11 @@ impl Store {
     async fn mark_merged_from(
         &self,
         cr_id: &str,
+        from: &str,
         merge_sha: &str,
         merged_by: Option<&str>,
         events: Vec<NewEvent>,
-        from: &[&str],
+        states: &[&str],
     ) -> Result<bool, Error> {
         let txn = self.db.begin().await?;
         self.lock_outbox(&txn).await?;
@@ -860,9 +876,10 @@ impl Store {
             .col_expr(change_requests::Column::MergedAt, Expr::value(now))
             .col_expr(change_requests::Column::MergedById, Expr::value(merged_by))
             .col_expr(change_requests::Column::MergeSha, Expr::value(merge_sha))
+            .col_expr(change_requests::Column::MergedFromSha, Expr::value(from))
             .col_expr(change_requests::Column::UpdatedAt, Expr::value(now))
             .filter(change_requests::Column::Id.eq(cr_id))
-            .filter(change_requests::Column::State.is_in(from.iter().copied()))
+            .filter(change_requests::Column::State.is_in(states.iter().copied()))
             .exec(&txn)
             .await?;
         if res.rows_affected == 1 {
@@ -871,7 +888,7 @@ impl Store {
                 cr_id,
                 "merged",
                 merged_by,
-                serde_json::json!({ "sha": merge_sha }),
+                serde_json::json!({ "sha": merge_sha, "from": from }),
                 now,
             )
             .await?;
@@ -879,6 +896,23 @@ impl Store {
         }
         txn.commit().await?;
         Ok(res.rows_affected == 1)
+    }
+
+    /// Adds an entry to a request's timeline, with `events`.
+    pub async fn note_cr_event(
+        &self,
+        cr_id: &str,
+        kind: &str,
+        actor_id: Option<&str>,
+        data: serde_json::Value,
+        events: Vec<NewEvent>,
+    ) -> Result<(), Error> {
+        let txn = self.db.begin().await?;
+        self.lock_outbox(&txn).await?;
+        insert_cr_event(&txn, cr_id, kind, actor_id, data, Utc::now()).await?;
+        Self::insert_events(&txn, events).await?;
+        txn.commit().await?;
+        Ok(())
     }
 
     /// Records whether a request merges cleanly, if its head and base are still the ones it was

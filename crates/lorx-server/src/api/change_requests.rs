@@ -65,11 +65,12 @@ pub struct RevisionOut {
 #[derive(Debug, Serialize, ToSchema)]
 pub struct TimelineEntry {
     /// `opened`, `revision`, `retitled`, `edited`, `ready`, `draft`, `base_changed`, `closed`,
-    /// `reopened`, `merged`, `head_deleted`, `head_restored`
+    /// `reopened`, `merged`, `head_deleted`, `head_restored`, `revert_opened`
     pub kind: String,
     pub actor: Option<String>,
     /// What changed: `{ revision, head, before, forced }` for a revision, `{ from, to }` for a
-    /// new title or base, `{ sha }` for a merge, `{ reason }` for a close.
+    /// new title or base, `{ sha, from }` for a merge (the base's new tip, and where it stood
+    /// before), `{ reason }` for a close, `{ number, branch }` for a revert opened.
     #[schema(value_type = Object)]
     pub data: serde_json::Value,
     pub at: DateTime<Utc>,
@@ -183,7 +184,7 @@ async fn summary(state: &AppState, names: &mut Names, cr: &ChangeRequest) -> Api
     })
 }
 
-async fn detail(
+pub(super) async fn detail(
     state: &AppState,
     principal: &Principal,
     repo: &Repo,
@@ -243,7 +244,7 @@ async fn detail(
     })
 }
 
-async fn find(state: &AppState, repo: &Repo, number: i64) -> ApiResult<ChangeRequest> {
+pub(super) async fn find(state: &AppState, repo: &Repo, number: i64) -> ApiResult<ChangeRequest> {
     state
         .store
         .change_request(&repo.id, number)
@@ -353,7 +354,7 @@ pub struct NewCrRequest {
     pub draft: bool,
 }
 
-fn check_title(title: &str) -> ApiResult<()> {
+pub(super) fn check_title(title: &str) -> ApiResult<()> {
     if title.trim().is_empty() || title.chars().count() > 256 {
         return Err(ApiError::field(
             "title",
@@ -465,34 +466,66 @@ pub async fn create(
         .user()
         .cloned()
         .ok_or_else(ApiError::unauthenticated)?;
-    check_title(&req.title)?;
     let base = req
         .base
         .clone()
         .unwrap_or_else(|| repo.default_branch.clone());
-    if base == req.head {
+    let cr = open_request(
+        &state,
+        &ctx,
+        &repo,
+        &user,
+        req.title.trim(),
+        &req.body,
+        &base,
+        &req.head,
+        req.draft,
+    )
+    .await?;
+    Ok((
+        StatusCode::CREATED,
+        Json(detail(&state, &principal, &repo, cr).await?),
+    ))
+}
+
+/// Opens a request from `head` into `base` by `user`, caught up with any push since, and
+/// audited: what creating one through the API and opening a revert share.
+#[allow(clippy::too_many_arguments)]
+pub(super) async fn open_request(
+    state: &AppState,
+    ctx: &RequestContext,
+    repo: &Repo,
+    user: &lorx_core::User,
+    title: &str,
+    body: &str,
+    base: &str,
+    head: &str,
+    draft: bool,
+) -> ApiResult<ChangeRequest> {
+    check_title(title)?;
+    if base == head {
         return Err(ApiError::field(
             "head",
             "The head and the base are the same branch.",
         ));
     }
-    let (base_sha, head_sha, merge_base) = pair(&state, &repo, &base, &req.head).await?;
+    let (base_sha, head_sha, merge_base) = pair(state, repo, base, head).await?;
     let opened = state
         .store
         .open_change_request(
             NewChangeRequest {
                 repo_id: &repo.id,
-                title: req.title.trim(),
-                body: &req.body,
+                title,
+                body,
                 author_id: &user.id,
-                base_ref: &base,
-                head_ref: &req.head,
-                draft: req.draft,
+                base_ref: base,
+                head_ref: head,
+                draft,
                 base_sha: &base_sha,
                 head_sha: &head_sha,
                 merge_base_sha: &merge_base,
             },
-            |n| vec![opened_event(&repo, n, &req.head, &base)],
+            |n| vec![opened_event(repo, n, head, base)],
         )
         .await;
     let cr = match opened {
@@ -501,7 +534,7 @@ pub async fn create(
             return Err(ApiError::new(
                 StatusCode::CONFLICT,
                 "change_request_exists",
-                format!("#{n} is already open from {} to {base}.", req.head),
+                format!("#{n} is already open from {head} to {base}."),
             ));
         }
         Err(e) => return Err(e.into()),
@@ -509,8 +542,8 @@ pub async fn create(
     state.events.notify();
     // A push to either branch between reading them and opening: caught up now.
     if let Err(e) = crate::change_requests::sync(
-        &state,
-        &repo,
+        state,
+        repo,
         &cr,
         crate::change_requests::Cause::Catch {
             actor_id: Some(&user.id),
@@ -520,10 +553,10 @@ pub async fn create(
     {
         tracing::warn!(error = %e, "catching a new change request up failed");
     }
-    let cr = find(&state, &repo, cr.number).await?;
+    let cr = find(state, repo, cr.number).await?;
     audit::record_after(
-        &state,
-        &ctx,
+        state,
+        ctx,
         Actor::User {
             id: user.id.clone(),
         },
@@ -532,10 +565,7 @@ pub async fn create(
         json!({ "repo": repo.id, "number": cr.number, "head": cr.head_ref, "base": cr.base_ref }),
     )
     .await;
-    Ok((
-        StatusCode::CREATED,
-        Json(detail(&state, &principal, &repo, cr).await?),
-    ))
+    Ok(cr)
 }
 
 /// One change request: its revisions and its timeline.

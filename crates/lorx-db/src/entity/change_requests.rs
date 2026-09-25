@@ -30,6 +30,7 @@ pub struct Model {
     pub mergeable_head: Option<String>,
     pub mergeable_base: Option<String>,
     pub mergeable_at: Option<DateTimeUtc>,
+    pub merged_from_sha: Option<String>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

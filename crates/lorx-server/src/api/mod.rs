@@ -6,6 +6,7 @@ mod code;
 mod cr_comments;
 mod cr_conflicts;
 mod cr_merge;
+mod cr_revert;
 mod device;
 mod github;
 mod health;
@@ -67,6 +68,7 @@ pub fn api_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(cr_conflicts::conflicts))
         .routes(routes!(cr_conflicts::resolve))
         .routes(routes!(cr_merge::merge))
+        .routes(routes!(cr_revert::revert))
         .routes(routes!(keys::update, keys::delete))
         .routes(routes!(tokens::renew))
         .routes(routes!(tokens::delete))

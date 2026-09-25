@@ -295,6 +295,8 @@ pub async fn sync(
                 .store
                 .mark_merged(
                     &cr.id,
+                    // The base as last seen before the push that merged it.
+                    &cr.base_sha,
                     &base,
                     if to_base { pusher } else { None },
                     vec![updated_event(repo, cr)],
