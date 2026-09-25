@@ -406,8 +406,35 @@ fn urlencode(s: &str) -> String {
         .collect()
 }
 
-/// A file's bytes. Served as plain text or as an attachment, never as HTML, and sandboxed, so
-/// a pushed web page can never run on the API's origin.
+/// The image type of `data`, told by its own leading bytes (never its name): raster formats a
+/// browser draws and cannot run. SVG is not among them, since it can carry script.
+fn raster_image_type(data: &[u8]) -> Option<&'static str> {
+    const TYPES: &[(&[u8], &str)] = &[
+        (b"\x89PNG\r\n\x1a\n", "image/png"),
+        (b"\xff\xd8\xff", "image/jpeg"),
+        (b"GIF87a", "image/gif"),
+        (b"GIF89a", "image/gif"),
+        (b"\x00\x00\x01\x00", "image/x-icon"),
+    ];
+    if let Some((_, t)) = TYPES.iter().find(|(magic, _)| data.starts_with(magic)) {
+        return Some(t);
+    }
+    // RIFF....WEBP, and ISO media files of brand avif.
+    if data.len() >= 12 && &data[..4] == b"RIFF" && &data[8..12] == b"WEBP" {
+        return Some("image/webp");
+    }
+    if data.len() >= 12
+        && &data[4..8] == b"ftyp"
+        && (&data[8..12] == b"avif" || &data[8..12] == b"avis")
+    {
+        return Some("image/avif");
+    }
+    None
+}
+
+/// A file's bytes. Served as plain text, as a raster image (by its own bytes, so a README's
+/// pictures show), or as an attachment; never as HTML or SVG, and sandboxed, so a pushed web
+/// page can never run on the API's origin.
 #[utoipa::path(
     get,
     path = "/repos/{owner}/{repo}/raw",
@@ -433,14 +460,15 @@ pub async fn raw(
         code::raw(r, id, &path)
     })
     .await?;
+    let image = if text { None } else { raster_image_type(&data) };
     let mut res = Response::new(Body::from(data));
     let h = res.headers_mut();
     h.insert(
         header::CONTENT_TYPE,
-        HeaderValue::from_static(if text {
-            "text/plain; charset=utf-8"
-        } else {
-            "application/octet-stream"
+        HeaderValue::from_static(match (text, image) {
+            (true, _) => "text/plain; charset=utf-8",
+            (false, Some(t)) => t,
+            (false, None) => "application/octet-stream",
         }),
     );
     h.insert(
@@ -461,7 +489,11 @@ pub async fn raw(
         .collect();
     if let Ok(v) = HeaderValue::from_str(&format!(
         "{}; filename=\"{}\"; filename*=UTF-8''{}",
-        if text { "inline" } else { "attachment" },
+        if text || image.is_some() {
+            "inline"
+        } else {
+            "attachment"
+        },
         if safe.is_empty() { "file" } else { &safe },
         urlencode(&file).replace('/', "%2F"),
     )) {

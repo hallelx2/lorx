@@ -621,3 +621,55 @@ async fn blame_refuses_a_huge_file() {
     let blob = get(&f.anna, "/api/v1/repos/anna/app/blob?path=big.txt").await;
     assert_eq!(blob["truncated"], true);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn raw_images_are_images_by_their_bytes_and_nothing_else_renders() {
+    let f = fixture("public").await;
+    let png: &[u8] = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01";
+    let jpeg: &[u8] = b"\xff\xd8\xff\xe0\x00\x10JFIF\x00";
+    let dir = f.work.dir();
+    std::fs::write(dir.join("pic.png"), png).unwrap();
+    std::fs::write(dir.join("photo.jpg"), jpeg).unwrap();
+    // A page named like a picture, and a picture that can run script.
+    std::fs::write(
+        dir.join("fake.png"),
+        "<html><script>alert(1)</script></html>\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("logo.svg"),
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" onload=\"alert(1)\"/>\n",
+    )
+    .unwrap();
+    commit(&f.work, &[], "pictures");
+    f.work.run(&["push", "-q", "origin", "main"]);
+    let raw = |path: &'static str| {
+        let web = f.anna.clone();
+        async move {
+            let r = web
+                .get(&format!("/api/v1/repos/anna/app/raw?path={path}"))
+                .await;
+            let h = |k: &str| r.headers()[k].to_str().unwrap().to_owned();
+            (
+                h("content-type"),
+                h("content-disposition"),
+                h("content-security-policy"),
+                h("x-content-type-options"),
+            )
+        }
+    };
+    let (ty, disp, csp, nosniff) = raw("pic.png").await;
+    assert_eq!(ty, "image/png");
+    assert!(disp.starts_with("inline"), "{disp}");
+    assert!(csp.contains("sandbox"), "{csp}");
+    assert_eq!(nosniff, "nosniff");
+    assert_eq!(raw("photo.jpg").await.0, "image/jpeg");
+    // Its name says png; its bytes say text: text it is.
+    assert_eq!(raw("fake.png").await.0, "text/plain; charset=utf-8");
+    // SVG is never served as an image.
+    assert_eq!(raw("logo.svg").await.0, "text/plain; charset=utf-8");
+    // Other binaries stay attachments.
+    let (ty, disp, ..) = raw("logo.bin").await;
+    assert_eq!(ty, "application/octet-stream");
+    assert!(disp.starts_with("attachment"), "{disp}");
+}
