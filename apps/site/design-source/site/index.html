@@ -344,7 +344,7 @@
         <div class="term try-term" id="try-term"><div class="term-bar"><span class="term-dots"><i></i><i></i><i></i></span><span class="term-title"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6.5A1.5 1.5 0 0 1 4.5 5H9l2 2.5h8.5A1.5 1.5 0 0 1 21 9v9.5a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18.5Z" fill="none" stroke="currentColor" stroke-width="1.8"/></svg><b>lorx</b> — bit</span><span class="term-meta">zsh</span></div><div class="term-body" aria-live="polite" style="--term-h:330px"></div></div>
         <dl class="conv-meta"><div><dt>Anything bit doesn't know</dt><dd>Goes straight to git</dd></div><div><dt>Runs CI and review</dt><dd>Before you push</dd></div></dl>
         <button class="btn btn-dark btn-lg" type="button" data-copy-install>Copy install command</button>
-        <p class="disclaim"><code>cargo install --git https://github.com/hallelx2/lorx bit</code></p>
+        <p class="disclaim"><code>curl -fsSL https://lorx.space/install.sh | sh</code></p>
       </div>
     </div>
   </section>
@@ -486,7 +486,7 @@
     onView(document.getElementById('panel-term'), () => panelT.queue([2, 1, 3]));
   }
   document.querySelectorAll('[data-copy-install]').forEach(b => b.addEventListener('click', async () => {
-    try { await navigator.clipboard.writeText('cargo install --git https://github.com/hallelx2/lorx bit'); } catch (e) {}
+    try { await navigator.clipboard.writeText('curl -fsSL https://lorx.space/install.sh | sh'); } catch (e) {}
     lorxToast('Install command copied. Paste it into your terminal.');
   }));
 </script>

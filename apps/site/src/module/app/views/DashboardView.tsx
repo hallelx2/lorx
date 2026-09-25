@@ -126,9 +126,9 @@ export function DashboardView() {
             {"\n      "}
             <div className="cmdline">
               <span>
-                {"cargo install --git https://github.com/hallelx2/lorx bit"}
+                {"curl -fsSL https://lorx.space/install.sh | sh"}
               </span>
-              <button data-copy="cargo install --git https://github.com/hallelx2/lorx bit" aria-label="Copy install command">
+              <button data-copy="curl -fsSL https://lorx.space/install.sh | sh" aria-label="Copy install command">
                 <svg>
                   <use href="#d-copy"></use>
                 </svg>
