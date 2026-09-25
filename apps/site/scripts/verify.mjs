@@ -59,7 +59,7 @@ const design = createServer(async (req, res) => {
   }
 }).listen(DESIGN_PORT);
 
-// SITE_URL=https://lorx.hallelx2.com bun run verify checks a deployment instead of a local build.
+// SITE_URL=https://lorx.space bun run verify checks a deployment instead of a local build.
 // App pages there need a real signed-in session: sign in to a test account and pass its session
 // cookie as VERIFY_SESSION=<name>=<value> (never commit it). Without one, only the marketing
 // pages can be checked.

@@ -4,7 +4,7 @@ import { IconSprite } from "@/module/site/components/IconSprite";
 import { Nav } from "@/module/site/components/Nav";
 
 export const metadata: Metadata = {
-  metadataBase: new URL("https://lorx.hallelx2.com"),
+  metadataBase: new URL("https://lorx.space"),
   title: "Lorx · The code forge that reviews before you push",
   description: "Lorx is a code forge built on plain git, with a native actions engine, an automatic review engine and bit, a Rust CLI.",
   icons: { icon: "/press/lorx-mark.svg" },
