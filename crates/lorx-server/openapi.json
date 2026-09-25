@@ -2572,6 +2572,72 @@
         }
       }
     },
+    "/api/v1/repos/{owner}/{repo}/crs/{number}/conflicts": {
+      "get": {
+        "tags": [
+          "change_requests"
+        ],
+        "summary": "What conflicts merging the request's base into its head: each file with its three texts,\nthe merged text with markers, and its hunks.",
+        "operationId": "conflicts",
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "repo",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "number",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Conflicts"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`branch_missing`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/repos/{owner}/{repo}/crs/{number}/files": {
       "get": {
         "tags": [
@@ -2720,6 +2786,101 @@
             }
           },
           "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/repos/{owner}/{repo}/crs/{number}/resolve": {
+      "post": {
+        "tags": [
+          "change_requests"
+        ],
+        "summary": "Resolves the conflicts: a merge commit of the base into the head with the resolved files,\non the head branch.",
+        "operationId": "resolve",
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "repo",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "number",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResolveRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Resolved"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`moved` (a branch moved since: resolve again), `change_request_closed`, `branch_missing`, `refused` (a branch rule)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A conflicting file is left unresolved, a file is named that does not conflict, or conflict markers remain",
             "content": {
               "application/json": {
                 "schema": {
@@ -4851,6 +5012,128 @@
           }
         }
       },
+      "ConflictFile": {
+        "type": "object",
+        "required": [
+          "path",
+          "hunks",
+          "binary",
+          "too_large"
+        ],
+        "properties": {
+          "base": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The merge base's text (absent if the file was added on both sides)."
+          },
+          "binary": {
+            "type": "boolean",
+            "description": "Not text: resolve by choosing a side (`content` of that side, or `delete`)."
+          },
+          "hunks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ConflictHunk"
+            }
+          },
+          "merged": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The merged text with diff3 markers, as `git merge` leaves it."
+          },
+          "ours": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The head's text (absent if the head deleted it)."
+          },
+          "path": {
+            "type": "string"
+          },
+          "theirs": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The base branch's text (absent if the base branch deleted it)."
+          },
+          "too_large": {
+            "type": "boolean",
+            "description": "Too large to send inline."
+          }
+        }
+      },
+      "ConflictHunk": {
+        "type": "object",
+        "required": [
+          "line",
+          "ours",
+          "base",
+          "theirs"
+        ],
+        "properties": {
+          "base": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The merge base's lines."
+          },
+          "line": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Where the hunk starts in `merged`, 1-based.",
+            "minimum": 0
+          },
+          "ours": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The head's lines."
+          },
+          "theirs": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The base branch's lines."
+          }
+        }
+      },
+      "Conflicts": {
+        "type": "object",
+        "required": [
+          "head_sha",
+          "base_sha",
+          "state",
+          "files"
+        ],
+        "properties": {
+          "base_sha": {
+            "type": "string"
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ConflictFile"
+            }
+          },
+          "head_sha": {
+            "type": "string",
+            "description": "The head and base the conflicts are for: pass them back when resolving."
+          },
+          "state": {
+            "type": "string",
+            "description": "`clean`, `conflicts` or `unrelated`"
+          }
+        }
+      },
       "CrCommits": {
         "type": "object",
         "required": [
@@ -4903,6 +5186,17 @@
                   "null"
                 ],
                 "description": "The base's tip when the request was merged."
+              },
+              "mergeable": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/MergeableOut",
+                    "description": "Whether it merges cleanly into its base, for the head and base it has now (open\nrequests only; a `change_request_mergeability` event follows each new answer)."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               },
               "merged_by": {
                 "type": [
@@ -5897,6 +6191,33 @@
           }
         }
       },
+      "MergeableOut": {
+        "type": "object",
+        "required": [
+          "state",
+          "conflicts"
+        ],
+        "properties": {
+          "checked_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "conflicts": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The files that conflict; `GET …/conflicts` has their texts."
+          },
+          "state": {
+            "type": "string",
+            "description": "`unknown` (being worked out), `clean`, `conflicts` or `unrelated`."
+          }
+        }
+      },
       "NewCommentRequest": {
         "type": "object",
         "required": [
@@ -6458,6 +6779,71 @@
             "type": "string"
           },
           "token": {
+            "type": "string"
+          }
+        }
+      },
+      "ResolveRequest": {
+        "type": "object",
+        "required": [
+          "head_sha",
+          "base_sha",
+          "files"
+        ],
+        "properties": {
+          "base_sha": {
+            "type": "string"
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ResolvedFile"
+            },
+            "description": "Every conflicting file, resolved."
+          },
+          "head_sha": {
+            "type": "string",
+            "description": "The head and base the resolution was made against (from `GET …/conflicts`)."
+          },
+          "message": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The merge commit's message; one naming the resolved files by default."
+          }
+        }
+      },
+      "Resolved": {
+        "type": "object",
+        "required": [
+          "commit"
+        ],
+        "properties": {
+          "commit": {
+            "type": "string",
+            "description": "The merge commit, now the head."
+          }
+        }
+      },
+      "ResolvedFile": {
+        "type": "object",
+        "required": [
+          "path"
+        ],
+        "properties": {
+          "content": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The resolved text. Absent with `delete`."
+          },
+          "delete": {
+            "type": "boolean",
+            "description": "Resolve by removing the file."
+          },
+          "path": {
             "type": "string"
           }
         }

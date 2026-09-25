@@ -130,6 +130,198 @@ pub async fn update_refs(dir: &Path, refs: &[(String, String)]) -> Result<(), Gi
     .map(|_| ())
 }
 
+/// The result of merging two commits without a working tree (`git merge-tree --write-tree`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MergeTree {
+    /// The merged tree; with conflict markers in the files that conflict.
+    pub tree: String,
+    /// The files that conflict, with the blob of each side that has it: `(path, base, ours,
+    /// theirs)` (stages 1, 2 and 3), in path order.
+    pub conflicts: Vec<Conflict>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Conflict {
+    pub path: String,
+    /// The file's mode on the side that has it (ours first): `100644`, `100755`, `120000`.
+    pub mode: String,
+    pub base: Option<String>,
+    pub ours: Option<String>,
+    pub theirs: Option<String>,
+}
+
+/// Merges `theirs` into `ours` as git would (`git merge-tree --write-tree`), with no working
+/// tree and nothing written but objects: the merged tree, and which files conflict.
+pub async fn merge_tree(dir: &Path, ours: &str, theirs: &str) -> Result<MergeTree, GitError> {
+    let mut c = command(Some(dir));
+    // diff3 markers: a conflicted file shows the merge base's lines too, for resolving.
+    c.args([
+        "-c",
+        "merge.conflictStyle=diff3",
+        "merge-tree",
+        "--write-tree",
+        "-z",
+        "--no-messages",
+        "--",
+        ours,
+        theirs,
+    ])
+    .stdout(Stdio::piped())
+    .stderr(Stdio::piped());
+    let out = c.output().await?;
+    // 0: clean; 1: conflicts; anything else: git could not merge at all.
+    if !matches!(out.status.code(), Some(0) | Some(1)) {
+        return Err(GitError::Failed {
+            args: format!("merge-tree {ours} {theirs}"),
+            status: out.status.to_string(),
+            stderr: String::from_utf8_lossy(&out.stderr).trim().to_owned(),
+        });
+    }
+    // With -z: "<tree>\0", then per conflicted stage "<mode> <oid> <stage>\t<path>\0".
+    let mut parts = out.stdout.split(|b| *b == 0).filter(|p| !p.is_empty());
+    let tree = parts
+        .next()
+        .map(|t| String::from_utf8_lossy(t).trim().to_owned())
+        .unwrap_or_default();
+    let mut by_path: std::collections::BTreeMap<String, Conflict> = Default::default();
+    for p in parts {
+        let line = String::from_utf8_lossy(p);
+        let Some((meta, path)) = line.split_once('\t') else {
+            continue;
+        };
+        let mut m = meta.split_whitespace();
+        let (mode, oid, stage) = (m.next(), m.next(), m.next());
+        let (Some(mode), Some(oid), Some(stage)) = (mode, oid, stage) else {
+            continue;
+        };
+        let entry = by_path.entry(path.to_owned()).or_insert_with(|| Conflict {
+            path: path.to_owned(),
+            mode: mode.to_owned(),
+            base: None,
+            ours: None,
+            theirs: None,
+        });
+        match stage {
+            "1" => entry.base = Some(oid.to_owned()),
+            "2" => {
+                entry.ours = Some(oid.to_owned());
+                entry.mode = mode.to_owned();
+            }
+            "3" => entry.theirs = Some(oid.to_owned()),
+            _ => {}
+        }
+    }
+    Ok(MergeTree {
+        tree,
+        conflicts: by_path.into_values().collect(),
+    })
+}
+
+/// Points `name` at `new` only if it points at `old` now (all zeros: only if it does not
+/// exist): git checks and moves it in one step, so a concurrent push wins.
+pub async fn update_ref_if(dir: &Path, name: &str, new: &str, old: &str) -> Result<(), GitError> {
+    run(Some(dir), &["update-ref", name, new, old], &[], None)
+        .await
+        .map(|_| ())
+}
+
+/// Whether `ancestor` is `of` or in its history.
+pub async fn is_ancestor(dir: &Path, ancestor: &str, of: &str) -> Result<bool, GitError> {
+    let mut c = command(Some(dir));
+    c.args(["merge-base", "--is-ancestor", ancestor, of])
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped());
+    let out = c.output().await?;
+    match out.status.code() {
+        Some(0) => Ok(true),
+        Some(1) => Ok(false),
+        _ => Err(GitError::Failed {
+            args: format!("merge-base --is-ancestor {ancestor} {of}"),
+            status: out.status.to_string(),
+            stderr: String::from_utf8_lossy(&out.stderr).trim().to_owned(),
+        }),
+    }
+}
+
+/// Stores `data` as a blob. Its id.
+pub async fn write_blob(dir: &Path, data: &[u8]) -> Result<String, GitError> {
+    run(
+        Some(dir),
+        &["hash-object", "-w", "-t", "blob", "--stdin"],
+        &[],
+        Some(data),
+    )
+    .await
+}
+
+/// `tree` with some files replaced: `(path, mode, blob)` each. Built in a throwaway index, so
+/// nothing but objects is written.
+pub async fn replace_in_tree(
+    dir: &Path,
+    scratch: &Path,
+    tree: &str,
+    files: &[(String, String, String)],
+) -> Result<String, GitError> {
+    let index = scratch.join(format!(
+        "index.{}.{}",
+        std::process::id(),
+        hex::encode(rand::random::<[u8; 8]>())
+    ));
+    let index_s = index.to_string_lossy().into_owned();
+    let env = [("GIT_INDEX_FILE", index_s.as_str())];
+    let result = async {
+        run(Some(dir), &["read-tree", tree], &env, None).await?;
+        let mut input = String::new();
+        for (path, mode, blob) in files {
+            input.push_str(&format!("{mode} {blob}\t{path}\0"));
+        }
+        run(
+            Some(dir),
+            &["update-index", "-z", "--index-info"],
+            &env,
+            Some(input.as_bytes()),
+        )
+        .await?;
+        run(Some(dir), &["write-tree"], &env, None).await
+    }
+    .await;
+    let _ = tokio::fs::remove_file(&index).await;
+    result
+}
+
+/// Who a commit names as its author and committer.
+pub struct Ident<'a> {
+    pub name: &'a str,
+    pub email: &'a str,
+}
+
+/// Writes a commit of `tree` with these parents. Its id.
+pub async fn commit_tree(
+    dir: &Path,
+    tree: &str,
+    parents: &[&str],
+    message: &str,
+    who: &Ident<'_>,
+) -> Result<String, GitError> {
+    let mut args = vec!["commit-tree", tree];
+    for p in parents {
+        args.push("-p");
+        args.push(p);
+    }
+    run(
+        Some(dir),
+        &args,
+        &[
+            ("GIT_AUTHOR_NAME", who.name),
+            ("GIT_AUTHOR_EMAIL", who.email),
+            ("GIT_COMMITTER_NAME", who.name),
+            ("GIT_COMMITTER_EMAIL", who.email),
+        ],
+        Some(message.as_bytes()),
+    )
+    .await
+}
+
 /// Every ref of the repository and what it points at (unpeeled).
 pub async fn list_refs(dir: &Path) -> Result<std::collections::HashMap<String, String>, GitError> {
     let out = run(

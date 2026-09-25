@@ -20,7 +20,7 @@
 use lorx_core::{Event, Repo};
 use lorx_db::{ChangeRequest, NewEvent, NewRevision};
 
-use crate::{code, state::AppState};
+use crate::{code, git, state::AppState};
 
 /// The consumer's durable name in `event_consumers`.
 pub const CONSUMER: &str = "change_requests";
@@ -308,6 +308,64 @@ pub async fn sync(
         }
     }
     if changed {
+        state.events.notify();
+    }
+    // Whatever moved, whether it still merges cleanly is worked out for the branches as they
+    // are now.
+    if let Err(e) = refresh_mergeability(state, repo, cr.number).await {
+        tracing::warn!(error = %e, repo = %repo.id, number = cr.number, "working out mergeability failed");
+    }
+    Ok(())
+}
+
+/// Works out whether an open request merges cleanly into its base (as `git merge` would, with
+/// no working tree) for its head and base as they stand, and records it with its live event.
+/// A result already recorded for this head and base is kept.
+pub async fn refresh_mergeability(
+    state: &AppState,
+    repo: &Repo,
+    number: i64,
+) -> Result<(), anyhow::Error> {
+    let Some(cr) = state.store.change_request(&repo.id, number).await? else {
+        return Ok(());
+    };
+    if !cr.state.is_open() || cr.mergeability.state != "unknown" {
+        return Ok(());
+    }
+    let dir = state.data.repo(&repo.id);
+    let (outcome, conflicts) = match git::merge_tree(&dir, &cr.base_sha, &cr.head_sha).await {
+        Ok(m) if m.conflicts.is_empty() => ("clean", Vec::new()),
+        Ok(m) => (
+            "conflicts",
+            m.conflicts.into_iter().map(|c| c.path).collect(),
+        ),
+        Err(git::GitError::Failed { stderr, .. }) if stderr.contains("unrelated histories") => {
+            ("unrelated", Vec::new())
+        }
+        Err(e) => return Err(e.into()),
+    };
+    let event = Event::ChangeRequestMergeability {
+        repo: repo.slug(),
+        number: cr.number as u64,
+        state: outcome.to_owned(),
+        conflicts: conflicts.clone(),
+    };
+    let recorded = state
+        .store
+        .set_mergeability(
+            &cr.id,
+            &cr.head_sha,
+            &cr.base_sha,
+            outcome,
+            &conflicts,
+            vec![NewEvent {
+                kind: event.kind().to_owned(),
+                repo_id: Some(repo.id.clone()),
+                payload: serde_json::to_string(&event).expect("event serialises"),
+            }],
+        )
+        .await?;
+    if recorded {
         state.events.notify();
     }
     Ok(())
