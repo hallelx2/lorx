@@ -464,6 +464,37 @@ async fn a_missing_head_waits_and_merges_once_restored() {
         !c["auto_merge"].is_null(),
         "disarmed over a branch that may come back: {c}"
     );
+    // The timeline says why it waits, once however often it is looked at.
+    f.anna
+        .send(
+            Method::PATCH,
+            "/api/v1/repos/anna/app/crs/1",
+            Some(json!({ "title": "Add b, again" })),
+        )
+        .await;
+    until(&f.anna, "noted waiting", |c| {
+        c["timeline"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["kind"] == "auto_merge_waiting")
+    })
+    .await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let c = cr(&f.anna).await;
+    let waiting: Vec<&Value> = c["timeline"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|e| e["kind"] == "auto_merge_waiting")
+        .collect();
+    assert_eq!(waiting.len(), 1, "{c}");
+    assert!(
+        waiting[0]["data"]["reason"]
+            .as_str()
+            .unwrap()
+            .contains("gone")
+    );
     // Restored, it merges with nobody looking.
     f.work.run(&["push", "-q", "origin", "feature"]);
     until(&f.anna, "merged", |c| c["state"] == "merged").await;

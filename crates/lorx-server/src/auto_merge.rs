@@ -50,20 +50,71 @@ pub async fn lock(cr_id: &str) -> tokio::sync::OwnedMutexGuard<()> {
     m.lock_owned().await
 }
 
-/// Marks request `id` as being looked at while it lives, whatever ends the look: done,
-/// abandoned or a panic.
-struct Flight(String);
+/// Marks request `id` as being looked at. A look that ends normally clears the mark itself, in
+/// the same critical section as its last check for another look asked meanwhile (so none is
+/// lost); this clears it only when the look is abandoned or panics.
+struct Flight {
+    id: String,
+    done: bool,
+}
 
 impl Drop for Flight {
     fn drop(&mut self) {
-        RUNNING.lock().expect("auto-merge flights").remove(&self.0);
+        if !self.done {
+            RUNNING.lock().expect("auto-merge flights").remove(&self.id);
+        }
     }
+}
+
+/// Armed requests waiting to be looked at again, by id, with how many tries are left: one
+/// pending retry per request, however many things ask for one.
+static RETRIES: LazyLock<Mutex<HashMap<String, u32>>> = LazyLock::new(Default::default);
+/// How long before an armed request whose mergeability or merge failed is tried again.
+pub const RETRY_AFTER: std::time::Duration = std::time::Duration::from_secs(61);
+/// How many times, before it is left to the next push or restart.
+const RETRIES_PER_ARMING: u32 = 10;
+
+/// Tries armed request `number` again after [`RETRY_AFTER`]: its mergeability could not be
+/// worked out or its merge failed on the server, and nothing else would prompt another try with
+/// every client closed. One pending retry per request; ten at most in a row.
+pub fn retry_later(state: &AppState, repo: &Repo, cr_id: &str, number: i64) {
+    {
+        let mut retries = RETRIES.lock().expect("auto-merge retries");
+        match retries.get_mut(cr_id) {
+            // One is already waiting.
+            Some(left) if *left & PENDING != 0 => return,
+            Some(left) if *left == 0 => {
+                tracing::warn!(repo = %repo.id, number, "an armed change request keeps failing; left to the next push");
+                return;
+            }
+            Some(left) => *left = (*left - 1) | PENDING,
+            None => {
+                retries.insert(cr_id.to_owned(), (RETRIES_PER_ARMING - 1) | PENDING);
+            }
+        }
+    }
+    let (state, repo, id) = (state.clone(), repo.clone(), cr_id.to_owned());
+    tokio::spawn(async move {
+        tokio::time::sleep(RETRY_AFTER).await;
+        if let Some(left) = RETRIES.lock().expect("auto-merge retries").get_mut(&id) {
+            *left &= !PENDING;
+        }
+        crate::change_requests::schedule_mergeability(&state, &repo, number);
+    });
+}
+
+/// Marks a retry as waiting, in [`RETRIES`]'s counts.
+const PENDING: u32 = 1 << 31;
+
+/// Forgets a request's retries: it merged, or its arming changed.
+pub(crate) fn retries_done(cr_id: &str) {
+    RETRIES.lock().expect("auto-merge retries").remove(cr_id);
 }
 
 /// Looks at request `number` in the background.
 pub fn schedule(state: &AppState, repo: &Repo, number: i64) {
     let (state, repo) = (state.clone(), repo.clone());
-    tokio::spawn(async move { consider(&state, &repo, number).await });
+    tokio::spawn(async move { look(&state, &repo, number).await });
 }
 
 /// At startup: every armed request, in case what it waited for happened while the server was
@@ -80,9 +131,7 @@ pub fn resume(state: &AppState) {
         };
         for (repo_id, number) in armed {
             match state.store.repo_by_id(&repo_id).await {
-                Ok(Some(repo)) if repo.deleted_at.is_none() => {
-                    consider(&state, &repo, number).await
-                }
+                Ok(Some(repo)) if repo.deleted_at.is_none() => look(&state, &repo, number).await,
                 Ok(_) => {}
                 Err(e) => tracing::warn!(error = %e, "loading a repository to auto-merge failed"),
             }
@@ -93,6 +142,7 @@ pub fn resume(state: &AppState) {
 /// Merges request `number` if it is armed and everything required of it passes. One look at a
 /// time per request; a call while one runs makes it look again after. The look runs in its own
 /// task: a caller that goes away (a request cancelled mid-merge) does not stop it halfway.
+/// Code already in a task of its own calls [`look`] instead.
 pub async fn consider(state: &AppState, repo: &Repo, number: i64) {
     let (state, repo) = (state.clone(), repo.clone());
     let task = tokio::spawn(async move { look(&state, &repo, number).await });
@@ -101,7 +151,8 @@ pub async fn consider(state: &AppState, repo: &Repo, number: i64) {
     }
 }
 
-async fn look(state: &AppState, repo: &Repo, number: i64) {
+/// [`consider`], in the calling task.
+pub(crate) async fn look(state: &AppState, repo: &Repo, number: i64) {
     let cr = match state.store.change_request(&repo.id, number).await {
         Ok(Some(cr)) if cr.auto_merge.is_some() => cr,
         Ok(_) => return,
@@ -118,7 +169,10 @@ async fn look(state: &AppState, repo: &Repo, number: i64) {
         }
         running.insert(cr.id.clone(), false);
     }
-    let _flight = Flight(cr.id.clone());
+    let mut flight = Flight {
+        id: cr.id.clone(),
+        done: false,
+    };
     loop {
         attempt(state, &repo.id, &cr.id, number).await;
         let mut running = RUNNING.lock().expect("auto-merge flights");
@@ -126,6 +180,9 @@ async fn look(state: &AppState, repo: &Repo, number: i64) {
             running.insert(cr.id.clone(), false);
             continue;
         }
+        // Done, under the same lock as the check: a look asked for from here on starts anew.
+        running.remove(&cr.id);
+        flight.done = true;
         break;
     }
 }
@@ -209,16 +266,59 @@ async fn attempt(state: &AppState, repo_id: &str, cr_id: &str, number: i64) {
     };
     match cr_merge::perform(state, &ctx, &principal, repo, number, req, true).await {
         Ok(merged) => {
+            retries_done(&cr.id);
             tracing::info!(repo = %repo.id, number, sha = %merged.merge_sha, "auto-merged");
         }
         Err(e) if e.status().is_server_error() => {
-            tracing::warn!(repo = %repo.id, number, code = e.code(), "auto-merge failed; it stays armed");
+            tracing::warn!(repo = %repo.id, number, code = e.code(), "auto-merge failed; it stays armed and is tried again");
+            retry_later(state, repo, &cr.id, number);
+        }
+        Err(e) if e.code() == "branch_missing" => {
+            // It may come back (restored, or pushed again); meanwhile the timeline says why it
+            // has not merged, once per arming.
+            note_waiting(state, repo, &cr, &arm, e.message()).await;
         }
         Err(e) if WAITS_ON.contains(&e.code()) => {}
         Err(e) => {
             let why = e.message().to_owned();
             disarm(state, repo, &cr, &arm, &why).await;
         }
+    }
+}
+
+/// Says on the timeline, once per arming, why an armed request is waiting.
+async fn note_waiting(
+    state: &AppState,
+    repo: &Repo,
+    cr: &lorx_db::ChangeRequest,
+    arm: &lorx_db::AutoMerge,
+    reason: &str,
+) {
+    let already = match state.store.cr_timeline(&cr.id).await {
+        Ok(t) => t
+            .iter()
+            .any(|e| e.kind == "auto_merge_waiting" && e.created_at >= arm.at),
+        Err(e) => {
+            tracing::warn!(error = %e, "reading a timeline failed");
+            return;
+        }
+    };
+    if already {
+        return;
+    }
+    match state
+        .store
+        .note_cr_event(
+            &cr.id,
+            "auto_merge_waiting",
+            None,
+            serde_json::json!({ "reason": reason }),
+            vec![updated_event(repo, cr)],
+        )
+        .await
+    {
+        Ok(()) => state.events.notify(),
+        Err(e) => tracing::warn!(error = %e, "noting why auto-merge waits failed"),
     }
 }
 

@@ -353,9 +353,6 @@ static MERGE_SLOTS: std::sync::LazyLock<tokio::sync::Semaphore> =
     std::sync::LazyLock::new(|| tokio::sync::Semaphore::new(4));
 /// How long a pair that failed is left before it is tried again.
 const RETRY_AFTER: std::time::Duration = std::time::Duration::from_secs(60);
-/// How often a request armed to merge itself has its mergeability tried, a minute apart,
-/// before it is left to the next push.
-const MERGEABILITY_TRIES_WHEN_ARMED: u32 = 10;
 
 /// Works out whether a request merges cleanly, in the background: once per head and base
 /// however many ask, a few at a time server-wide, and a pair that failed not again for a
@@ -363,27 +360,33 @@ const MERGEABILITY_TRIES_WHEN_ARMED: u32 = 10;
 pub fn schedule_mergeability(state: &AppState, repo: &Repo, number: i64) {
     let (state, repo) = (state.clone(), repo.clone());
     tokio::spawn(async move {
-        // A request armed to merge itself has nothing else to prompt another try, so a
-        // failure is tried again (after the backoff below) while it stays armed.
-        for attempt in 1..=MERGEABILITY_TRIES_WHEN_ARMED {
-            match refresh_mergeability(&state, &repo, number).await {
-                Ok(()) => break,
-                Err(e) => {
-                    tracing::warn!(error = %e, repo = %repo.id, number, "working out mergeability failed");
-                    let armed = matches!(
-                        state.store.change_request(&repo.id, number).await,
-                        Ok(Some(cr)) if cr.auto_merge.is_some() && cr.state.is_open()
-                    );
-                    if !armed || attempt == MERGEABILITY_TRIES_WHEN_ARMED {
-                        break;
-                    }
-                    tokio::time::sleep(RETRY_AFTER + std::time::Duration::from_secs(1)).await;
-                }
-            }
+        let outcome = refresh_mergeability(&state, &repo, number).await;
+        if let Err(e) = &outcome {
+            tracing::warn!(error = %e, repo = %repo.id, number, "working out mergeability failed");
+        }
+        // Failed, or skipped while backing off from a failure: a request armed to merge itself
+        // has nothing else to prompt another try, so it gets one later.
+        if matches!(outcome, Err(_) | Ok(Refreshed::BackingOff))
+            && let Ok(Some(cr)) = state.store.change_request(&repo.id, number).await
+            && cr.auto_merge.is_some()
+            && cr.state.is_open()
+        {
+            crate::auto_merge::retry_later(&state, &repo, &cr.id, number);
         }
         // Merging cleanly may be the last thing an armed request waited for.
-        crate::auto_merge::consider(&state, &repo, number).await;
+        crate::auto_merge::look(&state, &repo, number).await;
     });
+}
+
+/// What [`refresh_mergeability`] did.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Refreshed {
+    /// Worked out and recorded, or nothing to do (not open, already known).
+    Done,
+    /// Being worked out by another call right now.
+    InFlight,
+    /// Skipped: it failed less than [`RETRY_AFTER`] ago.
+    BackingOff,
 }
 
 /// Works out whether an open request merges cleanly into its base (as `git merge` would, with
@@ -393,22 +396,24 @@ pub async fn refresh_mergeability(
     state: &AppState,
     repo: &Repo,
     number: i64,
-) -> Result<(), anyhow::Error> {
+) -> Result<Refreshed, anyhow::Error> {
     let Some(cr) = state.store.change_request(&repo.id, number).await? else {
-        return Ok(());
+        return Ok(Refreshed::Done);
     };
     if !cr.state.is_open() || cr.mergeability.state != "unknown" {
-        return Ok(());
+        return Ok(Refreshed::Done);
     }
     let key = format!("{}:{}:{}", cr.id, cr.head_sha, cr.base_sha);
     {
         let mut f = FLIGHTS.lock().expect("mergeability flights");
-        if f.running.contains(&key)
-            || f.failed
-                .get(&key)
-                .is_some_and(|at| at.elapsed() < RETRY_AFTER)
+        if f.running.contains(&key) {
+            return Ok(Refreshed::InFlight);
+        }
+        if f.failed
+            .get(&key)
+            .is_some_and(|at| at.elapsed() < RETRY_AFTER)
         {
-            return Ok(());
+            return Ok(Refreshed::BackingOff);
         }
         f.failed.retain(|_, at| at.elapsed() < RETRY_AFTER);
         f.running.insert(key.clone());
@@ -419,7 +424,7 @@ pub async fn refresh_mergeability(
     if result.is_err() {
         f.failed.insert(key, std::time::Instant::now());
     }
-    result
+    result.map(|()| Refreshed::Done)
 }
 
 async fn merge_and_record(

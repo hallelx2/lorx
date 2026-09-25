@@ -88,8 +88,10 @@ pub async fn arm(
         return Err(closed());
     }
     let clean = |s: Option<String>| s.map(|t| t.trim().to_owned()).filter(|t| !t.is_empty());
-    // Not while a merge with the arming as it was is running: it finishes first.
+    // Not while a merge with the arming as it was is running: it finishes first. The request
+    // is read again once that is over: it may have merged, or moved on, while this waited.
     let held = crate::auto_merge::lock(&cr.id).await;
+    let cr = find(&state, &repo, number).await?;
     let armed = state
         .store
         .arm_auto_merge(
@@ -109,6 +111,8 @@ pub async fn arm(
     if !armed {
         return Err(closed());
     }
+    // A new arming starts its retries afresh.
+    crate::auto_merge::retries_done(&cr.id);
     state.events.notify();
     audit::record_after(
         &state,
@@ -121,8 +125,10 @@ pub async fn arm(
         serde_json::json!({ "repo": repo.id, "number": number, "method": req.method }),
     )
     .await;
-    if cr.mergeability.state == "unknown" {
-        // Worked out in the background; auto-merge looks again when it is.
+    // Whether it merges cleanly is known for the head and base as they are now, or worked out
+    // in the background, and auto-merge looks again when it is.
+    let now = find(&state, &repo, number).await?;
+    if now.mergeability.state == "unknown" {
         crate::change_requests::schedule_mergeability(&state, &repo, number);
     } else {
         crate::auto_merge::consider(&state, &repo, number).await;
@@ -170,8 +176,8 @@ pub async fn disarm(
     let cr = find(&state, &repo, number).await?;
     // A merge already under way finishes first; this then finds it merged, and nothing to
     // disarm.
-    let _held = crate::auto_merge::lock(&cr.id).await;
-    if state
+    let held = crate::auto_merge::lock(&cr.id).await;
+    let disarmed = state
         .store
         .disarm_auto_merge(
             &cr.id,
@@ -180,8 +186,11 @@ pub async fn disarm(
             "cancelled",
             vec![updated_event(&repo, &cr)],
         )
-        .await?
-    {
+        .await?;
+    // Held only for the write: what follows needs no protection from a merge.
+    drop(held);
+    if disarmed {
+        crate::auto_merge::retries_done(&cr.id);
         state.events.notify();
         audit::record_after(
             &state,
