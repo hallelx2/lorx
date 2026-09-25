@@ -9,6 +9,8 @@
 //   device code: WDJB-MJHT is waiting; AAAA-AAAA has expired; anything else is unknown
 //   session:     any lorx_session cookie is live, except REVOKED_SESSION
 //   CSRF:        unsafe calls need x-csrf-token matching GET /auth/csrf, as the server
+//   account:     tokens, SSH keys, identities and the security log (Settings → Account) start
+//                from the design's examples; risky calls need a step-up, as on the server
 // A check can switch modes with `set({ passwordless, signoutFails, csrf })`.
 import { createServer } from "node:http";
 
@@ -42,6 +44,30 @@ const deviceRequest = () => ({
   ssh_key_fingerprint: "SHA256:Qx3bT0wYl3mM1b6pD2bH0zC9n1rXv0y8s4VQ1f2kL7o",
 });
 
+const DAY = 86_400_000;
+const at = (ms) => new Date(Date.now() + ms).toISOString();
+const perms = (p) => ({ code: "none", change_requests: "none", issues: "none", runs: "none", releases: "none", create_repos: false, ...p });
+
+/** The design's three tokens, as the server would list them. */
+const designTokens = () => [
+  { id: "01JTOKEN00000000000000REL1", kind: "pat", name: "release script", display: "lorx_pat_…a1f3", repo_scope: { kind: "repo", repo: "hallelx2/lorx" }, permissions: perms({ code: "read", releases: "write", runs: "write" }), status: "active", created_at: at(-9 * DAY), expires_at: at(21 * DAY), max_expires_at: at(356 * DAY), last_used_at: at(-DAY), last_used_ip: "102.89.0.1", revoked_at: null },
+  { id: "01JTOKEN00000000000000GRF2", kind: "pat", name: "grafana panel", display: "lorx_pat_…77c0", repo_scope: { kind: "all_mine", repo: null }, permissions: perms({ runs: "read" }), status: "active", created_at: at(-30 * DAY), expires_at: at(330 * DAY), max_expires_at: at(335 * DAY), last_used_at: at(-4 * 60_000), last_used_ip: "102.89.0.1", revoked_at: null },
+  { id: "01JTOKEN00000000000000OLD3", kind: "pat", name: "old deploy hook", display: "lorx_pat_…9d2e", repo_scope: { kind: "repo", repo: "hallelx2/docs" }, permissions: perms({ code: "write" }), status: "expired", created_at: at(-60 * DAY), expires_at: at(-3 * DAY), max_expires_at: at(305 * DAY), last_used_at: at(-14 * DAY), last_used_ip: "102.89.0.1", revoked_at: null },
+];
+
+/** The design's three keys. */
+const designKeys = () => [
+  { id: "01JKEY0000000000000000MBP1", name: "MacBook Pro", usage: "both", algorithm: "ssh-ed25519", fingerprint: "SHA256:q3v9Hf2LwZ0mQpYx1b7N4cDe8kRtUo5sVaGhJiLrT8k", public_key: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMbpKey1", created_at: at(-120 * DAY), last_used_at: at(-2 * 3600_000) },
+  { id: "01JKEY0000000000000000BLD2", name: "Build server", usage: "auth", algorithm: "ssh-ed25519", fingerprint: "SHA256:Z81nWmPqAbCdEfGhIjKlMnOpQrStUvWxYz0123450cX4", public_key: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBuildKey2", created_at: at(-90 * DAY), last_used_at: at(-3 * DAY) },
+  { id: "01JKEY0000000000000000OLD3", name: "Old desktop", usage: "both", algorithm: "ssh-rsa", fingerprint: "SHA256:c7Jd2AueXyZaBcDeFgHiJkLmNoPqRsTuVwXyZ01234Kp9s", public_key: "ssh-rsa AAAAB3NzaC1yc2EAAAADAQABOldKey3", created_at: at(-400 * DAY), last_used_at: at(-120 * DAY) },
+];
+
+const designEvents = () => [
+  { id: "01JEVT00000000000000000003", occurred_at: at(-2 * 60_000), action: "auth.signin", actor: "user", ip: "102.89.0.1", user_agent: "Mozilla/5.0 (X11; Linux x86_64; rv:130.0) Gecko/20100101 Firefox/130.0", request_id: "req_stub_3", details: { remember: true } },
+  { id: "01JEVT00000000000000000002", occurred_at: at(-DAY), action: "token.create", actor: "user", ip: "102.89.0.1", user_agent: "Mozilla/5.0 (X11; Linux x86_64; rv:130.0) Gecko/20100101 Firefox/130.0", request_id: "req_stub_2", details: { name: "release script" } },
+  { id: "01JEVT00000000000000000001", occurred_at: at(-2 * DAY), action: "auth.signin_failed", actor: "anonymous", ip: "41.58.0.9", user_agent: "curl/8.9.1", request_id: "req_stub_1", details: {} },
+];
+
 const error = (res, status, code, message) => {
   res.statusCode = status;
   res.end(JSON.stringify({ error: { code, message, request_id: "req_stub" } }));
@@ -70,6 +96,13 @@ export function startStubApi(port) {
   let mode = {};
   let csrfToken = "verify";
   let repos = [];
+  let tokens = designTokens();
+  let keys = designKeys();
+  let events = designEvents();
+  let seq = 0;
+  const stepUpRequired = (res) =>
+    error(res, 403, "step_up_required", "Confirm it's you: re-enter your password (POST /api/v1/auth/step-up), then retry with the x-lorx-step-up header.");
+  const log = (action, details) => events.unshift({ id: `01JEVTSTUB${String(++seq).padStart(16, "0")}`, occurred_at: new Date().toISOString(), action, actor: "user", ip: "127.0.0.1", user_agent: "stub", request_id: `req_stub_e${seq}`, details });
 
   const server = createServer(async (req, res) => {
     const url = new URL(req.url ?? "/", "http://stub");
@@ -180,6 +213,92 @@ export function startStubApi(port) {
     }
     if (req.method === "GET" && /^\/repos\/[^/]+\/[^/]+\/refs\/history$/.test(path)) return res.end(JSON.stringify({ items: [], next_cursor: null }));
 
+    // ── account: tokens, keys, identities, security log ──
+    const stepped = stepUps.has(req.headers["x-lorx-step-up"]);
+    const send = (status, value) => {
+      res.statusCode = status;
+      return res.end(value === undefined ? undefined : JSON.stringify(value));
+    };
+    const invalid = (fields) => {
+      res.statusCode = 422;
+      return res.end(JSON.stringify({ error: { code: "validation_failed", message: "Check the highlighted fields.", request_id: "req_stub", fields } }));
+    };
+    if (route === "GET /user/tokens") return send(200, { items: tokens });
+    if (route === "POST /user/tokens") {
+      if (!stepped) return stepUpRequired(res);
+      const fields = {};
+      const name = String(payload.name ?? "").trim();
+      if (!name || name.length > 100) fields.name = "Name it (up to 100 characters).";
+      if (![7, 30, 90, 365].includes(payload.expires_in_days)) fields.expires_in_days = "Choose 7, 30, 90 or 365 days.";
+      const p = perms(payload.permissions ?? {});
+      p.create_repos = p.create_repos === true;
+      if (!p.create_repos && Object.entries(p).every(([k, v]) => k === "create_repos" || v === "none")) fields.permissions = "Grant at least one permission.";
+      const scope = payload.repo_scope === "all_mine" ? { kind: "all_mine", repo: null } : repos.some((r) => r.full_name === payload.repo_scope?.repo) ? { kind: "repo", repo: payload.repo_scope.repo } : null;
+      if (!scope) fields.repo_scope = "No such repository.";
+      if (p.create_repos && scope?.kind === "repo") fields.create_repos = "Creating repositories needs a token for all your repositories.";
+      if (Object.keys(fields).length) return invalid(fields);
+      const secret = `lorx_pat_stub${String(++seq).padStart(4, "0")}${"0".repeat(24)}`;
+      const token = { id: `01JTOKENSTUB${String(seq).padStart(14, "0")}`, kind: "pat", name, display: `lorx_pat_…${secret.slice(-4)}`, repo_scope: scope, permissions: p, status: "active", created_at: at(0), expires_at: at(payload.expires_in_days * DAY), max_expires_at: at(365 * DAY), last_used_at: null, last_used_ip: null, revoked_at: null };
+      tokens.unshift(token);
+      log("token.create", { name });
+      return send(201, { token, secret });
+    }
+    const tok = path.match(/^\/user\/tokens\/([^/]+)(\/renew)?$/);
+    if (tok) {
+      const t = tokens.find((x) => x.id === tok[1]);
+      if (!t) return error(res, 404, "not_found", "Token not found.");
+      if (req.method === "POST" && tok[2]) {
+        if (!stepped) return stepUpRequired(res);
+        if (t.status !== "active") return error(res, 409, "token_inactive", "Only an active token can be renewed. Create a new one.");
+        t.expires_at = new Date(Math.min(new Date(t.expires_at).getTime() + 30 * DAY, new Date(t.max_expires_at).getTime())).toISOString();
+        log("token.renew", {});
+        return send(200, t);
+      }
+      if (req.method === "DELETE" && !tok[2]) {
+        if (t.status === "active") Object.assign(t, { status: "revoked", revoked_at: at(0) });
+        else tokens = tokens.filter((x) => x.id !== t.id);
+        log(t.status === "revoked" ? "token.revoke" : "token.delete", { name: t.name });
+        return send(204);
+      }
+    }
+    if (route === "GET /user/keys") return send(200, { items: keys });
+    if (route === "POST /user/keys") {
+      if (!stepped) return stepUpRequired(res);
+      const key = String(payload.key ?? "").trim();
+      if (/PRIVATE KEY/.test(key)) {
+        res.statusCode = 422;
+        return res.end(JSON.stringify({ error: { code: "private_key", message: "That is a private key. Nothing was stored.", request_id: "req_stub", fields: { key: "That is a private key. Nothing was stored." } } }));
+      }
+      const m = /^(ssh-ed25519|ecdsa-sha2-\S+|ssh-rsa) ([A-Za-z0-9+/=]{16,})(?: (.*))?$/.exec(key);
+      if (!m) return invalid({ key: "That isn't an SSH public key: it should start with ssh-ed25519, ecdsa-sha2- or ssh-rsa." });
+      const existing = keys.find((k) => k.public_key === `${m[1]} ${m[2]}`);
+      if (existing) return error(res, 409, "key_exists", `You already added this key, as “${existing.name}”. Change what it is for there.`);
+      const k = { id: `01JKEYSTUB${String(++seq).padStart(16, "0")}`, name: String(payload.name ?? "").trim() || m[3] || "key", usage: payload.usage, algorithm: m[1], fingerprint: `SHA256:stub${m[2].slice(-20)}`, public_key: `${m[1]} ${m[2]}`, created_at: at(0), last_used_at: null };
+      keys.unshift(k);
+      log("ssh_key.add", { name: k.name });
+      return send(201, k);
+    }
+    const key = path.match(/^\/user\/keys\/([^/]+)$/);
+    if (key) {
+      const k = keys.find((x) => x.id === key[1]);
+      if (!k) return error(res, 404, "not_found", "Key not found.");
+      if (req.method === "PATCH") {
+        const pushes = (u) => u === "auth" || u === "both";
+        if (payload.usage && pushes(payload.usage) && !pushes(k.usage) && !stepped) return stepUpRequired(res);
+        if (payload.name !== undefined) k.name = String(payload.name).trim();
+        if (payload.usage) k.usage = payload.usage;
+        log("ssh_key.update", { name: k.name });
+        return send(200, k);
+      }
+      if (req.method === "DELETE") {
+        keys = keys.filter((x) => x.id !== k.id);
+        log("ssh_key.delete", { name: k.name });
+        return send(204);
+      }
+    }
+    if (route === "GET /user/identities") return send(200, { items: [] });
+    if (route === "GET /user/security-events") return send(200, { items: events, next_cursor: null });
+
     const device = path.match(/^\/device\/([^/]+)(\/approve|\/deny)?$/);
     if (device) {
       const code = decodeURIComponent(device[1]).toUpperCase();
@@ -224,6 +343,9 @@ export function startStubApi(port) {
       stepUps.clear();
       settled = new Set();
       repos = [];
+      tokens = designTokens();
+      keys = designKeys();
+      events = designEvents();
       mode = {};
       csrfToken = "verify";
     },

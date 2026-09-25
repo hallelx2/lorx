@@ -340,6 +340,14 @@ pub async fn create(
             None
         }
     };
+    // A token held to one repository can never create one (authz requires `AllMine`): say so now
+    // rather than mint a permission that never works.
+    if permissions.create_repos && matches!(scope, Some(RepoScope::Repo(_))) {
+        fields.insert(
+            "create_repos".into(),
+            "Creating repositories needs a token for all your repositories.".into(),
+        );
+    }
     if !fields.is_empty() {
         return Err(ApiError::validation(fields));
     }

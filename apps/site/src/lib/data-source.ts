@@ -20,6 +20,8 @@ const LIVE: ReadonlySet<Screen> = new Set<Screen>([
   // design routes redirect: the API has no cross-repository change request list yet.
   "change-requests",
   "change-request",
+  // HAL-1449: Settings → Account (tokens, SSH keys, sign-in methods, security log).
+  "settings-account",
 ]);
 
 /** Extra screens to switch on for local testing: NEXT_PUBLIC_LORX_API_SCREENS=repo,inbox */

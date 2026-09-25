@@ -768,3 +768,51 @@ async fn listing_through_a_scoped_token_never_hands_out_a_hidden_cursor() {
     names.sort();
     assert_eq!(names, ["pub1", "pub2", "scoped"]);
 }
+
+#[tokio::test]
+async fn creating_repositories_needs_its_own_permission_on_all_your_repositories() {
+    let server = TestServer::start().await;
+    let anna = server.sign_up("anna").await;
+    repo(&anna, "existing", "private").await;
+    let create = |secret: String, name: &'static str| {
+        let server = &server;
+        async move {
+            bearer(
+                server,
+                Method::POST,
+                "/api/v1/repos",
+                &secret,
+                Some(json!({ "name": name, "visibility": "private" })),
+            )
+            .await
+        }
+    };
+
+    // Write access to every repository is not permission to make new ones.
+    let (_, plain) = token(&anna, json!("all_mine"), all_code("write")).await;
+    assert_eq!(create(plain, "one").await.status(), StatusCode::FORBIDDEN);
+
+    let (t, allowed) = token(
+        &anna,
+        json!("all_mine"),
+        json!({ "code": "write", "create_repos": true }),
+    )
+    .await;
+    assert_eq!(t["permissions"]["create_repos"], true);
+    let res = create(allowed, "two").await;
+    assert_eq!(
+        res.status(),
+        StatusCode::CREATED,
+        "{}",
+        res.text().await.unwrap()
+    );
+
+    // A token held to one repository is refused the permission when it is made, not later.
+    let res = make_token(&anna, json!({ "name": "x", "expires_in_days": 7, "repo_scope": { "repo": "anna/existing" }, "permissions": { "code": "read", "create_repos": true } })).await;
+    assert_eq!(res.status(), 422);
+    let body: Value = res.json().await.unwrap();
+    assert_eq!(
+        body["error"]["fields"]["create_repos"],
+        "Creating repositories needs a token for all your repositories."
+    );
+}

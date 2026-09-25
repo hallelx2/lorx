@@ -16,6 +16,7 @@ import { readFileSync } from "node:fs";
 import { join, extname } from "node:path";
 
 const ROOT = new URL("..", import.meta.url).pathname;
+// Ports can be moved when another checkout is already using them: DESIGN_PORT, SITE_PORT, STUB_PORT.
 const DESIGN_PORT = Number(process.env.DESIGN_PORT ?? 4049), SITE_PORT = Number(process.env.SITE_PORT ?? 4051);
 const ROUTES = Object.fromEntries(
   [...readFileSync(join(ROOT, "src/module/app/routes.ts"), "utf8").matchAll(/^  "?([a-z-]+)"?: "(\/[^"]*)",?$/gm)].map((m) => [m[1], m[2]]),
@@ -68,8 +69,7 @@ const SCENARIOS = {
   "search: empty query": ["search", [["click", "[data-recent-q]"]]],
   "compare: run review, then fix the finding": ["compare", [["click", "[data-run-review]"], ["tick", 2400], ["click", "[data-fix]"]]],
   "releases: edit, draft and download": ["releases", [["click", "[data-edit]"], ["press", "Escape"], ["click", "[data-draft]"], ["press", "Escape"], ["click", "[data-dl]"]]],
-  "settings-account: tokens tab, new token, revoke": ["settings-account.html#tokens", [["click", "[data-add-token]"], ["press", "Escape"], ["click", "[data-revoke]"]]],
-  "settings-account: sections": ["settings-account", [["click", "[data-p]", 1], ["click", "[data-p]", 3], ["click", "[data-add-key]"]]],
+  // settings-account is live on the API: its checks are the "account (wired)" ones below.
   "settings-org: members, invite, sso": ["settings-org.html#members", [["click", "[data-invite]"], ["press", "Escape"], ["click", "[data-p]", 2]]],
   "settings-org: audit log": ["settings-org.html#audit", []],
   "device: code flow": ["device", []],
@@ -383,6 +383,113 @@ await wired("device (wired): deny stops the code", async (page) => {
   await page.click("[data-cf] button");
   await page.locator("#code-err").waitFor();
   is(await page.locator("#code-err").innerText(), "That code doesn’t match a waiting device. Check the terminal and try again.", "a denied code is spent");
+});
+
+// Settings → Account on the API (the stand-in starts from the design's tokens and keys).
+const openAccount = async (page, hash = "") => {
+  await page.goto(`${SITE_ORIGIN}/settings/account${hash}`);
+  await page.locator('#main[data-behaviors="ready"]').waitFor({ timeout: 10000 });
+};
+const confirmPassword = async (page, password = STUB_PASSWORD) => {
+  await page.locator("#su-pw").waitFor({ timeout: 5000 });
+  await page.locator("#su-pw").fill(password);
+  await page.getByRole("button", { name: "Confirm", exact: true }).click();
+};
+await wired("account (wired): sections follow the hash, and show the API's account", async (page) => {
+  await openAccount(page, "#tokens");
+  is(await page.locator("section#tokens").isHidden(), false, "#tokens shown");
+  is(await page.locator("section#profile").isHidden(), true, "#profile hidden");
+  await page.locator('[data-p="keys"]').click();
+  is(new URL(page.url()).hash, "#keys", "hash follows the nav");
+  is(await page.locator('[data-p="keys"]').getAttribute("aria-current"), "page", "nav marks the section");
+  is(await page.locator("#pf-u").inputValue(), "hallelx2", "username from /me");
+  is(await page.locator("[data-keys] .krow").count(), 3, "keys from the API");
+  is(await page.locator("[data-tokens] .krow").count(), 3, "tokens from the API");
+  is((await page.locator('[data-token="old deploy hook"]').innerText()).includes("expired 3 days ago"), true, "an expired token says so");
+  is(await page.locator('[data-token="old deploy hook"] [data-revoke]').innerText(), "Delete", "a dead token is deleted, not revoked");
+});
+await wired("account (wired): a new token asks for the password, shows its secret once, then only its display", async (page) => {
+  await openAccount(page, "#tokens");
+  await page.locator("[data-add-token]").click();
+  await page.locator("#tok").getByRole("button", { name: "Create token" }).click();
+  is(await page.locator("#tok .err-t").first().innerText(), "Give it a name you'll recognise.", "a name is needed");
+  await page.locator("#tk-n").fill("ci bot");
+  await page.locator("#tok").getByRole("button", { name: "Create token" }).click();
+  await confirmPassword(page, "wrong");
+  is(await page.locator("#su-err").innerText(), "That password isn't right.", "wrong password in place");
+  await confirmPassword(page);
+  const secret = await page.locator("[data-secret]").innerText({ timeout: 5000 });
+  is(/^lorx_pat_stub/.test(secret), true, "secret shown");
+  is(stubApi.bodies["POST /user/tokens"]?.repo_scope?.repo, "hallelx2/lorx", "scoped to the repository picked");
+  is(stubApi.bodies["POST /user/tokens"]?.permissions?.runs, "write", "the design's default permissions");
+  await page.locator("[data-tf-done]").click();
+  is((await page.content()).includes(secret), false, "secret gone after Done");
+  is(await page.locator('[data-token="ci bot"] code').first().innerText(), `lorx_pat_…${secret.slice(-4)}`, "only the display is listed");
+});
+await wired("account (wired): closing the password dialog creates nothing", async (page) => {
+  await openAccount(page, "#tokens");
+  await page.locator("[data-add-token]").click();
+  await page.locator("#tk-n").fill("never");
+  await page.locator("#tok").getByRole("button", { name: "Create token" }).click();
+  await page.locator("#su-pw").waitFor();
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(300);
+  is(stubApi.calls.filter((c) => c === "POST /user/tokens").length, 1, "one refused attempt, no retry");
+  is(await page.locator('[data-token="never"]').count(), 0, "no token");
+});
+await wired("account (wired): renew reuses the confirmation, revoke asks first", async (page) => {
+  await openAccount(page, "#tokens");
+  await page.locator('[data-token="release script"] [data-renew]').click();
+  await confirmPassword(page);
+  is(/^Renewed release script until /.test(await toast(page)), true, "renewed");
+  await page.locator('[data-token="grafana panel"] [data-renew]').click();
+  await toast(page);
+  is(stubApi.calls.filter((c) => c === "POST /auth/step-up").length, 1, "one password for both renewals");
+  await page.locator('[data-token="grafana panel"] [data-revoke]').click();
+  await page.getByRole("button", { name: "Cancel" }).last().click();
+  is(stubApi.calls.some((c) => c.startsWith("DELETE /user/tokens/")), false, "cancel revokes nothing");
+  await page.locator('[data-token="grafana panel"] [data-revoke]').click();
+  await page.getByRole("button", { name: "Revoke token" }).click();
+  await page.locator('[data-token="grafana panel"] [data-revoke]:text("Delete")').waitFor({ timeout: 5000 });
+  is((await page.locator('[data-token="grafana panel"]').innerText()).includes("revoked"), true, "listed as revoked");
+});
+await wired("account (wired): a private key never leaves the browser; the server's refusals show in place", async (page) => {
+  await openAccount(page, "#keys");
+  await page.locator("[data-add-key]").click();
+  await page.locator("#k-v").fill("-----BEGIN OPENSSH PRIVATE KEY-----\nabc\n-----END OPENSSH PRIVATE KEY-----");
+  await page.locator("#key").getByRole("button", { name: "Add key" }).click();
+  is((await page.locator("#k-err").innerText()).startsWith("That is a private key."), true, "warning");
+  is(stubApi.calls.includes("POST /user/keys"), false, "never sent");
+  await page.locator("#k-v").fill("ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMbpKey1");
+  await page.locator("#key").getByRole("button", { name: "Add key" }).click();
+  await confirmPassword(page);
+  is(await page.locator("#k-err").innerText({ timeout: 5000 }), "You already added this key, as “MacBook Pro”. Change what it is for there.", "key_exists in place");
+  await page.locator("#k-v").fill("ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINewKey99 me@laptop");
+  await page.locator('#key [data-v="signing"]').click();
+  await page.locator("#key").getByRole("button", { name: "Add key" }).click();
+  await page.locator('[data-key="me@laptop"]').waitFor({ timeout: 5000 });
+  is(stubApi.bodies["POST /user/keys"]?.usage, "signing", "usage sent");
+  is((await page.locator('[data-key="me@laptop"]').innerText()).includes("Signing only"), true, "listed with its usage");
+});
+await wired("account (wired): edit and remove a key", async (page) => {
+  await openAccount(page, "#keys");
+  await page.locator('[data-key="Old desktop"] [data-edit-key]').click();
+  await page.locator("#ke-n").fill("Attic desktop");
+  await page.locator('#key-edit [data-v="signing"]').click();
+  await page.locator("#key-edit").getByRole("button", { name: "Save" }).click();
+  await page.locator('[data-key="Attic desktop"]').waitFor({ timeout: 5000 });
+  is(stubApi.bodies[`PATCH /user/keys/01JKEY0000000000000000OLD3`]?.usage, "signing", "usage changed");
+  is(stubApi.calls.includes("POST /auth/step-up"), false, "narrowing a key needs no step-up");
+  await page.locator('[data-key="Attic desktop"] [data-rm-key]').click();
+  await page.getByRole("button", { name: "Remove key" }).click();
+  is(await toast(page), "Removed Attic desktop. It can no longer push or sign.", "removed");
+  is(await page.locator("[data-keys] .krow").count(), 2, "gone from the list");
+});
+await wired("account (wired): the security log names what happened", async (page) => {
+  await openAccount(page, "#security");
+  const log = await page.locator("[data-security-log]").innerText();
+  for (const want of ["Signed in", "Created the token release script", "A sign-in failed", "Firefox on Linux"]) is(log.includes(want), true, `log shows ${want}`);
+  is(await page.locator("[data-unavailable]").count() > 0, true, "unbuilt parts say so");
 });
 
 await browser.close();
