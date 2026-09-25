@@ -1,3 +1,6 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
 // Pages wired to the API show real values where the design shows examples. Each entry is an
 // exact [design, port] substitution, applied per text node. The design checks (verify,
 // test:app) accept these differences and nothing else: the text check applies them to the
@@ -26,4 +29,16 @@ export function restoreDesignText(pairs) {
   for (let n = walk.nextNode(); n; n = walk.nextNode()) {
     for (const [design, port] of pairs) if (n.data.includes(port)) n.data = n.data.replaceAll(port, design);
   }
+}
+
+/**
+ * Screens rendered from the API (the LIVE list in src/lib/data-source.ts). They keep the design's
+ * markup and classes but show real data, so a pixel or text diff against the design's sample
+ * says nothing about them: `verify` and `test:app` leave them out, and scripts/e2e-repos.mjs
+ * checks them against a real server instead.
+ */
+export function liveScreens(root) {
+  const src = readFileSync(join(root, "src/lib/data-source.ts"), "utf8");
+  const list = src.match(/const LIVE[^=]*=\s*new Set<Screen>\(\[([^\]]*)\]\)/)?.[1] ?? "";
+  return new Set([...list.matchAll(/"([a-z-]+)"/g)].map((m) => m[1]));
 }

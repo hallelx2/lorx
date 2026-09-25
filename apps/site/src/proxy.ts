@@ -9,8 +9,11 @@ const RETURN_HEADER = "x-lorx-return";
 
 const SESSION_COOKIES = ["__Host-lorx_session", "lorx_session"];
 
-/** The app's pages (the (app) route group): every route the app bar knows. */
-const APP_PREFIXES = Object.keys(NAV_BY_ROUTE);
+/**
+ * The signed-in app's pages: every route the design has, plus /new. /{owner} is not here: an
+ * account's page is open to signed-out visitors, like its public repositories.
+ */
+const APP_PREFIXES = [...Object.keys(NAV_BY_ROUTE), "/new"];
 
 export function proxy(request: NextRequest) {
   const { pathname, search } = request.nextUrl;

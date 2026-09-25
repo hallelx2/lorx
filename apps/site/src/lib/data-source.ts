@@ -7,7 +7,7 @@ import type { ROUTES } from "@/module/app/routes";
 export type Screen = keyof typeof ROUTES & string;
 
 /** Screens that are live on the API. A screen joins this list in the change that wires it. */
-const LIVE: ReadonlySet<Screen> = new Set<Screen>([]);
+const LIVE: ReadonlySet<Screen> = new Set<Screen>(["dashboard", "profile", "repo-new"]);
 
 /** Extra screens to switch on for local testing: NEXT_PUBLIC_LORX_API_SCREENS=repo,inbox */
 const screensFromEnv: string = process.env.NEXT_PUBLIC_LORX_API_SCREENS ?? "";

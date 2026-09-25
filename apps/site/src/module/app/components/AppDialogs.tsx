@@ -16,7 +16,7 @@ const KEYS: [string, string[]][] = [
 ];
 
 /** The palette, shortcuts and new-repository dialogs from design-source/site/js/app.js. Wired by behaviors/app.ts. */
-export function AppDialogs() {
+export function AppDialogs({ username }: { username?: string }) {
   return (
     <>
       <dialog className="pal" id="pal" aria-label="Search or jump to">
@@ -68,7 +68,8 @@ export function AppDialogs() {
         </div>
       </dialog>
       <dialog className="modal" id="new-repo" aria-labelledby="nr-t">
-        <form method="dialog" data-new-repo="" noValidate>
+        {/* Creates the repository for real (behaviors/create-repo.ts), like /new. */}
+        <form data-new-repo="" noValidate>
           <div className="modal-h">
             <h2 id="nr-t">New repository</h2>
             <button type="button" className="icon-btn sm" data-close="" aria-label="Close">
@@ -79,18 +80,16 @@ export function AppDialogs() {
             <div style={{ display: "grid", gridTemplateColumns: "150px minmax(0,1fr)", gap: "10px", alignItems: "end" }}>
               <div className="field">
                 <label htmlFor="nr-o">Owner</label>
-                <select id="nr-o" className="sel">
-                  <option>hallelx2</option>
-                  <option>lorx</option>
-                  <option>design</option>
+                <select id="nr-o" name="owner" className="sel">
+                  {username ? <option value={username}>{username}</option> : <option value="">You</option>}
                 </select>
               </div>
               <div className="field">
                 <label htmlFor="nr-n">Name</label>
-                <input id="nr-n" className="inp" placeholder="my-project" autoComplete="off" />
+                <input id="nr-n" name="name" className="inp" placeholder="my-project" autoComplete="off" maxLength={100} />
               </div>
             </div>
-            <p className="err-t" data-nr-err="" hidden>
+            <p className="err-t" data-nr-err="" data-err-for="name" hidden>
               Use letters, numbers, dots, dashes or underscores.
             </p>
             <div className="field">
@@ -100,18 +99,19 @@ export function AppDialogs() {
                   optional
                 </span>
               </label>
-              <input id="nr-d" className="inp" />
+              <input id="nr-d" name="description" className="inp" maxLength={350} />
+              <p className="err-t" data-err-for="description" hidden></p>
             </div>
             <div className="field">
               <span className="lbl">Visibility</span>
               <label className="check">
-                <input type="radio" name="vis" defaultChecked />
+                <input type="radio" name="visibility" value="public" defaultChecked />
                 <span>
                   Public<small>Anyone can see and clone it.</small>
                 </span>
               </label>
               <label className="check">
-                <input type="radio" name="vis" />
+                <input type="radio" name="visibility" value="private" />
                 <span>
                   Private<small>Only people and agents you give access.</small>
                 </span>
@@ -120,25 +120,26 @@ export function AppDialogs() {
             <div className="field">
               <span className="lbl">Start with</span>
               <label className="check">
-                <input type="checkbox" defaultChecked />
+                <input type="checkbox" name="init_readme" defaultChecked />
                 <span>A README</span>
               </label>
               <label className="check">
-                <input type="checkbox" defaultChecked />
+                <input type="checkbox" disabled />
                 <span>
-                  <code>.lorx/ci.yml</code> from a template<small>You can change it in Workflows.</small>
+                  <code>.lorx/ci.yml</code> from a template<small>Not available yet: CI templates arrive with Lorx Actions.</small>
                 </span>
               </label>
             </div>
             <p className="muted" style={{ fontSize: "13px" }}>
-              Importing? Create it empty, then <code>git push --mirror https://lorx.dev/owner/name.git</code>.
+              Importing? Create it empty, then <code>git push --mirror</code> to its clone URL.
             </p>
+            <p className="err-t" data-err-form="" role="alert" hidden></p>
           </div>
           <div className="modal-f">
             <button type="button" className="btn btn-ghost btn-s" data-close="">
               Cancel
             </button>
-            <button className="btn btn-dark btn-s" value="ok">
+            <button type="submit" className="btn btn-dark btn-s" value="ok">
               Create repository
             </button>
           </div>

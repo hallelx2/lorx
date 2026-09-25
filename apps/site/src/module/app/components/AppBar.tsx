@@ -5,6 +5,7 @@ import { usePathname } from "next/navigation";
 import { BrandMark } from "@/module/site/components/BrandMark";
 import { NAV_BY_ROUTE, route } from "../routes";
 import { api } from "@/lib/api";
+import { newRepoPath, profilePath } from "@/lib/paths";
 import { Icon, ME } from "./Icon";
 
 /**
@@ -69,12 +70,12 @@ export function AppBar({ username }: { username?: string }) {
                 New
               </button>
               <div className="menu" id="m-new" role="menu" hidden>
-                <a href="#" role="menuitem" data-modal="new-repo">
+                <Link href={newRepoPath()} role="menuitem">
                   <Icon id="i-repo" />
                   <span>
                     Repository<small>Empty, or import with a mirror push</small>
                   </span>
-                </a>
+                </Link>
                 <Link href={route("issues.html?new")} role="menuitem">
                   <Icon id="d-issue" />
                   <span>Issue</span>
@@ -159,7 +160,7 @@ export function AppBar({ username }: { username?: string }) {
               </button>
               <div className="menu" id="m-me" hidden>
                 <div className="menu-h">{username ? `Signed in as ${username}` : "Signed in"}</div>
-                <Link href={route("profile.html")}>
+                <Link href={username ? profilePath(username) : route("profile.html")}>
                   <Icon id="i-users" />
                   <span>Your profile</span>
                 </Link>

@@ -12,7 +12,7 @@ import { chromium } from "playwright";
 import { PNG } from "pngjs";
 import pixelmatch from "pixelmatch";
 import { spawn } from "node:child_process";
-import { wiredPairs as pairsFor, toPort, restoreDesignText } from "./wired-text.mjs";
+import { wiredPairs as pairsFor, toPort, restoreDesignText, liveScreens } from "./wired-text.mjs";
 import { startStubApi, SESSION_COOKIE } from "./stub-api.mjs";
 import { createServer } from "node:http";
 import { readFile, mkdir, writeFile } from "node:fs/promises";
@@ -37,7 +37,10 @@ const APP = Object.fromEntries(
   }),
 );
 const ALL = { ...SITE, ...APP };
-const pages = (process.env.PAGES?.split(",") ?? Object.keys(ALL)).flatMap((k) => (k === "app" ? Object.keys(APP) : k === "site" ? Object.keys(SITE) : [k])).map((k) => {
+// Screens on real data are checked end to end (scripts/e2e-repos.mjs), not against the design's sample.
+const LIVE = liveScreens(ROOT);
+const isLive = (k) => k.startsWith("app:") && LIVE.has(ALL[k][0].replace(/\.html.*$/, ""));
+const pages = (process.env.PAGES?.split(",") ?? Object.keys(ALL).filter((k) => !isLive(k))).flatMap((k) => (k === "app" ? Object.keys(APP).filter((a) => !isLive(a)) : k === "site" ? Object.keys(SITE) : [k])).map((k) => {
   if (!ALL[k]) throw new Error(`unknown page ${k}; known: ${Object.keys(ALL).join(", ")}`);
   return [k, ...ALL[k]];
 });

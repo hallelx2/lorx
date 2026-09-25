@@ -162,6 +162,8 @@ Types-only is deliberate. The two apps pin different React versions (Next and Ex
 
 CI fails when `schema.d.ts` is stale, and typechecks both apps against it. Together with the server's own drift check, a response field renamed in Rust breaks the TypeScript build wherever that field is read.
 
+On the web, the dashboard, account pages (`/{owner}`) and `/new` are the first screens on real data: server components load them through `createServerLorxClient` and render the design's markup with the API's values; parts with no API yet say so. A repository's last push comes from its ref history until the API carries `pushed_at` (HAL-1588).
+
 Screens move from mock data to the API one at a time. `usesApi(screen)` in each app reads a `LIVE` list, which a screen joins in the change that wires it, plus an env override for local testing (`NEXT_PUBLIC_LORX_API_SCREENS`, `EXPO_PUBLIC_LORX_API_SCREENS`).
 
 ## Accounts and sessions
