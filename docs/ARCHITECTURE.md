@@ -377,6 +377,24 @@ Built for Step 3 (HAL-1437). A change request merges into its base on the server
 
 The request is then marked merged by the merger (even if it was closed while the merge ran: the base holds it), with the base's new tip, and its head branch deleted if asked (under its own rules; never the default branch). The tests check each strategy's tree against the local git command's.
 
+## Reverting
+
+Built for Step 3 (HAL-1499). Every merge records what it brought into the base, as a diff from one commit to another:
+- **A merge the server made:** from the base's tip just before it to the merge's result. That is exactly the change, whichever way it merged.
+- **A merge made by a push:** from where the head left the base (the merge base of the head and the base before that push) to the head. That is the request's own change; anything else the same push carried is not part of it.
+- **If the server's own merge races a push's sync to record it:** the server's record wins when both name the same result.
+
+A revert takes that diff back with a three-way merge (`git merge-tree --merge-base=<to> <base now> <from>`):
+- For a merge commit this is `git revert -m1`.
+- For a squash it is `git revert`.
+- For a rebase it reverts the replayed range as a whole.
+
+Later changes to the same lines conflict, and the files are named. If the result is the base's own tree, the base no longer holds the change and there is nothing to revert.
+
+The result is one commit on the base, by the one reverting, on a new branch pushed as theirs (so branch rules on it apply), and a change request from it. It merges like any other.
+
+Merges recorded before this was kept are reverted only if the merge is a merge commit (its first parent is the base before it). Anything else is refused (`revert_unknown`), since a revert that takes back part of a change is worse than none.
+
 ## Mergeability and conflicts
 
 Built for Step 3 (HAL-1497).

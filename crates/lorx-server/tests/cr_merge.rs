@@ -390,13 +390,19 @@ async fn a_merge_the_base_already_holds_is_recorded_even_if_closed_meanwhile() {
     // already holds, does.
     assert!(
         !store
-            .mark_merged(&cr.id, &"1".repeat(40), None, vec![])
+            .mark_merged(&cr.id, None, &"1".repeat(40), None, vec![])
             .await
             .unwrap()
     );
     assert!(
         store
-            .record_server_merge(&cr.id, &"1".repeat(40), None, vec![])
+            .record_server_merge(
+                &cr.id,
+                (&cr.base_sha, &"1".repeat(40)),
+                &"1".repeat(40),
+                None,
+                vec![]
+            )
             .await
             .unwrap()
     );
@@ -404,7 +410,13 @@ async fn a_merge_the_base_already_holds_is_recorded_even_if_closed_meanwhile() {
     // Once merged, it stays as it was.
     assert!(
         !store
-            .record_server_merge(&cr.id, &"2".repeat(40), None, vec![])
+            .record_server_merge(
+                &cr.id,
+                (&cr.base_sha, &"2".repeat(40)),
+                &"2".repeat(40),
+                None,
+                vec![]
+            )
             .await
             .unwrap()
     );

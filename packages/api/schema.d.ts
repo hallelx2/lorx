@@ -797,6 +797,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/repos/{owner}/{repo}/crs/{number}/revert": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Opens a change request that reverts a merged one. */
+        post: operations["revert"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/repos/{owner}/{repo}/crs/{number}/reviews": {
         parameters: {
             query?: never;
@@ -1974,6 +1991,14 @@ export interface components {
             /** @description The merge commit's message; one naming the resolved files by default. */
             message?: string | null;
         };
+        RevertRequest: {
+            /** @description Said after "Reverts #n.". */
+            body?: string | null;
+            /** @description Open it as a draft. */
+            draft?: boolean;
+            /** @description The new request's title: `Revert "<title>"` by default. */
+            title?: string | null;
+        };
         ReviewComment: {
             anchor: components["schemas"]["AnchorIn"];
             body: string;
@@ -2135,12 +2160,12 @@ export interface components {
             at: string;
             /**
              * @description What changed: `{ revision, head, before, forced }` for a revision, `{ from, to }` for a
-             *     new title or base, `{ sha }` for a merge, `{ reason }` for a close.
+             *     new title or base, `{ sha }` for a merge, `{ reason }` for a close, `{ number, branch }` for a revert opened.
              */
             data: Record<string, never>;
             /**
              * @description `opened`, `revision`, `retitled`, `edited`, `ready`, `draft`, `base_changed`, `closed`,
-             *     `reopened`, `merged`, `head_deleted`, `head_restored`
+             *     `reopened`, `merged`, `head_deleted`, `head_restored`, `revert_opened`
              */
             kind: string;
         };
@@ -4195,6 +4220,66 @@ export interface operations {
                 };
             };
             /** @description A conflicting file is left unresolved, a file is named that does not conflict, or conflict markers remain */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    revert: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                number: number;
+                owner: string;
+                repo: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RevertRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CrDetail"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description `not_merged`, `revert_unknown` (merged before Lorx recorded what merges bring in, other than by a merge commit), `branch_missing` (the base is gone), `revert_conflicts` (with the files), `nothing_to_revert` (the base no longer holds it), `refused` (a branch rule), `moved` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
             422: {
                 headers: {
                     [name: string]: unknown;

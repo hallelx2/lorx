@@ -121,6 +121,7 @@ async fn handle(
 ) -> Result<(), anyhow::Error> {
     let Event::Push {
         r#ref,
+        before,
         forced,
         pusher,
         ..
@@ -157,6 +158,8 @@ async fn handle(
             pusher_id: pusher_id.as_deref(),
             forced: *forced && cr.head_ref == branch,
             to_base: cr.base_ref == branch,
+            base_before: (cr.base_ref == branch && !lorx_core::is_zero_oid(before))
+                .then_some(before.as_str()),
         };
         if let Err(e) = sync(state, &repo, &cr, cause).await {
             tracing::warn!(error = %e, repo = %repo.id, number = cr.number, "bringing a change request up to date failed");
@@ -179,6 +182,8 @@ pub enum Cause<'a> {
         forced: bool,
         /// The push was to the base: if it brought the head in, the pusher merged it.
         to_base: bool,
+        /// Where the base stood before this push, when it was to the base.
+        base_before: Option<&'a str>,
     },
     /// Opened, reopened or moved to another base: catch up with anything pushed meanwhile.
     Catch { actor_id: Option<&'a str> },
@@ -235,14 +240,15 @@ pub async fn sync(
         .base
         .map(|b| b.to_string())
         .unwrap_or_else(|| cr.base_sha.clone());
-    let (pusher, forced, to_base) = match cause {
+    let (pusher, forced, to_base, base_before) = match cause {
         Cause::Push {
             pusher_id,
             forced,
             to_base,
+            base_before,
             ..
-        } => (pusher_id, forced, to_base),
-        Cause::Catch { actor_id } => (actor_id, false, false),
+        } => (pusher_id, forced, to_base, base_before),
+        Cause::Catch { actor_id } => (actor_id, false, false, None),
     };
     let mut changed = false;
     match tips.head {
@@ -290,11 +296,28 @@ pub async fn sync(
     if let Some(base) = tips.base {
         let base = base.to_string();
         if tips.head_in_base && base != cr.base_sha {
-            // The head reached the base: merged, by whoever pushed it there.
+            // The head reached the base: merged, by whoever pushed it there. What it brought in
+            // is the request's own change: from where the head left the base as it stood
+            // before (the push's own before, else as last seen), to the head. Whatever else
+            // the same push carried is not part of it.
+            let head_now = tips
+                .head
+                .map(|h| h.to_string())
+                .unwrap_or_else(|| cr.head_sha.clone());
+            let before = base_before.unwrap_or(&cr.base_sha);
+            let dir = state.data.repo(&repo.id);
+            let from = match crate::git::merge_base(&dir, &head_now, before).await {
+                Ok(from) => from,
+                Err(e) => {
+                    tracing::warn!(error = %e, "working out what a merge by push brought in failed");
+                    None
+                }
+            };
             changed |= state
                 .store
                 .mark_merged(
                     &cr.id,
+                    from.as_deref().map(|f| (f, head_now.as_str())),
                     &base,
                     if to_base { pusher } else { None },
                     vec![updated_event(repo, cr)],

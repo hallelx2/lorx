@@ -2986,6 +2986,100 @@
         }
       }
     },
+    "/api/v1/repos/{owner}/{repo}/crs/{number}/revert": {
+      "post": {
+        "tags": [
+          "change_requests"
+        ],
+        "summary": "Opens a change request that reverts a merged one.",
+        "operationId": "revert",
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "repo",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "number",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RevertRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CrDetail"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`not_merged`, `revert_unknown` (merged before Lorx recorded what merges bring in, other than by a merge commit), `branch_missing` (the base is gone), `revert_conflicts` (with the files), `nothing_to_revert` (the base no longer holds it), `refused` (a branch rule), `moved`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/repos/{owner}/{repo}/crs/{number}/reviews": {
       "get": {
         "tags": [
@@ -7016,6 +7110,29 @@
           }
         }
       },
+      "RevertRequest": {
+        "type": "object",
+        "properties": {
+          "body": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Said after \"Reverts #n.\"."
+          },
+          "draft": {
+            "type": "boolean",
+            "description": "Open it as a draft."
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The new request's title: `Revert \"<title>\"` by default."
+          }
+        }
+      },
       "ReviewComment": {
         "type": "object",
         "required": [
@@ -7484,11 +7601,11 @@
           },
           "data": {
             "type": "object",
-            "description": "What changed: `{ revision, head, before, forced }` for a revision, `{ from, to }` for a\nnew title or base, `{ sha }` for a merge, `{ reason }` for a close."
+            "description": "What changed: `{ revision, head, before, forced }` for a revision, `{ from, to }` for a\nnew title or base, `{ sha }` for a merge, `{ reason }` for a close, `{ number, branch }` for a revert opened."
           },
           "kind": {
             "type": "string",
-            "description": "`opened`, `revision`, `retitled`, `edited`, `ready`, `draft`, `base_changed`, `closed`,\n`reopened`, `merged`, `head_deleted`, `head_restored`"
+            "description": "`opened`, `revision`, `retitled`, `edited`, `ready`, `draft`, `base_changed`, `closed`,\n`reopened`, `merged`, `head_deleted`, `head_restored`, `revert_opened`"
           }
         }
       },
