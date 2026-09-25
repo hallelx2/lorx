@@ -63,16 +63,26 @@ impl GitHub {
         let mut out = Vec::new();
         for page in 1..=100 {
             let sep = if path.contains('?') { '&' } else { '?' };
-            let res = self
-                .client
-                .get(format!(
-                    "https://api.github.com{path}{sep}per_page=100&page={page}"
-                ))
-                .bearer_auth(&self.token)
-                .header("accept", "application/vnd.github+json")
-                .header("x-github-api-version", "2022-11-28")
-                .send()
-                .with_context(|| format!("reading GitHub {path}"))?;
+            let url = format!("https://api.github.com{path}{sep}per_page=100&page={page}");
+            // A dropped connection or a GitHub hiccup is tried again, a little later each time.
+            let mut attempt = 0;
+            let res = loop {
+                attempt += 1;
+                let sent = self
+                    .client
+                    .get(&url)
+                    .bearer_auth(&self.token)
+                    .header("accept", "application/vnd.github+json")
+                    .header("x-github-api-version", "2022-11-28")
+                    .send();
+                match sent {
+                    Ok(r) if r.status().is_server_error() && attempt < 5 => {}
+                    Ok(r) => break r,
+                    Err(_) if attempt < 5 => {}
+                    Err(e) => return Err(e).with_context(|| format!("reading GitHub {path}")),
+                }
+                std::thread::sleep(std::time::Duration::from_secs(2 * attempt));
+            };
             if !res.status().is_success() {
                 bail!("GitHub answered {} for {path}", res.status());
             }
