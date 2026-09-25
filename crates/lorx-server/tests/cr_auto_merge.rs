@@ -339,3 +339,151 @@ async fn a_restarted_server_merges_what_became_ready_while_it_was_down() {
     }
     panic!("never merged after the restart");
 }
+
+/// Marks request #1 ready in the database alone, as if the server stopped before looking.
+async fn ready_quietly(server: &TestServer) -> (lorx_core::Repo, lorx_db::ChangeRequest) {
+    let store = &server.state.store;
+    let repo = store.repo_by_slug("anna", "app").await.unwrap().unwrap();
+    let c = store.change_request(&repo.id, 1).await.unwrap().unwrap();
+    store
+        .edit_change_request(
+            &c.id,
+            c.author_id.as_deref().unwrap(),
+            lorx_db::CrEdit {
+                title: None,
+                body: None,
+                draft: Some(false),
+                base: None,
+            },
+            vec![],
+        )
+        .await
+        .unwrap();
+    (repo, c)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_cancel_waits_for_a_merge_under_way_and_then_finds_it_merged() {
+    // Armed as a draft (so nothing merges it yet), then ready with nothing having looked.
+    let f = fixture(true).await;
+    arm(&f.anna, json!({ "method": "squash" })).await;
+    let (_, c) = ready_quietly(&f.server).await;
+    // A merge that has taken the request holds it...
+    let held = lorx_server::auto_merge::lock(&c.id).await;
+    let anna = f.anna.clone();
+    let cancel = tokio::spawn(async move {
+        anna.send(
+            Method::DELETE,
+            "/api/v1/repos/anna/app/crs/1/auto-merge",
+            None,
+        )
+        .await
+        .json::<Value>()
+        .await
+        .unwrap()
+    });
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert!(
+        !cancel.is_finished(),
+        "the cancel did not wait for the merge"
+    );
+    // ... and finishes it.
+    let res = f
+        .anna
+        .post(
+            "/api/v1/repos/anna/app/crs/1/merge",
+            json!({ "method": "squash" }),
+        )
+        .await;
+    assert_eq!(res.status(), 200, "{}", res.text().await.unwrap());
+    drop(held);
+    // The cancel, after it, finds it merged, and nothing to disarm.
+    let c = cancel.await.unwrap();
+    assert_eq!(c["state"], "merged", "{c}");
+    assert!(
+        !c["timeline"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["kind"] == "auto_merge_disabled")
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_cancel_that_comes_first_stops_a_merge_waiting_behind_it() {
+    let f = fixture(true).await;
+    arm(&f.anna, json!({ "method": "merge" })).await;
+    until(&f.anna, "checked", |c| c["mergeable"]["state"] == "clean").await;
+    let (repo, c) = ready_quietly(&f.server).await;
+    let held = lorx_server::auto_merge::lock(&c.id).await;
+    // The cancel queues first, then a merge attempt behind it.
+    let anna = f.anna.clone();
+    let cancel = tokio::spawn(async move {
+        anna.send(
+            Method::DELETE,
+            "/api/v1/repos/anna/app/crs/1/auto-merge",
+            None,
+        )
+        .await
+        .status()
+    });
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let state = f.server.state.clone();
+    let merge = tokio::spawn(async move {
+        lorx_server::auto_merge::consider(&state, &repo, 1).await;
+    });
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    drop(held);
+    assert_eq!(cancel.await.unwrap(), 200);
+    merge.await.unwrap();
+    // The attempt read the arming after the cancel: it did not merge.
+    let c = cr(&f.anna).await;
+    assert_eq!(c["state"], "open", "{c}");
+    assert!(c["auto_merge"].is_null());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_missing_head_waits_and_merges_once_restored() {
+    let f = fixture(false).await;
+    until(&f.anna, "checked", |c| c["mergeable"]["state"] == "clean").await;
+    // The head branch goes away (a mistake), then the request is armed.
+    f.work.run(&["push", "-q", "origin", ":feature"]);
+    until(&f.anna, "seen deleted", |c| {
+        c["timeline"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["kind"] == "head_deleted")
+    })
+    .await;
+    let res = arm(&f.anna, json!({ "method": "merge" })).await;
+    assert_eq!(res.status(), 200);
+    let c: Value = res.json().await.unwrap();
+    assert_eq!(c["state"], "open");
+    assert!(
+        !c["auto_merge"].is_null(),
+        "disarmed over a branch that may come back: {c}"
+    );
+    // Restored, it merges with nobody looking.
+    f.work.run(&["push", "-q", "origin", "feature"]);
+    until(&f.anna, "merged", |c| c["state"] == "merged").await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_repository_deleted_since_it_was_scheduled_is_left_alone() {
+    let f = fixture(true).await;
+    arm(&f.anna, json!({ "method": "merge" })).await;
+    until(&f.anna, "checked", |c| c["mergeable"]["state"] == "clean").await;
+    let (repo, _) = ready_quietly(&f.server).await;
+    let store = &f.server.state.store;
+    assert!(
+        store
+            .soft_delete_repo(&repo.id, chrono::Duration::days(7))
+            .await
+            .unwrap()
+    );
+    // Looked at with the repository as it was when the look was scheduled.
+    lorx_server::auto_merge::consider(&f.server.state, &repo, 1).await;
+    let c = store.change_request(&repo.id, 1).await.unwrap().unwrap();
+    assert_eq!(c.state, lorx_db::CrState::Open);
+}

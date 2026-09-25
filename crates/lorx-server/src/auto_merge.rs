@@ -12,7 +12,7 @@
 //! the reason on the timeline; what can (conflicts resolved, a push that raced it) waits.
 
 use std::collections::HashMap;
-use std::sync::{LazyLock, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 
 use lorx_core::Repo;
 use lorx_db::CrState;
@@ -29,8 +29,36 @@ use crate::{
 /// arriving while a merge attempt runs is not lost.
 static RUNNING: LazyLock<Mutex<HashMap<String, bool>>> = LazyLock::new(Default::default);
 
+/// One lock per request, held by a merge attempt from reading the arming to the end of the
+/// merge, and by arming or disarming: a cancel either lands before a merge starts or finds it
+/// merged, and a merge always uses the arming as it stands. (One server; several would need a
+/// lock in the database.)
+static LOCKS: LazyLock<Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>> =
+    LazyLock::new(Default::default);
+
 /// Refusals that can clear up without anyone touching the arming: it waits for them.
-const WAITS_ON: &[&str] = &["conflicts", "moved", "draft"];
+const WAITS_ON: &[&str] = &["conflicts", "moved", "draft", "branch_missing"];
+
+/// Holds request `cr_id`'s arming still: see [`LOCKS`].
+pub async fn lock(cr_id: &str) -> tokio::sync::OwnedMutexGuard<()> {
+    let m = {
+        let mut locks = LOCKS.lock().expect("auto-merge locks");
+        // Locks nobody holds or waits for go, so the map stays as small as what is in flight.
+        locks.retain(|_, m| Arc::strong_count(m) > 1);
+        locks.entry(cr_id.to_owned()).or_default().clone()
+    };
+    m.lock_owned().await
+}
+
+/// Marks request `id` as being looked at while it lives, whatever ends the look: done,
+/// abandoned or a panic.
+struct Flight(String);
+
+impl Drop for Flight {
+    fn drop(&mut self) {
+        RUNNING.lock().expect("auto-merge flights").remove(&self.0);
+    }
+}
 
 /// Looks at request `number` in the background.
 pub fn schedule(state: &AppState, repo: &Repo, number: i64) {
@@ -63,8 +91,17 @@ pub fn resume(state: &AppState) {
 }
 
 /// Merges request `number` if it is armed and everything required of it passes. One look at a
-/// time per request; a call while one runs makes it look again after.
+/// time per request; a call while one runs makes it look again after. The look runs in its own
+/// task: a caller that goes away (a request cancelled mid-merge) does not stop it halfway.
 pub async fn consider(state: &AppState, repo: &Repo, number: i64) {
+    let (state, repo) = (state.clone(), repo.clone());
+    let task = tokio::spawn(async move { look(&state, &repo, number).await });
+    if let Err(e) = task.await {
+        tracing::warn!(error = %e, number, "an auto-merge look ended abnormally");
+    }
+}
+
+async fn look(state: &AppState, repo: &Repo, number: i64) {
     let cr = match state.store.change_request(&repo.id, number).await {
         Ok(Some(cr)) if cr.auto_merge.is_some() => cr,
         Ok(_) => return,
@@ -81,19 +118,31 @@ pub async fn consider(state: &AppState, repo: &Repo, number: i64) {
         }
         running.insert(cr.id.clone(), false);
     }
+    let _flight = Flight(cr.id.clone());
     loop {
-        attempt(state, repo, number).await;
+        attempt(state, &repo.id, &cr.id, number).await;
         let mut running = RUNNING.lock().expect("auto-merge flights");
         if running.get(&cr.id) == Some(&true) {
             running.insert(cr.id.clone(), false);
             continue;
         }
-        running.remove(&cr.id);
         break;
     }
 }
 
-async fn attempt(state: &AppState, repo: &Repo, number: i64) {
+async fn attempt(state: &AppState, repo_id: &str, cr_id: &str, number: i64) {
+    let _held = lock(cr_id).await;
+    // The repository as it is now: moved to another owner or deleted since this was
+    // scheduled, access is judged on that.
+    let repo = match state.store.repo_by_id(repo_id).await {
+        Ok(Some(r)) if r.deleted_at.is_none() => r,
+        Ok(_) => return,
+        Err(e) => {
+            tracing::warn!(error = %e, "loading a repository to auto-merge failed");
+            return;
+        }
+    };
+    let repo = &repo;
     let cr = match state.store.change_request(&repo.id, number).await {
         Ok(Some(cr)) => cr,
         Ok(None) => return,

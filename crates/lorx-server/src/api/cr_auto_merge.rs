@@ -88,6 +88,8 @@ pub async fn arm(
         return Err(closed());
     }
     let clean = |s: Option<String>| s.map(|t| t.trim().to_owned()).filter(|t| !t.is_empty());
+    // Not while a merge with the arming as it was is running: it finishes first.
+    let held = crate::auto_merge::lock(&cr.id).await;
     let armed = state
         .store
         .arm_auto_merge(
@@ -103,6 +105,7 @@ pub async fn arm(
             vec![updated_event(&repo, &cr)],
         )
         .await?;
+    drop(held);
     if !armed {
         return Err(closed());
     }
@@ -128,7 +131,7 @@ pub async fn arm(
     Ok(Json(detail(&state, &principal, &repo, cr).await?))
 }
 
-/// Disarms auto-merge. Anyone who could arm it can.
+/// Disarms auto-merge. Anyone who could arm it can. A merge it started already finishes.
 #[utoipa::path(
     delete,
     path = "/repos/{owner}/{repo}/crs/{number}/auto-merge",
@@ -165,6 +168,9 @@ pub async fn disarm(
         .cloned()
         .ok_or_else(ApiError::unauthenticated)?;
     let cr = find(&state, &repo, number).await?;
+    // A merge already under way finishes first; this then finds it merged, and nothing to
+    // disarm.
+    let _held = crate::auto_merge::lock(&cr.id).await;
     if state
         .store
         .disarm_auto_merge(

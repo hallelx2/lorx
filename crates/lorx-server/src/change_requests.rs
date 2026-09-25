@@ -353,6 +353,9 @@ static MERGE_SLOTS: std::sync::LazyLock<tokio::sync::Semaphore> =
     std::sync::LazyLock::new(|| tokio::sync::Semaphore::new(4));
 /// How long a pair that failed is left before it is tried again.
 const RETRY_AFTER: std::time::Duration = std::time::Duration::from_secs(60);
+/// How often a request armed to merge itself has its mergeability tried, a minute apart,
+/// before it is left to the next push.
+const MERGEABILITY_TRIES_WHEN_ARMED: u32 = 10;
 
 /// Works out whether a request merges cleanly, in the background: once per head and base
 /// however many ask, a few at a time server-wide, and a pair that failed not again for a
@@ -360,8 +363,23 @@ const RETRY_AFTER: std::time::Duration = std::time::Duration::from_secs(60);
 pub fn schedule_mergeability(state: &AppState, repo: &Repo, number: i64) {
     let (state, repo) = (state.clone(), repo.clone());
     tokio::spawn(async move {
-        if let Err(e) = refresh_mergeability(&state, &repo, number).await {
-            tracing::warn!(error = %e, repo = %repo.id, number, "working out mergeability failed");
+        // A request armed to merge itself has nothing else to prompt another try, so a
+        // failure is tried again (after the backoff below) while it stays armed.
+        for attempt in 1..=MERGEABILITY_TRIES_WHEN_ARMED {
+            match refresh_mergeability(&state, &repo, number).await {
+                Ok(()) => break,
+                Err(e) => {
+                    tracing::warn!(error = %e, repo = %repo.id, number, "working out mergeability failed");
+                    let armed = matches!(
+                        state.store.change_request(&repo.id, number).await,
+                        Ok(Some(cr)) if cr.auto_merge.is_some() && cr.state.is_open()
+                    );
+                    if !armed || attempt == MERGEABILITY_TRIES_WHEN_ARMED {
+                        break;
+                    }
+                    tokio::time::sleep(RETRY_AFTER + std::time::Duration::from_secs(1)).await;
+                }
+            }
         }
         // Merging cleanly may be the last thing an armed request waited for.
         crate::auto_merge::consider(&state, &repo, number).await;
