@@ -16,6 +16,10 @@ const LIVE: ReadonlySet<Screen> = new Set<Screen>([
   "repo",
   // /{owner}/{repo}/compare/{base}...{head}, which opens change requests.
   "compare",
+  // HAL-1448 / HAL-1543: /{owner}/{repo}/crs, /crs/new, /cr/{n} and /cr/{n}/conflicts. The flat
+  // design routes redirect: the API has no cross-repository change request list yet.
+  "change-requests",
+  "change-request",
 ]);
 
 /** Extra screens to switch on for local testing: NEXT_PUBLIC_LORX_API_SCREENS=repo,inbox */
