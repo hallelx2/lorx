@@ -18,11 +18,14 @@ chrono.workspace = true
 clap.workspace = true
 dirs.workspace = true
 keyring.workspace = true
-reqwest = { workspace = true, features = ["blocking"] }
+reqwest = { workspace = true, features = ["blocking", "query"] }
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 hex.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+rustix = { workspace = true, features = ["termios"] }
 
 [dev-dependencies]
 lorx-core.workspace = true

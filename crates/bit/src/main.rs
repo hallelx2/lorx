@@ -6,10 +6,13 @@ use lorx_core::RepoSlug;
 
 mod api;
 mod auth;
+mod cr;
 mod hosts;
 mod import;
 mod repo;
 mod secrets;
+mod target;
+mod ui;
 
 /// bit: the Lorx CLI. Plain git underneath, forge features on top.
 #[derive(Parser)]
@@ -38,9 +41,9 @@ enum Cmd {
     /// Repositories: create one (and push a checkout to it), list them.
     #[command(subcommand)]
     Repo(RepoCmd),
-    /// Change requests (Lorx's pull requests).
-    #[command(subcommand)]
-    Cr(CrCmd),
+    /// Change requests (Lorx's pull requests): open, list, view, check out, diff, merge,
+    /// close, reopen and revert them.
+    Cr(CrArgs),
     /// Run a workflow from .lorx/workflows locally, same engine as the server.
     Run { workflow: String },
     /// Ask the review engine to review the working diff before you push.
@@ -76,6 +79,21 @@ enum AuthCmd {
     /// git's credential helper (git runs this; you do not need to).
     #[command(hide = true)]
     GitCredential { operation: String },
+}
+
+/// The repository is the one this checkout's remote points at on a Lorx host you are signed in
+/// to (or LORX_HOST), unless --repo names another.
+#[derive(clap::Args)]
+struct CrArgs {
+    /// The repository, as owner/name (default: this checkout's Lorx remote).
+    #[arg(long, global = true, value_name = "OWNER/NAME")]
+    repo: Option<RepoSlug>,
+    /// The Lorx host (default: LORX_HOST, else the hosts you signed in to, matched against this
+    /// checkout's remotes).
+    #[arg(long, global = true)]
+    host: Option<String>,
+    #[command(subcommand)]
+    cmd: CrCmd,
 }
 
 #[derive(Subcommand)]
@@ -133,9 +151,215 @@ enum RepoCmd {
 
 #[derive(Subcommand)]
 enum CrCmd {
-    Create,
-    List,
-    View { number: u64 },
+    /// Open a change request from the current branch, pushing it first if the remote's copy is
+    /// missing or behind (git push -u).
+    ///
+    /// The title and description default to the branch's commit when it has exactly one; with
+    /// several, your editor opens (git's editor: GIT_EDITOR, core.editor, VISUAL or EDITOR).
+    Create {
+        /// The branch to merge into (default: the repository's default branch).
+        #[arg(long)]
+        base: Option<String>,
+        /// The title (default: the single commit's subject, else asked in the editor).
+        #[arg(long, short)]
+        title: Option<String>,
+        /// The description (default: the single commit's body).
+        #[arg(long, short, conflicts_with = "body_file")]
+        body: Option<String>,
+        /// Read the description from a file, or from stdin with -.
+        #[arg(long, short = 'F', value_name = "FILE")]
+        body_file: Option<String>,
+        /// Open it as a draft, which cannot merge until marked ready.
+        #[arg(long, short)]
+        draft: bool,
+    },
+    /// List change requests: number, title, head → base, author, state, last update.
+    #[command(visible_alias = "ls")]
+    List {
+        /// open (drafts included), draft, merged, closed or all.
+        #[arg(long, short, default_value = "open", value_parser = ["open", "draft", "merged", "closed", "all"])]
+        state: String,
+        /// Only those opened by this username.
+        #[arg(long, short = 'A')]
+        author: Option<String>,
+        /// At most this many.
+        #[arg(long, short = 'L', default_value_t = 30, value_parser = clap::value_parser!(u64).range(1..=10_000))]
+        limit: u64,
+        /// Print the API's JSON instead of a table.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Show a change request: state, author, branches, whether it merges cleanly (and which
+    /// files conflict), revisions, recent timeline and description.
+    View {
+        number: u64,
+        /// Print the API's JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Fetch a change request's head branch and switch to it locally.
+    #[command(visible_alias = "co")]
+    Checkout {
+        number: u64,
+        /// The local branch to use (default: the head branch's name).
+        #[arg(long, short)]
+        branch: Option<String>,
+        /// Reset the local branch to the head even if it has commits the head does not.
+        #[arg(long, short)]
+        force: bool,
+    },
+    /// Show a change request's changes as a diff (the head against where it left the base).
+    Diff {
+        number: u64,
+        /// Only the names of the changed files.
+        #[arg(long)]
+        name_only: bool,
+        /// Colour the diff: auto (on a terminal, unless NO_COLOR), always or never.
+        #[arg(long, default_value = "auto", value_parser = ["auto", "always", "never"])]
+        color: String,
+    },
+    /// Merge a change request on the server, or arm it to merge itself (--auto).
+    Merge {
+        number: u64,
+        /// A merge commit (the default).
+        #[arg(long, group = "method")]
+        merge: bool,
+        /// One commit with the whole change.
+        #[arg(long, group = "method")]
+        squash: bool,
+        /// Replay each commit onto the base.
+        #[arg(long, group = "method")]
+        rebase: bool,
+        /// Delete the head branch after merging (and your local copy, if it holds nothing more).
+        #[arg(long, short)]
+        delete_branch: bool,
+        /// Merge on the server as soon as it can (open, not a draft, merging cleanly), even with
+        /// this machine off. Merges at once if it already can.
+        #[arg(long, conflicts_with = "disable_auto")]
+        auto: bool,
+        /// Disarm auto-merge.
+        #[arg(long, conflicts_with_all = ["merge", "squash", "rebase", "delete_branch", "subject", "body"])]
+        disable_auto: bool,
+        /// The merge or squash commit's title (default: one naming the change request).
+        #[arg(long, short)]
+        subject: Option<String>,
+        /// The merge or squash commit's message body.
+        #[arg(long, short)]
+        body: Option<String>,
+    },
+    /// Close a change request without merging it.
+    Close {
+        number: u64,
+        /// Why, shown on its timeline.
+        #[arg(long, short)]
+        reason: Option<String>,
+    },
+    /// Reopen a closed change request.
+    Reopen { number: u64 },
+    /// Mark a draft ready for review (or, with --undo, turn it back into a draft).
+    Ready {
+        number: u64,
+        /// Turn it back into a draft.
+        #[arg(long)]
+        undo: bool,
+    },
+    /// Open a change request that takes back a merged one: one commit on a new branch.
+    Revert {
+        number: u64,
+        /// The new request's title (default: Revert "<title>").
+        #[arg(long, short)]
+        title: Option<String>,
+        /// Said after "Reverts #n." in its description.
+        #[arg(long, short)]
+        body: Option<String>,
+        /// Open it as a draft.
+        #[arg(long, short)]
+        draft: bool,
+    },
+}
+
+fn run_cr(args: CrArgs) -> Result<()> {
+    let ctx = cr::Ctx::new(args.repo.as_ref(), args.host.as_deref())?;
+    match args.cmd {
+        CrCmd::Create {
+            base,
+            title,
+            body,
+            body_file,
+            draft,
+        } => cr::create(
+            &ctx,
+            cr::CreateOptions {
+                base,
+                title,
+                body,
+                body_file,
+                draft,
+            },
+        ),
+        CrCmd::List {
+            state,
+            author,
+            limit,
+            json,
+        } => cr::list(
+            &ctx,
+            cr::ListOptions {
+                state,
+                author,
+                limit: limit as usize,
+                json,
+            },
+        ),
+        CrCmd::View { number, json } => cr::view(&ctx, number, json),
+        CrCmd::Checkout {
+            number,
+            branch,
+            force,
+        } => cr::checkout(&ctx, number, branch, force),
+        CrCmd::Diff {
+            number,
+            name_only,
+            color,
+        } => cr::diff(&ctx, number, name_only, &color),
+        CrCmd::Merge {
+            number,
+            merge: _,
+            squash,
+            rebase,
+            delete_branch,
+            auto,
+            disable_auto,
+            subject,
+            body,
+        } => cr::merge(
+            &ctx,
+            number,
+            cr::MergeOptions {
+                method: if squash {
+                    "squash"
+                } else if rebase {
+                    "rebase"
+                } else {
+                    "merge"
+                },
+                delete_branch,
+                auto,
+                disable_auto,
+                subject,
+                body,
+            },
+        ),
+        CrCmd::Close { number, reason } => cr::close(&ctx, number, reason),
+        CrCmd::Reopen { number } => cr::reopen(&ctx, number),
+        CrCmd::Ready { number, undo } => cr::ready(&ctx, number, undo),
+        CrCmd::Revert {
+            number,
+            title,
+            body,
+            draft,
+        } => cr::revert(&ctx, number, title, body, draft),
+    }
 }
 
 fn git(args: &[String]) -> Result<()> {
@@ -209,7 +433,8 @@ fn main() -> Result<()> {
             target: to.as_deref(),
         }),
         Cmd::Git(args) => git(&args),
-        Cmd::Cr(_) | Cmd::Run { .. } | Cmd::Review => {
+        Cmd::Cr(args) => run_cr(args),
+        Cmd::Run { .. } | Cmd::Review => {
             bail!("not implemented yet: needs lorx-server API (see docs/ARCHITECTURE.md)")
         }
     }
