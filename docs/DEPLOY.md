@@ -36,6 +36,16 @@ git over SSH ──> git.lorx.space:22 ─────────────�
   - key and a garbage address: 500;
   - wrong key: the real address.
 
+**The relay key.** The web app proves its forwarded address with `LORX_RELAY_KEY`: on Vercel (sensitive), in `~/.config/lorx/relay.env` on the laptop, and in `/etc/caddy/lorx.env` (0600) on the VM, where Caddy reads it. Caddy runs without `--environ` (Debian's unit prints the environment to the journal), its admin API is a root-only unix socket, and its running config is never saved to disk (`deploy/gcp/caddy-override.conf`). The key was rotated on 2026-09-25 after the first deploy logged it this way; the journal was purged. To rotate it:
+1. write a new value to `relay.env` (`LORX_RELAY_KEY=`, 32+ characters of `[A-Za-z0-9_-]`);
+2. set it on Vercel for production and preview, reading it from the file (`vercel env add LORX_RELAY_KEY production --sensitive`);
+3. run `deploy/gcp/deploy.sh`;
+4. redeploy the site.
+
+Between steps 3 and 4, web requests count as coming from Vercel's address, so they share its rate limits for a minute.
+
+**Identity.** The VM runs as `lorx-vm@hallelx2.iam.gserviceaccount.com`, which has no roles. Anything on the VM can get that account's token, so it gets exactly what it needs; HAL-1548 grants it its own secrets. It is not the default compute account, which holds Editor on the project.
+
 **Admin access.** Only through Google's IAP (`gcloud compute ssh lorx-1 --tunnel-through-iap --ssh-flag="-p 2222"`). The admin sshd listens on 2222, which the firewall opens to IAP's range alone. Port 22 belongs to git over SSH.
 
 **Mail.** Lorx sends as `Lorx <hello@lorx.space>` through Spacemail (`mail.spacemail.com:465`, implicit TLS). lorx.space has SPF, DKIM (Spacemail's) and DMARC (`p=none`, reports to `hello@lorx.space`); tighten DMARC to `quarantine` once reports look clean. Measured 2026-09-25: a sign-up code reached the inbox, not spam.
@@ -47,7 +57,17 @@ git over SSH ──> git.lorx.space:22 ─────────────�
 4. `deploy/gcp/deploy.sh` builds the binary in a Debian 13 container, then installs it with the config and units. Run this for every release.
 5. `deploy/gcp/deploy.sh --release-22`, once, moves the admin sshd off port 22.
 
-Secrets come from `~/.config/lorx` (`mail.env`, `relay.env`) and go straight onto the VM over SSH, never as an argument or a log line. Every step retries, since the connection it was first run over dropped often. HAL-1548 moves the secrets to Secret Manager.
+Secrets come from `~/.config/lorx` (`mail.env`, `relay.env`) and go straight onto the VM over SSH, never as an argument or a log line.
+
+Every step can safely run twice and retries, since the connection it was first run over dropped often:
+- the config is generated and checked on the laptop, then installed next to the running one and swapped in, so a failing generator installs nothing;
+- a new Caddyfile is validated with the key before it replaces the running one;
+- the health wait is one minute on the VM itself.
+
+Setup also takes these precautions:
+- `--release-22` opens port 22 to the internet only when git takes it (until then only IAP reaches it), and a setup run again keeps it for git;
+- `--migrate-data` refuses a data directory that is not empty;
+- git's tarball is checked against checksums signed by kernel.org's autosigner, whose fingerprint `B8868C80BA62A1FFFAF5FDA9632D3A06589DA6B1` is pinned. HAL-1548 moves the secrets to Secret Manager.
 
 **Verified 2026-09-25** with the account `lorx-probe`, whose credentials are in `~/.config/lorx/probe.env`:
 - a 150 MB push over HTTPS (5 min 42 s, the laptop's upload speed);

@@ -46,7 +46,9 @@ vm() {
       --ssh-flag="-p $PORT" --ssh-flag="-o ConnectTimeout=20" --command "$1"
     return
   fi
-  for attempt in 1 2 3 4; do
+  local tries=4
+  [ "${VM_ONCE:-}" = 1 ] && tries=1
+  for attempt in $(seq 1 $tries); do
     local rc=0
     gcloud compute ssh "$VM" --project "$PROJECT" --zone "$ZONE" --tunnel-through-iap \
       --ssh-flag="-p $PORT" --ssh-flag="-o ConnectTimeout=20" --command "$1" </dev/null || rc=$?
@@ -58,7 +60,7 @@ vm() {
   return $rc
 }
 # put <local file> <remote path>: through stdin, so nothing lands on the VM world-readable.
-put() { VM_STDIN=1 vm "sudo install -m ${3:-0644} /dev/stdin $2 && test -s $2" < "$1"; }
+put() { VM_STDIN=1 vm "sudo install -m ${3:-0644} /dev/stdin $2 && sudo test -s $2" < "$1"; }
 
 case "${1:-}" in
   --setup)
@@ -67,6 +69,14 @@ case "${1:-}" in
     exit 0
     ;;
   --release-22)
+    # Port 22 is opened to everyone only now, when it becomes git's: before, it was the admin
+    # sshd's, and only IAP could reach it.
+    for attempt in 1 2 3 4; do
+      gcloud compute firewall-rules describe lorx-git-ssh --project "$PROJECT" --format="value(name)" >/dev/null 2>&1 && break
+      gcloud compute firewall-rules create lorx-git-ssh --project "$PROJECT" --quiet --network default \
+        --direction INGRESS --allow tcp:22 --target-tags lorx --source-ranges 0.0.0.0/0 && break
+      sleep $((attempt * 5))
+    done
     put "$HERE/host-setup.sh" /tmp/host-setup.sh 0700
     PORT=2222
     vm "sudo GIT_VERSION=$GIT_VERSION bash /tmp/host-setup.sh --release-22 && sudo touch /etc/lorx/ssh-on-22"
@@ -79,6 +89,10 @@ case "${1:-}" in
     src="$HOME/.local/share/lorx"
     [ -f "$src/lorx.db" ] || fail "no laptop data at $src"
     if pgrep -u "$USER" -x lorx >/dev/null; then fail "stop lorx serve on the laptop first"; fi
+    # Only into an empty data directory: extracting over a database would leave the VM's own
+    # write-ahead log to be replayed onto the laptop's database.
+    vm "sudo test -z \"\$(sudo ls -A /var/lib/lorx/data)\"" \
+      || fail "the VM already has data in /var/lib/lorx/data; move it aside first"
     vm "sudo systemctl stop lorx 2>/dev/null || true"
     # Everything but scratch space and sockets, owned by lorx on the VM.
     tar -C "$src" --exclude=./tmp --exclude=./run -czf - . \
@@ -117,26 +131,44 @@ for attempt in 1 2 3 4 5; do
   [ "$attempt" -lt 5 ] || fail "could not copy the binary to $VM"
   sleep $((attempt * 5))
 done
-# Git over SSH only once --release-22 has freed port 22.
-SSH_FLAG=$(vm "test -f /etc/lorx/ssh-on-22 && echo --ssh || true")
-python3 "$HERE/server-config.py" $SSH_FLAG "$CONF/lorx.toml" \
-  | VM_STDIN=1 vm "sudo install -o root -g lorx -m 0640 /dev/stdin /etc/lorx/lorx.toml"
-put "$CONF/relay.env" /etc/caddy/lorx.env 0600
-put "$HERE/Caddyfile" /etc/caddy/Caddyfile 0644
-put "$HERE/lorx.service" /etc/systemd/system/lorx.service 0644
-vm "sudo mkdir -p /etc/systemd/system/caddy.service.d && printf '[Service]\nEnvironmentFile=/etc/caddy/lorx.env\n' | sudo tee /etc/systemd/system/caddy.service.d/lorx.conf >/dev/null"
-vm "sudo install -m 0755 /tmp/lorx.new /usr/local/bin/lorx && rm /tmp/lorx.new \
-  && sudo systemctl daemon-reload && sudo systemctl enable --now lorx caddy \
-  && sudo systemctl restart lorx && sudo caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile --envfile /etc/caddy/lorx.env >/dev/null \
-  && sudo systemctl reload-or-restart caddy"
 
-# Up only when it answers.
-for i in $(seq 1 30); do
-  if vm "curl -fsS -o /dev/null http://127.0.0.1:4040/api/v1/health"; then
-    echo "lorx serve is up on $VM"
-    exit 0
-  fi
-  sleep 2
-done
+# The config is made here and checked before it can replace the running one: a generator that
+# fails writes nothing, rather than an empty lorx.toml the next restart would come up on.
+# Git over SSH only once --release-22 has freed port 22.
+# (With sudo: /etc/lorx is readable by root and lorx only, and a check that cannot see the
+# marker would quietly drop git over SSH from the config.)
+SSH_FLAG=$(vm "sudo test -f /etc/lorx/ssh-on-22 && echo --ssh || true")
+[ -n "$SSH_FLAG" ] || [ "${LORX_NO_SSH_YET:-}" = 1 ] || vm "! sudo test -d /etc/lorx || ! sudo ss -ltnp 'sport = :22' | grep -q lorx" \
+  || fail "lorx serves git over SSH on 22 but no marker says so; refusing to drop it"
+CFG=$(mktemp)
+trap 'rm -f "$CFG"' EXIT
+chmod 600 "$CFG"
+python3 "$HERE/server-config.py" $SSH_FLAG "$CONF/lorx.toml" > "$CFG" \
+  || fail "server-config.py failed; nothing was installed"
+grep -q '^public_url = ' "$CFG" || fail "the generated config is incomplete; nothing was installed"
+put "$CFG" /etc/lorx/lorx.toml.new 0640
+put "$CONF/relay.env" /etc/caddy/lorx.env 0600
+# The Caddyfile is checked as it will run (with the key) before it replaces the running one.
+put "$HERE/Caddyfile" /etc/caddy/Caddyfile.new 0644
+vm "sudo caddy validate --config /etc/caddy/Caddyfile.new --adapter caddyfile --envfile /etc/caddy/lorx.env >/dev/null 2>&1 \
+  || { echo 'the new Caddyfile does not validate; the running one stays' >&2; exit 1; }"
+put "$HERE/lorx.service" /etc/systemd/system/lorx.service 0644
+vm "sudo mkdir -p /etc/systemd/system/caddy.service.d"
+put "$HERE/caddy-override.conf" /etc/systemd/system/caddy.service.d/lorx.conf 0644
+
+# Each of these is safe to run again after a dropped connection: the swaps happen only while
+# their staged file is still there.
+vm "sudo chown root:lorx /etc/lorx/lorx.toml.new 2>/dev/null; \
+  if [ -f /etc/lorx/lorx.toml.new ]; then sudo mv /etc/lorx/lorx.toml.new /etc/lorx/lorx.toml; fi; \
+  if [ -f /etc/caddy/Caddyfile.new ]; then sudo mv /etc/caddy/Caddyfile.new /etc/caddy/Caddyfile; fi; \
+  if [ -f /tmp/lorx.new ]; then sudo install -m 0755 /tmp/lorx.new /usr/local/bin/lorx && rm -f /tmp/lorx.new; fi"
+vm "sudo systemctl daemon-reload && sudo systemctl enable lorx caddy >/dev/null 2>&1 \
+  && sudo systemctl restart lorx && sudo systemctl restart caddy"
+
+# Up only when it answers: one minute, waited for on the VM itself.
+if VM_ONCE=1 vm "for i in \$(seq 1 30); do curl -fsS -o /dev/null http://127.0.0.1:4040/api/v1/health && exit 0; sleep 2; done; exit 1"; then
+  echo "lorx serve is up on $VM"
+  exit 0
+fi
 vm "sudo journalctl -u lorx -n 40 --no-pager" || true
 fail "lorx serve did not answer within 60 s"

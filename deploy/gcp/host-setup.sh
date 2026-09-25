@@ -14,7 +14,7 @@ DATA=/var/lib/lorx
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -q
 apt-get install -y -q --no-install-recommends \
-  ca-certificates curl gnupg xz-utils make gcc libc6-dev zlib1g-dev libssl-dev \
+  ca-certificates curl gnupg gpg xz-utils make gcc libc6-dev zlib1g-dev libssl-dev \
   libcurl4-openssl-dev libexpat1-dev libpcre2-dev gettext sqlite3 debian-keyring \
   debian-archive-keyring apt-transport-https
 
@@ -38,8 +38,22 @@ if [ "$(/usr/local/bin/git --version 2>/dev/null)" != "git version $GIT_VERSION"
   base="https://mirrors.edge.kernel.org/pub/software/scm/git"
   curl -fsSL -o "$work/git.tar.xz" "$base/git-$GIT_VERSION.tar.xz"
   curl -fsSL -o "$work/sha256sums.asc" "$base/sha256sums.asc"
-  want=$(awk -v f="git-$GIT_VERSION.tar.xz" '$2 == f { print $1 }' "$work/sha256sums.asc")
-  [ -n "$want" ] || { echo "no checksum published for git-$GIT_VERSION" >&2; exit 1; }
+  # The checksums are signed by kernel.org's checksum autosigner. Its key comes from
+  # kernel.org's key repository and must have the pinned fingerprint (measured 2026-09-25), and
+  # only the signed text is trusted: a mirror that swapped the tarball and the list together
+  # fails here.
+  export GNUPGHOME="$work/gnupg"
+  install -d -m 0700 "$GNUPGHOME"
+  curl -fsSL -o "$work/autosigner.asc" \
+    https://git.kernel.org/pub/scm/docs/kernel/pgpkeys.git/plain/keys/632D3A06589DA6B1.asc
+  gpg -q --import "$work/autosigner.asc"
+  gpg --with-colons --list-keys | grep -qx 'fpr:::::::::B8868C80BA62A1FFFAF5FDA9632D3A06589DA6B1:' \
+    || { echo "the kernel.org autosigner key does not have the pinned fingerprint" >&2; exit 1; }
+  gpg -q --batch --output "$work/sha256sums" --decrypt "$work/sha256sums.asc" 2>/dev/null \
+    || { echo "sha256sums.asc is not signed by the kernel.org autosigner" >&2; exit 1; }
+  unset GNUPGHOME
+  want=$(awk -v f="git-$GIT_VERSION.tar.xz" '$2 == f { print $1 }' "$work/sha256sums")
+  [ -n "$want" ] || { echo "no signed checksum for git-$GIT_VERSION" >&2; exit 1; }
   echo "$want  $work/git.tar.xz" | sha256sum -c --quiet
   tar -C "$work" -xJf "$work/git.tar.xz"
   make -C "$work/git-$GIT_VERSION" -j"$(nproc)" prefix=/usr/local NO_TCLTK=1 NO_PERL=1 NO_RUST=1 \
@@ -66,7 +80,8 @@ cat > /etc/ssh/sshd_config.d/10-lorx-admin.conf <<'CONF'
 # Lorx (HAL-1544): the admin sshd. Port 22 belongs to git over SSH (lorx serve).
 Port 2222
 CONF
-if [ "${1:-}" != "--release-22" ]; then
+# Once released (the marker deploy.sh leaves), a setup run again keeps 22 for git.
+if [ "${1:-}" != "--release-22" ] && [ ! -f /etc/lorx/ssh-on-22 ]; then
   echo "Port 22" >> /etc/ssh/sshd_config.d/10-lorx-admin.conf
 fi
 sshd -t

@@ -38,14 +38,12 @@ ensure() {
 ensure "compute addresses describe "$ADDRESS" --region "$REGION"" \
   compute addresses create "$ADDRESS" --region "$REGION" --network-tier PREMIUM
 
-# Web and git over SSH from anywhere. The admin sshd moves to 2222, reachable only through IAP
-# (22 is open to IAP too, for the first connection before it moves).
+# Web from anywhere. The admin sshd, on 22 at first and on 2222 from host-setup.sh on, is
+# reachable only through IAP. Port 22 opens to everyone when git over SSH takes it
+# (deploy.sh --release-22 creates lorx-git-ssh).
 ensure "compute firewall-rules describe lorx-web" \
   compute firewall-rules create lorx-web --network default --direction INGRESS \
        --allow tcp:80,tcp:443 --target-tags "$TAG" --source-ranges 0.0.0.0/0
-ensure "compute firewall-rules describe lorx-git-ssh" \
-  compute firewall-rules create lorx-git-ssh --network default --direction INGRESS \
-       --allow tcp:22 --target-tags "$TAG" --source-ranges 0.0.0.0/0
 ensure "compute firewall-rules describe lorx-admin-iap" \
   compute firewall-rules create lorx-admin-iap --network default --direction INGRESS \
        --allow tcp:2222,tcp:22 --target-tags "$TAG" --source-ranges 35.235.240.0/20
@@ -59,6 +57,13 @@ ensure "compute disks describe "$DATA_DISK" --zone "$ZONE"" \
   compute disks create "$DATA_DISK" --zone "$ZONE" --size "${DATA_GB}GB" \
        --type pd-balanced --resource-policies lorx-daily
 
+# Its own identity, with no roles: not the default compute account, which holds Editor on the
+# project. Anything running on the VM (an internet-facing git server) can get this account's
+# token, so it gets exactly what it needs and nothing else (HAL-1548 grants its secrets).
+SA="lorx-vm@$PROJECT.iam.gserviceaccount.com"
+ensure "iam service-accounts describe $SA" \
+  iam service-accounts create lorx-vm --display-name "Lorx VM (no roles beyond its own secrets)"
+
 IP=
 for attempt in 1 2 3 4 5 6; do
   IP=$(g compute addresses describe "$ADDRESS" --region "$REGION" --format="value(address)") && break
@@ -71,6 +76,7 @@ ensure "compute instances describe "$VM" --zone "$ZONE"" \
        --boot-disk-size 20GB --boot-disk-type pd-balanced \
        --disk "name=$DATA_DISK,device-name=lorx-data,mode=rw,boot=no,auto-delete=no" \
        --address "$IP" --tags "$TAG" \
+       --service-account "$SA" --scopes cloud-platform \
        --shielded-secure-boot --shielded-vtpm --shielded-integrity-monitoring \
        --metadata enable-oslogin=TRUE
 
