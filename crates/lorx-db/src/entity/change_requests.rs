@@ -31,6 +31,14 @@ pub struct Model {
     pub mergeable_base: Option<String>,
     pub mergeable_at: Option<DateTimeUtc>,
     pub merged_from_sha: Option<String>,
+    pub auto_merge_method: Option<String>,
+    pub auto_merge_delete_branch: bool,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub auto_merge_title: Option<String>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub auto_merge_message: Option<String>,
+    pub auto_merge_by_id: Option<String>,
+    pub auto_merge_at: Option<DateTimeUtc>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

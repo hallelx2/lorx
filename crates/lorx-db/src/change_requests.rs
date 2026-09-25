@@ -77,6 +77,21 @@ pub struct ChangeRequest {
     /// Where the base stood just before the merge.
     pub merged_from_sha: Option<String>,
     pub mergeability: Mergeability,
+    /// Armed to merge itself once everything required of it passes.
+    pub auto_merge: Option<AutoMerge>,
+}
+
+/// How an armed request is to merge, and who armed it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AutoMerge {
+    /// `merge`, `squash` or `rebase`.
+    pub method: String,
+    pub delete_branch: bool,
+    pub commit_title: Option<String>,
+    pub commit_message: Option<String>,
+    /// Who armed it: it merges as them, with their access when it runs.
+    pub by_id: String,
+    pub at: DateTime<Utc>,
 }
 
 /// Whether a request merges cleanly, as last worked out.
@@ -117,6 +132,17 @@ fn cr(m: change_requests::Model) -> ChangeRequest {
         merged_by_id: m.merged_by_id,
         merge_sha: m.merge_sha,
         merged_from_sha: m.merged_from_sha,
+        auto_merge: match (m.auto_merge_method, m.auto_merge_by_id, m.auto_merge_at) {
+            (Some(method), Some(by_id), Some(at)) => Some(AutoMerge {
+                method,
+                delete_branch: m.auto_merge_delete_branch,
+                commit_title: m.auto_merge_title,
+                commit_message: m.auto_merge_message,
+                by_id,
+                at,
+            }),
+            _ => None,
+        },
         mergeability: Mergeability {
             state: if current {
                 m.mergeable
@@ -291,6 +317,12 @@ impl Store {
                 mergeable_base: Set(None),
                 mergeable_at: Set(None),
                 merged_from_sha: Set(None),
+                auto_merge_method: Set(None),
+                auto_merge_delete_branch: Set(false),
+                auto_merge_title: Set(None),
+                auto_merge_message: Set(None),
+                auto_merge_by_id: Set(None),
+                auto_merge_at: Set(None),
             }
             .insert(&txn)
             .await;
@@ -796,6 +828,26 @@ impl Store {
             }
             Err(e) => return Err(e.into()),
         };
+        if res.rows_affected == 1 && close && current.auto_merge_method.is_some() {
+            // Closed: it will not merge itself.
+            change_requests::Entity::update_many()
+                .col_expr(
+                    change_requests::Column::AutoMergeMethod,
+                    Expr::value(Option::<String>::None),
+                )
+                .filter(change_requests::Column::Id.eq(cr_id))
+                .exec(&txn)
+                .await?;
+            insert_cr_event(
+                &txn,
+                cr_id,
+                "auto_merge_disabled",
+                Some(actor_id),
+                serde_json::json!({ "reason": "closed" }),
+                now,
+            )
+            .await?;
+        }
         if res.rows_affected == 1 {
             insert_cr_event(
                 &txn,
@@ -877,6 +929,11 @@ impl Store {
             .col_expr(change_requests::Column::MergedById, Expr::value(merged_by))
             .col_expr(change_requests::Column::MergeSha, Expr::value(merge_sha))
             .col_expr(change_requests::Column::MergedFromSha, Expr::value(from))
+            // Merged: nothing left to arm.
+            .col_expr(
+                change_requests::Column::AutoMergeMethod,
+                Expr::value(Option::<String>::None),
+            )
             .col_expr(change_requests::Column::UpdatedAt, Expr::value(now))
             .filter(change_requests::Column::Id.eq(cr_id))
             .filter(change_requests::Column::State.is_in(states.iter().copied()))
@@ -896,6 +953,119 @@ impl Store {
         }
         txn.commit().await?;
         Ok(res.rows_affected == 1)
+    }
+
+    /// Arms an open or draft request to merge itself, replacing how it was armed before.
+    /// `Ok(false)` if it is not open.
+    pub async fn arm_auto_merge(
+        &self,
+        cr_id: &str,
+        arm: &AutoMerge,
+        events: Vec<NewEvent>,
+    ) -> Result<bool, Error> {
+        // Stored as every backend keeps it (microseconds), so a disarm can match it exactly.
+        let at = chrono::DurationRound::duration_trunc(arm.at, chrono::TimeDelta::microseconds(1))
+            .unwrap_or(arm.at);
+        let txn = self.db.begin().await?;
+        self.lock_outbox(&txn).await?;
+        let res = change_requests::Entity::update_many()
+            .col_expr(
+                change_requests::Column::AutoMergeMethod,
+                Expr::value(arm.method.as_str()),
+            )
+            .col_expr(
+                change_requests::Column::AutoMergeDeleteBranch,
+                Expr::value(arm.delete_branch),
+            )
+            .col_expr(
+                change_requests::Column::AutoMergeTitle,
+                Expr::value(arm.commit_title.clone()),
+            )
+            .col_expr(
+                change_requests::Column::AutoMergeMessage,
+                Expr::value(arm.commit_message.clone()),
+            )
+            .col_expr(
+                change_requests::Column::AutoMergeById,
+                Expr::value(arm.by_id.as_str()),
+            )
+            .col_expr(change_requests::Column::AutoMergeAt, Expr::value(at))
+            .col_expr(change_requests::Column::UpdatedAt, Expr::value(at))
+            .filter(change_requests::Column::Id.eq(cr_id))
+            .filter(change_requests::Column::State.is_in(["open", "draft"]))
+            .exec(&txn)
+            .await?;
+        if res.rows_affected == 1 {
+            insert_cr_event(
+                &txn,
+                cr_id,
+                "auto_merge_enabled",
+                Some(&arm.by_id),
+                serde_json::json!({ "method": arm.method, "delete_branch": arm.delete_branch }),
+                at,
+            )
+            .await?;
+            Self::insert_events(&txn, events).await?;
+        }
+        txn.commit().await?;
+        Ok(res.rows_affected == 1)
+    }
+
+    /// Disarms a request, by `actor_id` (or by the server, `None`) for `reason`, if it was
+    /// armed by `armed_by` (any arming when `None`): a disarm for an arming since replaced
+    /// does nothing. `Ok(false)` if there was nothing to disarm.
+    pub async fn disarm_auto_merge(
+        &self,
+        cr_id: &str,
+        armed_by: Option<(&str, DateTime<Utc>)>,
+        actor_id: Option<&str>,
+        reason: &str,
+        events: Vec<NewEvent>,
+    ) -> Result<bool, Error> {
+        let txn = self.db.begin().await?;
+        self.lock_outbox(&txn).await?;
+        let now = Utc::now();
+        let mut q = change_requests::Entity::update_many()
+            .col_expr(
+                change_requests::Column::AutoMergeMethod,
+                Expr::value(Option::<String>::None),
+            )
+            .col_expr(change_requests::Column::UpdatedAt, Expr::value(now))
+            .filter(change_requests::Column::Id.eq(cr_id))
+            .filter(change_requests::Column::AutoMergeMethod.is_not_null());
+        if let Some((by, at)) = armed_by {
+            q = q
+                .filter(change_requests::Column::AutoMergeById.eq(by))
+                .filter(change_requests::Column::AutoMergeAt.eq(at));
+        }
+        let res = q.exec(&txn).await?;
+        if res.rows_affected == 1 {
+            insert_cr_event(
+                &txn,
+                cr_id,
+                "auto_merge_disabled",
+                actor_id,
+                serde_json::json!({ "reason": reason }),
+                now,
+            )
+            .await?;
+            Self::insert_events(&txn, events).await?;
+        }
+        txn.commit().await?;
+        Ok(res.rows_affected == 1)
+    }
+
+    /// Open requests armed to merge themselves, as `(repo_id, number)`: what a restarted
+    /// server looks at again.
+    pub async fn armed_change_requests(&self) -> Result<Vec<(String, i64)>, Error> {
+        Ok(change_requests::Entity::find()
+            .filter(change_requests::Column::AutoMergeMethod.is_not_null())
+            .filter(change_requests::Column::State.is_in(["open", "draft"]))
+            .all(&self.db)
+            .await?
+            .into_iter()
+            .map(|m| (m.repo_id, m.number))
+            .collect())
     }
 
     /// Adds an entry to a request's timeline, with `events`.
