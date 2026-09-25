@@ -111,12 +111,8 @@ pub(crate) async fn perform(
     )
     .map_err(|d| d.into_error("this repository's change requests"))?;
     // It moves the base branch: that needs write access to the code.
-    permit(
-        &principal,
-        Action::Write(Area::Code),
-        &Resource::Repo(&repo),
-    )
-    .map_err(|d| d.into_error("this repository's code"))?;
+    permit(principal, Action::Write(Area::Code), &Resource::Repo(repo))
+        .map_err(|d| d.into_error("this repository's code"))?;
     let user = principal
         .user()
         .cloned()
@@ -146,7 +142,7 @@ pub(crate) async fn perform(
     }
     // The branches as they are now.
     let (hr, br) = (cr.head_ref.clone(), cr.base_ref.clone());
-    let (head, base) = with_repo(&state, &repo, move |r| {
+    let (head, base) = with_repo(state, repo, move |r| {
         Ok((
             crate::code::branch_tip(r, &hr)?,
             crate::code::branch_tip(r, &br)?,
@@ -198,7 +194,7 @@ pub(crate) async fn perform(
         )
         .with_field("files", &files.join("\n")));
     }
-    let email = crate::repos::noreply_email(&state, &user.username);
+    let email = crate::repos::noreply_email(state, &user.username);
     let merger = git::Ident {
         name: &user.username,
         email: &email,
@@ -243,7 +239,7 @@ pub(crate) async fn perform(
             };
             let author_email = author
                 .as_ref()
-                .map(|a| crate::repos::noreply_email(&state, &a.username));
+                .map(|a| crate::repos::noreply_email(state, &a.username));
             let author_ident = match (&author, &author_email) {
                 (Some(a), Some(e)) => git::Ident {
                     name: &a.username,
@@ -297,9 +293,9 @@ pub(crate) async fn perform(
         }
     };
     match crate::hooks::server_move_branch(
-        &state,
-        &repo,
-        &principal,
+        state,
+        repo,
+        principal,
         &cr.base_ref,
         &base,
         &new,
@@ -343,9 +339,9 @@ pub(crate) async fn perform(
     if req.delete_branch && cr.head_ref != repo.default_branch {
         let zero = "0".repeat(head.len());
         match crate::hooks::server_move_branch(
-            &state,
-            &repo,
-            &principal,
+            state,
+            repo,
+            principal,
             &cr.head_ref,
             &head,
             &zero,
@@ -360,8 +356,8 @@ pub(crate) async fn perform(
         }
     }
     audit::record_after(
-        &state,
-        &ctx,
+        state,
+        ctx,
         Actor::User {
             id: user.id.clone(),
         },

@@ -65,11 +65,13 @@ pub struct RevisionOut {
 #[derive(Debug, Serialize, ToSchema)]
 pub struct TimelineEntry {
     /// `opened`, `revision`, `retitled`, `edited`, `ready`, `draft`, `base_changed`, `closed`,
-    /// `reopened`, `merged`, `head_deleted`, `head_restored`, `revert_opened`
+    /// `reopened`, `merged`, `head_deleted`, `head_restored`, `revert_opened`,
+    /// `auto_merge_enabled`, `auto_merge_disabled`
     pub kind: String,
     pub actor: Option<String>,
     /// What changed: `{ revision, head, before, forced }` for a revision, `{ from, to }` for a
-    /// new title or base, `{ sha }` for a merge, `{ reason }` for a close, `{ number, branch }` for a revert opened.
+    /// new title or base, `{ sha }` for a merge, `{ reason }` for a close, `{ number, branch }` for a revert opened,
+    /// `{ method, delete_branch }` for auto-merge enabled, `{ reason }` for it disabled.
     #[schema(value_type = Object)]
     pub data: serde_json::Value,
     pub at: DateTime<Utc>,
@@ -120,7 +122,21 @@ pub struct CrDetail {
     /// Whether it merges cleanly into its base, for the head and base it has now (open
     /// requests only; a `change_request_mergeability` event follows each new answer).
     pub mergeable: Option<MergeableOut>,
+    /// Armed to merge itself once everything required of it passes.
+    pub auto_merge: Option<AutoMergeOut>,
     pub viewer: CrViewer,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct AutoMergeOut {
+    /// `merge`, `squash` or `rebase`.
+    pub method: String,
+    pub delete_branch: bool,
+    pub commit_title: Option<String>,
+    pub commit_message: Option<String>,
+    /// Who armed it: it merges as them.
+    pub enabled_by: Option<String>,
+    pub enabled_at: DateTime<Utc>,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -223,8 +239,20 @@ pub(super) async fn detail(
             checked_at: cr.mergeability.at,
         }
     });
+    let auto_merge = match cr.auto_merge.clone() {
+        Some(a) => Some(AutoMergeOut {
+            enabled_by: names.of(state, Some(&a.by_id)).await?,
+            method: a.method,
+            delete_branch: a.delete_branch,
+            commit_title: a.commit_title,
+            commit_message: a.commit_message,
+            enabled_at: a.at,
+        }),
+        None => None,
+    };
     Ok(CrDetail {
         mergeable,
+        auto_merge,
         summary: summary(state, &mut names, &cr).await?,
         merged_by: names.of(state, cr.merged_by_id.as_deref()).await?,
         merge_base: opt_sha(&cr.merge_base_sha),
@@ -717,6 +745,8 @@ pub async fn update(
     } else {
         cr
     };
+    // Marked ready, it may be all an armed request waited for.
+    crate::auto_merge::schedule(&state, &repo, number);
     Ok(Json(detail(&state, &principal, &repo, cr).await?))
 }
 

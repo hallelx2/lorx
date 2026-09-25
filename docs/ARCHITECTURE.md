@@ -377,6 +377,28 @@ Built for Step 3 (HAL-1437). A change request merges into its base on the server
 
 The request is then marked merged by the merger (even if it was closed while the merge ran: the base holds it), with the base's new tip, and its head branch deleted if asked (under its own rules; never the default branch). The tests check each strategy's tree against the local git command's.
 
+## Auto-merge
+
+Built for Step 3 (HAL-1499). A change request can be armed to merge itself, with a method, a delete-branch choice and an optional message. The arming is stored on the request, so it merges on the server with every client closed.
+
+**What it waits for.** It must be open (not a draft) and merge cleanly into its base, for the head and base as they stand. Required checks join this list in Steps 4 and 5.
+
+**When it looks.** Whenever any of that can have changed:
+- when mergeability is worked out, which follows every push to either branch;
+- when the request is marked ready;
+- when it is armed;
+- when the server starts, for requests armed while it was down.
+
+Looks at one request never overlap: a look asked for during another runs once that one ends.
+
+**How it merges.** Through the same path as the merge endpoint, as the one who armed it: `Principal::OnBehalf`, their account's own access, re-read when it fires, never more than that. It merges only the head that was found to merge cleanly, so a push since then is looked at afresh.
+
+**When it gives up.**
+- A refusal that can clear up by itself (conflicts, the head or base moving, still a draft) leaves it armed.
+- A refusal that cannot is recorded on the timeline with the reason, and disarms it. Examples: the account that armed it lost access, a branch rule, a rebase of a merge commit, no shared history.
+- A server error leaves it armed, to try again.
+- Closing the request disarms it; merging clears it.
+
 ## Reverting
 
 Built for Step 3 (HAL-1499). Every merge records what it brought into the base, as a diff from one commit to another:

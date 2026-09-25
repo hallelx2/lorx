@@ -363,6 +363,8 @@ pub fn schedule_mergeability(state: &AppState, repo: &Repo, number: i64) {
         if let Err(e) = refresh_mergeability(&state, &repo, number).await {
             tracing::warn!(error = %e, repo = %repo.id, number, "working out mergeability failed");
         }
+        // Merging cleanly may be the last thing an armed request waited for.
+        crate::auto_merge::consider(&state, &repo, number).await;
     });
 }
 

@@ -582,6 +582,29 @@ export interface paths {
         patch: operations["update"];
         trace?: never;
     };
+    "/api/v1/repos/{owner}/{repo}/crs/{number}/auto-merge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Arms a change request to merge itself once everything required of it passes: open (not a
+         *     draft) and merging cleanly. It merges as the caller, with their access when it fires, even
+         *     with every client closed. Arming again replaces how it merges. If it can merge now, it does
+         *     before this answers.
+         */
+        put: operations["arm"];
+        post?: never;
+        /** Disarms auto-merge. Anyone who could arm it can. */
+        delete: operations["disarm"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/repos/{owner}/{repo}/crs/{number}/close": {
         parameters: {
             query?: never;
@@ -1193,6 +1216,27 @@ export interface components {
              */
             add_ssh_key?: boolean;
         };
+        ArmRequest: {
+            /** @description For `merge` and `squash`: the rest of the message. */
+            commit_message?: string | null;
+            /** @description For `merge` and `squash`: the commit's title (a default names the request). */
+            commit_title?: string | null;
+            /** @description Delete the head branch once merged. */
+            delete_branch?: boolean;
+            /** @description `merge`, `squash` or `rebase`. */
+            method: string;
+        };
+        AutoMergeOut: {
+            commit_message?: string | null;
+            commit_title?: string | null;
+            delete_branch: boolean;
+            /** Format: date-time */
+            enabled_at: string;
+            /** @description Who armed it: it merges as them. */
+            enabled_by?: string | null;
+            /** @description `merge`, `squash` or `rebase`. */
+            method: string;
+        };
         BlameOut: {
             /** @description Each commit the ranges name, once. */
             commits: components["schemas"]["CommitOut"][];
@@ -1418,6 +1462,7 @@ export interface components {
             total: number;
         };
         CrDetail: components["schemas"]["CrSummary"] & {
+            auto_merge?: components["schemas"]["AutoMergeOut"] | null;
             body: string;
             /** @description `None` when the head and base share no history. */
             merge_base?: string | null;
@@ -2160,12 +2205,14 @@ export interface components {
             at: string;
             /**
              * @description What changed: `{ revision, head, before, forced }` for a revision, `{ from, to }` for a
-             *     new title or base, `{ sha }` for a merge, `{ reason }` for a close, `{ number, branch }` for a revert opened.
+             *     new title or base, `{ sha }` for a merge, `{ reason }` for a close, `{ number, branch }` for a revert opened,
+             *     `{ method, delete_branch }` for auto-merge enabled, `{ reason }` for it disabled.
              */
             data: Record<string, never>;
             /**
              * @description `opened`, `revision`, `retitled`, `edited`, `ready`, `draft`, `base_changed`, `closed`,
-             *     `reopened`, `merged`, `head_deleted`, `head_restored`, `revert_opened`
+             *     `reopened`, `merged`, `head_deleted`, `head_restored`, `revert_opened`,
+             *     `auto_merge_enabled`, `auto_merge_disabled`
              */
             kind: string;
         };
@@ -3605,6 +3652,105 @@ export interface operations {
                 };
             };
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    arm: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                number: number;
+                owner: string;
+                repo: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ArmRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CrDetail"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description `change_request_closed` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    disarm: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                number: number;
+                owner: string;
+                repo: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CrDetail"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

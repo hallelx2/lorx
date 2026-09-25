@@ -50,7 +50,9 @@ pub enum Principal {
     /// Something the user asked the server to do later, done now with nobody connected (an
     /// armed auto-merge firing): their account's own access, checked as it runs, never more
     /// than that. Only ever built by the server, from an account re-read just before.
-    OnBehalf { user: User },
+    OnBehalf {
+        user: User,
+    },
 }
 
 impl Principal {
