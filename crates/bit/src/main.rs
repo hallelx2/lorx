@@ -7,6 +7,7 @@ use lorx_core::RepoSlug;
 mod api;
 mod auth;
 mod hosts;
+mod import;
 mod repo;
 mod secrets;
 
@@ -31,6 +32,9 @@ enum Cmd {
         #[arg(long)]
         host: Option<String>,
     },
+    /// Bring history from another forge onto Lorx.
+    #[command(subcommand)]
+    Import(ImportCmd),
     /// Repositories: create one (and push a checkout to it), list them.
     #[command(subcommand)]
     Repo(RepoCmd),
@@ -72,6 +76,22 @@ enum AuthCmd {
     /// git's credential helper (git runs this; you do not need to).
     #[command(hide = true)]
     GitCredential { operation: String },
+}
+
+#[derive(Subcommand)]
+enum ImportCmd {
+    /// A GitHub repository's pull requests, with their commits and conversations, as change
+    /// requests of the same numbers. Reads GitHub with GITHUB_TOKEN or `gh auth token` (never
+    /// sent to Lorx). Running it again adds only what is new.
+    Github {
+        /// On GitHub: owner/name.
+        repo: String,
+        /// On Lorx: owner/name (default: yours, with the same name).
+        #[arg(long = "to")]
+        to: Option<String>,
+        #[arg(long)]
+        host: Option<String>,
+    },
 }
 
 #[derive(Subcommand)]
@@ -183,6 +203,11 @@ fn main() -> Result<()> {
         Cmd::Repo(RepoCmd::List { owner, host }) => {
             repo::list(&hosts::resolve(host.as_deref())?, owner.as_deref())
         }
+        Cmd::Import(ImportCmd::Github { repo, to, host }) => import::github(import::Options {
+            host: &hosts::resolve(host.as_deref())?,
+            github: &repo,
+            target: to.as_deref(),
+        }),
         Cmd::Git(args) => git(&args),
         Cmd::Cr(_) | Cmd::Run { .. } | Cmd::Review => {
             bail!("not implemented yet: needs lorx-server API (see docs/ARCHITECTURE.md)")

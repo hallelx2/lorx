@@ -77,6 +77,8 @@ pub struct CommentOut {
     pub edited_at: Option<DateTime<Utc>>,
     /// Written as part of this review.
     pub review: Option<String>,
+    /// Imported from another forge: who wrote it there (`author` is then null).
+    pub imported: Option<super::change_requests::ImportedOut>,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -117,6 +119,8 @@ pub struct ReviewOut {
     pub created_at: DateTime<Utc>,
     /// The threads it opened.
     pub threads: Vec<String>,
+    /// Imported from another forge: who gave it there (`author` is then null).
+    pub imported: Option<super::change_requests::ImportedOut>,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -417,6 +421,10 @@ async fn threads_of(
                 created_at: c.created_at,
                 edited_at: c.edited_at,
                 review: c.review_id.clone(),
+                imported: super::change_requests::ImportedOut::new(
+                    c.imported_author.as_deref(),
+                    c.imported_from.as_deref(),
+                ),
             });
         }
         let position = places.get(&root.id).cloned().flatten();
@@ -866,6 +874,10 @@ async fn reviews_of(state: &AppState, cr: &ChangeRequest) -> ApiResult<ReviewLis
     for r in state.store.cr_reviews(&cr.id).await? {
         items.push(ReviewOut {
             author: names.of(state, r.author_id.as_deref()).await?,
+            imported: super::change_requests::ImportedOut::new(
+                r.imported_author.as_deref(),
+                r.imported_from.as_deref(),
+            ),
             stale: r.revision < latest,
             threads: comments
                 .iter()

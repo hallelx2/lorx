@@ -6,6 +6,7 @@ mod code;
 mod cr_auto_merge;
 mod cr_comments;
 mod cr_conflicts;
+mod cr_import;
 pub(crate) mod cr_merge;
 mod cr_revert;
 mod device;
@@ -70,6 +71,7 @@ pub fn api_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(cr_conflicts::resolve))
         .routes(routes!(cr_merge::merge))
         .routes(routes!(cr_revert::revert))
+        .routes(routes!(cr_import::import))
         .routes(routes!(cr_auto_merge::arm, cr_auto_merge::disarm))
         .routes(routes!(keys::update, keys::delete))
         .routes(routes!(tokens::renew))

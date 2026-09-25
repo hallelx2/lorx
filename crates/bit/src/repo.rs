@@ -18,7 +18,7 @@ pub struct CreateOptions<'a> {
     pub push: bool,
 }
 
-fn signed_in(host: &str) -> Result<(String, String)> {
+pub(crate) fn signed_in(host: &str) -> Result<(String, String)> {
     let Some(c) = auth::fresh_credential(host)? else {
         bail!("not signed in to {host}: run `bit auth login {host}` first");
     };

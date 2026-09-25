@@ -41,6 +41,9 @@ pub struct Comment {
     pub edited_at: Option<DateTime<Utc>>,
     pub deleted_at: Option<DateTime<Utc>>,
     pub created_at: DateTime<Utc>,
+    /// Imported from another forge: its URL there, and who wrote it (`github:<login>`).
+    pub imported_from: Option<String>,
+    pub imported_author: Option<String>,
 }
 
 fn comment(m: cr_comments::Model) -> Comment {
@@ -67,6 +70,8 @@ fn comment(m: cr_comments::Model) -> Comment {
         edited_at: m.edited_at,
         deleted_at: m.deleted_at,
         created_at: m.created_at,
+        imported_from: m.imported_from,
+        imported_author: m.imported_author,
     }
 }
 
@@ -81,6 +86,8 @@ pub struct Review {
     pub revision: i32,
     pub head_sha: String,
     pub created_at: DateTime<Utc>,
+    pub imported_from: Option<String>,
+    pub imported_author: Option<String>,
 }
 
 fn review(m: cr_reviews::Model) -> Review {
@@ -93,6 +100,8 @@ fn review(m: cr_reviews::Model) -> Review {
         revision: m.revision,
         head_sha: m.head_sha,
         created_at: m.created_at,
+        imported_from: m.imported_from,
+        imported_author: m.imported_author,
     }
 }
 
@@ -140,6 +149,8 @@ async fn insert_comment(
         edited_at: Set(None),
         deleted_at: Set(None),
         created_at: Set(now),
+        imported_from: Set(None),
+        imported_author: Set(None),
     }
     .insert(txn)
     .await
@@ -210,6 +221,8 @@ impl Store {
             revision: Set(r.revision),
             head_sha: Set(r.head_sha.to_owned()),
             created_at: Set(now),
+            imported_from: Set(None),
+            imported_author: Set(None),
         }
         .insert(&txn)
         .await?;
