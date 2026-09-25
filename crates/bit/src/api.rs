@@ -146,3 +146,79 @@ pub fn whoami(host: &str, token: &str) -> Result<Option<String>> {
     let me: Value = res.json()?;
     Ok(me["username"].as_str().map(str::to_owned))
 }
+
+/// The server's own words for a refused request: `message (code)`.
+fn refusal(res: reqwest::blocking::Response) -> anyhow::Error {
+    let status = res.status();
+    let body: Value = res.json().unwrap_or(Value::Null);
+    let err = &body["error"];
+    match (err["message"].as_str(), err["code"].as_str()) {
+        (Some(m), Some(c)) => {
+            let fields = err["fields"]
+                .as_object()
+                .map(|f| {
+                    f.iter()
+                        .map(|(k, v)| format!("\n  {k}: {}", v.as_str().unwrap_or_default()))
+                        .collect::<String>()
+                })
+                .unwrap_or_default();
+            anyhow::anyhow!("{m} ({c}){fields}")
+        }
+        _ => anyhow::anyhow!("the server answered {status}"),
+    }
+}
+
+/// Creates a repository under the signed-in account; the server's repository object.
+pub fn create_repo(
+    host: &str,
+    token: &str,
+    name: &str,
+    visibility: &str,
+    description: Option<&str>,
+) -> Result<Value> {
+    let mut body = json!({ "name": name, "visibility": visibility });
+    if let Some(d) = description {
+        body["description"] = json!(d);
+    }
+    let res = client()?
+        .post(format!("{host}/api/v1/repos"))
+        .bearer_auth(token)
+        .json(&body)
+        .send()
+        .with_context(|| format!("could not reach {host}"))?;
+    if !res.status().is_success() {
+        return Err(refusal(res));
+    }
+    Ok(res.json()?)
+}
+
+/// Every repository of `username` the token may see, following the cursor.
+pub fn user_repos(host: &str, token: &str, username: &str) -> Result<Vec<Value>> {
+    let mut all = Vec::new();
+    let mut cursor: Option<String> = None;
+    for _ in 0..100 {
+        let mut params = vec![("limit", "100".to_owned())];
+        if let Some(c) = &cursor {
+            params.push(("cursor", c.clone()));
+        }
+        let url = reqwest::Url::parse_with_params(
+            &format!("{host}/api/v1/users/{username}/repos"),
+            &params,
+        )?;
+        let res = client()?
+            .get(url)
+            .bearer_auth(token)
+            .send()
+            .with_context(|| format!("could not reach {host}"))?;
+        if !res.status().is_success() {
+            return Err(refusal(res));
+        }
+        let page: Value = res.json()?;
+        all.extend(page["items"].as_array().cloned().unwrap_or_default());
+        match page["next_cursor"].as_str() {
+            Some(c) => cursor = Some(c.to_owned()),
+            None => break,
+        }
+    }
+    Ok(all)
+}

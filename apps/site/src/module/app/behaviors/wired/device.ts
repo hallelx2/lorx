@@ -32,6 +32,7 @@ const CAPABILITY: Record<string, [icon: string, html: string]> = {
   "change_requests:write": ["i-cr", "Open and update change requests"],
   review: ["i-cr", "Run <code>bit review</code>"],
   "runs:write": ["i-actions", "Run ci on hosted runners and read job logs"],
+  "repos:create": ["i-repo", "Create repositories under your account"],
 };
 const CANNOT: Record<string, string> = { settings: "settings", secrets: "secrets", access: "who has access" };
 

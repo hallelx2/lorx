@@ -324,6 +324,9 @@ pub struct Permissions {
     pub issues: Level,
     pub runs: Level,
     pub releases: Level,
+    /// Create repositories under the token's own account. Off unless granted: a token minted
+    /// before this existed keeps exactly what it had.
+    pub create_repos: bool,
 }
 
 impl Permissions {

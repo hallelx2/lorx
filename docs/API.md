@@ -174,7 +174,7 @@ The OpenAPI document is the authority for their exact shapes. One addition to th
 | POST | `/user/emails/{id}/verify` | `{ code }` | |
 | POST | `/user/emails/{id}/primary` | (step-up) | |
 | DELETE | `/user/emails/{id}` | not the primary | |
-| GET, POST | `/user/tokens` | list; create `{ name, expires_in_days: 7\|30\|90\|365, repo_scope: { repo } \| { org } \| all_mine, permissions: { code, change_requests, issues, runs, releases: none\|read\|write } }` → the token with `secret` (shown once) | settings-account #tokens |
+| GET, POST | `/user/tokens` | list; create `{ name, expires_in_days: 7\|30\|90\|365, repo_scope: { repo } \| { org } \| all_mine, permissions: { code, change_requests, issues, runs, releases: none\|read\|write, create_repos: bool } }` (`create_repos` lets it `POST /repos` under its own account; device sign-ins from `bit auth login` have it) → the token with `secret` (shown once) | settings-account #tokens |
 | POST | `/user/tokens/{id}/renew` | → token (+30 days, same secret). Needs step-up and a session caller (a token cannot renew itself or another token). Total lifetime is capped at 1 year from creation | |
 | DELETE | `/user/tokens/{id}` | → 204 | |
 | GET | `/user/security-events` | own audit events | settings-account |

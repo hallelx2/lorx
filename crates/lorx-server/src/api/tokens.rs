@@ -81,6 +81,8 @@ pub struct TokenPermissions {
     /// Runs and their artifacts.
     pub runs: AccessLevel,
     pub releases: AccessLevel,
+    /// Create repositories under your own account (`POST /repos`).
+    pub create_repos: bool,
 }
 
 impl From<TokenPermissions> for Permissions {
@@ -91,6 +93,7 @@ impl From<TokenPermissions> for Permissions {
             issues: p.issues.into(),
             runs: p.runs.into(),
             releases: p.releases.into(),
+            create_repos: p.create_repos,
         }
     }
 }
@@ -103,6 +106,7 @@ impl From<Permissions> for TokenPermissions {
             issues: p.issues.into(),
             runs: p.runs.into(),
             releases: p.releases.into(),
+            create_repos: p.create_repos,
         }
     }
 }

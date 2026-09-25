@@ -3399,7 +3399,7 @@
         "tags": [
           "code"
         ],
-        "summary": "A file's bytes. Served as plain text or as an attachment, never as HTML, and sandboxed, so\na pushed web page can never run on the API's origin.",
+        "summary": "A file's bytes. Served as plain text, as a raster image (by its own bytes, so a README's\npictures show), or as an attachment; never as HTML or SVG, and sandboxed, so a pushed web\npage can never run on the API's origin.",
         "operationId": "raw",
         "parameters": [
           {
@@ -7947,6 +7947,11 @@
             "$ref": "#/components/schemas/AccessLevel",
             "description": "Clone, fetch (read); push (write).",
             "default": "none"
+          },
+          "create_repos": {
+            "type": "boolean",
+            "description": "Create repositories under your own account (`POST /repos`).",
+            "default": false
           },
           "issues": {
             "$ref": "#/components/schemas/AccessLevel",
