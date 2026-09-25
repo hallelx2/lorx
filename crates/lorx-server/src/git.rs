@@ -459,6 +459,43 @@ pub async fn replay(
         .map(str::to_owned))
 }
 
+/// The best common ancestor of `a` and `b`, or `None` if they share no history.
+pub async fn merge_base(dir: &Path, a: &str, b: &str) -> Result<Option<String>, GitError> {
+    let out = command(Some(dir))
+        .args(["merge-base", a, b])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output()
+        .await?;
+    match out.status.code() {
+        Some(0) => Ok(Some(String::from_utf8_lossy(&out.stdout).trim().to_owned())),
+        // No common ancestor.
+        Some(1) if out.stderr.is_empty() => Ok(None),
+        _ => Err(GitError::Failed {
+            args: format!("merge-base {a} {b}"),
+            status: out.status.to_string(),
+            stderr: String::from_utf8_lossy(&out.stderr).trim().to_owned(),
+        }),
+    }
+}
+
+/// Whether `upstream..head` holds a merge commit (which `git replay` cannot replay).
+pub async fn has_merge_commits(dir: &Path, upstream: &str, head: &str) -> Result<bool, GitError> {
+    let out = run(
+        Some(dir),
+        &[
+            "rev-list",
+            "--merges",
+            "--max-count=1",
+            &format!("{upstream}..{head}"),
+        ],
+        &[],
+        None,
+    )
+    .await?;
+    Ok(!out.trim().is_empty())
+}
+
 /// Deletes `name` only if it points at `old` now.
 pub async fn delete_ref_if(dir: &Path, name: &str, old: &str) -> Result<(), GitError> {
     run(Some(dir), &["update-ref", "-d", name, old], &[], None)

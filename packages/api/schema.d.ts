@@ -4086,7 +4086,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description `conflicts` (with the files), `draft`, `change_request_closed`, `moved`, `nothing_to_merge`, `unrelated`, `rebase_conflicts`, `refused` (a branch rule), `branch_missing` */
+            /** @description `conflicts` (with the files), `draft`, `change_request_closed`, `moved`, `nothing_to_merge`, `unrelated`, `rebase_conflicts`, `rebase_merge_commits`, `refused` (a branch rule), `branch_missing` */
             409: {
                 headers: {
                     [name: string]: unknown;

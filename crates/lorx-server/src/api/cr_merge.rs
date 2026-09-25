@@ -15,7 +15,7 @@ use axum::{
     extract::{Path, State},
     http::StatusCode,
 };
-use lorx_core::{Actor, Event, is_zero_oid};
+use lorx_core::{Actor, Event};
 use lorx_db::NewEvent;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -69,7 +69,7 @@ fn conflict(code: &'static str, message: impl Into<String>) -> ApiError {
         (status = 200, body = Merged),
         (status = 403, body = ErrorBody),
         (status = 404, body = ErrorBody),
-        (status = 409, description = "`conflicts` (with the files), `draft`, `change_request_closed`, `moved`, `nothing_to_merge`, `unrelated`, `rebase_conflicts`, `refused` (a branch rule), `branch_missing`", body = ErrorBody),
+        (status = 409, description = "`conflicts` (with the files), `draft`, `change_request_closed`, `moved`, `nothing_to_merge`, `unrelated`, `rebase_conflicts`, `rebase_merge_commits`, `refused` (a branch rule), `branch_missing`", body = ErrorBody),
         (status = 422, body = ErrorBody),
     )
 )]
@@ -154,13 +154,16 @@ pub async fn merge(
             format!("{} is already in {}.", cr.head_ref, cr.base_ref),
         ));
     }
-    let merged = match git::merge_tree(&dir, &base, &head, None).await {
-        Ok(m) => m,
-        Err(git::GitError::Failed { stderr, .. }) if stderr.contains("unrelated histories") => {
-            return Err(conflict("unrelated", "The head and base share no history."));
-        }
-        Err(e) => return Err(ApiError::internal(e)),
+    // Worked out from the tips just read: the stored one can lag a push.
+    let Some(merge_base) = git::merge_base(&dir, &base, &head)
+        .await
+        .map_err(ApiError::internal)?
+    else {
+        return Err(conflict("unrelated", "The head and base share no history."));
     };
+    let merged = git::merge_tree(&dir, &base, &head, None)
+        .await
+        .map_err(ApiError::internal)?;
     if !merged.conflicts.is_empty() {
         let files: Vec<String> = merged.conflicts.iter().map(|c| c.path.clone()).collect();
         return Err(conflict(
@@ -246,13 +249,18 @@ pub async fn merge(
             .map_err(ApiError::internal)?
         }
         _ => {
-            let merge_base = cr.merge_base_sha.clone();
-            let upstream = if is_zero_oid(&merge_base) {
-                base.clone()
-            } else {
-                merge_base
-            };
-            match git::replay(&dir, &base, &upstream, &head, &merger)
+            // git replays commits, not merges: a head with one (a conflict resolved on the
+            // server makes one) merges or squashes instead.
+            if git::has_merge_commits(&dir, &merge_base, &head)
+                .await
+                .map_err(ApiError::internal)?
+            {
+                return Err(conflict(
+                    "rebase_merge_commits",
+                    "It contains merge commits, which cannot be rebased. Merge or squash instead.",
+                ));
+            }
+            match git::replay(&dir, &base, &merge_base, &head, &merger)
                 .await
                 .map_err(ApiError::internal)?
             {
@@ -289,9 +297,12 @@ pub async fn merge(
         head: cr.head_ref.clone(),
         base: cr.base_ref.clone(),
     };
+    // The base holds it now: the request is merged, even if it was closed meanwhile. Only a
+    // request already recorded as merged (the push's own sync can get there first when the
+    // head lands in the base as is) stays as it was.
     if state
         .store
-        .mark_merged(
+        .record_server_merge(
             &cr.id,
             &new,
             Some(&user.id),

@@ -314,7 +314,7 @@ Tables: `repo` (and its redirects), `ref_update`, `star`, `subscription`, `fork`
 - The user inbox topic and run topics arrive with the inbox (HAL-1500) and runs (Step 5).
 
 **Built:** merging (HAL-1437): `POST …/crs/{n}/merge` `{ method: merge|squash|rebase, head_sha?, commit_title?, commit_message?, delete_branch }` → `{ merge_sha, method, branch_deleted }`; see docs/ARCHITECTURE.md, "Merging".
-- 409 with a code: `conflicts` (the files in `fields.files`), `draft`, `moved`, `nothing_to_merge`, `rebase_conflicts`, `refused` (a branch rule), `change_request_closed`, `branch_missing`, `unrelated`.
+- 409 with a code: `conflicts` (the files in `fields.files`), `draft`, `moved`, `nothing_to_merge`, `rebase_conflicts`, `rebase_merge_commits` (the head holds a merge commit), `refused` (a branch rule), `change_request_closed`, `branch_missing`, `unrelated`.
 - Restacking dependents and auto-merge arrive with stacks (HAL-1499).
 
 **Built:** mergeability and conflicts (HAL-1497); see docs/ARCHITECTURE.md, "Mergeability and conflicts".

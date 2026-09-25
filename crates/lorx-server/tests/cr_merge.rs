@@ -296,3 +296,117 @@ async fn a_base_that_changes_only_through_change_requests_takes_the_merge() {
     let res = merge(&f.anna, json!({ "method": "merge" })).await;
     assert_eq!(res.status(), 200, "{}", res.text().await.unwrap());
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_head_with_a_merge_commit_merges_but_does_not_rebase() {
+    let f = fixture().await;
+    // The head takes main in: a merge commit, as a conflict resolved on the server makes.
+    f.work.run(&["switch", "-q", "feature"]);
+    f.work.run(&["merge", "-q", "--no-edit", "main"]);
+    f.work.run(&["push", "-q", "origin", "feature"]);
+    let res = merge(&f.anna, json!({ "method": "rebase" })).await;
+    assert_eq!(res.status(), StatusCode::CONFLICT);
+    assert_eq!(
+        res.json::<Value>().await.unwrap()["error"]["code"],
+        "rebase_merge_commits"
+    );
+    let res = merge(&f.anna, json!({ "method": "squash" })).await;
+    assert_eq!(res.status(), 200, "{}", res.text().await.unwrap());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_rebase_works_from_the_branches_as_they_are_not_as_last_synced() {
+    let f = fixture().await;
+    let repo = f
+        .server
+        .state
+        .store
+        .repo_by_slug("anna", "app")
+        .await
+        .unwrap()
+        .unwrap();
+    let stored = f
+        .server
+        .state
+        .store
+        .change_request(&repo.id, 1)
+        .await
+        .unwrap()
+        .unwrap()
+        .merge_base_sha;
+    // main rewrites a line twice: replaying its first rewrite onto the second conflicts.
+    f.work.run(&["switch", "-q", "main"]);
+    write(&f.work, "a.txt", "a2\n");
+    commit(&f.work, "a2");
+    write(&f.work, "a.txt", "a3\n");
+    commit(&f.work, "a3");
+    f.work.run(&["push", "-q", "origin", "main"]);
+    // The head rebased onto main, moved on the server behind the sync's back: the stored merge
+    // base is now stale, and a range from it takes in main's own commits.
+    f.work.run(&["switch", "-q", "feature"]);
+    f.work.run(&["rebase", "-q", "main"]);
+    let head = f.work.run(&["rev-parse", "HEAD"]);
+    // Its objects arrive on another branch, which no request follows.
+    f.work
+        .run(&["push", "-q", "origin", "HEAD:refs/heads/side"]);
+    f.work.run(&["switch", "-q", "main"]);
+    Git::new(f.server.state.data.repo(&repo.id)).run(&["update-ref", "refs/heads/feature", &head]);
+    let base = f.work.run(&["rev-parse", "main"]);
+    assert_ne!(stored, base);
+    let res = merge(&f.anna, json!({ "method": "rebase", "head_sha": head })).await;
+    assert_eq!(res.status(), 200, "{}", res.text().await.unwrap());
+    let sha = res.json::<Value>().await.unwrap()["merge_sha"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    f.work.run(&["fetch", "-q", "origin"]);
+    // Only the change's own two commits, once each.
+    assert_eq!(
+        f.work
+            .run(&["log", "--format=%s", &format!("{base}..{sha}")]),
+        "add c\nadd b"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_merge_the_base_already_holds_is_recorded_even_if_closed_meanwhile() {
+    let f = fixture().await;
+    let repo = f
+        .server
+        .state
+        .store
+        .repo_by_slug("anna", "app")
+        .await
+        .unwrap()
+        .unwrap();
+    let res = f
+        .anna
+        .post("/api/v1/repos/anna/app/crs/1/close", json!({}))
+        .await;
+    assert!(res.status().is_success(), "{}", res.status());
+    let store = &f.server.state.store;
+    let cr = store.change_request(&repo.id, 1).await.unwrap().unwrap();
+    // A plain mark does not merge a closed request; the server's own merge, which the base
+    // already holds, does.
+    assert!(
+        !store
+            .mark_merged(&cr.id, &"1".repeat(40), None, vec![])
+            .await
+            .unwrap()
+    );
+    assert!(
+        store
+            .record_server_merge(&cr.id, &"1".repeat(40), None, vec![])
+            .await
+            .unwrap()
+    );
+    assert_eq!(merged_state(&f.anna).await["state"], "merged");
+    // Once merged, it stays as it was.
+    assert!(
+        !store
+            .record_server_merge(&cr.id, &"2".repeat(40), None, vec![])
+            .await
+            .unwrap()
+    );
+    assert_eq!(merged_state(&f.anna).await["merge_sha"], "1".repeat(40));
+}

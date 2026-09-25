@@ -361,7 +361,7 @@ Built for Step 3 (HAL-1495): what changed, pushed to open web and mobile screens
 Built for Step 3 (HAL-1437). A change request merges into its base on the server, three ways. Git makes each result itself, with no working tree:
 - `merge`: a merge commit of the base and the head, always a new commit (as `git merge --no-ff`). The merger authors it.
 - `squash`: one commit of the change on the base (as `git merge --squash`), authored by the request's author and committed by the merger. The title defaults to "<title> (#n)" and the body to the request's.
-- `rebase`: the head's commits replayed onto the base one by one (`git replay`, as `git rebase`), each keeping its author, with the merger as committer. If a commit does not replay cleanly the merge is refused (`rebase_conflicts`), and merge or squash still work.
+- `rebase`: the head's commits replayed onto the base one by one (`git replay`, as `git rebase`), each keeping its author, with the merger as committer. The range starts at the merge base of the tips as they are now, not the last one synced. If a commit does not replay cleanly the merge is refused (`rebase_conflicts`); a head holding a merge commit (resolving conflicts on the server makes one) cannot be replayed at all (`rebase_merge_commits`). Merge and squash still work in both cases.
 
 **What cannot merge:**
 - a draft;
@@ -375,7 +375,7 @@ Built for Step 3 (HAL-1437). A change request merges into its base on the server
 - It applies only if the base still holds what was merged against (a concurrent push wins, and the merge answers `moved`).
 - It is settled with its push event, so everything that follows pushes follows merges.
 
-The request is then marked merged by the merger, with the base's new tip, and its head branch deleted if asked (under its own rules; never the default branch). The tests check each strategy's tree against the local git command's.
+The request is then marked merged by the merger (even if it was closed while the merge ran: the base holds it), with the base's new tip, and its head branch deleted if asked (under its own rules; never the default branch). The tests check each strategy's tree against the local git command's.
 
 ## Mergeability and conflicts
 
