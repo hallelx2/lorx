@@ -1910,6 +1910,163 @@
         }
       }
     },
+    "/api/v1/repos/{owner}/{repo}/crs/{number}/auto-merge": {
+      "put": {
+        "tags": [
+          "change_requests"
+        ],
+        "summary": "Arms a change request to merge itself once everything required of it passes: open (not a\ndraft) and merging cleanly. It merges as the caller, with their access when it fires, even\nwith every client closed. Arming again replaces how it merges. If it can merge now, it does\nbefore this answers.",
+        "operationId": "arm",
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "repo",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "number",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ArmRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CrDetail"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`change_request_closed`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "change_requests"
+        ],
+        "summary": "Disarms auto-merge. Anyone who could arm it can. A merge it started already finishes.",
+        "operationId": "disarm",
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "repo",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "number",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CrDetail"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/repos/{owner}/{repo}/crs/{number}/close": {
       "post": {
         "tags": [
@@ -4657,6 +4814,76 @@
           }
         }
       },
+      "ArmRequest": {
+        "type": "object",
+        "required": [
+          "method"
+        ],
+        "properties": {
+          "commit_message": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "For `merge` and `squash`: the rest of the message."
+          },
+          "commit_title": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "For `merge` and `squash`: the commit's title (a default names the request)."
+          },
+          "delete_branch": {
+            "type": "boolean",
+            "description": "Delete the head branch once merged."
+          },
+          "method": {
+            "type": "string",
+            "description": "`merge`, `squash` or `rebase`."
+          }
+        }
+      },
+      "AutoMergeOut": {
+        "type": "object",
+        "required": [
+          "method",
+          "delete_branch",
+          "enabled_at"
+        ],
+        "properties": {
+          "commit_message": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "commit_title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "delete_branch": {
+            "type": "boolean"
+          },
+          "enabled_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "enabled_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Who armed it: it merges as them."
+          },
+          "method": {
+            "type": "string",
+            "description": "`merge`, `squash` or `rebase`."
+          }
+        }
+      },
       "BlameOut": {
         "type": "object",
         "required": [
@@ -5368,6 +5595,17 @@
               "viewer"
             ],
             "properties": {
+              "auto_merge": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/AutoMergeOut",
+                    "description": "Armed to merge itself once everything required of it passes."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "body": {
                 "type": "string"
               },
@@ -7601,11 +7839,11 @@
           },
           "data": {
             "type": "object",
-            "description": "What changed: `{ revision, head, before, forced }` for a revision, `{ from, to }` for a\nnew title or base, `{ sha }` for a merge, `{ reason }` for a close, `{ number, branch }` for a revert opened."
+            "description": "What changed: `{ revision, head, before, forced }` for a revision, `{ from, to }` for a\nnew title or base, `{ sha }` for a merge, `{ reason }` for a close, `{ number, branch }` for a revert opened,\n`{ method, delete_branch }` for auto-merge enabled, `{ reason }` for it disabled."
           },
           "kind": {
             "type": "string",
-            "description": "`opened`, `revision`, `retitled`, `edited`, `ready`, `draft`, `base_changed`, `closed`,\n`reopened`, `merged`, `head_deleted`, `head_restored`, `revert_opened`"
+            "description": "`opened`, `revision`, `retitled`, `edited`, `ready`, `draft`, `base_changed`, `closed`,\n`reopened`, `merged`, `head_deleted`, `head_restored`, `revert_opened`,\n`auto_merge_enabled`, `auto_merge_disabled`"
           }
         }
       },

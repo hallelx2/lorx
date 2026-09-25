@@ -317,7 +317,11 @@ Tables: `repo` (and its redirects), `ref_update`, `star`, `subscription`, `fork`
 - 409 with a code: `conflicts` (the files in `fields.files`), `draft`, `moved`, `nothing_to_merge`, `rebase_conflicts`, `rebase_merge_commits` (the head holds a merge commit), `refused` (a branch rule), `change_request_closed`, `branch_missing`, `unrelated`.
 **Built:** reverting (HAL-1499): `POST …/crs/{n}/revert` `{ title?, body?, draft }` → 201 with the new change request, from a branch `revert-<n>-<sha7>` (then `-2`, `-3`, … if taken) with one commit that takes back what the merge brought in. The original's timeline gets `revert_opened { number, branch }`.
 - 409 with a code: `not_merged`, `revert_unknown` (an old merge whose change was not recorded), `revert_conflicts` (later changes to the same lines; the files in `fields.files`), `nothing_to_revert` (the base no longer holds it), `branch_missing`, `refused` (a branch rule on the new branch), `moved`.
-- Restacking dependents and auto-merge arrive with stacks (HAL-1499).
+**Built:** auto-merge (HAL-1499):
+- `PUT …/crs/{n}/auto-merge` `{ method, delete_branch, commit_title?, commit_message? }` arms it, and `DELETE` disarms it. Both return the change request, which now carries `auto_merge { method, delete_branch, commit_title, commit_message, enabled_by, enabled_at }`.
+- It merges on the server, as the one who armed it, once the request is ready and merges cleanly, with no client connected. If it can merge right away, it does before the `PUT` answers.
+- Timeline entries: `auto_merge_enabled { method, delete_branch }` and `auto_merge_disabled { reason }`. The reason is `cancelled`, `closed`, or the refusal that means it can never merge as armed.
+- Restacking dependents arrives with stacks (HAL-1499).
 
 **Built:** mergeability and conflicts (HAL-1497); see docs/ARCHITECTURE.md, "Mergeability and conflicts".
 - The full change request carries `mergeable: { state: unknown|clean|conflicts|unrelated, conflicts, checked_at }` for open requests, and a `change_request_mergeability` event follows each new answer.
