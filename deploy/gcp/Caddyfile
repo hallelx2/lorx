@@ -9,7 +9,8 @@
 #   - anything else gets the address Caddy saw connect, whatever it claimed.
 # The key never reaches lorx serve.
 
-git.lorx.hallelx2.com, api.lorx.hallelx2.com {
+# lorx.space is the home; the hallelx2.com names keep working for anything that still has them.
+api.lorx.space, git.lorx.space, git.lorx.hallelx2.com, api.lorx.hallelx2.com {
 	@web {
 		header X-Lorx-Relay-Key {$LORX_RELAY_KEY}
 		header_regexp X-Forwarded-For ^[0-9A-Fa-f.:]+$

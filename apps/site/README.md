@@ -1,6 +1,6 @@
 # apps/site
 
-The Lorx web frontend (lorx.hallelx2.com): the marketing site and the app, ported from the OpenDesign handoff in `design-source/`.
+The Lorx web frontend (lorx.space): the marketing site and the app, ported from the OpenDesign handoff in `design-source/`.
 
 | Surface | Routes | Type | Styles |
 |---|---|---|---|

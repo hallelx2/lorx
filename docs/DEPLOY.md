@@ -1,6 +1,64 @@
 # Deploying Lorx
 
-## Now: the laptop, behind a relay (HAL-1527)
+## Now: a Compute Engine VM (HAL-1544)
+
+Since 2026-09-25, `lorx serve` runs on a Google Compute Engine VM, paid from Google Cloud credits:
+
+```
+browser ──> lorx.space (Vercel: the web app)
+                │  /api/v1/* proxied, with the client's address and the relay key
+                ▼
+git, bit ──> api.lorx.space / git.lorx.space ──> Caddy (TLS) ──> lorx serve on 127.0.0.1:4040
+git over SSH ──> git.lorx.space:22 ─────────────────────────────> lorx serve (russh)
+```
+
+**The machine.**
+- It is `lorx-1`, an `e2-small` (2 vCPU burst, 2 GB) in `europe-west1-b`, project `hallelx2`, billed to the open billing account `014CDD-7926AD-C0A2E3`.
+- Its static address is `34.38.40.99`.
+- It runs Debian 13, with git built from source at the laptop's version, since the server needs a recent `git replay`, and Caddy from Caddy's own repository.
+- Data (the SQLite database, repositories, `secret.key`) is on its own 30 GB disk, `lorx-1-data`, mounted at `/var/lib/lorx`, with daily snapshots kept for 7 days.
+- A budget alert (`Lorx VM: credits running down`) emails at $30, $48 and $60 of spend before credits.
+
+**Addresses.**
+- The web app is `https://lorx.space` (and `www.`).
+- The API, clone URLs and `bit` use `https://git.lorx.space` (`public_url`). The web app calls `https://api.lorx.space` (`LORX_API_ORIGIN` on Vercel). Both reach the same server.
+- git over SSH is `git@git.lorx.space:<owner>/<repo>.git`, on port 22.
+- DNS for lorx.space is at Spaceship (it is the registrar and the DNS host). The hallelx2.com names (`lorx.`, `git.lorx.`, `api.lorx.`, at Hostinger) still work.
+
+**The client's address.**
+- lorx serve takes the last `X-Forwarded-For` entry (`auth.proxy_hops = 1`), and Caddy sends exactly one.
+- A request carrying the web app's relay key keeps the web app's own address, which must be a valid IP. A keyed request without one is refused (`500 relay_misconfigured`).
+- Anything else gets the address Caddy saw connect, whatever it claimed.
+- The key never reaches lorx serve. See `deploy/gcp/Caddyfile`.
+- Measured 2026-09-25 with failed sign-ins, which record the address:
+  - no key and a forged address: the real one was recorded;
+  - key and an address: that address;
+  - key and a garbage address: 500;
+  - wrong key: the real address.
+
+**Admin access.** Only through Google's IAP (`gcloud compute ssh lorx-1 --tunnel-through-iap --ssh-flag="-p 2222"`). The admin sshd listens on 2222, which the firewall opens to IAP's range alone. Port 22 belongs to git over SSH.
+
+**Mail.** Lorx sends as `Lorx <hello@lorx.space>` through Spacemail (`mail.spacemail.com:465`, implicit TLS). lorx.space has SPF, DKIM (Spacemail's) and DMARC (`p=none`, reports to `hello@lorx.space`); tighten DMARC to `quarantine` once reports look clean. Measured 2026-09-25: a sign-up code reached the inbox, not spam.
+
+**Deploying.** From a checkout, with gcloud signed in:
+1. `deploy/gcp/infra.sh` creates the address, firewall rules, data disk, snapshot schedule and VM, idempotently.
+2. `deploy/gcp/deploy.sh --setup` prepares the host, once.
+3. `deploy/gcp/deploy.sh --migrate-data` copies the laptop's data, once.
+4. `deploy/gcp/deploy.sh` builds the binary in a Debian 13 container, then installs it with the config and units. Run this for every release.
+5. `deploy/gcp/deploy.sh --release-22`, once, moves the admin sshd off port 22.
+
+Secrets come from `~/.config/lorx` (`mail.env`, `relay.env`) and go straight onto the VM over SSH, never as an argument or a log line. Every step retries, since the connection it was first run over dropped often. HAL-1548 moves the secrets to Secret Manager.
+
+**Verified 2026-09-25** with the account `lorx-probe`, whose credentials are in `~/.config/lorx/probe.env`:
+- a 150 MB push over HTTPS (5 min 42 s, the laptop's upload speed);
+- an SSH clone of it (4 min 41 s, identical);
+- live events arriving 0.3 s after the push, both direct and through the web app;
+- a reboot, after which the web app, HTTPS, git over SSH, mail sign-in and the data disk came back by themselves.
+
+## Before: the laptop, behind a relay (HAL-1527, 2026-09-24 to 25)
+
+Retired. The relay Worker (`deploy/relay`) and `deploy/laptop/lorx-up.sh` are kept for the record: the relay answers `502 api_unreachable`, since no laptop publishes an origin to it. Its limits are why the VM exists.
+
 
 Lorx has no server of its own yet. `lorx serve` runs on hallelx2's laptop, and a Cloudflare Worker gives it a fixed public address:
 
@@ -59,15 +117,6 @@ git, bit ──> lorx-relay.halleluyaholudele.workers.dev (Worker, deploy/relay)
 - GitHub sign-in is off until an OAuth app exists (`[github]` in `lorx.toml`).
 - The quick tunnel's address is random and is kept only in KV. Someone who learned it could reach the server without the relay and choose the address it sees. Acceptable for temporary hosting; a real server with Cloudflare in front closes this.
 
-## Next: a server
+## Later
 
-When there is a budget, the plan is one small VPS (Hetzner CX22-class, 2 vCPU / 4 GB, SSD) running `lorx serve` under systemd:
-- Caddy in front for TLS;
-- SQLite to start, then Postgres on the same box;
-- nightly database dumps and repository snapshots to Cloudflare R2.
-
-Addresses and the switch:
-- `api.lorx.hallelx2.com` goes through Cloudflare's proxy. `git.lorx.hallelx2.com` stays DNS-only, because Cloudflare's proxy caps request bodies at 100 MB on the Free and Pro plans.
-- Moving `hallelx2.com`'s DNS to Cloudflare comes first.
-- Then point `LORX_API_ORIGIN` at the server and retire the relay.
-- git over SSH: set `ssh.listen = "0.0.0.0:2222"` and forward port 22 to it (or set `ssh.public_port = 2222`), DNS-only like `git.`; Cloudflare's proxy does not carry SSH.
+When the credits run out, or the load needs it: one small VPS (Hetzner CX22-class, 2 vCPU / 4 GB, SSD) is the cheapest home. The same scripts carry over, with `infra.sh` replaced. Postgres goes on the same box once one machine's SQLite is the limit, and nightly dumps and repository snapshots go to Cloudflare R2.

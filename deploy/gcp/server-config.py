@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Writes the VM's lorx.toml (HAL-1544) to stdout, from the laptop's config for what is secret
-(mail) and from what the VM needs for the rest. deploy.sh pipes it straight onto the VM, so
-the mail password never lands in a file of its own, a log or a terminal.
+"""Writes the VM's lorx.toml (HAL-1544) to stdout: the mailbox from ~/.config/lorx/mail.env,
+anything else carried over from the laptop's lorx.toml (GitHub sign-in), and what the VM needs
+for the rest. deploy.sh pipes it straight onto the VM, so the mail password never lands in a
+file of its own, a log or a terminal.
 
     deploy/gcp/server-config.py [--ssh] [laptop lorx.toml]
 
@@ -12,7 +13,9 @@ import sys
 import tomllib
 from pathlib import Path
 
-HOST = "git.lorx.hallelx2.com"
+HOST = "git.lorx.space"
+WEB = "https://lorx.space"
+MAIL_ENV = Path.home() / ".config/lorx/mail.env"
 
 args = [a for a in sys.argv[1:] if a != "--ssh"]
 ssh = "--ssh" in sys.argv[1:]
@@ -24,7 +27,7 @@ config = {
     "data_dir": "/var/lib/lorx/data",
     # Clone URLs, `bit auth login`, and links the server makes.
     "public_url": f"https://{HOST}",
-    "web_url": laptop.get("web_url", "https://lorx.hallelx2.com"),
+    "web_url": WEB,
     "auth": {
         # Caddy sends exactly one X-Forwarded-For entry: see deploy/gcp/Caddyfile.
         "proxy_hops": 1,
@@ -32,8 +35,24 @@ config = {
 }
 if ssh:
     config["ssh"] = {"listen": "0.0.0.0:22", "public_host": HOST}
-if "mail" in laptop:
-    config["mail"] = laptop["mail"]
+mail = dict(
+    line.split("=", 1)
+    for line in MAIL_ENV.read_text().splitlines()
+    if "=" in line and not line.lstrip().startswith("#")
+)
+for key in ("LORX_MAIL_ADDRESS", "LORX_MAIL_PASSWORD", "LORX_MAIL_SMTP_HOST", "LORX_MAIL_SMTP_PORT"):
+    if not mail.get(key):
+        sys.exit(f"{MAIL_ENV} has no {key}")
+config["mail"] = {
+    "provider": "smtp",
+    "from": f"Lorx <{mail['LORX_MAIL_ADDRESS']}>",
+    "smtp": {
+        "host": mail["LORX_MAIL_SMTP_HOST"],
+        "port": int(mail["LORX_MAIL_SMTP_PORT"]),
+        "username": mail["LORX_MAIL_ADDRESS"],
+        "password": mail["LORX_MAIL_PASSWORD"],
+    },
+}
 if "github" in laptop:
     config["github"] = laptop["github"]
 

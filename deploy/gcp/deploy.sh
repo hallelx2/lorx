@@ -7,7 +7,7 @@
 #   deploy/gcp/deploy.sh --release-22     # once the rest works: git over SSH takes port 22
 #
 # The binary is built in a Debian 13 container (the laptop's glibc is newer than the VM's).
-# Secrets go from ~/.config/lorx (mail in lorx.toml, the relay key in relay.env) straight
+# Secrets go from ~/.config/lorx (the mailbox in mail.env, the relay key in relay.env) straight
 # onto the VM over SSH: never an argument, a log line or a file in the repository.
 set -euo pipefail
 
@@ -91,7 +91,8 @@ case "${1:-}" in
   *) fail "unknown option $1" ;;
 esac
 
-[ -f "$CONF/lorx.toml" ] || fail "no $CONF/lorx.toml to take the mail settings from"
+[ -f "$CONF/lorx.toml" ] || fail "no $CONF/lorx.toml to carry settings over from"
+[ -f "$CONF/mail.env" ] || fail "no $CONF/mail.env with the mailbox to send from"
 [ -f "$CONF/relay.env" ] || fail "no $CONF/relay.env to take the relay key from"
 grep -Eq '^LORX_RELAY_KEY=[A-Za-z0-9_-]{32,}$' "$CONF/relay.env" \
   || fail "relay.env must hold LORX_RELAY_KEY, 32+ characters of [A-Za-z0-9_-]"

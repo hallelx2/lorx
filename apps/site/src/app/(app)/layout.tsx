@@ -3,7 +3,7 @@ import { AppShell } from "@/module/app/layout/AppShell";
 import { currentUser } from "@/lib/session.server";
 
 export const metadata: Metadata = {
-  metadataBase: new URL("https://lorx.hallelx2.com"),
+  metadataBase: new URL("https://lorx.space"),
   title: "Lorx",
   icons: { icon: "/press/lorx-mark.svg" },
   robots: { index: false },
