@@ -89,7 +89,7 @@ async fn a_token_is_shown_once_and_authenticates_as_its_owner() {
     assert_eq!(t["status"], "active");
     assert_eq!(
         t["permissions"],
-        json!({ "code": "read", "change_requests": "none", "issues": "none", "runs": "none", "releases": "none" })
+        json!({ "code": "read", "change_requests": "none", "issues": "none", "runs": "none", "releases": "none", "create_repos": false })
     );
 
     let list: Value = anna.get("/api/v1/user/tokens").await.json().await.unwrap();

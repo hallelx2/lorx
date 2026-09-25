@@ -158,6 +158,17 @@ async fn bit_auth_login_round_trip() {
             .starts_with("lorx_rt_")
     );
 
+    // It may create repositories under its own account (`bit repo create`), and nothing under
+    // another's.
+    let made = reqwest::Client::new()
+        .post(server.url("/api/v1/repos"))
+        .bearer_auth(access)
+        .json(&json!({ "name": "from-bit", "visibility": "private" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(made.status(), 201, "{}", made.text().await.unwrap());
+
     // The code is spent.
     let (status, body) = poll(&server, &device_code).await;
     assert_eq!(
@@ -336,14 +347,7 @@ async fn a_device_cannot_touch_settings_secrets_or_access() {
     }
     let res = bearer(&server, Method::DELETE, "/api/v1/repos/anna/app", &access).await;
     assert_eq!(res.status(), 403, "no deleting repositories");
-    let res = reqwest::Client::new()
-        .post(server.url("/api/v1/repos"))
-        .bearer_auth(&access)
-        .json(&json!({ "name": "x", "visibility": "public" }))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(res.status(), 403, "no creating repositories");
+    // (Creating repositories under its own account is allowed: see the sign-in test.)
     // And it does not show up as a personal access token.
     let list: Value = anna.get("/api/v1/user/tokens").await.json().await.unwrap();
     assert_eq!(list["items"], json!([]));

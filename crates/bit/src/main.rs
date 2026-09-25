@@ -7,6 +7,7 @@ use lorx_core::RepoSlug;
 mod api;
 mod auth;
 mod hosts;
+mod repo;
 mod secrets;
 
 /// bit: the Lorx CLI. Plain git underneath, forge features on top.
@@ -30,6 +31,9 @@ enum Cmd {
         #[arg(long)]
         host: Option<String>,
     },
+    /// Repositories: create one (and push a checkout to it), list them.
+    #[command(subcommand)]
+    Repo(RepoCmd),
     /// Change requests (Lorx's pull requests).
     #[command(subcommand)]
     Cr(CrCmd),
@@ -68,6 +72,43 @@ enum AuthCmd {
     /// git's credential helper (git runs this; you do not need to).
     #[command(hide = true)]
     GitCredential { operation: String },
+}
+
+#[derive(Subcommand)]
+enum RepoCmd {
+    /// Create a repository under your account. Inside a git checkout (or with --source), the
+    /// checkout gets a remote for it, and --push pushes every branch and tag.
+    Create {
+        /// The new repository's name.
+        name: String,
+        /// Visible to everyone (the default is private).
+        #[arg(long, conflicts_with = "private")]
+        public: bool,
+        /// Only you (the default).
+        #[arg(long)]
+        private: bool,
+        /// A one-line description.
+        #[arg(long, short)]
+        description: Option<String>,
+        /// The checkout to connect (default: the current directory).
+        #[arg(long, default_value = ".")]
+        source: std::path::PathBuf,
+        /// The name of the remote to add or repoint.
+        #[arg(long, default_value = "lorx")]
+        remote: String,
+        /// Push every branch and tag once created.
+        #[arg(long)]
+        push: bool,
+        /// The host (default: LORX_HOST, then the host you signed in to).
+        #[arg(long)]
+        host: Option<String>,
+    },
+    /// List an account's repositories (yours by default).
+    List {
+        owner: Option<String>,
+        #[arg(long)]
+        host: Option<String>,
+    },
 }
 
 #[derive(Subcommand)]
@@ -120,6 +161,27 @@ fn main() -> Result<()> {
             ];
             args.extend(dir);
             git(&args)
+        }
+        Cmd::Repo(RepoCmd::Create {
+            name,
+            public,
+            private: _,
+            description,
+            source,
+            remote,
+            push,
+            host,
+        }) => repo::create(repo::CreateOptions {
+            host: &hosts::resolve(host.as_deref())?,
+            name: &name,
+            public,
+            description: description.as_deref(),
+            source: &source,
+            remote: &remote,
+            push,
+        }),
+        Cmd::Repo(RepoCmd::List { owner, host }) => {
+            repo::list(&hosts::resolve(host.as_deref())?, owner.as_deref())
         }
         Cmd::Git(args) => git(&args),
         Cmd::Cr(_) | Cmd::Run { .. } | Cmd::Review => {

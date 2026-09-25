@@ -866,8 +866,9 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * A file's bytes. Served as plain text or as an attachment, never as HTML, and sandboxed, so
-         *     a pushed web page can never run on the API's origin.
+         * A file's bytes. Served as plain text, as a raster image (by its own bytes, so a README's
+         *     pictures show), or as an attachment; never as HTML or SVG, and sandboxed, so a pushed web
+         *     page can never run on the API's origin.
          */
         get: operations["raw"];
         put?: never;
@@ -2254,6 +2255,11 @@ export interface components {
              * @default none
              */
             code: components["schemas"]["AccessLevel"];
+            /**
+             * @description Create repositories under your own account (`POST /repos`).
+             * @default false
+             */
+            create_repos: boolean;
             /** @default none */
             issues: components["schemas"]["AccessLevel"];
             /** @default none */

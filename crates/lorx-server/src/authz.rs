@@ -353,9 +353,22 @@ fn permit_token(
     action: Action,
     resource: &Resource<'_>,
 ) -> Result<(), Denied> {
-    let Resource::Repo(repo) = resource else {
-        // Tokens cannot create repositories or act on accounts.
-        return Err(Denied::Forbidden);
+    let repo = match resource {
+        Resource::Repo(repo) => repo,
+        // A token granted it, and reaching all its user's repositories, may create repositories
+        // under its own account (one scoped to a single repository may not: creating is not
+        // inside that scope); no token acts on an account otherwise.
+        Resource::Account(owner_id) => {
+            return if matches!(action, Action::CreateRepo)
+                && token.permissions.create_repos
+                && matches!(token.repo_scope, RepoScope::AllMine)
+                && *owner_id == user.id
+            {
+                Ok(())
+            } else {
+                Err(Denied::Forbidden)
+            };
+        }
     };
     let public = repo.deleted_at.is_none() && repo.visibility == Visibility::Public;
     let owner = repo.owner_id == user.id && repo.deleted_at.is_none();
@@ -719,6 +732,40 @@ mod tests {
                 Action::CreateRepo,
                 &Resource::Account("anna")
             ),
+            Err(Forbidden)
+        );
+        // Granted, a token may create repositories under its own account, and only there.
+        let creator = token(
+            "anna",
+            RepoScope::AllMine,
+            Permissions {
+                create_repos: true,
+                ..Default::default()
+            },
+        );
+        assert_eq!(
+            permit(&creator, Action::CreateRepo, &Resource::Account("anna")),
+            Ok(())
+        );
+        assert_eq!(
+            permit(&creator, Action::CreateRepo, &Resource::Account("bob")),
+            Err(Forbidden)
+        );
+        assert_eq!(
+            permit(&creator, Action::Admin, &Resource::Account("anna")),
+            Err(Forbidden)
+        );
+        // Scoped to one repository, the grant does not reach the account.
+        let scoped = token(
+            "anna",
+            RepoScope::Repo("r".into()),
+            Permissions {
+                create_repos: true,
+                ..Default::default()
+            },
+        );
+        assert_eq!(
+            permit(&scoped, Action::CreateRepo, &Resource::Account("anna")),
             Err(Forbidden)
         );
         assert_eq!(

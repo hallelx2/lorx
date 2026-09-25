@@ -12,8 +12,9 @@
 //! uses it after the other. The OAuth endpoints answer errors in RFC 6749's shape
 //! (`{ "error", "error_description" }`), which OAuth clients expect, rather than Lorx's own.
 //!
-//! A device token can clone and push, open and update change requests, run reviews and ci and
-//! read logs, and add the device's SSH signing key at approval. It can never change settings,
+//! A device token can clone and push, create repositories under its own account, open and
+//! update change requests, run reviews and ci and read logs, and add the device's SSH signing
+//! key at approval. It can never change settings,
 //! secrets or access: those need a browser session.
 
 use std::time::Duration;
@@ -60,6 +61,8 @@ pub fn device_permissions() -> Permissions {
         issues: Level::Read,
         runs: Level::Write,
         releases: Level::Read,
+        // `bit repo create`: new repositories under the account that approved the device.
+        create_repos: true,
     }
 }
 
@@ -68,6 +71,7 @@ const CAPABILITIES: &[&str] = &[
     "change_requests:write",
     "review",
     "runs:write",
+    "repos:create",
     "ssh_signing_key",
 ];
 const CANNOT: &[&str] = &["settings", "secrets", "access"];
