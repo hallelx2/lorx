@@ -607,9 +607,9 @@ async fn pre_receive(
     }
     let (pusher, token) = match &session.principal {
         Principal::Token { user, token } => (Some(user.id.as_str()), Some(token.id.as_str())),
-        Principal::Session { user, .. } | Principal::SshKey { user, .. } => {
-            (Some(user.id.as_str()), None)
-        }
+        Principal::Session { user, .. }
+        | Principal::SshKey { user, .. }
+        | Principal::OnBehalf { user } => (Some(user.id.as_str()), None),
         Principal::Anonymous => (None, None),
     };
     let new: Vec<NewRefUpdate<'_>> = updates
@@ -712,9 +712,9 @@ pub async fn server_move_branch(
     }
     let (pusher, token) = match principal {
         Principal::Token { user, token } => (Some(user.id.as_str()), Some(token.id.as_str())),
-        Principal::Session { user, .. } | Principal::SshKey { user, .. } => {
-            (Some(user.id.as_str()), None)
-        }
+        Principal::Session { user, .. }
+        | Principal::SshKey { user, .. }
+        | Principal::OnBehalf { user } => (Some(user.id.as_str()), None),
         Principal::Anonymous => (None, None),
     };
     let push_id = lorx_db::new_id();

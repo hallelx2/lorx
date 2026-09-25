@@ -15,7 +15,7 @@ use axum::{
     extract::{Path, State},
     http::StatusCode,
 };
-use lorx_core::{Actor, Event};
+use lorx_core::{Actor, Event, Repo};
 use lorx_db::NewEvent;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -31,7 +31,7 @@ use crate::{
     state::AppState,
 };
 
-#[derive(Deserialize, ToSchema)]
+#[derive(Deserialize, ToSchema, Clone)]
 pub struct MergeRequest {
     /// `merge`, `squash` or `rebase`
     pub method: String,
@@ -88,13 +88,31 @@ pub async fn merge(
         Action::Write(Area::ChangeRequests),
     )
     .await?;
-    // It moves the base branch: that needs write access to the code.
+    perform(&state, &ctx, &principal, &repo, number, req, false)
+        .await
+        .map(Json)
+}
+
+/// Merges request `number` as `principal`: for the endpoint, and for an armed auto-merge
+/// (`auto`) firing as the one who armed it.
+pub(crate) async fn perform(
+    state: &AppState,
+    ctx: &RequestContext,
+    principal: &Principal,
+    repo: &Repo,
+    number: i64,
+    req: MergeRequest,
+    auto: bool,
+) -> ApiResult<Merged> {
     permit(
-        &principal,
-        Action::Write(Area::Code),
-        &Resource::Repo(&repo),
+        principal,
+        Action::Write(Area::ChangeRequests),
+        &Resource::Repo(repo),
     )
-    .map_err(|d| d.into_error("this repository's code"))?;
+    .map_err(|d| d.into_error("this repository's change requests"))?;
+    // It moves the base branch: that needs write access to the code.
+    permit(principal, Action::Write(Area::Code), &Resource::Repo(repo))
+        .map_err(|d| d.into_error("this repository's code"))?;
     let user = principal
         .user()
         .cloned()
@@ -124,7 +142,7 @@ pub async fn merge(
     }
     // The branches as they are now.
     let (hr, br) = (cr.head_ref.clone(), cr.base_ref.clone());
-    let (head, base) = with_repo(&state, &repo, move |r| {
+    let (head, base) = with_repo(state, repo, move |r| {
         Ok((
             crate::code::branch_tip(r, &hr)?,
             crate::code::branch_tip(r, &br)?,
@@ -176,7 +194,7 @@ pub async fn merge(
         )
         .with_field("files", &files.join("\n")));
     }
-    let email = crate::repos::noreply_email(&state, &user.username);
+    let email = crate::repos::noreply_email(state, &user.username);
     let merger = git::Ident {
         name: &user.username,
         email: &email,
@@ -221,7 +239,7 @@ pub async fn merge(
             };
             let author_email = author
                 .as_ref()
-                .map(|a| crate::repos::noreply_email(&state, &a.username));
+                .map(|a| crate::repos::noreply_email(state, &a.username));
             let author_ident = match (&author, &author_email) {
                 (Some(a), Some(e)) => git::Ident {
                     name: &a.username,
@@ -275,9 +293,9 @@ pub async fn merge(
         }
     };
     match crate::hooks::server_move_branch(
-        &state,
-        &repo,
-        &principal,
+        state,
+        repo,
+        principal,
         &cr.base_ref,
         &base,
         &new,
@@ -321,9 +339,9 @@ pub async fn merge(
     if req.delete_branch && cr.head_ref != repo.default_branch {
         let zero = "0".repeat(head.len());
         match crate::hooks::server_move_branch(
-            &state,
-            &repo,
-            &principal,
+            state,
+            repo,
+            principal,
             &cr.head_ref,
             &head,
             &zero,
@@ -338,19 +356,19 @@ pub async fn merge(
         }
     }
     audit::record_after(
-        &state,
-        &ctx,
+        state,
+        ctx,
         Actor::User {
             id: user.id.clone(),
         },
         "change_request.merge",
         Some(&repo.owner_id),
-        serde_json::json!({ "repo": repo.id, "number": cr.number, "method": req.method, "sha": new, "branch_deleted": branch_deleted }),
+        serde_json::json!({ "repo": repo.id, "number": cr.number, "method": req.method, "sha": new, "branch_deleted": branch_deleted, "auto": auto }),
     )
     .await;
-    Ok(Json(Merged {
+    Ok(Merged {
         merge_sha: new,
         method: req.method,
         branch_deleted,
-    }))
+    })
 }
