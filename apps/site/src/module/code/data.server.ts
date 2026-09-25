@@ -39,10 +39,16 @@ type Res<T> = { data?: T; error?: unknown; response: Response };
 /** The data, or: 404 -> notFound(); any other failure -> ApiAnswer (thrown). */
 function take<T>(what: string, res: Res<T>, { allow404 = false } = {}): T {
   if (res.response.ok && res.data !== undefined) return res.data;
-  const body = (res.error ?? {}) as { error?: { code?: string; message?: string } };
+  const body = (res.error ?? {}) as {
+    error?: { code?: string; message?: string };
+  };
   const code = body.error?.code ?? "unknown";
   if (res.response.status === 404 && !allow404) notFound();
-  throw new ApiAnswer(res.response.status, code, `${what} answered ${res.response.status} ${code}: ${body.error?.message ?? ""}`);
+  throw new ApiAnswer(
+    res.response.status,
+    code,
+    `${what} answered ${res.response.status} ${code}: ${body.error?.message ?? ""}`,
+  );
 }
 
 const client = cache(() => createServerLorxClient());
@@ -50,39 +56,93 @@ const client = cache(() => createServerLorxClient());
 type P = { owner: string; repo: string };
 const pp = (o: string, r: string) => ({ path: { owner: o, repo: r } as P });
 
-export const getRepo = cache(async (owner: string, repo: string): Promise<Repo> => {
-  const c = await client();
-  return take("GET /repos/{owner}/{repo}", await c.GET("/api/v1/repos/{owner}/{repo}", { params: pp(owner, repo) }));
-});
+export const getRepo = cache(
+  async (owner: string, repo: string): Promise<Repo> => {
+    const c = await client();
+    return take(
+      "GET /repos/{owner}/{repo}",
+      await c.GET("/api/v1/repos/{owner}/{repo}", { params: pp(owner, repo) }),
+    );
+  },
+);
 
 const pathMissing = (res: Res<unknown>) =>
-  res.response.status === 404 && (res.error as { error?: { code?: string } } | undefined)?.error?.code === "path_not_found";
+  res.response.status === 404 &&
+  (res.error as { error?: { code?: string } } | undefined)?.error?.code ===
+    "path_not_found";
 
 /**
  * The tree at `ref`/`path`; "empty" for a repository nothing has been pushed to; null when
  * `soft` and nothing is at that path as a directory (it may be a file: the page redirects).
  */
-export async function getTree(owner: string, repo: string, ref: string | undefined, path: string, soft = false): Promise<Tree | "empty" | null> {
+export async function getTree(
+  owner: string,
+  repo: string,
+  ref: string | undefined,
+  path: string,
+  soft = false,
+): Promise<Tree | "empty" | null> {
   const c = await client();
-  const res = await c.GET("/api/v1/repos/{owner}/{repo}/tree", { params: { ...pp(owner, repo), query: { ref, path: path || undefined } } });
+  const res = await c.GET("/api/v1/repos/{owner}/{repo}/tree", {
+    params: { ...pp(owner, repo), query: { ref, path: path || undefined } },
+  });
   if (res.response.status === 409) return "empty";
   if (soft && pathMissing(res)) return null;
   return take("GET tree", res);
 }
 
+/**
+ * What is at `ref`/`path`, read from its parent directory: `dir`, `file`, `symlink`, `submodule`,
+ * or null when nothing is. The API answers the same 404 for "nothing here" and "not that kind of
+ * thing" on /tree and /blob, so this tells a file from a missing path before redirecting.
+ */
+export async function kindAt(
+  owner: string,
+  repo: string,
+  ref: string,
+  path: string,
+): Promise<string | null> {
+  const clean = path.replace(/^\/+|\/+$/g, "");
+  if (!clean) return "dir";
+  const slash = clean.lastIndexOf("/");
+  const parent = slash < 0 ? "" : clean.slice(0, slash);
+  const name = clean.slice(slash + 1);
+  const listing = await getTree(owner, repo, ref, parent, true);
+  if (!listing || listing === "empty") return null;
+  return listing.entries.find((e) => e.name === name)?.kind ?? null;
+}
+
 /** The file at `ref`/`path`; null when `soft` and it is not a file (it may be a directory). */
-export async function getBlob(owner: string, repo: string, ref: string, path: string, soft = false): Promise<Blob | null> {
+export async function getBlob(
+  owner: string,
+  repo: string,
+  ref: string,
+  path: string,
+  soft = false,
+): Promise<Blob | null> {
   const c = await client();
-  const res = await c.GET("/api/v1/repos/{owner}/{repo}/blob", { params: { ...pp(owner, repo), query: { ref, path } } });
+  const res = await c.GET("/api/v1/repos/{owner}/{repo}/blob", {
+    params: { ...pp(owner, repo), query: { ref, path } },
+  });
   if (soft && pathMissing(res)) return null;
   return take("GET blob", res);
 }
 
 /** Blame, or the API's refusal (413 file_too_large) as an ApiAnswer the view explains. */
-export async function getBlame(owner: string, repo: string, ref: string, path: string): Promise<Blame | ApiAnswer> {
+export async function getBlame(
+  owner: string,
+  repo: string,
+  ref: string,
+  path: string,
+): Promise<Blame | ApiAnswer> {
   const c = await client();
   try {
-    return take("GET blame", await c.GET("/api/v1/repos/{owner}/{repo}/blame", { params: { ...pp(owner, repo), query: { ref, path } } }));
+    return take(
+      "GET blame",
+      await c.GET("/api/v1/repos/{owner}/{repo}/blame", {
+        params: { ...pp(owner, repo), query: { ref, path } },
+      }),
+    );
   } catch (e) {
     if (e instanceof ApiAnswer && e.status !== 500) return e;
     throw e;
@@ -96,34 +156,84 @@ export async function getCommits(
 ): Promise<CommitList | "empty"> {
   const c = await client();
   const res = await c.GET("/api/v1/repos/{owner}/{repo}/commits", {
-    params: { ...pp(owner, repo), query: { ref: q.ref, path: q.path || undefined, cursor: q.cursor || undefined, limit: q.limit } },
+    params: {
+      ...pp(owner, repo),
+      query: {
+        ref: q.ref,
+        path: q.path || undefined,
+        cursor: q.cursor || undefined,
+        limit: q.limit,
+      },
+    },
   });
   if (res.response.status === 409) return "empty";
   return take("GET commits", res);
 }
 
-export async function getCommit(owner: string, repo: string, sha: string, file?: string): Promise<CommitDetail> {
+export async function getCommit(
+  owner: string,
+  repo: string,
+  sha: string,
+  file?: string,
+): Promise<CommitDetail> {
   const c = await client();
   return take(
     "GET commit",
-    await c.GET("/api/v1/repos/{owner}/{repo}/commits/{sha}", { params: { path: { owner, repo, sha }, query: { file: file || undefined } } }),
+    await c.GET("/api/v1/repos/{owner}/{repo}/commits/{sha}", {
+      params: {
+        path: { owner, repo, sha },
+        query: { file: file || undefined },
+      },
+    }),
   );
 }
 
-export async function getCompare(owner: string, repo: string, base: string, head: string, file?: string): Promise<Comparison> {
+export async function getCompare(
+  owner: string,
+  repo: string,
+  base: string,
+  head: string,
+  file?: string,
+): Promise<Comparison> {
   const c = await client();
-  return take("GET compare", await c.GET("/api/v1/repos/{owner}/{repo}/compare", { params: { ...pp(owner, repo), query: { base, head, file: file || undefined } } }));
+  return take(
+    "GET compare",
+    await c.GET("/api/v1/repos/{owner}/{repo}/compare", {
+      params: {
+        ...pp(owner, repo),
+        query: { base, head, file: file || undefined },
+      },
+    }),
+  );
 }
 
-export const getRefs = cache(async (owner: string, repo: string, kind: "branch" | "tag", q?: string): Promise<Ref[]> => {
-  const c = await client();
-  return take("GET refs", await c.GET("/api/v1/repos/{owner}/{repo}/refs", { params: { ...pp(owner, repo), query: { kind, q: q || undefined } } })).items;
-});
+export const getRefs = cache(
+  async (
+    owner: string,
+    repo: string,
+    kind: "branch" | "tag",
+    q?: string,
+  ): Promise<Ref[]> => {
+    const c = await client();
+    return take(
+      "GET refs",
+      await c.GET("/api/v1/repos/{owner}/{repo}/refs", {
+        params: { ...pp(owner, repo), query: { kind, q: q || undefined } },
+      }),
+    ).items;
+  },
+);
 
 /** Stats for a ref, or null when there is nothing to count yet. */
-export async function getStats(owner: string, repo: string, ref?: string): Promise<Stats | null> {
+export async function getStats(
+  owner: string,
+  repo: string,
+  ref?: string,
+): Promise<Stats | null> {
   const c = await client();
-  const res = await c.GET("/api/v1/repos/{owner}/{repo}/stats", { params: { ...pp(owner, repo), query: { ref } } });
+  const res = await c.GET("/api/v1/repos/{owner}/{repo}/stats", {
+    params: { ...pp(owner, repo), query: { ref } },
+  });
   if (res.response.status === 409) return null;
   return take("GET stats", res);
 }
@@ -134,14 +244,25 @@ export async function getStats(owner: string, repo: string, ref?: string): Promi
  * wins, as GitHub does; otherwise the first segment is the ref (a sha, or a name the API will
  * answer 404 for).
  */
-export async function splitRefPath(owner: string, repo: string, segments: string[]): Promise<{ ref: string; path: string }> {
+export async function splitRefPath(
+  owner: string,
+  repo: string,
+  segments: string[],
+): Promise<{ ref: string; path: string }> {
   const parts = segments.map((s) => safeDecode(s));
   if (parts.length <= 1) return { ref: parts[0] ?? "", path: "" };
-  const [branches, tags] = await Promise.all([getRefs(owner, repo, "branch"), getRefs(owner, repo, "tag")]);
+  const [branches, tags] = await Promise.all([
+    getRefs(owner, repo, "branch"),
+    getRefs(owner, repo, "tag"),
+  ]);
   const joined = parts.join("/");
   let best = "";
   for (const r of [...branches, ...tags]) {
-    if ((joined === r.name || joined.startsWith(`${r.name}/`)) && r.name.length > best.length) best = r.name;
+    if (
+      (joined === r.name || joined.startsWith(`${r.name}/`)) &&
+      r.name.length > best.length
+    )
+      best = r.name;
   }
   const ref = best || parts[0];
   return { ref, path: joined.slice(ref.length).replace(/^\/+/, "") };

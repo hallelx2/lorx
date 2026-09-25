@@ -31,6 +31,15 @@ function resolveInRepo(from: string, href: string): string {
   return parts.join("/");
 }
 
+/** decodeURI, keeping a malformed %-escape as written: one bad link must not fail the page. */
+function safeDecodeURI(u: string): string {
+  try {
+    return decodeURI(u);
+  } catch {
+    return u;
+  }
+}
+
 const isExternal = (u: string) => /^[a-z][a-z0-9+.-]*:/i.test(u) || u.startsWith("//");
 
 function rawUrl(ctx: ReadmeContext, path: string): string {
@@ -81,7 +90,8 @@ export function renderMarkdown(text: string, ctx: ReadmeContext): string {
       source: ["srcset", "media"],
       span: ["class"],
       code: ["class"],
-      input: ["type", "checked", "disabled"],
+      // Task-list checkboxes only: never a text or password field inside a README.
+      input: [{ name: "type", multiple: false, values: ["checkbox"] }, "checked", "disabled"],
       h1: ["id"],
       h2: ["id"],
       h3: ["id"],
@@ -104,14 +114,14 @@ export function renderMarkdown(text: string, ctx: ReadmeContext): string {
           return { tagName: "a", attribs: isExternal(href) ? { ...attribs, rel: "noopener noreferrer nofollow" } : attribs };
         }
         const [p, hash] = href.split("#");
-        const target = resolveInRepo(ctx.path, decodeURI(p));
+        const target = resolveInRepo(ctx.path, safeDecodeURI(p));
         const to = p.endsWith("/") || !target.split("/").pop()?.includes(".") ? treePath(ctx.owner, ctx.repo, ctx.ref, target) : blobPath(ctx.owner, ctx.repo, ctx.ref, target);
         return { tagName: "a", attribs: { ...attribs, href: to + (hash ? `#${hash}` : "") } };
       },
       img: (tag, attribs) => {
         const src = attribs.src ?? "";
         if (!src || isExternal(src)) return { tagName: "img", attribs };
-        return { tagName: "img", attribs: { ...attribs, src: rawUrl(ctx, resolveInRepo(ctx.path, decodeURI(src))) } };
+        return { tagName: "img", attribs: { ...attribs, src: rawUrl(ctx, resolveInRepo(ctx.path, safeDecodeURI(src))) } };
       },
       input: (tag, attribs) => ({ tagName: "input", attribs: attribs.type === "checkbox" ? { type: "checkbox", disabled: "", ...(attribs.checked !== undefined ? { checked: "" } : {}) } : {} }),
     },

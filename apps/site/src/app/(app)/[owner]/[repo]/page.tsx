@@ -1,6 +1,6 @@
 // /{owner}/{repo}: the repository's home, the default branch's root with its README and About.
 import type { Metadata } from "next";
-import { redirect } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { gate, loadTree } from "@/module/code/loaders.server";
 import { TreeView } from "@/module/code/views/TreeView";
 import { EmptyRepoView } from "@/module/code/views/EmptyRepoView";
@@ -17,5 +17,6 @@ export default async function Page({ params }: { params: Promise<Params> }) {
   const l = await loadTree(owner, repo, undefined, "", true);
   if (l.kind === "redirect") redirect(l.to);
   if (l.kind === "empty") return <EmptyRepoView repo={l.repo} />;
+  if (l.kind === "missing") notFound();
   return <TreeView {...l.props} />;
 }

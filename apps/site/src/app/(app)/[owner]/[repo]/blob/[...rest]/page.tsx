@@ -1,6 +1,6 @@
 // /{owner}/{repo}/blob/{ref}/{path}: one file, as code, blame (?view=blame) or, for markdown, a preview.
 import type { Metadata } from "next";
-import { redirect } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { blobPath } from "@/lib/paths";
 import { gate, loadBlob } from "@/module/code/loaders.server";
 import { BlobView } from "@/module/code/views/BlobView";
@@ -19,6 +19,7 @@ export default async function Page({ params, searchParams }: { params: Promise<P
   const { owner, repo } = await gate(params, (o, r) => blobPath(o, r, rest[0] ?? "", rest.slice(1).join("/")), search);
   const { view } = search;
   const l = await loadBlob(owner, repo, rest, view);
+  if (l.kind === "missing") notFound();
   if (l.kind !== "view") redirect(l.kind === "redirect" ? l.to : `/${owner}/${repo}`);
   return <BlobView {...l.props} />;
 }
