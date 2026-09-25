@@ -29,7 +29,7 @@
   $target = switch ($arch) {
     'AMD64' { 'x86_64-pc-windows-msvc' }
     'ARM64' { 'aarch64-pc-windows-msvc' }
-    default { Fail "no bit build for $arch yet: install with cargo (see https://lorx.space/install)" }
+    default { Fail "no bit build for $arch yet: build it from source with cargo install --locked --path crates/bit in a checkout of Lorx" }
   }
 
   $version = $env:BIT_VERSION
@@ -62,22 +62,39 @@
     New-Item -ItemType Directory -Force -Path $dir | Out-Null
     $dest = Join-Path $dir 'bit.exe'
     # A running bit.exe cannot be overwritten, but it can be renamed out of the way.
-    if (Test-Path $dest) {
-      $old = "$dest.old"
+    $old = "$dest.old"
+    $hadOld = Test-Path $dest
+    if ($hadOld) {
       Remove-Item -Force $old -ErrorAction SilentlyContinue
       try { Move-Item -Force $dest $old } catch { Fail "could not replace $dest (is bit running?)" }
     }
-    Copy-Item $exe $dest
-    Remove-Item -Force "$dest.old" -ErrorAction SilentlyContinue
+    try {
+      Copy-Item $exe $dest
+    } catch {
+      # Never leave the machine with no bit: the one that was there goes back.
+      if ($hadOld) { Move-Item -Force $old $dest -ErrorAction SilentlyContinue }
+      Fail "could not write $dest ($($_.Exception.Message))"
+    }
+    Remove-Item -Force $old -ErrorAction SilentlyContinue
   } finally {
     Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
   }
 
-  $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
-  $parts = @($userPath -split ';' | Where-Object { $_ })
-  if ($parts -notcontains $dir) {
-    [Environment]::SetEnvironmentVariable('Path', (($parts + $dir) -join ';'), 'User')
-    Write-Host "Added $dir to your user PATH (new terminals will see it)."
+  # The user PATH is read and written as stored, unexpanded, so entries such as
+  # %USERPROFILE%\bin stay variables instead of becoming today's fixed paths.
+  if (Test-Path 'HKCU:\Environment') {
+    $key = Get-Item 'HKCU:\Environment'
+    $raw = [string]$key.GetValue('Path', '', 'DoNotExpandEnvironmentNames')
+    $parts = @($raw -split ';' | Where-Object { $_ })
+    $expanded = @($parts | ForEach-Object { [Environment]::ExpandEnvironmentVariables($_).TrimEnd('\') })
+    if ($expanded -notcontains $dir.TrimEnd('\')) {
+      Set-ItemProperty -Path 'HKCU:\Environment' -Name 'Path' -Value (($parts + $dir) -join ';') -Type ExpandString
+      # Tell running programs (Explorer, new terminals) the environment changed: setting any user
+      # variable through .NET broadcasts WM_SETTINGCHANGE.
+      [Environment]::SetEnvironmentVariable('BIT_INSTALL_TOUCH', '1', 'User')
+      [Environment]::SetEnvironmentVariable('BIT_INSTALL_TOUCH', $null, 'User')
+      Write-Host "Added $dir to your user PATH (new terminals will see it)."
+    }
   }
   if (($env:Path -split ';') -notcontains $dir) { $env:Path = "$env:Path;$dir" }
 

@@ -7,6 +7,13 @@ name: release-bit
 on:
   push:
     tags: ["bit-v*"]
+  # A change to the installers or to this workflow builds and tests everything, without releasing.
+  pull_request:
+    paths:
+      - apps/site/public/install.sh
+      - apps/site/public/install.ps1
+      - .github/workflows/release-bit.yml
+      - crates/bit/Cargo.toml
   workflow_dispatch:
     inputs:
       tag:
@@ -31,10 +38,19 @@ jobs:
           ref: ${{ inputs.tag || github.ref }}
       - id: v
         name: the tag names the version bit reports
+        env:
+          EVENT: ${{ github.event_name }}
+          TAG: ${{ inputs.tag || github.ref_name }}
         run: |
-          tag="${{ inputs.tag || github.ref_name }}"
-          version="${tag#bit-v}"
           crate="$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "bit") | .version')"
+          if [ "$EVENT" = pull_request ]; then
+            # A trial run: build what the PR has, at its own commit.
+            echo "tag=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+            echo "version=$crate" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          tag="$TAG"
+          version="${tag#bit-v}"
           if [ "$version" != "$crate" ]; then
             echo "::error::tag $tag says $version, crates/bit/Cargo.toml says $crate"
             exit 1
@@ -144,7 +160,13 @@ jobs:
         env:
           BIT_DOWNLOAD_URL: http://127.0.0.1:4080/bit
         run: |
+          # A user PATH entry written with a variable must stay a variable.
+          $key = Get-Item 'HKCU:\Environment'
+          $before = [string]$key.GetValue('Path', '', 'DoNotExpandEnvironmentNames')
+          Set-ItemProperty 'HKCU:\Environment' -Name Path -Value (@($before, '%USERPROFILE%\bit-path-probe') -join ';').Trim(';') -Type ExpandString
           Get-Content -Raw apps/site/public/install.ps1 | Invoke-Expression
+          $after = [string](Get-Item 'HKCU:\Environment').GetValue('Path', '', 'DoNotExpandEnvironmentNames')
+          if ($after -notlike '*%USERPROFILE%\bit-path-probe*') { throw "the installer expanded the user PATH: $after" }
           $bit = Join-Path $env:LOCALAPPDATA 'Programs\bit\bit.exe'
           $v = & $bit --version
           if ($v -notmatch [regex]::Escape($env:VERSION)) { throw "installed bit says $v" }
@@ -154,6 +176,7 @@ jobs:
 
   release:
     needs: [version, build, installers]
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4

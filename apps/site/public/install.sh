@@ -89,7 +89,7 @@ detect_target() {
   case "$arch" in
     x86_64 | amd64) arch=x86_64 ;;
     aarch64 | arm64) arch=aarch64 ;;
-    *) fail "no bit build for $arch yet: install with cargo (see https://lorx.space/install)" ;;
+    *) fail "no bit build for $arch yet: build it from source with cargo install --locked --path crates/bit in a checkout of Lorx" ;;
   esac
   case "$os" in
     Linux)
@@ -106,7 +106,7 @@ detect_target() {
     MINGW* | MSYS* | CYGWIN*)
       fail "on Windows, run in PowerShell: irm https://lorx.space/install.ps1 | iex"
       ;;
-    *) fail "no bit build for $os yet: install with cargo (see https://lorx.space/install)" ;;
+    *) fail "no bit build for $os yet: build it from source with cargo install --locked --path crates/bit in a checkout of Lorx" ;;
   esac
 }
 
@@ -114,7 +114,7 @@ fetch() {
   if command -v curl >/dev/null 2>&1; then
     curl --proto "$proto" --tlsv1.2 -fsSL --retry 3 -o "$2" "$1"
   elif command -v wget >/dev/null 2>&1; then
-    if [ "$proto" = '=https' ]; then wget --https-only -q -O "$2" "$1"; else wget -q -O "$2" "$1"; fi
+    if wget_https; then wget --https-only -q -O "$2" "$1"; else wget -q -O "$2" "$1"; fi
   else
     fail "install needs curl or wget"
   fi
@@ -124,10 +124,16 @@ fetch_text() {
   if command -v curl >/dev/null 2>&1; then
     curl --proto "$proto" --tlsv1.2 -fsSL --retry 3 "$1"
   elif command -v wget >/dev/null 2>&1; then
-    if [ "$proto" = '=https' ]; then wget --https-only -q -O - "$1"; else wget -q -O - "$1"; fi
+    if wget_https; then wget --https-only -q -O - "$1"; else wget -q -O - "$1"; fi
   else
     fail "install needs curl or wget"
   fi
+}
+
+# Whether to hold wget to https: always for an https source, if this wget can (BusyBox's, as on
+# Alpine, has no --https-only; the URLs themselves are https either way).
+wget_https() {
+  [ "$proto" = '=https' ] && wget --help 2>&1 | grep -q -- '--https-only'
 }
 
 verify() {

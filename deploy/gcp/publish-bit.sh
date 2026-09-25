@@ -51,7 +51,14 @@ vm() {
 }
 
 STAGE="/tmp/bit-$VERSION.$$"
-vm "sudo test ! -e $ROOT/v$VERSION" || fail "bit $VERSION is already published; bump the version"
+# An answer, not an exit status: a dropped connection must not read as "already published".
+state="$(vm "if sudo test -e $ROOT/v$VERSION; then echo published; else echo free; fi" | tail -n 1)" \
+  || fail "could not reach $VM to check whether bit $VERSION is published"
+case "$state" in
+  free) ;;
+  published) fail "bit $VERSION is already published; bump the version" ;;
+  *) fail "could not tell whether bit $VERSION is published (got \"$state\")" ;;
+esac
 vm "rm -rf $STAGE && mkdir -p $STAGE"
 for f in SHA256SUMS "${FILES[@]}"; do
   for attempt in 1 2 3 4 5; do
