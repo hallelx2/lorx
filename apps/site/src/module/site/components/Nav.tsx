@@ -56,6 +56,7 @@ export function Nav() {
     if (save)
       try {
         localStorage.setItem("lorx-theme", t);
+        localStorage.setItem("lorx-theme-pref", t);
       } catch {}
     setTimeout(() => root.classList.remove("theme-switching"), 350);
   }
