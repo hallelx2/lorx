@@ -69,8 +69,7 @@ pub struct TimelineEntry {
     pub kind: String,
     pub actor: Option<String>,
     /// What changed: `{ revision, head, before, forced }` for a revision, `{ from, to }` for a
-    /// new title or base, `{ sha, from }` for a merge (the base's new tip, and where it stood
-    /// before), `{ reason }` for a close, `{ number, branch }` for a revert opened.
+    /// new title or base, `{ sha }` for a merge, `{ reason }` for a close, `{ number, branch }` for a revert opened.
     #[schema(value_type = Object)]
     pub data: serde_json::Value,
     pub at: DateTime<Utc>,

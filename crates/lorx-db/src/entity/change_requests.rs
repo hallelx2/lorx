@@ -30,7 +30,8 @@ pub struct Model {
     pub mergeable_head: Option<String>,
     pub mergeable_base: Option<String>,
     pub mergeable_at: Option<DateTimeUtc>,
-    pub merged_from_sha: Option<String>,
+    pub merged_change_base: Option<String>,
+    pub merged_change_tip: Option<String>,
     pub auto_merge_method: Option<String>,
     pub auto_merge_delete_branch: bool,
     #[sea_orm(column_type = "Text", nullable)]

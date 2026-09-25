@@ -3059,7 +3059,7 @@
             }
           },
           "409": {
-            "description": "`not_merged`, `branch_missing` (the base is gone), `revert_conflicts` (with the files), `nothing_to_revert` (the base no longer holds it), `refused` (a branch rule), `moved`",
+            "description": "`not_merged`, `revert_unknown` (merged before Lorx recorded what merges bring in, other than by a merge commit), `branch_missing` (the base is gone), `revert_conflicts` (with the files), `nothing_to_revert` (the base no longer holds it), `refused` (a branch rule), `moved`",
             "content": {
               "application/json": {
                 "schema": {
@@ -7601,7 +7601,7 @@
           },
           "data": {
             "type": "object",
-            "description": "What changed: `{ revision, head, before, forced }` for a revision, `{ from, to }` for a\nnew title or base, `{ sha, from }` for a merge (the base's new tip, and where it stood\nbefore), `{ reason }` for a close, `{ number, branch }` for a revert opened."
+            "description": "What changed: `{ revision, head, before, forced }` for a revision, `{ from, to }` for a\nnew title or base, `{ sha }` for a merge, `{ reason }` for a close, `{ number, branch }` for a revert opened."
           },
           "kind": {
             "type": "string",
