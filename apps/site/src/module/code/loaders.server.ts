@@ -8,7 +8,6 @@ import {
   repoPath,
   treePath,
 } from "@/lib/paths";
-import { requireSession } from "@/lib/session.server";
 import {
   getBlame,
   getBlob,
@@ -40,23 +39,20 @@ export type Loaded<P> =
   | { kind: "missing" };
 
 /**
- * The route's owner and repo, decoded, after the session gate. A signed-out visitor signs in and
- * comes back to `path(owner, repo)` with the page's query (`search`) kept.
+ * The route's owner and repo, decoded. Repository pages are open to signed-out visitors: the
+ * API answers what the viewer may see (a public repository to anyone, a private one to its
+ * members), and a 404 otherwise, which the page shows as not found. `path` and `search` are
+ * where a visitor who chooses to sign in comes back to.
  */
 export async function gate(
   params: Promise<{ owner: string; repo: string }>,
-  path: (o: string, r: string) => string = repoPath,
-  search?: Record<string, string | string[] | undefined>,
-) {
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  _path: (owner: string, repo: string) => string = repoPath,
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  _search?: Record<string, string | string[] | undefined>,
+): Promise<{ owner: string; repo: string }> {
   const p = await params;
-  const owner = safeDecode(p.owner),
-    repo = safeDecode(p.repo);
-  const q = new URLSearchParams();
-  for (const [k, v] of Object.entries(search ?? {}))
-    for (const x of Array.isArray(v) ? v : v === undefined ? [] : [v])
-      q.append(k, x);
-  await requireSession(path(owner, repo) + (q.size ? `?${q}` : ""));
-  return { owner, repo };
+  return { owner: safeDecode(p.owner), repo: safeDecode(p.repo) };
 }
 
 const MARKDOWN = /\.(md|markdown|mdown|mkd|mdx)$/i;
