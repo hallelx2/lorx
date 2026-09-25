@@ -62,6 +62,36 @@ pub struct RevisionOut {
     pub created_at: DateTime<Utc>,
 }
 
+/// Imported from another forge (HAL-1594): who wrote it there, and where it was.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct ImportedOut {
+    /// `github`
+    pub provider: String,
+    /// Their name there.
+    pub login: String,
+    /// Their profile there.
+    pub profile_url: String,
+    /// The original, when known.
+    pub from: Option<String>,
+}
+
+impl ImportedOut {
+    /// From `github:<login>` and the source URL.
+    pub fn new(author: Option<&str>, from: Option<&str>) -> Option<Self> {
+        let (provider, login) = author?.split_once(':')?;
+        let profile_url = match provider {
+            "github" => format!("https://github.com/{login}"),
+            _ => return None,
+        };
+        Some(ImportedOut {
+            provider: provider.to_owned(),
+            login: login.to_owned(),
+            profile_url,
+            from: from.map(str::to_owned),
+        })
+    }
+}
+
 #[derive(Debug, Serialize, ToSchema)]
 pub struct TimelineEntry {
     /// `opened`, `revision`, `retitled`, `edited`, `ready`, `draft`, `base_changed`, `closed`,
@@ -75,6 +105,8 @@ pub struct TimelineEntry {
     #[schema(value_type = Object)]
     pub data: serde_json::Value,
     pub at: DateTime<Utc>,
+    /// For imported history: who did it on the forge it came from (`actor` is then null).
+    pub imported: Option<ImportedOut>,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -90,6 +122,9 @@ pub struct CrSummary {
     pub updated_at: DateTime<Utc>,
     pub closed_at: Option<DateTime<Utc>>,
     pub merged_at: Option<DateTime<Utc>>,
+    /// Imported from another forge: who opened it there, and the original (`author` is then
+    /// null).
+    pub imported: Option<ImportedOut>,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -196,6 +231,7 @@ async fn summary(state: &AppState, names: &mut Names, cr: &ChangeRequest) -> Api
         updated_at: cr.updated_at,
         closed_at: cr.closed_at,
         merged_at: cr.merged_at,
+        imported: ImportedOut::new(cr.imported_author.as_deref(), cr.imported_from.as_deref()),
     })
 }
 
@@ -220,9 +256,15 @@ pub(super) async fn detail(
     }
     let mut timeline = Vec::new();
     for e in state.store.cr_timeline(&cr.id).await? {
+        let data: serde_json::Value =
+            serde_json::from_str(&e.data).unwrap_or(serde_json::Value::Null);
         timeline.push(TimelineEntry {
             actor: names.of(state, e.actor_id.as_deref()).await?,
-            data: serde_json::from_str(&e.data).unwrap_or(serde_json::Value::Null),
+            imported: ImportedOut::new(
+                data["imported_actor"].as_str(),
+                data["imported_from"].as_str(),
+            ),
+            data,
             kind: e.kind,
             at: e.created_at,
         });

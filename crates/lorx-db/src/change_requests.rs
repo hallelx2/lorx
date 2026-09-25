@@ -79,6 +79,9 @@ pub struct ChangeRequest {
     pub mergeability: Mergeability,
     /// Armed to merge itself once everything required of it passes.
     pub auto_merge: Option<AutoMerge>,
+    /// Imported from another forge: its URL there, and who opened it (`github:<login>`).
+    pub imported_from: Option<String>,
+    pub imported_author: Option<String>,
 }
 
 /// How an armed request is to merge, and who armed it.
@@ -132,6 +135,8 @@ fn cr(m: change_requests::Model) -> ChangeRequest {
         merged_by_id: m.merged_by_id,
         merge_sha: m.merge_sha,
         merged_change: m.merged_change_base.zip(m.merged_change_tip),
+        imported_from: m.imported_from,
+        imported_author: m.imported_author,
         auto_merge: match (m.auto_merge_method, m.auto_merge_by_id, m.auto_merge_at) {
             (Some(method), Some(by_id), Some(at)) => Some(AutoMerge {
                 method,
@@ -318,6 +323,8 @@ impl Store {
                 mergeable_at: Set(None),
                 merged_change_base: Set(None),
                 merged_change_tip: Set(None),
+                imported_from: Set(None),
+                imported_author: Set(None),
                 auto_merge_method: Set(None),
                 auto_merge_delete_branch: Set(false),
                 auto_merge_title: Set(None),

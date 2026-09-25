@@ -858,6 +858,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/repos/{owner}/{repo}/import/change-requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Imports pull requests from GitHub as change requests of the same numbers. The repository's
+         *     owner only. Each pull request's head must be pushed to `refs/imported/pull/<n>/head` first.
+         */
+        post: operations["import"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/repos/{owner}/{repo}/raw": {
         parameters: {
             query?: never;
@@ -1352,6 +1372,7 @@ export interface components {
             /** Format: date-time */
             edited_at?: string | null;
             id: string;
+            imported?: components["schemas"]["ImportedOut"] | null;
             /** @description Written as part of this review. */
             review?: string | null;
         };
@@ -1508,6 +1529,7 @@ export interface components {
             /** Format: date-time */
             created_at: string;
             head: components["schemas"]["HeadSide"];
+            imported?: components["schemas"]["ImportedOut"] | null;
             /** Format: date-time */
             merged_at?: string | null;
             /** Format: int64 */
@@ -1724,6 +1746,91 @@ export interface components {
             login: string;
             /** @description `github` */
             provider: string;
+        };
+        ImportComment: {
+            author: string;
+            body: string;
+            /** Format: date-time */
+            created_at: string;
+            /** @description The comment it answers (that comment's `url`). */
+            in_reply_to_url?: string | null;
+            /** Format: int32 */
+            line?: number | null;
+            /** @description On a line of the diff: the file, `new` or `old`, and the line (or lines). */
+            path?: string | null;
+            /** @description The review it belongs to (the review's `url`). */
+            review_url?: string | null;
+            side?: string | null;
+            /** Format: int32 */
+            start_line?: number | null;
+            url: string;
+        };
+        ImportedItem: {
+            comments_added: number;
+            /** @description Why it was refused. */
+            error?: string | null;
+            /** Format: int64 */
+            number: number;
+            reviews_added: number;
+            /** @description `created`, `updated` or `refused` */
+            status: string;
+        };
+        /** @description Imported from another forge (HAL-1594): who wrote it there, and where it was. */
+        ImportedOut: {
+            /** @description The original, when known. */
+            from?: string | null;
+            /** @description Their name there. */
+            login: string;
+            /** @description Their profile there. */
+            profile_url: string;
+            /** @description `github` */
+            provider: string;
+        };
+        ImportPull: {
+            /** @description Who opened it (GitHub login). */
+            author: string;
+            base_ref: string;
+            base_sha: string;
+            body?: string;
+            /** Format: date-time */
+            closed_at?: string | null;
+            comments?: components["schemas"]["ImportComment"][];
+            /** Format: date-time */
+            created_at: string;
+            head_ref: string;
+            /** @description Must be in the repository already: push it to `refs/imported/pull/<n>/head` first. */
+            head_sha: string;
+            merge_sha?: string | null;
+            /** Format: date-time */
+            merged_at?: string | null;
+            merged_by?: string | null;
+            /** Format: int64 */
+            number: number;
+            reviews?: components["schemas"]["ImportReview"][];
+            /** @description `open`, `draft`, `closed` or `merged` */
+            state: string;
+            title: string;
+            /** Format: date-time */
+            updated_at: string;
+            /** @description Its page on GitHub. */
+            url: string;
+        };
+        ImportRequest: {
+            items: components["schemas"]["ImportPull"][];
+            /** @description `github` */
+            provider: string;
+        };
+        ImportResult: {
+            items: components["schemas"]["ImportedItem"][];
+        };
+        ImportReview: {
+            author: string;
+            body?: string;
+            /** Format: date-time */
+            created_at: string;
+            url: string;
+            /** @description `approve`, `request_changes` or `comment` */
+            verdict: string;
         };
         KeyList: {
             items: components["schemas"]["KeyOut"][];
@@ -2058,6 +2165,7 @@ export interface components {
             /** Format: date-time */
             created_at: string;
             id: string;
+            imported?: components["schemas"]["ImportedOut"] | null;
             /** Format: int32 */
             revision: number;
             /** @description Given on an earlier revision than the latest. */
@@ -2210,6 +2318,7 @@ export interface components {
              *     `{ method, delete_branch }` for auto-merge enabled, `{ reason }` for it disabled.
              */
             data: Record<string, never>;
+            imported?: components["schemas"]["ImportedOut"] | null;
             /**
              * @description `opened`, `revision`, `retitled`, `edited`, `ready`, `draft`, `base_changed`, `closed`,
              *     `reopened`, `merged`, `head_deleted`, `head_restored`, `revert_opened`,
@@ -4524,6 +4633,57 @@ export interface operations {
             };
             /** @description `change_request_closed`: merged and closed requests take comments, not verdicts */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    import: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                owner: string;
+                repo: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ImportRequest"];
+            };
+        };
+        responses: {
+            /** @description What happened to each pull request */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportResult"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

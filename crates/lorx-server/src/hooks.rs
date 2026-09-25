@@ -430,6 +430,33 @@ fn valid_oid(s: &str) -> bool {
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
+/// Where imported pull requests' heads are kept (HAL-1594): `refs/imported/pull/<n>/head`.
+pub const IMPORTED_PREFIX: &str = "refs/imported/";
+
+/// Why a push to `refs/imported/` may not happen, or None if it may. Only the repository's
+/// owner may, and only to create `refs/imported/pull/<n>/head`: an imported pull request's
+/// commits, which nothing may move or delete afterwards (the imported change request's diff
+/// reads them).
+pub fn imported_ref_refusal(u: &Update, owner: bool) -> Option<String> {
+    if !owner {
+        return Some("Only the repository's owner can import (refs/imported/).".into());
+    }
+    let n = u
+        .ref_name
+        .strip_prefix("refs/imported/pull/")
+        .and_then(|r| r.strip_suffix("/head"));
+    if !n.is_some_and(|n| !n.is_empty() && n.len() <= 12 && n.bytes().all(|b| b.is_ascii_digit())) {
+        return Some("Imported refs are refs/imported/pull/<number>/head.".into());
+    }
+    if !is_zero_oid(&u.old) || is_zero_oid(&u.new) {
+        return Some(
+            "Imported refs are kept as they were: they can be created, not moved or deleted."
+                .into(),
+        );
+    }
+    None
+}
+
 /// Why one update may not happen, or None if it may.
 pub fn refusal(u: &Update, repo: &Repo, rules: &[BranchRule]) -> Option<String> {
     let creating = is_zero_oid(&u.old);
@@ -590,9 +617,18 @@ async fn pre_receive(
         Err(why) => return Ok(HookResponse::refuse(why)),
     };
     let rules = state.store.branch_rules(&repo.id).await?;
+    let owner = session
+        .principal
+        .user()
+        .is_some_and(|u| u.id == repo.owner_id);
     let mut messages = Vec::new();
     for u in updates {
-        if let Some(why) = refusal(u, &repo, &rules) {
+        let why = if u.ref_name.starts_with(IMPORTED_PREFIX) {
+            imported_ref_refusal(u, owner)
+        } else {
+            refusal(u, &repo, &rules)
+        };
+        if let Some(why) = why {
             messages.push(format!("{}: {why}", u.ref_name));
         }
     }

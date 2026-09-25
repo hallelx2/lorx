@@ -40,6 +40,10 @@ pub struct Model {
     pub auto_merge_message: Option<String>,
     pub auto_merge_by_id: Option<String>,
     pub auto_merge_at: Option<DateTimeUtc>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub imported_from: Option<String>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub imported_author: Option<String>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

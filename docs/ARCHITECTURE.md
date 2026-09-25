@@ -379,6 +379,20 @@ Built for Step 3 (HAL-1437). A change request merges into its base on the server
 
 The request is then marked merged by the merger (even if it was closed while the merge ran: the base holds it), with the base's new tip, and its head branch deleted if asked (under its own rules; never the default branch). The tests check each strategy's tree against the local git command's.
 
+## Importing pull requests
+
+Built for HAL-1594. A GitHub repository's pull requests come across as change requests of the same numbers, so `#42` still means the same thing.
+
+**Commits.** GitHub keeps each pull request's head at `refs/pull/<n>/head`, even after its branch is deleted. `bit import github` fetches those and pushes them to `refs/imported/pull/<n>/head`. That namespace has one rule of its own (`hooks::imported_ref_refusal`): only the repository's owner may push there, only to create `pull/<n>/head`, never to move or delete. An imported change request's diff and review anchors read those commits, so they cannot be rewritten afterwards.
+
+**Records.** The importer reads GitHub with its own credentials, which never reach Lorx, and sends each pull request with its comments, reviews and line comments to `POST …/import/change-requests`. Each is stored:
+- with its original number, state, dates, branches and merge commit;
+- with one revision, its head;
+- with timeline entries for opening and merging or closing;
+- with its conversation: a reply joins the thread of the comment it answers, and line comments keep their file, side and line.
+
+The people are GitHub's, with no account here, so each row records `imported_author` (`github:<login>`) and `imported_from` (its URL). That URL is unique per repository or request, so importing again updates the request and adds only comments and reviews it did not have. An open pull request follows its branch here from then on, like any change request. New change requests number after the highest imported one.
+
 ## Auto-merge
 
 Built for Step 3 (HAL-1499). A change request can be armed to merge itself, with a method, a delete-branch choice and an optional message. The arming is stored on the request, so it merges on the server with every client closed.

@@ -222,3 +222,45 @@ pub fn user_repos(host: &str, token: &str, username: &str) -> Result<Vec<Value>>
     }
     Ok(all)
 }
+
+/// Sends imported pull requests to `owner/repo` (see `bit import github`); the server's report.
+pub fn import_change_requests(
+    host: &str,
+    token: &str,
+    owner: &str,
+    repo: &str,
+    body: &Value,
+) -> Result<Value> {
+    let res = reqwest::blocking::Client::builder()
+        .user_agent(concat!("bit/", env!("CARGO_PKG_VERSION")))
+        .timeout(std::time::Duration::from_secs(300))
+        .redirect(reqwest::redirect::Policy::none())
+        .build()?
+        .post(format!(
+            "{host}/api/v1/repos/{owner}/{repo}/import/change-requests"
+        ))
+        .bearer_auth(token)
+        .json(body)
+        .send()
+        .with_context(|| format!("could not reach {host}"))?;
+    if !res.status().is_success() {
+        return Err(refusal(res));
+    }
+    Ok(res.json()?)
+}
+
+/// A repository on `host`, or `None` if there is none the token can see.
+pub fn repo(host: &str, token: &str, owner: &str, name: &str) -> Result<Option<Value>> {
+    let res = client()?
+        .get(format!("{host}/api/v1/repos/{owner}/{name}"))
+        .bearer_auth(token)
+        .send()
+        .with_context(|| format!("could not reach {host}"))?;
+    if res.status() == reqwest::StatusCode::NOT_FOUND {
+        return Ok(None);
+    }
+    if !res.status().is_success() {
+        return Err(refusal(res));
+    }
+    Ok(Some(res.json()?))
+}
