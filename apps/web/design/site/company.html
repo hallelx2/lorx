@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Company · Lorx</title>
+<meta name="description" content="Careers, press kit and contact details for Lorx." />
+<script>(function(){try{var q=new URLSearchParams(location.search).get("theme"),t=(q==="dark"||q==="light")?q:localStorage.getItem("lorx-theme");if(t!=="dark"&&t!=="light")t=matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light";document.documentElement.dataset.theme=t}catch(e){}})()</script>
+<meta name="color-scheme" content="light dark" />
+<link rel="stylesheet" href="css/lorx.css" />
+<style>
+  .jump { display: flex; justify-content: center; gap: 12px; flex-wrap: wrap; margin-top: 34px; }
+  .perks .card { min-height: 230px; }
+  .roles-head { display: flex; justify-content: space-between; align-items: center; gap: 20px; flex-wrap: wrap; margin-bottom: 28px; }
+  .roles { display: grid; gap: 12px; }
+  .role { border-radius: 24px; background: var(--surface); box-shadow: var(--shadow-sm); transition: box-shadow .2s; }
+  .role:hover { box-shadow: var(--shadow); }
+  .role > button { display: grid; grid-template-columns: 1fr auto auto 24px; gap: 24px; align-items: center; width: 100%; padding: 26px 32px; text-align: left; }
+  .role b { font-size: 20px; font-weight: 600; }
+  .role .meta { font-size: 15px; color: var(--muted); }
+  .pill { height: 30px; padding: 0 12px; border-radius: 999px; background: var(--tint); font-size: 13px; font-weight: 700; color: var(--ink-2); display: inline-flex; align-items: center; }
+  .role svg.chev { width: 20px; height: 20px; transition: transform .2s; }
+  .role.open svg.chev { transform: rotate(180deg); }
+  .role .detail { display: none; padding: 0 32px 30px; }
+  .role.open .detail { display: grid; grid-template-columns: 1fr auto; gap: 30px; align-items: end; }
+  .role .detail p { font-size: 16px; line-height: 1.7; color: var(--ink-2); max-width: 70ch; }
+  .empty { display: none; padding: 40px; text-align: center; border-radius: 24px; background: var(--tint); color: var(--muted); }
+  .sample { margin-top: 18px; font-size: 13px; color: var(--muted); }
+  .press-grid { display: grid; grid-template-columns: 1.2fr 1fr; gap: 26px; }
+  .logo-tile { display: grid; place-items: center; min-height: 260px; border-radius: 28px; background: var(--on-fill); box-shadow: var(--shadow-sm); }
+  .logo-tile.dark { background: var(--ink); }
+  .logo-tile img { width: 260px; height: auto; }
+  .logo-tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  .dl { margin-top: 22px; display: flex; gap: 12px; flex-wrap: wrap; }
+  .swatches { display: grid; gap: 12px; }
+  .swatch { display: flex; align-items: center; gap: 16px; width: 100%; padding: 14px; border-radius: 20px; background: var(--surface); box-shadow: var(--shadow-sm); text-align: left; transition: transform .18s; }
+  .swatch:hover { transform: translateX(4px); }
+  .swatch i { width: 54px; height: 54px; border-radius: 14px; flex: none; box-shadow: inset 0 0 0 1px var(--border); }
+  .swatch b { display: block; font-size: 16px; } .swatch span { font-size: 13px; color: var(--muted); font-family: ui-monospace, 'SF Mono', Menlo, monospace; }
+  .swatch em { margin-left: auto; font-style: normal; font-size: 13px; font-weight: 700; color: var(--accent-text); }
+  .type-card { margin-top: 12px; padding: 22px; border-radius: 20px; background: var(--surface); box-shadow: var(--shadow-sm); }
+  .type-card p:first-child { font-size: 40px; font-weight: 600; letter-spacing: -0.02em; line-height: 1; }
+  .contact-grid { display: grid; grid-template-columns: 1fr 1.3fr; gap: 60px; align-items: start; }
+  .channels { margin-top: 34px; display: grid; gap: 14px; }
+  .channel { display: flex; gap: 18px; align-items: center; padding: 22px; border-radius: 24px; background: var(--surface); }
+  .channel b { display: block; font-size: 18px; } .channel div span { font-size: 15px; color: var(--muted); }
+  .form-card { padding: 44px; border-radius: var(--r-lg); background: var(--surface); box-shadow: var(--shadow); }
+  .form-card h3 { font-size: 28px; }
+  .form-card .form { margin-top: 26px; }
+  .sent { display: none; text-align: center; padding: 40px 10px; }
+  .sent .ico { margin: 0 auto 20px; width: 64px; height: 64px; }
+  .form-card.done .form { display: none; } .form-card.done .sent { display: block; }
+  @media (max-width: 1180px) { .press-grid, .contact-grid { grid-template-columns: 1fr; } }
+  @media (max-width: 920px) { .role > button { grid-template-columns: 1fr 24px; } .role .pill, .role .meta { display: none; } .role.open .detail { grid-template-columns: 1fr; } .logo-tiles { grid-template-columns: 1fr; } .form-card { padding: 28px; } }
+</style>
+<style>
+  :root { --mono: 'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, monospace; --t-ok: oklch(0.82 0.14 158); --t-high: oklch(0.76 0.15 32); --t-low: oklch(0.8 0.1 235); --term: oklch(0.2 0.012 205); }
+  code { font-family: var(--mono); font-size: .9em; }
+</style>
+</head>
+<body data-page="company">
+<div data-slot="nav"></div>
+<div class="glow soft" aria-hidden="true"><i class="g-base"></i><i class="g-lilac"></i><i class="g-violet"></i><i class="g-peri"></i><i class="g-peach"></i><i class="g-mint"></i></div>
+
+<main id="main">
+  <header class="page-head container" data-od-id="company-head" style="padding-bottom:80px">
+    <nav class="crumbs" aria-label="Breadcrumb"><a href="index.html">Home</a><span aria-hidden="true">/</span><span aria-current="page">Company</span></nav>
+    <h1 class="display">Building the Forge We Want to Use</h1>
+    <p class="lead">Join the team, grab our brand assets, or get in touch — everything about Lorx the company lives here.</p>
+    <div class="jump"><a href="#careers" class="btn btn-dark">Careers</a><a href="#press" class="btn btn-ghost">Press kit</a><a href="#contact" class="btn btn-ghost">Contact</a></div>
+  </header>
+
+  <section class="section tint" id="careers" data-od-id="careers">
+    <div class="container">
+      <div class="sec-head"><div><span class="tag on-tint">Careers</span><h2 class="h2" style="margin-top:20px">Work on the tools developers use all day</h2></div><p class="body">We're a small, remote-first team building a forge in Rust, in the open. Here's how we work.</p></div>
+      <div class="grid-4 perks">
+        <div class="card white reveal"><span class="ico"><svg><use href="#i-globe"/></svg></span><h3>Remote-first</h3><p>Work from where you do your best work, with overlap hours that respect time zones.</p></div>
+        <div class="card white reveal"><span class="ico"><svg><use href="#i-users"/></svg></span><h3>Small, senior teams</h3><p>Own a crate end to end, from the design doc to the release.</p></div>
+        <div class="card white reveal"><span class="ico"><svg><use href="#i-github"/></svg></span><h3>Work in the open</h3><p>Most of what we build is public, from design notes to pull requests.</p></div>
+        <div class="card white reveal"><span class="ico"><svg><use href="#i-bolt"/></svg></span><h3>Dogfood everything</h3><p>Lorx is built on Lorx. Every rough edge you hit, you can fix.</p></div>
+      </div>
+
+      <div style="margin-top:80px">
+        <div class="roles-head"><h3 class="h3">Open roles</h3>
+          <div class="chips" role="group" aria-label="Filter by department" data-role-filter>
+            <button aria-pressed="true" data-dept="all">All</button><button aria-pressed="false" data-dept="eng">Engineering</button><button aria-pressed="false" data-dept="design">Design</button><button aria-pressed="false" data-dept="community">Community</button>
+          </div>
+        </div>
+        <div class="roles" data-roles>
+          <div class="role" data-dept="eng"><button aria-expanded="false"><b>Rust Engineer, git hosting</b><span class="meta">Remote · Full-time</span><span class="pill">Engineering</span><svg class="chev"><use href="#i-chev"/></svg></button><div class="detail"><p>Build lorx-server: git smart HTTP and SSH on gix, the API, and the event bus that feeds every other engine. Correctness first, then speed.</p><a href="#contact" class="btn btn-dark" data-apply>Apply</a></div></div>
+          <div class="role" data-dept="eng"><button aria-expanded="false"><b>Rust Engineer, actions engine</b><span class="meta">Remote · Full-time</span><span class="pill">Engineering</span><svg class="chev"><use href="#i-chev"/></svg></button><div class="detail"><p>Own the workflow parser, the job-graph planner and the scheduler — the same code that runs in CI and behind <code>bit run</code>.</p><a href="#contact" class="btn btn-dark" data-apply>Apply</a></div></div>
+          <div class="role" data-dept="eng"><button aria-expanded="false"><b>Systems Engineer, runners &amp; sandboxing</b><span class="meta">Remote · Full-time</span><span class="pill">Engineering</span><svg class="chev"><use href="#i-chev"/></svg></button><div class="detail"><p>Make lorx-runner safe and fast: containers for trusted branches, Firecracker microVMs for forks, and logs that stream in real time.</p><a href="#contact" class="btn btn-dark" data-apply>Apply</a></div></div>
+          <div class="role" data-dept="design"><button aria-expanded="false"><b>Senior Product Designer</b><span class="meta">Remote · Full-time</span><span class="pill">Design</span><svg class="chev"><use href="#i-chev"/></svg></button><div class="detail"><p>Shape how developers read diffs, act on review findings and follow a run — in the web app and in the terminal.</p><a href="#contact" class="btn btn-dark" data-apply>Apply</a></div></div>
+          <div class="role" data-dept="community"><button aria-expanded="false"><b>Developer Advocate</b><span class="meta">Remote · Full-time</span><span class="pill">Community</span><svg class="chev"><use href="#i-chev"/></svg></button><div class="detail"><p>Help teams move from other forges, write the guides you wish existed, and bring what you hear straight back to the roadmap.</p><a href="#contact" class="btn btn-dark" data-apply>Apply</a></div></div>
+          <p class="empty" data-empty>No open roles in this team right now — send us a note and we'll keep you in mind.</p>
+        </div>
+        <p class="sample">[Sample roles for this prototype — replace with the live job board feed.]</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="section container" id="press" data-od-id="press">
+    <div class="sec-head"><div><span class="tag">Press kit</span><h2 class="h2" style="margin-top:20px">Brand assets</h2></div><p class="body">Use these when writing about Lorx. Please don't recolour, stretch or redraw the logo.</p></div>
+    <div class="press-grid">
+      <div>
+        <div class="logo-tiles">
+          <div class="logo-tile"><img src="press/lorx-logo.svg" width="180" height="48" alt="Lorx logo on light background" /></div>
+          <div class="logo-tile dark"><img src="press/lorx-mark.svg" width="48" height="48" alt="Lorx mark on dark background" style="width:96px" /></div>
+        </div>
+        <div class="dl"><a href="press/lorx-logo.svg" download class="btn btn-dark"><svg><use href="#i-download"/></svg>Logo (SVG)</a><a href="press/lorx-mark.svg" download class="btn btn-ghost"><svg><use href="#i-download"/></svg>Mark (SVG)</a><a href="../brand-spec.md" download class="btn btn-ghost"><svg><use href="#i-doc"/></svg>Brand spec</a></div>
+      </div>
+      <div>
+        <div class="swatches" data-swatches>
+          <button class="swatch" data-copy="oklch(0.56 0.15 158)"><i style="background: oklch(0.56 0.15 158)"></i><div><b>Lorx green</b><span>oklch(0.56 0.15 158)</span></div><em>Copy</em></button>
+          <button class="swatch" data-copy="oklch(0.235 0 0)"><i style="background: oklch(0.235 0 0)"></i><div><b>Ink</b><span>oklch(0.235 0 0)</span></div><em>Copy</em></button>
+          <button class="swatch" data-copy="oklch(0.972 0.013 165)"><i style="background: oklch(0.972 0.013 165)"></i><div><b>Mint</b><span>oklch(0.972 0.013 165)</span></div><em>Copy</em></button>
+        </div>
+        <div class="type-card"><p>Aa Urbanist</p><p class="small" style="margin-top:10px">One geometric sans for headlines and body. Headlines at weight 560, body at 500.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="section tint" id="contact" data-od-id="contact">
+    <div class="container contact-grid">
+      <div>
+        <span class="tag on-tint">Contact</span>
+        <h2 class="h2" style="margin-top:20px">Talk to a human</h2>
+        <p class="body" style="margin-top:20px">Cloud and self-hosting questions, press enquiries or applications — tell us what you need and the right person will reply.</p>
+        <div class="channels">
+          <div class="channel"><span class="ico"><svg><use href="#i-github"/></svg></span><div><b>Issues &amp; discussions</b><span>Fastest for bugs and feature ideas</span></div></div>
+          <div class="channel"><span class="ico"><svg><use href="#i-mail"/></svg></span><div><b>Email</b><span>[support email to be confirmed]</span></div></div>
+          <div class="channel"><span class="ico"><svg><use href="#i-pin"/></svg></span><div><b>Office</b><span>[registered address to be confirmed]</span></div></div>
+        </div>
+      </div>
+      <div class="form-card" data-od-id="contact-form">
+        <form class="form" data-validate id="contact-form" novalidate>
+          <h3>Send us a message</h3>
+          <div class="form-row">
+            <div class="field-wrap"><label class="label" for="cf-name">Full name</label><input class="input" id="cf-name" required autocomplete="name" /><p class="err">Enter your name.</p></div>
+            <div class="field-wrap"><label class="label" for="cf-email">Work email</label><input class="input" id="cf-email" type="email" required autocomplete="email" /><p class="err">Enter a valid email address.</p></div>
+          </div>
+          <div class="field-wrap"><label class="label" for="cf-topic">Topic</label><select class="select" id="cf-topic" required><option value="">Choose a topic</option><option value="sales">Lorx Cloud &amp; self-hosting</option><option value="press">Press</option><option value="careers">Careers application</option><option value="other">Something else</option></select><p class="err">Choose a topic.</p></div>
+          <div class="field-wrap"><label class="label" for="cf-msg">Message</label><textarea class="textarea" id="cf-msg" required minlength="20" placeholder="How can we help?"></textarea><p class="err">Tell us a little more (at least 20 characters).</p></div>
+          <label class="check"><input type="checkbox" required id="cf-consent" /> <span>I agree to Lorx contacting me about this request.</span></label>
+          <button class="btn btn-accent btn-lg" type="submit">Send message</button>
+        </form>
+        <div class="sent" role="status"><span class="ico"><svg><use href="#i-check"/></svg></span><h3>Message sent</h3><p class="body" style="margin-top:10px">Thanks — we'll reply to <b data-sent-email></b>.</p><button class="btn btn-ghost" style="margin-top:24px" data-again>Send another</button></div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<div data-slot="footer"></div>
+<script src="js/lorx.js"></script>
+<script>
+  // role filter + expand
+  const chips = [...document.querySelectorAll('[data-role-filter] button')], roles = [...document.querySelectorAll('.role')], empty = document.querySelector('[data-empty]');
+  chips.forEach(c => c.addEventListener('click', () => {
+    chips.forEach(x => x.setAttribute('aria-pressed', x === c));
+    let n = 0; roles.forEach(r => { const show = c.dataset.dept === 'all' || r.dataset.dept === c.dataset.dept; r.hidden = !show; n += show; });
+    empty.style.display = n ? 'none' : 'block';
+  }));
+  roles.forEach(r => r.querySelector('button').addEventListener('click', () => { const o = r.classList.toggle('open'); r.querySelector('button').setAttribute('aria-expanded', o); }));
+  document.querySelectorAll('[data-apply]').forEach(a => a.addEventListener('click', () => {
+    document.getElementById('cf-topic').value = 'careers';
+    document.getElementById('cf-msg').value = `Application: ${a.closest('.role').querySelector('b').textContent}\n\n`;
+  }));
+  // swatches
+  document.querySelectorAll('[data-copy]').forEach(s => s.addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText(s.dataset.copy); lorxToast(`${s.dataset.copy} copied`); } catch { lorxToast(s.dataset.copy); }
+  }));
+  // contact success state
+  const cf = document.getElementById('contact-form'), card = cf.closest('.form-card');
+  cf.addEventListener('valid-submit', () => { card.querySelector('[data-sent-email]').textContent = document.getElementById('cf-email').value.trim(); card.classList.add('done'); cf.reset(); });
+  card.querySelector('[data-again]').addEventListener('click', () => card.classList.remove('done'));
+</script>
+</body>
+</html>

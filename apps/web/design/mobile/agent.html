@@ -1,0 +1,223 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>Session 7f3b · Lorx</title>
+<script>(function(){try{var q=new URLSearchParams(location.search).get("theme"),t=(q==="dark"||q==="light")?q:localStorage.getItem("lorx-theme");if(t!=="dark"&&t!=="light")t=matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light";document.documentElement.dataset.theme=t}catch(e){}})()</script>
+<meta name="color-scheme" content="light dark" />
+<link rel="stylesheet" href="mobile.css" />
+<style>
+  .ah { padding: 4px 20px 0; }
+  .lpill { display: inline-flex; align-items: center; gap: 7px; height: 28px; padding: 0 11px; border-radius: 14px; background: var(--fg); color: var(--bg); font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .lpill .dot { background: var(--accent); opacity: 1; animation: pulse 1.3s infinite; }
+  .lpill.paused .dot { animation: none; background: var(--muted); }
+  .lpill.done { background: var(--accent); color: var(--on-fill); }
+  .lpill.done .dot { display: none; }
+  .ah h1 { margin-top: 12px; font-size: 25px; line-height: 1.2; font-weight: 700; letter-spacing: -0.03em; }
+  .ah .meta { display: flex; flex-wrap: wrap; gap: 6px 12px; margin-top: 10px; font-size: 13.5px; color: var(--muted); }
+  .ah .meta span { display: inline-flex; align-items: center; gap: 5px; }
+  .ah .meta svg { width: 14px; height: 14px; }
+  .ah .meta .mono { font-size: 12.5px; }
+  .segwrap { position: sticky; top: 44px; z-index: 30; padding: 10px 16px; background: var(--bar); backdrop-filter: saturate(1.8) blur(20px); -webkit-backdrop-filter: saturate(1.8) blur(20px); }
+  .pane { padding: 4px 16px 0; }
+  .ops { position: relative; }
+  .op { display: grid; grid-template-columns: 30px minmax(0, 1fr) auto; gap: 10px; align-items: start; padding: 9px 0; animation: opin .45s var(--ease) both; }
+  @keyframes opin { from { opacity: 0; transform: translateY(8px); } }
+  .op .ic { width: 30px; height: 30px; border-radius: 9px; background: var(--fill-2); display: grid; place-items: center; position: relative; }
+  .op .ic svg { width: 16px; height: 16px; }
+  .op:not(:last-child) .ic::after { content: ''; position: absolute; top: 34px; left: 14px; width: 1.5px; height: calc(100% + 2px); background: var(--line); }
+  .op .v { font: 600 12px var(--mono); text-transform: lowercase; color: var(--muted); letter-spacing: .02em; }
+  .op .w { font-size: 14.5px; line-height: 1.4; margin-top: 1px; overflow-wrap: anywhere; }
+  .op .w code { font-size: 13px; }
+  .op .w .ok { color: var(--accent-text); font-weight: 600; }
+  .op .t { font: 400 12px var(--mono); color: var(--muted); padding-top: 2px; }
+  .op .out { margin-top: 6px; }
+  .op.think .ic { background: none; box-shadow: inset 0 0 0 1.5px var(--line); }
+  .op.think .w { color: var(--muted); font-style: italic; }
+  .typing { display: inline-flex; gap: 4px; padding: 12px 0 4px 40px; }
+  .typing i { width: 6px; height: 6px; border-radius: 50%; background: var(--muted); animation: bob 1.1s infinite; }
+  .typing i:nth-child(2) { animation-delay: .15s; } .typing i:nth-child(3) { animation-delay: .3s; }
+  @keyframes bob { 0%, 60%, 100% { transform: none; opacity: .4; } 30% { transform: translateY(-4px); opacity: 1; } }
+  .approve { margin-top: 14px; padding: 16px; border-radius: 22px; background: var(--surface); box-shadow: 0 0 0 1.5px var(--fg), 0 16px 40px -20px oklch(0 0 0 / .35); animation: opin .5s var(--ease) both; }
+  .approve .k { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; color: var(--muted); }
+  .approve .k svg { width: 16px; height: 16px; color: var(--fg); }
+  .approve h3 { margin-top: 8px; font-size: 18px; font-weight: 650; letter-spacing: -0.02em; line-height: 1.3; }
+  .approve ul { list-style: none; display: grid; gap: 6px; margin-top: 12px; font-size: 14.5px; color: var(--ink-2); }
+  .approve li { display: flex; gap: 8px; align-items: center; }
+  .approve li svg { width: 16px; height: 16px; color: var(--muted); }
+  .approve .acts { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 16px; }
+  .file { display: flex; align-items: center; gap: 10px; }
+  .file .tx b { font: 500 13.5px var(--mono); }
+  .snap { display: grid; grid-template-columns: 36px minmax(0, 1fr) auto; gap: 12px; align-items: center; }
+  .snap .n { width: 36px; height: 36px; border-radius: 10px; background: var(--fill-2); display: grid; place-items: center; font: 600 12.5px var(--mono); }
+  .snap.cur .n { background: var(--fg); color: var(--bg); }
+  .dock { gap: 8px; }
+  .dock .btn { padding: 0 14px; font-size: 15.5px; white-space: nowrap; }
+  .dock .btn svg { width: 18px; height: 18px; }
+  .term .p { color: oklch(0.8 0.14 158); }
+</style>
+</head>
+<body data-parent="home.html">
+<main class="view">
+  <header class="nav"><div class="nav-bar">
+    <button class="nbtn back" data-back>${d-chev-r}Back</button>
+    <span class="title">Session 7f3b</span><span class="sp"></span>
+    <button class="nbtn" data-sheet-open="more" aria-label="More">${d-dots}</button>
+  </div></header>
+  <div class="large ah">
+    <span class="lpill" data-live><span class="dot"></span><span data-lt>Live · 12:04</span></span>
+    <h1>Fix LX-127: planner ignores needs: on matrix jobs</h1>
+    <p class="meta"><span>${d-agent}agent 7f3b</span><span>${i-branch}<span class="mono">fix/lx-127</span></span><span>${i-runner}<span class="mono">sandbox · warm/ubuntu-24.04</span></span><span>started by <b style="color:var(--fg);font-weight:600">&nbsp;you</b></span></p>
+  </div>
+  <div class="segwrap"><div class="seg" data-seg="ag"><button data-pane="live" aria-selected="true">Live</button><button data-pane="changes">Changes <span class="muted">4</span></button><button data-pane="snaps">Snapshots <span class="muted" data-sc>3</span></button></div></div>
+
+  <div class="pane" data-pane-of="ag" data-pane-id="live">
+    <div class="ops" data-ops></div>
+    <div class="typing" data-typing aria-label="Working"><i></i><i></i><i></i></div>
+    <div data-approve></div>
+    <div style="height:10px"></div>
+  </div>
+
+  <div class="pane" data-pane-of="ag" data-pane-id="changes" hidden>
+    <div class="group" style="margin-top:6px">
+      <a class="cell file" href="code.html?path=crates/lorx-actions/src/planner.rs"><span class="ic">${d-file}</span><span class="tx"><b>crates/lorx-actions/src/planner.rs</b><small class="mono">+21 −6</small></span>${d-chev-r:chev}</a>
+      <div class="cell file"><span class="ic">${d-file}</span><span class="tx"><b>crates/lorx-actions/src/matrix.rs</b><small class="mono">+9 −2</small></span></div>
+      <div class="cell file"><span class="ic">${d-file}</span><span class="tx"><b>crates/lorx-actions/tests/matrix_needs.rs</b><small class="mono">+34 −0 · new</small></span></div>
+      <div class="cell file"><span class="ic">${d-file}</span><span class="tx"><b>docs/actions/matrix.md</b><small class="mono">+4 −1</small></span></div>
+    </div>
+    <p style="font-size:13px;color:var(--muted);margin:12px 4px 0;line-height:1.45">Nothing is pushed until you approve. The branch lives in the sandbox and in snapshot s3.</p>
+  </div>
+
+  <div class="pane" data-pane-of="ag" data-pane-id="snaps" hidden>
+    <div class="group" style="margin-top:6px" data-snaps></div>
+    <p style="font-size:13px;color:var(--muted);margin:12px 4px 0;line-height:1.45">A snapshot saves the sandbox’s files and processes. Restoring one rewinds the session to that point.</p>
+  </div>
+</main>
+
+<div class="dock" data-dock>
+  <button class="btn btn-soft" data-pause>${m-pause}<span>Pause</span></button>
+  <button class="btn btn-soft" data-sheet-open="takeover">${m-hand}Take over</button>
+  <button class="btn btn-soft" data-sheet-open="stop" style="flex:0 0 50px;padding:0" aria-label="Stop">${d-stop}</button>
+</div>
+
+<div class="sheet" id="takeover">
+  <div class="sh-h"><h3>Take over</h3><button class="xbtn" data-sheet-close aria-label="Close">${d-x}</button></div>
+  <div class="sh-b">
+    <p style="font-size:15px;color:var(--ink-2);line-height:1.5">The agent pauses and the sandbox is yours. Attach from your machine and it picks up from wherever you leave it.</p>
+    <div class="term" style="margin-top:14px;display:flex;gap:10px;align-items:center"><span style="flex:1"><span class="d">$</span> bit session attach 7f3b</span><button data-copy-attach aria-label="Copy" style="color:inherit">${d-copy}</button></div>
+    <button class="btn btn-ink btn-block" style="margin-top:16px" data-takeover>Pause the agent and copy</button>
+  </div>
+</div>
+
+<div class="sheet" id="stop">
+  <div class="sh-b" style="text-align:center;padding-top:10px">
+    <h3 style="font-size:19px;font-weight:650">Stop session 7f3b?</h3>
+    <p class="muted" style="font-size:14.5px;margin:6px 0 20px">The sandbox shuts down. Snapshots are kept for 7 days, so you can restore it.</p>
+    <button class="btn btn-block" style="background:var(--bad);color:var(--on-fill)" data-stop>Stop session</button>
+    <button class="btn btn-soft btn-block" style="margin-top:10px" data-sheet-close>Keep it running</button>
+  </div>
+</div>
+
+<div class="sheet" id="more">
+  <div class="sh-h"><h3>Session 7f3b</h3><button class="xbtn" data-sheet-close aria-label="Close">${d-x}</button></div>
+  <div class="sh-b">
+    <a class="opt" href="issue.html?id=LX-127">${s-rev}<span class="tx"><b>Open LX-127</b><small>Planner ignores needs: on matrix jobs</small></span></a>
+    <button class="opt" data-toast-msg="Session log copied" data-toast-icon="d-copy">${d-copy}<span class="tx"><b>Copy the op log</b></span></button>
+    <button class="opt" data-replay>${d-rerun}<span class="tx"><b>Replay from the start</b><small>Watch the session again</small></span></button>
+  </div>
+</div>
+
+<div class="sheet" id="changes-ask">
+  <div class="sh-h"><h3>Ask for changes</h3><button class="xbtn" data-sheet-close aria-label="Close">${d-x}</button></div>
+  <div class="sh-b">
+    <textarea data-ask placeholder="Also cover a matrix with include: entries" style="display:block;width:100%;min-height:110px;padding:12px 14px;border-radius:14px;background:var(--fill);font-size:16px;line-height:1.45;resize:none;outline:none" aria-label="What should change"></textarea>
+    <button class="btn btn-ink btn-block" style="margin-top:14px" data-ask-send>Send to the agent</button>
+  </div>
+</div>
+
+<script src="mobile.js"></script>
+<script>
+(() => {
+  const { $, $$, esc, I, toast, closeSheet, haptic, ss } = M;
+  const OPS = [
+    ['read', 'i-eye', 'Read <code>LX-127</code> and the failing example in it', '0:02'],
+    ['search', 'i-search', '<code>expand_matrix</code> across the workspace, 3 hits', '0:09'],
+    ['read', 'i-eye', '<code>crates/lorx-actions/src/matrix.rs</code>', '0:14'],
+    ['think', 'd-sparkle', 'needs: is resolved before the matrix is expanded, so each expanded job loses its edges.', '0:31', 1],
+    ['run', 'i-terminal', '<code>cargo nextest run -p lorx-actions</code>', '0:48', 0, '<span class="d">     Summary</span> 46 passed, <span class="e">1 failed</span>'],
+    ['snapshot', 'd-history', 's1 · before any edits', '1:02'],
+    ['edit', 'd-edit', '<code>matrix.rs</code> expand before resolving needs <span class="mono" style="font-size:12px;color:var(--muted)">+9 −2</span>', '2:40'],
+    ['edit', 'd-edit', '<code>planner.rs</code> carry edges to every expanded job <span class="mono" style="font-size:12px;color:var(--muted)">+21 −6</span>', '4:15'],
+    ['write', 'd-file', '<code>tests/matrix_needs.rs</code> three cases, one per matrix shape', '6:02'],
+    ['run', 'i-terminal', '<code>cargo nextest run -p lorx-actions</code>', '7:30', 0, '<span class="d">     Summary</span> <span class="p">50 passed</span>, 0 failed in 8.1s'],
+    ['snapshot', 'd-history', 's2 · tests pass', '7:41'],
+    ['run', 'i-terminal', '<code>cargo clippy -- -D warnings</code>', '8:55', 0, '<span class="d">    Finished</span> 0 warnings'],
+    ['edit', 'd-edit', '<code>docs/actions/matrix.md</code> say that needs: applies to every leg', '10:20'],
+    ['snapshot', 'd-history', 's3 · ready to push', '11:48'],
+  ];
+  const START = 9;
+  let S = ss.get('lorx-m-agent', null) || { shown: START, approved: false, stopped: false, paused: false, t0: Date.now() - 724000 };
+  const save = () => ss.set('lorx-m-agent', S);
+  const opHTML = ([v, ic, w, t, think, out]) => `<div class="op${think ? ' think' : ''}"><span class="ic">${I(ic)}</span><div><span class="v">${v}</span><p class="w">${w}</p>${out ? `<div class="term out">${out}</div>` : ''}</div><span class="t">${t}</span></div>`;
+  const DONE_OPS = [['push', 'i-commit', '<code>fix/lx-127</code> 3 commits, signed', 'now'], ['open', 'i-cr', '<b>#48</b> Honour needs: on matrix jobs · review requested from you', 'now']];
+
+  const paint = () => {
+    const shown = OPS.slice(0, S.shown);
+    $('[data-ops]').innerHTML = shown.map(opHTML).join('') + (S.approved ? DONE_OPS.map(opHTML).join('') : '') + (S.stopped ? opHTML(['stop', 'd-stop', 'Stopped by you. Sandbox shut down, snapshots kept.', 'now']) : '');
+    const ready = S.shown >= OPS.length;
+    $('[data-typing]').hidden = ready || S.paused || S.stopped;
+    $('[data-approve]').innerHTML = ready && !S.approved && !S.stopped ? `<div class="approve"><p class="k">${I('m-hand')}Waiting for you</p><h3>Push fix/lx-127 and open a change request</h3>
+      <ul><li>${I('d-file')}4 files, +68 −9</li><li>${I('d-okc')}50 tests pass in the sandbox</li><li>${I('i-shield')}No secrets read, no network after setup</li></ul>
+      <div class="acts"><button class="btn btn-soft btn-sm" data-sheet-open="changes-ask">Ask for changes</button><button class="btn btn-accent btn-sm" data-approve-go>Approve</button></div></div>` : '';
+    const lv = $('[data-live]');
+    lv.className = `lpill${S.paused ? ' paused' : ''}${S.approved || S.stopped ? ' done' : ''}`;
+    $('[data-sc]').textContent = OPS.slice(0, S.shown).filter(o => o[0] === 'snapshot').length;
+    const snaps = OPS.slice(0, S.shown).filter(o => o[0] === 'snapshot');
+    $('[data-snaps]').innerHTML = snaps.map((o, i) => `<div class="cell snap${i === snaps.length - 1 ? ' cur' : ''}"><span class="n">s${i + 1}</span><span class="tx"><b>${o[2].split(' · ')[1]}</b><small class="mono">at ${o[3]}</small></span>${i === snaps.length - 1 ? '<span class="val">current</span>' : `<button class="btn btn-soft btn-sm" data-restore="${i + 1}">Restore</button>`}</div>`).join('');
+    $('[data-dock]').hidden = S.approved || S.stopped;
+    M.view.classList.toggle('with-dock', !(S.approved || S.stopped));
+    if (S.approved || S.stopped) M.view.classList.add('no-tabs');
+    $('[data-pause] span').textContent = S.paused ? 'Resume' : 'Pause';
+    $('[data-pause]').firstElementChild.outerHTML = I(S.paused ? 'i-play' : 'm-pause');
+  };
+  const clock = () => {
+    if (S.approved || S.stopped) { $('[data-lt]').textContent = S.approved ? 'Done · opened #48' : 'Stopped'; return; }
+    const s = Math.floor((Date.now() - S.t0) / 1000);
+    $('[data-lt]').textContent = `${S.paused ? 'Paused' : 'Live'} · ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+  };
+  paint(); clock();
+  setInterval(clock, 1000);
+  let step;
+  const run = () => { clearInterval(step); step = setInterval(() => {
+    if (S.paused || S.stopped || S.approved) return;
+    if (S.shown < OPS.length) { S.shown++; save(); paint(); const last = $$('.op').pop(); last && last.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); if (S.shown === OPS.length) { haptic(14); toast('Session 7f3b is waiting for your approval', 'm-hand'); } }
+    else clearInterval(step);
+  }, 2600); };
+  if (S.extra) OPS.push(...S.extra);
+  paint();
+  run();
+
+  document.addEventListener('click', e => {
+    if (e.target.closest('[data-approve-go]')) {
+      const b = e.target.closest('[data-approve-go]'); b.disabled = true; b.textContent = 'Pushing…';
+      setTimeout(() => { S.approved = true; save(); paint(); clock(); haptic(20); toast('Pushed fix/lx-127 and opened #48', 'i-cr'); M.view.scrollTo({ top: M.view.scrollHeight, behavior: 'smooth' }); }, 900);
+      return;
+    }
+    if (e.target.closest('[data-pause]')) { S.paused = !S.paused; save(); paint(); clock(); haptic(8); toast(S.paused ? 'Paused. The sandbox stays up.' : 'Resumed', S.paused ? 'm-pause' : 'i-play'); return; }
+    if (e.target.closest('[data-takeover]')) { S.paused = true; save(); paint(); clock(); closeSheet(); navigator.clipboard && navigator.clipboard.writeText('bit session attach 7f3b').catch(() => {}); toast('Paused. Attach command copied.', 'm-hand'); return; }
+    if (e.target.closest('[data-copy-attach]')) { navigator.clipboard && navigator.clipboard.writeText('bit session attach 7f3b').catch(() => {}); toast('Copied', 'd-copy'); return; }
+    if (e.target.closest('[data-stop]')) { S.stopped = true; save(); closeSheet(); paint(); clock(); toast('Session stopped. Snapshots kept for 7 days.', 'd-stop'); return; }
+    const r = e.target.closest('[data-restore]'); if (r) { toast(`Restoring s${r.dataset.restore}. The agent will continue from there.`, 'd-history'); return; }
+    if (e.target.closest('[data-replay]')) { S = { shown: 3, approved: false, stopped: false, paused: false, t0: Date.now() }; save(); location.reload(); return; }
+    if (e.target.closest('[data-ask-send]')) {
+      const v = $('[data-ask]').value.trim(); if (!v) return;
+      const extra = [['you', 'i-chat', esc(v), 'now'], ['think', 'd-sparkle', 'Adding a case for that, then re-running the suite.', 'now', 1], ['edit', 'd-edit', '<code>tests/matrix_needs.rs</code> one more case <span class="mono" style="font-size:12px;color:var(--muted)">+11 −0</span>', 'now'], ['run', 'i-terminal', '<code>cargo nextest run -p lorx-actions</code>', 'now', 0, '<span class="d">     Summary</span> <span class="p">51 passed</span>, 0 failed in 8.4s'], ['snapshot', 'd-history', 's4 · with your change', 'now']];
+      S.extra = [...(S.extra || []), ...extra]; OPS.push(...extra); save();
+      $('[data-ask]').value = ''; closeSheet(); paint(); run(); toast('Sent. The agent is on it.', 'i-chat');
+    }
+  });
+})();
+</script>
+</body>
+</html>

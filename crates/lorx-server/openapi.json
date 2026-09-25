@@ -2732,6 +2732,100 @@
         }
       }
     },
+    "/api/v1/repos/{owner}/{repo}/crs/{number}/merge": {
+      "post": {
+        "tags": [
+          "change_requests"
+        ],
+        "summary": "Merges a change request into its base.",
+        "operationId": "merge",
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "repo",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "number",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MergeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Merged"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`conflicts` (with the files), `draft`, `change_request_closed`, `moved`, `nothing_to_merge`, `unrelated`, `rebase_conflicts`, `refused` (a branch rule), `branch_missing`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/repos/{owner}/{repo}/crs/{number}/reopen": {
       "post": {
         "tags": [
@@ -6201,6 +6295,43 @@
           }
         }
       },
+      "MergeRequest": {
+        "type": "object",
+        "required": [
+          "method"
+        ],
+        "properties": {
+          "commit_message": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "For `merge` and `squash`: the rest of the message."
+          },
+          "commit_title": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "For `merge` and `squash`: the commit's title (a default names the request)."
+          },
+          "delete_branch": {
+            "type": "boolean",
+            "description": "Delete the head branch after merging."
+          },
+          "head_sha": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The head the caller saw: refused if it has moved since."
+          },
+          "method": {
+            "type": "string",
+            "description": "`merge`, `squash` or `rebase`"
+          }
+        }
+      },
       "MergeableOut": {
         "type": "object",
         "required": [
@@ -6225,6 +6356,26 @@
           "state": {
             "type": "string",
             "description": "`unknown` (being worked out), `clean`, `conflicts` or `unrelated`."
+          }
+        }
+      },
+      "Merged": {
+        "type": "object",
+        "required": [
+          "merge_sha",
+          "method",
+          "branch_deleted"
+        ],
+        "properties": {
+          "branch_deleted": {
+            "type": "boolean"
+          },
+          "merge_sha": {
+            "type": "string",
+            "description": "The base's new tip."
+          },
+          "method": {
+            "type": "string"
           }
         }
       },

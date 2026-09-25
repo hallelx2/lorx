@@ -1,0 +1,203 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>lorx settings · Lorx</title>
+<script>(function(){try{var q=new URLSearchParams(location.search).get("theme"),t=(q==="dark"||q==="light")?q:localStorage.getItem("lorx-theme");if(t!=="dark"&&t!=="light")t=matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light";document.documentElement.dataset.theme=t}catch(e){}})()</script>
+<meta name="color-scheme" content="light dark" />
+<link rel="stylesheet" href="css/lorx.css" />
+<link rel="stylesheet" href="css/app.css" />
+<style>
+  .org-h { display: flex; align-items: center; gap: 14px; margin-bottom: 26px; }
+  .org-h .av { width: 48px; height: 48px; border-radius: 14px; display: grid; place-items: center; background: var(--fg); color: var(--bg); }
+  .org-h .av svg { width: 30px; height: 30px; }
+  .org-h b { display: block; font-size: 18px; font-weight: 650; }
+  .org-h span { font-size: 13.5px; color: var(--muted); }
+  .org-h .r { margin-left: auto; }
+  .panel-sec[hidden] { display: none; }
+  .fgrid { display: grid; gap: 16px; padding: 20px; }
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  .who-c { display: flex; align-items: center; gap: 12px; }
+  .who-c img, .who-c .ph-av { width: 34px; height: 34px; border-radius: 50%; object-fit: cover; flex: none; }
+  .who-c .ph-av { display: grid; place-items: center; background: var(--tint-2); color: var(--ink-2); }
+  .who-c .ph-av svg { width: 16px; height: 16px; }
+  .who-c b { display: block; font-size: 14.5px; font-weight: 600; }
+  .who-c small { display: block; font-size: 12.5px; color: var(--muted); }
+  .tbl td.acts { width: 1%; white-space: nowrap; }
+  .role-sel { width: 120px; height: 34px; font-size: 13px; }
+  .mfa { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; }
+  .mfa.no { color: var(--bad); font-weight: 600; }
+  .providers { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+  .providers label { display: grid; gap: 4px; padding: 14px; border-radius: 14px; box-shadow: inset 0 0 0 1px var(--line); cursor: pointer; font-size: 14px; font-weight: 600; }
+  .providers label small { font-weight: 400; font-size: 12.5px; color: var(--muted); }
+  .providers label:has(input:checked) { box-shadow: inset 0 0 0 1.5px var(--fg); }
+  .providers input { position: absolute; opacity: 0; pointer-events: none; }
+  .providers label:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .copyrow { display: flex; gap: 8px; }
+  .copyrow .inp { flex: 1; }
+  .test { display: flex; align-items: center; gap: 10px; padding: 12px 14px; border-radius: 12px; background: var(--sub); font-size: 13.5px; }
+  .test svg { width: 16px; height: 16px; flex: none; }
+  .test.ok svg { color: var(--accent-text); } .test.bad svg { color: var(--bad); }
+  .dns { display: grid; grid-template-columns: 70px minmax(0, 1fr) auto; gap: 10px; align-items: center; padding: 12px 14px; border-radius: 12px; background: var(--sub); font: 400 12.5px var(--mono); }
+  .dns span:first-child { color: var(--muted); font-family: var(--font); font-size: 12.5px; }
+  .dns code { overflow-wrap: anywhere; }
+  .audit-row { display: grid; grid-template-columns: 30px minmax(0, 1fr) 140px 100px; gap: 12px; align-items: center; padding: 11px 20px; font-size: 13.5px; }
+  .audit-row img, .audit-row .ph-av { width: 26px; height: 26px; border-radius: 50%; object-fit: cover; }
+  .audit-row .ph-av { display: grid; place-items: center; background: var(--tint-2); }
+  .audit-row .ph-av svg { width: 13px; height: 13px; }
+  .audit-row code { font-size: 12.5px; }
+  .audit-row .act { font: 500 12px var(--mono); color: var(--muted); }
+  .audit-row time { font-size: 12.5px; color: var(--muted); text-align: right; }
+  @media (max-width: 980px) { .two { grid-template-columns: 1fr; } .providers { grid-template-columns: 1fr 1fr; } .audit-row { grid-template-columns: 30px minmax(0, 1fr) 80px; } .audit-row .act { display: none; } .hide-m { display: none; } }
+</style>
+</head>
+<body class="app" data-page="app" data-nav="">
+<div data-slot="appbar"></div>
+
+<main id="main" class="wrap page">
+  <div class="org-h" data-od-id="org-settings-header"><span class="av"><svg><use href="#d-mark"/></svg></span><div><b>lorx</b><span>Organisation settings · you are an owner</span></div><a href="org.html" class="btn btn-ghost btn-s r">View organisation</a></div>
+
+  <div class="split-l">
+    <nav class="snav sticky" aria-label="Organisation settings">
+      <div class="grp">Organisation</div>
+      <a href="#general" data-p="general"><svg><use href="#d-gear"/></svg>General</a>
+      <a href="#members" data-p="members"><svg><use href="#i-users"/></svg>Members<span class="n">9</span></a>
+      <a href="#sso" data-p="sso"><svg><use href="#d-shield"/></svg>Single sign-on</a>
+      <a href="#policies" data-p="policies"><svg><use href="#d-template"/></svg>Policies</a>
+      <div class="grp">Shared</div>
+      <a href="#secrets" data-p="secrets"><svg><use href="#d-key"/></svg>Organisation secrets</a>
+      <a href="#audit" data-p="audit"><svg><use href="#d-history"/></svg>Audit log</a>
+    </nav>
+
+    <div style="min-width:0">
+      <!-- general -->
+      <section class="panel-sec" id="general" data-od-id="org-general">
+        <div class="ph"><div><h1>General</h1><p>How lorx appears across Lorx.</p></div></div>
+        <form class="box" data-gen novalidate><div class="fgrid">
+          <div class="two"><div class="field"><label for="o-n">Display name</label><input id="o-n" class="inp" value="lorx" /></div><div class="field"><label for="o-h">Handle</label><input id="o-h" class="inp mono" value="lorx" disabled /><span class="hint">Handles can't change once repositories are public.</span></div></div>
+          <div class="field"><label for="o-d">Description</label><input id="o-d" class="inp" value="The people building Lorx and bit." /></div>
+          <div class="two"><div class="field"><label for="o-w">Website</label><input id="o-w" class="inp" value="https://lorx.dev" /></div><div class="field"><label for="o-e">Billing email</label><input id="o-e" class="inp" value="billing@lorx.dev" type="email" /></div></div>
+          <div class="field"><span class="lbl">Verified domain</span><div class="dns"><span>lorx.dev</span><code>verified on Sep 2, 2026</code><span class="lb dot" style="color:var(--accent-text)">verified</span></div><span class="hint">Members with a lorx.dev email get the organisation badge, and emails to that domain can join by invite only.</span></div>
+          <div><button class="btn btn-dark btn-s">Save</button></div>
+        </div></form>
+      </section>
+
+      <!-- members -->
+      <section class="panel-sec" id="members" hidden data-od-id="org-members">
+        <div class="ph"><div><h1>Members</h1><p>Owners manage settings, billing and members. Members get access through teams and repositories.</p></div><div class="acts"><button class="btn btn-dark btn-s" data-invite><svg><use href="#d-user-plus"/></svg>Invite</button></div></div>
+        <section class="box"><div class="set-row"><div><b>Require two-factor sign-in</b><span class="d">Members without it lose access until they turn it on. 1 member would be affected.</span></div><button class="switch" role="switch" aria-checked="false" aria-label="Require two-factor sign-in" data-mfa-req></button></div></section>
+        <section class="box"><div class="box-h">People<span class="count" data-m-n></span><div class="search r" style="flex:none;width:220px;min-width:0"><svg><use href="#i-search"/></svg><input data-mq placeholder="Find a member" aria-label="Find a member" style="height:34px" /></div></div>
+          <table class="tbl"><thead><tr><th>Member</th><th class="hide-m">Two-factor</th><th class="hide-m">Teams</th><th>Role</th><th></th></tr></thead><tbody data-members></tbody></table></section>
+      </section>
+
+      <!-- sso -->
+      <section class="panel-sec" id="sso" hidden data-od-id="org-sso">
+        <div class="ph"><div><h1>Single sign-on</h1><p>Members sign in through your identity provider. Self-hosted Lorx supports the same OIDC and SAML setup.</p></div></div>
+        <form class="box" data-sso novalidate><div class="fgrid">
+          <div class="field"><span class="lbl">Provider</span><div class="providers" role="radiogroup" aria-label="Identity provider">
+            <label><input type="radio" name="idp" value="okta" checked />Okta<small>OIDC or SAML</small></label>
+            <label><input type="radio" name="idp" value="entra" />Microsoft Entra ID<small>OIDC or SAML</small></label>
+            <label><input type="radio" name="idp" value="google" />Google Workspace<small>OIDC</small></label>
+            <label><input type="radio" name="idp" value="other" />Something else<small>Any OIDC or SAML 2.0</small></label>
+          </div></div>
+          <div class="field"><span class="lbl">Protocol</span><div class="seg2" role="tablist" data-proto><button type="button" role="tab" aria-selected="true" data-v="oidc">OIDC</button><button type="button" role="tab" aria-selected="false" data-v="saml">SAML 2.0</button></div></div>
+          <div data-oidc style="display:grid;gap:16px">
+            <div class="field"><label for="s-iss">Issuer URL</label><input id="s-iss" class="inp mono" value="https://lorx.okta.com/oauth2/default" data-iss /><span class="err-t" data-iss-err hidden>Use the https:// issuer from your provider.</span></div>
+            <div class="two"><div class="field"><label for="s-cid">Client ID</label><input id="s-cid" class="inp mono" value="0oa9x2lorxclient7" /></div><div class="field"><label for="s-cs">Client secret</label><input id="s-cs" class="inp mono" type="password" value="stored-secret-value" /></div></div>
+          </div>
+          <div data-saml hidden style="display:grid;gap:16px">
+            <div class="field"><label for="s-meta">Metadata URL</label><input id="s-meta" class="inp mono" placeholder="https://idp.example.com/metadata.xml" /></div>
+          </div>
+          <div class="field"><span class="lbl">Give your provider these</span>
+            <div class="copyrow"><input class="inp mono" readonly value="https://lorx.dev/orgs/lorx/sso/callback" data-cb aria-label="Redirect URL" /><button type="button" class="btn btn-ghost btn-s" data-copy-from="[data-cb]">Copy</button></div></div>
+          <div class="test" data-test><svg><use href="#d-wait"/></svg><span>Not tested yet. Testing signs you in once through the provider without changing anything.</span></div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="btn btn-ghost btn-s" data-test-btn>Test sign-in</button><button class="btn btn-dark btn-s">Save</button></div>
+        </div></form>
+        <section class="box">
+          <div class="set-row"><div><b>Require single sign-on</b><span class="d">After this, members can only reach lorx by signing in through your provider. Owners keep a recovery path.</span></div><button class="switch" role="switch" aria-checked="false" aria-label="Require single sign-on" data-require-sso></button></div>
+          <div class="set-row" style="border-top:1px solid var(--line)"><div><b>Provisioning with SCIM</b><span class="d">Your provider adds and removes members and team membership automatically.</span></div><button class="btn btn-ghost btn-xs" data-scim>Create SCIM token</button></div>
+        </section>
+      </section>
+
+      <!-- policies -->
+      <section class="panel-sec" id="policies" hidden data-od-id="org-policies">
+        <div class="ph"><div><h1>Policies</h1><p>Rules every repository in lorx follows. Repositories can be stricter, never looser.</p></div></div>
+        <section class="box">
+          <div class="set-row"><div><b>Base role for members</b><span class="d">What every member gets on every repository.</span></div><select class="sel" style="width:140px" aria-label="Base role"><option>No access</option><option selected>Read</option><option>Write</option></select></div>
+          <div class="set-row" style="border-top:1px solid var(--line)"><div><b>Who can create repositories</b></div><select class="sel" style="width:170px" aria-label="Who can create repositories"><option>Owners</option><option selected>Owners and maintainers</option><option>All members</option></select></div>
+          <div class="set-row" style="border-top:1px solid var(--line)"><div><b>Protect the default branch in new repositories</b><span class="d">Change request, passing checks and 1 approval.</span></div><button class="switch" role="switch" aria-checked="true" aria-label="Protect default branch"></button></div>
+          <div class="set-row" style="border-top:1px solid var(--line)"><div><b>Require lorx review</b><span class="d">Uses the shared rules in lorx/review-rules, plus each repository's own.</span></div><button class="switch" role="switch" aria-checked="true" aria-label="Require lorx review"></button></div>
+          <div class="set-row" style="border-top:1px solid var(--line)"><div><b>Shared workflow templates</b><span class="d">Templates from lorx/templates show first when someone sets up ci.</span></div><a href="workflows.html#templates" class="btn btn-ghost btn-xs">Manage</a></div>
+          <div class="set-row" style="border-top:1px solid var(--line)"><div><b>Allow agents</b><span class="d">Repositories can create agent tokens. Agent changes always need a human approval.</span></div><button class="switch" role="switch" aria-checked="true" aria-label="Allow agents"></button></div>
+          <div class="set-row" style="border-top:1px solid var(--line)"><div><b>Review model</b><span class="d">The model lorx review uses unless a repository sets its own.</span></div><select class="sel" style="width:200px" aria-label="Review model"><option>Default for this server</option><option>Anthropic · org key</option><option>Local · ollama</option></select></div>
+        </section>
+      </section>
+
+      <!-- org secrets -->
+      <section class="panel-sec" id="secrets" hidden data-od-id="org-secrets">
+        <div class="ph"><div><h1>Organisation secrets</h1><p>Shared by repositories you choose. Each repository sees them next to its own.</p></div><div class="acts"><button class="btn btn-dark btn-s" data-toast="Add a secret, then pick the repositories and jobs that can read it."><svg><use href="#d-plus"/></svg>New secret</button></div></div>
+        <section class="box"><table class="tbl"><thead><tr><th>Name</th><th>Repositories</th><th class="hide-m">Updated</th><th></th></tr></thead><tbody>
+          <tr><td><code style="font-weight:600;font-size:13.5px">SIGNING_KEY</code></td><td style="font-size:13px;color:var(--muted)">lorx, docs · jobs named <b style="color:var(--ink-2)">release</b> on <b style="color:var(--ink-2)">main</b></td><td class="hide-m" style="font-size:13px;color:var(--muted)">3 weeks ago</td><td class="acts"><button class="btn btn-ghost btn-xs" data-toast="Rotated SIGNING_KEY for both repositories.">Rotate</button></td></tr>
+          <tr><td><code style="font-weight:600;font-size:13.5px">SENTRY_DSN</code></td><td style="font-size:13px;color:var(--muted)">All 9 repositories · all jobs</td><td class="hide-m" style="font-size:13px;color:var(--muted)">2 months ago</td><td class="acts"><button class="btn btn-ghost btn-xs" data-toast="Rotated SENTRY_DSN.">Rotate</button></td></tr>
+          <tr><td><code style="font-weight:600;font-size:13.5px">ANTHROPIC_API_KEY</code></td><td style="font-size:13px;color:var(--muted)">lorx review only</td><td class="hide-m" style="font-size:13px;color:var(--muted)">1 month ago</td><td class="acts"><button class="btn btn-ghost btn-xs" data-toast="Rotated ANTHROPIC_API_KEY. Reviews in progress finish on the old key.">Rotate</button></td></tr>
+        </tbody></table></section>
+      </section>
+
+      <!-- audit -->
+      <section class="panel-sec" id="audit" hidden data-od-id="org-audit">
+        <div class="ph"><div><h1>Audit log</h1><p>Everything that changed access, settings, secrets or rules. Kept for 1 year.</p></div><div class="acts"><button class="btn btn-ghost btn-s" data-toast="Exporting the last 90 days as JSON Lines."><svg><use href="#d-download"/></svg>Export</button></div></div>
+        <div class="toolbar"><div class="search"><svg><use href="#i-search"/></svg><input data-aq placeholder="Filter by person, action or repository" aria-label="Filter audit log" /></div>
+          <div class="seg2" role="tablist" aria-label="Kind" data-ak><button role="tab" aria-selected="true" data-k="">All</button><button role="tab" aria-selected="false" data-k="access">Access</button><button role="tab" aria-selected="false" data-k="secrets">Secrets</button><button role="tab" aria-selected="false" data-k="rules">Rules</button></div></div>
+        <section class="box rows" data-audit></section>
+      </section>
+    </div>
+  </div>
+</main>
+
+<script src="js/lorx.js"></script>
+<script src="js/app.js"></script>
+<script>
+(() => {
+  const { $, $$, esc, I, toast } = LorxApp;
+  const P = n => `../assets/people/${n}.jpg`;
+  const show = id => { if (!['general', 'members', 'sso', 'policies', 'secrets', 'audit'].includes(id)) id = 'general'; $$('.panel-sec').forEach(s => s.hidden = s.id !== id); $$('[data-p]').forEach(a => a.dataset.p === id ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current')); scrollTo({ top: 0 }); };
+  addEventListener('hashchange', () => show(location.hash.slice(1))); show(location.hash.slice(1));
+  document.addEventListener('click', e => { const a = e.target.closest('[data-p]'); if (a) { e.preventDefault(); history.replaceState(null, '', '#' + a.dataset.p); show(a.dataset.p); } const t = e.target.closest('[data-toast]'); if (t) toast(t.dataset.toast); });
+  $('[data-gen]').addEventListener('submit', e => { e.preventDefault(); toast('Saved.'); });
+
+  // members
+  const M = [['hallelx2', 'Halleluyah Oludele', 'men-32', 'Owner', 1, 'lorx-core'], ['anna', 'Anna Kowalski', 'women-68', 'Owner', 1, 'lorx-core'], ['abrar', 'Abrar Hossain', 'men-75', 'Member', 1, 'lorx-core'], ['tomi', 'Tomi Adeyemi', 'women-21', 'Member', 1, 'runner-crew'], ['tobi', 'Tobi Bakare', 'men-11', 'Member', 1, 'lorx-core'], ['aliva', 'Aliva Rahman', 'women-44', 'Member', 1, 'design'], ['kemi', 'Kemi Alade', 'women-65', 'Member', 0, 'runner-crew'], ['dayo', 'Dayo Bello', 'men-46', 'Member', 1, 'design'], ['zara', 'Zara Ahmed', 'women-79', 'Member', 1, 'lorx-core']];
+  const renderM = () => { const q = $('[data-mq]').value.trim().toLowerCase();
+    $('[data-members]').innerHTML = M.filter(m => !q || (m[0] + m[1]).toLowerCase().includes(q)).map(([u, n, a, r, mfa, t]) => `<tr><td><div class="who-c"><img src="${P(a)}" alt="" /><div><b>${esc(u)}${u === 'hallelx2' ? ' <span class="lb" style="margin-left:4px">You</span>' : ''}</b><small>${esc(n)}</small></div></div></td>
+      <td class="hide-m"><span class="mfa ${mfa ? '' : 'no'}">${mfa ? 'On' : 'Off'}</span></td><td class="hide-m" style="font-size:13px;color:var(--muted)">${esc(t)}</td>
+      <td class="acts"><select class="sel role-sel" aria-label="Role for ${esc(u)}" data-role ${u === 'hallelx2' ? 'disabled' : ''}><option${r === 'Owner' ? ' selected' : ''}>Owner</option><option${r === 'Member' ? ' selected' : ''}>Member</option></select></td>
+      <td class="acts">${u === 'hallelx2' ? '' : `<button class="icon-btn sm" aria-label="Remove ${esc(u)}" data-rm="${esc(u)}">${I('d-x')}</button>`}</td></tr>`).join(''); $('[data-m-n]').textContent = M.length; };
+  $('[data-mq]').addEventListener('input', renderM);
+  document.addEventListener('change', e => { const r = e.target.closest('[data-role]'); if (r) toast(`${r.getAttribute('aria-label').replace('Role for ', '')} is now ${r.value === 'Owner' ? 'an owner' : 'a member'}.`); });
+  document.addEventListener('click', e => { const rm = e.target.closest('[data-rm]'); if (rm) { const i = M.findIndex(m => m[0] === rm.dataset.rm); M.splice(i, 1); renderM(); toast(`Removed ${rm.dataset.rm}. Their tokens and agent tokens stopped working.`); } if (e.target.closest('[data-invite]')) toast('Invite by username or email. Invites expire after 7 days.'); });
+  $('[data-mfa-req]').addEventListener('click', e => { const sw = e.currentTarget; setTimeout(() => toast(sw.getAttribute('aria-checked') === 'true' ? 'Two-factor now required. kemi was emailed and has 7 days before losing access.' : 'Two-factor no longer required.')); });
+
+  // sso
+  $$('[data-proto] button').forEach(b => b.addEventListener('click', () => { $$('[data-proto] button').forEach(x => x.setAttribute('aria-selected', x === b)); $('[data-oidc]').hidden = b.dataset.v !== 'oidc'; $('[data-saml]').hidden = b.dataset.v !== 'saml'; }));
+  $$('[name="idp"]').forEach(r => r.addEventListener('change', () => { const map = { okta: 'https://lorx.okta.com/oauth2/default', entra: 'https://login.microsoftonline.com/<tenant-id>/v2.0', google: 'https://accounts.google.com', other: '' }; $('[data-iss]').value = map[r.value]; if (r.value === 'google') $('[data-proto] [data-v="oidc"]').click(); }));
+  let tested = false;
+  $('[data-test-btn]').addEventListener('click', () => { const iss = $('[data-iss]').value.trim(), ok = /^https:\/\/[^<>\s]+$/.test(iss); $('[data-iss-err]').hidden = ok; $('[data-iss]').setAttribute('aria-invalid', !ok); const t = $('[data-test]');
+    if (!ok) { t.className = 'test bad'; $('use', t).setAttribute('href', '#d-fail'); $('span', t).textContent = 'Can’t test yet: the issuer URL isn’t valid.'; return; }
+    t.className = 'test'; $('use', t).setAttribute('href', '#d-run'); $('span', t).textContent = 'Signing you in through the provider…';
+    setTimeout(() => { tested = true; t.className = 'test ok'; $('use', t).setAttribute('href', '#d-okc'); $('span', t).textContent = 'Worked. The provider sent halleluyah@lorx.dev, which matches your Lorx account.'; }, 1600); });
+  $('[data-sso]').addEventListener('submit', e => { e.preventDefault(); toast(tested ? 'Single sign-on saved.' : 'Saved. Test sign-in before you require it.'); });
+  $('[data-require-sso]').addEventListener('click', e => { const sw = e.currentTarget; setTimeout(() => { if (!tested) { sw.setAttribute('aria-checked', 'false'); return toast('Test sign-in first, so nobody gets locked out.'); } toast(sw.getAttribute('aria-checked') === 'true' ? 'Single sign-on required. Members get an email before their next sign-in.' : 'Single sign-on is optional again.'); }); });
+  $('[data-scim]').addEventListener('click', () => toast('SCIM token created. Paste it into your provider; it’s shown once.'));
+
+  // audit
+  const A = [['anna', 'women-68', 'secret.rotate', 'secrets', 'rotated <code>DEPLOY_TOKEN</code> in lorx/lorx', '3 days ago'], ['hallelx2', 'men-32', 'rule.update', 'rules', 'changed branch rules on <code>main</code> in lorx/lorx: 1 approval', '5 days ago'], ['hallelx2', 'men-32', 'member.invite', 'access', 'invited <b>dayo@example.com</b> as a member', '6 days ago'], ['bot', '', 'token.create', 'access', 'agent token <b>dependency-bot</b> created by tomi for deps/*', '1 week ago'], ['abrar', 'men-75', 'repo.visibility', 'access', 'made <code>lorx/review-rules</code> private', '2 weeks ago'], ['anna', 'women-68', 'secret.create', 'secrets', 'created org secret <code>SENTRY_DSN</code> for all repositories', '2 months ago'], ['bot', '', 'sso.login', 'access', 'blocked a sign-in to lorx from an unverified email', '2 months ago']];
+  let ak = '';
+  const renderA = () => { const q = $('[data-aq]').value.trim().toLowerCase(); $('[data-audit]').innerHTML = A.filter(a => (!ak || a[3] === ak) && (!q || (a[0] + a[2] + a[4]).toLowerCase().includes(q))).map(([u, av, act, , txt, t]) => `<div class="audit-row">${av ? `<img src="${P(av)}" alt="" />` : `<span class="ph-av">${I('d-bot')}</span>`}<span><b style="font-weight:600">${u === 'bot' ? 'Lorx' : esc(u)}</b> ${txt}</span><span class="act">${esc(act)}</span><time>${esc(t)}</time></div>`).join('') || '<div class="empty">Nothing matches.</div>'; };
+  $('[data-aq]').addEventListener('input', renderA);
+  $$('[data-ak] button').forEach(b => b.addEventListener('click', () => { $$('[data-ak] button').forEach(x => x.setAttribute('aria-selected', x === b)); ak = b.dataset.k; renderA(); }));
+  renderM(); renderA();
+})();
+</script>
+</body>
+</html>

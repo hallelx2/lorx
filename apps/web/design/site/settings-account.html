@@ -1,0 +1,268 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Your settings · Lorx</title>
+<script>(function(){try{var q=new URLSearchParams(location.search).get("theme"),t=(q==="dark"||q==="light")?q:localStorage.getItem("lorx-theme");if(t!=="dark"&&t!=="light")t=matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light";document.documentElement.dataset.theme=t}catch(e){}})()</script>
+<meta name="color-scheme" content="light dark" />
+<link rel="stylesheet" href="css/lorx.css" />
+<link rel="stylesheet" href="css/app.css" />
+<style>
+  .acct-h { display: flex; align-items: center; gap: 14px; margin-bottom: 26px; }
+  .acct-h img { width: 48px; height: 48px; border-radius: 50%; object-fit: cover; }
+  .acct-h b { display: block; font-size: 18px; font-weight: 650; }
+  .acct-h span { font-size: 13.5px; color: var(--muted); }
+  .acct-h .r { margin-left: auto; }
+  .panel-sec[hidden] { display: none; }
+  .pform { display: grid; grid-template-columns: minmax(0, 1fr) 180px; gap: 28px; padding: 20px; }
+  .pform .fields { display: grid; gap: 16px; }
+  .avatar-edit { display: grid; justify-items: center; gap: 10px; align-content: start; }
+  .avatar-edit img { width: 150px; height: 150px; border-radius: 50%; object-fit: cover; box-shadow: 0 0 0 1px var(--line); }
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  .choice { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+  .choice label { display: grid; gap: 8px; padding: 12px; border-radius: 14px; box-shadow: inset 0 0 0 1px var(--line); cursor: pointer; font-size: 13.5px; font-weight: 550; }
+  .choice label:has(input:checked) { box-shadow: inset 0 0 0 1.5px var(--fg); }
+  .choice input { position: absolute; opacity: 0; pointer-events: none; }
+  .choice label:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .swatch { height: 70px; border-radius: 10px; display: grid; grid-template-columns: 30% 1fr; overflow: hidden; box-shadow: inset 0 0 0 1px var(--line); }
+  .swatch i { display: block; }
+  .sw-light i:first-child { background: oklch(0.96 0.003 250); } .sw-light i:last-child { background: oklch(1 0 0); }
+  .sw-dark i:first-child { background: oklch(0.16 0.012 205); } .sw-dark i:last-child { background: oklch(0.21 0.014 205); }
+  .sw-sys i:first-child { background: linear-gradient(135deg, oklch(0.96 0.003 250) 50%, oklch(0.16 0.012 205) 50%); } .sw-sys i:last-child { background: linear-gradient(135deg, oklch(1 0 0) 50%, oklch(0.21 0.014 205) 50%); }
+  .ntbl td:not(:first-child), .ntbl th:not(:first-child) { text-align: center; width: 90px; }
+  .ntbl input { width: 17px; height: 17px; accent-color: var(--fg); }
+  .ntbl td small { display: block; color: var(--muted); font-size: 12.5px; }
+  .krow { display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; gap: 14px; align-items: center; padding: 14px 20px; }
+  .krow > svg { width: 18px; height: 18px; color: var(--muted); }
+  .krow b { display: block; font-size: 14.5px; font-weight: 600; }
+  .krow code { display: block; margin-top: 2px; font-size: 12.5px; color: var(--muted); overflow-wrap: anywhere; }
+  .krow small { display: block; margin-top: 2px; font-size: 12.5px; color: var(--muted); }
+  .scopes { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 5px; }
+  .scopes code { display: inline-block; margin: 0; padding: 1px 7px; border-radius: 6px; background: var(--sub); font-size: 11.5px; color: var(--ink-2); }
+  .sec-card { display: grid; grid-template-columns: 40px minmax(0, 1fr) auto; gap: 14px; align-items: center; padding: 16px 20px; }
+  .sec-card .ic { width: 40px; height: 40px; border-radius: 12px; display: grid; place-items: center; background: var(--tint-2); color: var(--ink-2); }
+  .sec-card .ic svg { width: 19px; height: 19px; }
+  .sec-card b { display: block; font-size: 14.5px; font-weight: 600; }
+  .sec-card small { display: block; font-size: 13px; color: var(--muted); margin-top: 2px; }
+  .on-t { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 600; color: var(--accent-text); margin-right: 8px; }
+  .on-t::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
+  .codes { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px 20px; padding: 14px 16px; border-radius: 12px; background: var(--sub); font: 500 14px var(--mono); letter-spacing: .04em; }
+  .perm { display: grid; grid-template-columns: minmax(0, 1fr) 150px; gap: 10px; align-items: center; font-size: 14px; }
+  .perm .sel { height: 34px; font-size: 13px; }
+  .tok-once { display: grid; gap: 8px; padding: 14px; border-radius: 14px; background: var(--sub); }
+  .tok-once code { font-size: 12.5px; word-break: break-all; }
+  @media (max-width: 980px) { .pform { grid-template-columns: 1fr; } .avatar-edit { justify-items: start; } .choice, .two { grid-template-columns: 1fr; } .ntbl td:not(:first-child), .ntbl th:not(:first-child) { width: 56px; } }
+</style>
+</head>
+<body class="app" data-page="app" data-nav="">
+<div data-slot="appbar"></div>
+
+<main id="main" class="wrap page">
+  <div class="acct-h" data-od-id="account-header"><img src="../assets/people/men-32.jpg" alt="" /><div><b>Halleluyah Oludele</b><span>hallelx2 · your personal account</span></div><a href="profile.html" class="btn btn-ghost btn-s r">View profile</a></div>
+
+  <div class="split-l">
+    <nav class="snav sticky" aria-label="Account settings" data-nav-acct>
+      <div class="grp">You</div>
+      <a href="#profile" data-p="profile"><svg><use href="#i-users"/></svg>Profile</a>
+      <a href="#appearance" data-p="appearance"><svg><use href="#d-gear"/></svg>Appearance</a>
+      <a href="#notifications" data-p="notifications"><svg><use href="#d-bell"/></svg>Notifications</a>
+      <div class="grp">Access</div>
+      <a href="#keys" data-p="keys"><svg><use href="#d-key"/></svg>SSH and signing keys</a>
+      <a href="#tokens" data-p="tokens"><svg><use href="#d-lock"/></svg>Access tokens</a>
+      <a href="#security" data-p="security"><svg><use href="#d-shield"/></svg>Security and sessions</a>
+    </nav>
+
+    <div style="min-width:0">
+      <!-- profile -->
+      <section class="panel-sec" id="profile" data-od-id="settings-profile">
+        <div class="ph"><div><h1>Profile</h1><p>What people see on your profile and next to your work.</p></div></div>
+        <form class="box" data-pf novalidate><div class="pform">
+          <div class="fields">
+            <div class="two"><div class="field"><label for="pf-n">Name</label><input id="pf-n" class="inp" value="Halleluyah Oludele" /></div>
+              <div class="field"><label for="pf-u">Username</label><input id="pf-u" class="inp mono" value="hallelx2" data-user /><span class="err-t" data-user-err hidden>Letters, numbers and single dashes, up to 39 characters.</span></div></div>
+            <div class="field"><label for="pf-b">Bio</label><textarea id="pf-b" class="ta" rows="3" style="min-height:84px" data-bio maxlength="160">Building Lorx: the code forge that reviews before you push. Rust, git internals, and making CI boring.</textarea><span class="hint" data-bio-n></span></div>
+            <div class="two"><div class="field"><label for="pf-l">Location</label><input id="pf-l" class="inp" value="Lagos" /></div>
+              <div class="field"><label for="pf-tz">Time zone</label><select id="pf-tz" class="sel"><option selected>Africa/Lagos (UTC+1)</option><option>Europe/London</option><option>America/New_York</option></select></div></div>
+            <div class="field"><label for="pf-w">Website</label><input id="pf-w" class="inp" value="https://lorx.dev" /></div>
+            <div class="field"><label for="pf-e">Email on commits</label><select id="pf-e" class="sel"><option>hallelx2@users.noreply.lorx.dev (private)</option><option>halleluyah@lorx.dev</option></select><span class="hint">Pushes that expose a private email are blocked.</span></div>
+            <div><button class="btn btn-dark btn-s">Save profile</button></div>
+          </div>
+          <div class="avatar-edit"><img src="../assets/people/men-32.jpg" alt="Your avatar" /><button type="button" class="btn btn-ghost btn-xs" data-avatar>Change photo</button></div>
+        </div></form>
+      </section>
+
+      <!-- appearance -->
+      <section class="panel-sec" id="appearance" hidden data-od-id="settings-appearance">
+        <div class="ph"><div><h1>Appearance</h1><p>Saved to your account, so it follows you to every device.</p></div></div>
+        <section class="box"><div class="box-h">Theme</div><div class="box-b"><div class="choice" data-theme-choice role="radiogroup" aria-label="Theme">
+          <label><input type="radio" name="th" value="light" /><span class="swatch sw-light"><i></i><i></i></span>Light</label>
+          <label><input type="radio" name="th" value="dark" /><span class="swatch sw-dark"><i></i><i></i></span>Dark</label>
+          <label><input type="radio" name="th" value="system" /><span class="swatch sw-sys"><i></i><i></i></span>Match my system</label>
+        </div></div></section>
+        <section class="box">
+          <div class="set-row"><div><b>Diffs open as</b><span class="d">The default on Files changed. You can switch on any change.</span></div><div class="seg2" role="tablist" aria-label="Default diff view"><button role="tab" aria-selected="true" data-seg>Unified</button><button role="tab" aria-selected="false" data-seg>Split</button></div></div>
+          <div class="set-row" style="border-top:1px solid var(--line)"><div><b>Tab width in code</b></div><select class="sel" style="width:110px" aria-label="Tab width"><option>2</option><option selected>4</option><option>8</option></select></div>
+          <div class="set-row" style="border-top:1px solid var(--line)"><div><b>Compact lists</b><span class="d">Tighter rows on change requests, issues and runs.</span></div><button class="switch" role="switch" aria-checked="false" aria-label="Compact lists"></button></div>
+          <div class="set-row" style="border-top:1px solid var(--line)"><div><b>Reduce motion</b><span class="d">Also follows your system setting.</span></div><button class="switch" role="switch" aria-checked="false" aria-label="Reduce motion"></button></div>
+        </section>
+      </section>
+
+      <!-- notifications -->
+      <section class="panel-sec" id="notifications" hidden data-od-id="settings-notifications">
+        <div class="ph"><div><h1>Notifications</h1><p>Choose where each kind of update reaches you. The inbox always keeps a copy.</p></div></div>
+        <section class="box"><table class="tbl ntbl"><thead><tr><th>When</th><th>Inbox</th><th>Email</th><th>Phone</th></tr></thead><tbody data-ntbl></tbody></table></section>
+        <section class="box">
+          <div class="set-row"><div><b>Quiet hours</b><span class="d">No email or phone notifications between these times. The inbox still fills up.</span></div><div style="display:flex;gap:6px;align-items:center"><input class="inp" type="time" value="21:00" style="width:110px" aria-label="Quiet from" /><span class="muted">to</span><input class="inp" type="time" value="07:30" style="width:110px" aria-label="Quiet until" /></div></div>
+          <div class="set-row" style="border-top:1px solid var(--line)"><div><b>Send email to</b></div><select class="sel" style="width:220px" aria-label="Notification email"><option>halleluyah@lorx.dev</option></select></div>
+        </section>
+      </section>
+
+      <!-- keys -->
+      <section class="panel-sec" id="keys" hidden data-od-id="settings-keys">
+        <div class="ph"><div><h1>SSH and signing keys</h1><p>Push over SSH, and sign commits so they show as verified.</p></div><div class="acts"><button class="btn btn-dark btn-s" data-add-key><svg><use href="#d-plus"/></svg>Add key</button></div></div>
+        <section class="box"><div class="box-h">Keys<span class="count" data-k-n></span></div><div class="rows" data-keys></div></section>
+        <p class="muted" style="font-size:13px;margin-top:12px">Signing with your SSH key: <code style="font-size:12px">git config --global gpg.format ssh</code>. bit sets this up for you on <code style="font-size:12px">bit auth login</code>.</p>
+      </section>
+
+      <!-- tokens -->
+      <section class="panel-sec" id="tokens" hidden data-od-id="settings-tokens">
+        <div class="ph"><div><h1>Access tokens</h1><p>For scripts and tools that talk to the Lorx API or push over HTTPS. For agents, use agent tokens in a repository's Access settings.</p></div><div class="acts"><button class="btn btn-dark btn-s" data-add-token><svg><use href="#d-plus"/></svg>New token</button></div></div>
+        <section class="box"><div class="rows" data-tokens></div></section>
+      </section>
+
+      <!-- security -->
+      <section class="panel-sec" id="security" hidden data-od-id="settings-security">
+        <div class="ph"><div><h1>Security and sessions</h1><p>How you sign in, and everywhere you're signed in now.</p></div></div>
+        <section class="box rows">
+          <div class="sec-card"><span class="ic"><svg><use href="#d-key"/></svg></span><div><b>Passkeys</b><small>MacBook Pro Touch ID · iPhone. Used for sign-in and to confirm risky actions.</small></div><div><span class="on-t">On</span><button class="btn btn-ghost btn-xs" data-toast="Adding a passkey: follow the prompt from your browser or phone.">Add</button></div></div>
+          <div class="sec-card"><span class="ic"><svg><use href="#d-clock"/></svg></span><div><b>Authenticator app</b><small>One-time codes as a backup to passkeys.</small></div><div><span class="on-t">On</span><button class="btn btn-ghost btn-xs" data-toast="Scan the new QR code to move codes to another app.">Change</button></div></div>
+          <div class="sec-card"><span class="ic"><svg><use href="#i-doc"/></svg></span><div><b>Recovery codes</b><small>Each works once if you lose your passkeys and phone. 8 of 10 left.</small></div><button class="btn btn-ghost btn-xs" data-codes>Show codes</button></div>
+        </section>
+        <section class="box"><div class="box-h">Signed in<span class="count" data-s-n></span><button class="btn btn-ghost btn-xs r" data-out-all>Sign out everywhere else</button></div><div class="rows" data-sessions></div></section>
+        <section class="box" style="box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--bad) 35%,var(--line))">
+          <div class="set-row"><div><b>Delete your account</b><span class="d">Your repositories go too, unless you transfer them first. Organisations you own need another owner.</span></div><button class="btn btn-danger btn-xs" data-toast="Transfer or delete your 4 repositories first. Lorx lists them on the next screen.">Delete account</button></div>
+        </section>
+      </section>
+    </div>
+  </div>
+</main>
+
+<dialog class="modal" id="key" aria-labelledby="k-t"><form method="dialog" data-kf novalidate>
+  <div class="modal-h"><h2 id="k-t">Add a key</h2><button type="button" class="icon-btn sm" data-close aria-label="Close"><svg><use href="#d-x"/></svg></button></div>
+  <div class="modal-b">
+    <div class="field"><label for="k-n">Name</label><input id="k-n" class="inp" placeholder="Work laptop" data-k-name /></div>
+    <div class="field"><span class="lbl">Use it for</span><div class="seg2" role="tablist" data-k-kind><button type="button" role="tab" aria-selected="true" data-v="both">Push and signing</button><button type="button" role="tab" aria-selected="false" data-v="auth">Push only</button><button type="button" role="tab" aria-selected="false" data-v="sign">Signing only</button></div></div>
+    <div class="field"><label for="k-v">Public key</label><textarea id="k-v" class="ta mono" rows="4" style="min-height:96px" placeholder="ssh-ed25519 AAAA… you@laptop" data-k-val></textarea><span class="err-t" data-k-err hidden>That doesn't look like a public key. It should start with ssh-ed25519, ecdsa-sha2- or ssh-rsa. Never paste a private key.</span></div>
+  </div>
+  <div class="modal-f"><button type="button" class="btn btn-ghost btn-s" data-close>Cancel</button><button class="btn btn-dark btn-s">Add key</button></div>
+</form></dialog>
+
+<dialog class="modal" id="tok" aria-labelledby="tk-t" style="width:min(600px,calc(100% - 32px))"><form method="dialog" data-tf novalidate>
+  <div class="modal-h"><h2 id="tk-t">New access token</h2><button type="button" class="icon-btn sm" data-close aria-label="Close"><svg><use href="#d-x"/></svg></button></div>
+  <div class="modal-b" data-tf-body>
+    <div class="two"><div class="field"><label for="tk-n">Name</label><input id="tk-n" class="inp" placeholder="release script" data-t-name /><span class="err-t" data-t-err hidden>Give it a name you'll recognise.</span></div>
+      <div class="field"><label for="tk-e">Expires</label><select id="tk-e" class="sel" data-t-exp><option>in 7 days</option><option selected>in 30 days</option><option>in 90 days</option><option>in 1 year</option></select></div></div>
+    <div class="field"><label for="tk-r">Repositories</label><select id="tk-r" class="sel" data-t-repo><option>lorx/lorx</option><option>All lorx repositories</option><option>All my repositories</option></select></div>
+    <div class="field"><span class="lbl">Permissions</span><div style="display:grid;gap:8px" data-perms>
+      <div class="perm"><span>Code</span><select class="sel" data-perm="code"><option>No access</option><option selected>Read</option><option>Read and write</option></select></div>
+      <div class="perm"><span>Change requests</span><select class="sel" data-perm="cr"><option>No access</option><option selected>Read</option><option>Read and write</option></select></div>
+      <div class="perm"><span>Issues</span><select class="sel" data-perm="issues"><option selected>No access</option><option>Read</option><option>Read and write</option></select></div>
+      <div class="perm"><span>Runs and artifacts</span><select class="sel" data-perm="runs"><option>No access</option><option>Read</option><option selected>Read and write</option></select></div>
+      <div class="perm"><span>Releases</span><select class="sel" data-perm="releases"><option>No access</option><option>Read</option><option selected>Read and write</option></select></div>
+    </div></div>
+  </div>
+  <div class="modal-f" data-tf-foot><button type="button" class="btn btn-ghost btn-s" data-close>Cancel</button><button class="btn btn-dark btn-s">Create token</button></div>
+</form></dialog>
+
+<dialog class="modal" id="codes" aria-labelledby="c-t"><div class="modal-h"><h2 id="c-t">Recovery codes</h2><button type="button" class="icon-btn sm" data-close aria-label="Close"><svg><use href="#d-x"/></svg></button></div>
+  <div class="modal-b"><p style="font-size:14px;color:var(--ink-2)">Keep these somewhere safe, away from your laptop. Each one works once.</p><div class="codes" data-codes-list></div></div>
+  <div class="modal-f"><button type="button" class="btn btn-ghost btn-s" data-regen>Make new codes</button><button type="button" class="btn btn-dark btn-s" data-copy-codes>Copy</button></div></dialog>
+
+<script src="js/lorx.js"></script>
+<script src="js/app.js"></script>
+<script>
+(() => {
+  const { $, $$, esc, I, toast, copy } = LorxApp;
+  // section switching by hash
+  const show = id => { if (!$(`#${id}.panel-sec`)) id = 'profile'; $$('.panel-sec').forEach(s => s.hidden = s.id !== id); $$('[data-p]').forEach(a => a.toggleAttribute('aria-current', a.dataset.p === id)); $$('[data-p]').forEach(a => a.dataset.p === id ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current')); scrollTo({ top: 0 }); };
+  addEventListener('hashchange', () => show(location.hash.slice(1))); show(location.hash.slice(1) || 'profile');
+
+  // profile
+  const bio = $('[data-bio]'), bn = () => $('[data-bio-n]').textContent = `${160 - bio.value.length} characters left`; bio.addEventListener('input', bn); bn();
+  $('[data-pf]').addEventListener('submit', e => { e.preventDefault(); const u = $('[data-user]'), ok = /^[a-z0-9](?:[a-z0-9]|-(?=[a-z0-9])){0,38}$/i.test(u.value.trim()); u.setAttribute('aria-invalid', !ok); $('[data-user-err]').hidden = ok; if (!ok) return u.focus(); toast(u.value.trim() !== 'hallelx2' ? `Saved. Links to hallelx2 now redirect to ${u.value.trim()}.` : 'Profile saved.'); });
+  $('[data-avatar]').addEventListener('click', () => toast('Pick a square image, at least 400 × 400.'));
+
+  // appearance: theme applies live and persists with the same key the app uses
+  const root = document.documentElement, saved = (() => { try { return localStorage.getItem('lorx-theme-pref') || 'system'; } catch (_) { return 'system'; } })();
+  $(`[name="th"][value="${saved}"]`).checked = true;
+  $$('[name="th"]').forEach(r => r.addEventListener('change', () => { const v = r.value, t = v === 'system' ? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light') : v; root.dataset.theme = t; try { localStorage.setItem('lorx-theme', t); localStorage.setItem('lorx-theme-pref', v); } catch (_) {} toast(v === 'system' ? 'Following your system.' : `Theme set to ${v}.`); }));
+  $$('[data-seg]').forEach(b => b.addEventListener('click', () => { $$('[data-seg]').forEach(x => x.setAttribute('aria-selected', x === b)); toast(`Diffs will open ${b.textContent.toLowerCase()}.`); }));
+
+  // notifications matrix
+  const N = [['Someone asks you to review', 'Including lorx review asking for a human', 1, 1, 1], ['You are mentioned', '', 1, 1, 1], ['An agent needs your approval', 'Before one of its changes can merge', 1, 1, 1], ['ci fails on something you pushed', '', 1, 1, 0], ['You are assigned an issue', '', 1, 0, 0], ['A release is published', 'In repositories you watch', 1, 0, 0], ['Anything else in repositories you watch', 'Pushes, new issues, comments', 1, 0, 0]];
+  $('[data-ntbl]').innerHTML = N.map(([t, s, a, b, c], i) => `<tr><td>${esc(t)}${s ? `<small>${esc(s)}</small>` : ''}</td>${[a, b, c].map((v, j) => `<td><input type="checkbox" ${v ? 'checked' : ''} ${j === 0 ? 'disabled' : ''} aria-label="${esc(t)}: ${['inbox', 'email', 'phone'][j]}" /></td>`).join('')}</tr>`).join('');
+  $('[data-ntbl]').addEventListener('change', e => toast(`${e.target.checked ? 'On' : 'Off'}: ${e.target.getAttribute('aria-label')}.`));
+
+  // keys
+  let KEYS = [
+    { n: 'MacBook Pro', kind: 'both', fp: 'SHA256:q3v9Hf2L…rT8k', used: 'used 2 hours ago' },
+    { n: 'Build server', kind: 'auth', fp: 'SHA256:Z81nWmPq…0cX4', used: 'used 3 days ago' },
+    { n: 'Old desktop', kind: 'both', fp: 'SHA256:c7Jd2Aue…Kp9s', used: 'not used in 4 months' },
+  ];
+  const KIND = { both: 'Push and signing', auth: 'Push only', sign: 'Signing only' };
+  const renderK = () => { $('[data-keys]').innerHTML = KEYS.map((k, i) => `<div class="krow">${I('d-key')}<div><b>${esc(k.n)}</b><code>${esc(k.fp)}</code><small>${KIND[k.kind]} · ${esc(k.used)}</small></div><button class="btn btn-ghost btn-xs" data-rm-key="${i}">Remove</button></div>`).join('') || '<div class="empty"><b>No keys yet</b>Add one to push over SSH or sign commits.</div>'; $('[data-k-n]').textContent = KEYS.length; };
+  let kkind = 'both';
+  $$('[data-k-kind] button').forEach(b => b.addEventListener('click', () => { $$('[data-k-kind] button').forEach(x => x.setAttribute('aria-selected', x === b)); kkind = b.dataset.v; }));
+  $('[data-kf]').addEventListener('submit', e => {
+    const v = $('[data-k-val]').value.trim(), priv = /PRIVATE KEY/.test(v), ok = !priv && /^(ssh-ed25519|ecdsa-sha2-\S+|ssh-rsa) [A-Za-z0-9+/=]{20,}/.test(v);
+    $('[data-k-err]').hidden = ok; if (priv) $('[data-k-err]').textContent = 'That is a private key. Don’t paste it anywhere; use the .pub file next to it.'; $('[data-k-val]').setAttribute('aria-invalid', !ok);
+    if (!ok) { e.preventDefault(); return; }
+    KEYS.unshift({ n: $('[data-k-name]').value.trim() || 'New key', kind: kkind, fp: 'SHA256:' + v.split(' ')[1].slice(4, 12) + '…' + v.split(' ')[1].slice(-4), used: 'never used' }); renderK(); toast('Key added.'); $('[data-kf]').reset();
+  });
+
+  // tokens
+  let TOK = [
+    { n: 'release script', repo: 'lorx/lorx', scopes: ['code: read', 'releases: write', 'runs: write'], exp: 'expires in 21 days', used: 'used yesterday' },
+    { n: 'grafana panel', repo: 'All lorx repositories', scopes: ['runs: read'], exp: 'expires in 11 months', used: 'used 4 minutes ago' },
+    { n: 'old deploy hook', repo: 'lorx/docs', scopes: ['code: write'], exp: 'expired 3 days ago', used: 'last used 2 weeks ago', dead: 1 },
+  ];
+  const renderT = () => $('[data-tokens]').innerHTML = TOK.map((t, i) => `<div class="krow">${I('d-lock')}<div><b>${esc(t.n)}</b><small>${esc(t.repo)} · <span class="${t.dead ? 'bad-t' : ''}">${esc(t.exp)}</span> · ${esc(t.used)}</small><div class="scopes">${t.scopes.map(s => `<code>${esc(s)}</code>`).join('')}</div></div><div style="display:flex;gap:6px">${t.dead ? `<button class="btn btn-ghost btn-xs" data-renew="${i}">Renew</button>` : ''}<button class="btn btn-ghost btn-xs" data-revoke="${i}">${t.dead ? 'Delete' : 'Revoke'}</button></div></div>`).join('') || '<div class="empty"><b>No tokens</b>Create one for a script or tool.</div>';
+  const tbody0 = $('[data-tf-body]').innerHTML, tfoot0 = $('[data-tf-foot]').innerHTML;
+  $('[data-tf]').addEventListener('submit', e => {
+    if ($('[data-tf-done]')) return; e.preventDefault();
+    const n = $('[data-t-name]').value.trim(); $('[data-t-err]').hidden = !!n; if (!n) return $('[data-t-name]').focus();
+    const scopes = $$('[data-perm]').filter(s => s.value !== 'No access').map(s => `${s.previousElementSibling.textContent.toLowerCase()}: ${s.value === 'Read' ? 'read' : 'write'}`);
+    if (!scopes.length) return toast('Give the token at least one permission.');
+    TOK.unshift({ n, repo: $('[data-t-repo]').value, scopes, exp: 'expires ' + $('[data-t-exp]').value, used: 'never used' }); renderT();
+    const tok = 'lorx_pat_' + Array.from(crypto.getRandomValues(new Uint8Array(20)), b => b.toString(16).padStart(2, '0')).join('');
+    $('[data-tf-body]').innerHTML = `<p style="font-size:14px">Copy it now. You won't see it again.</p><div class="tok-once"><code>${tok}</code><button type="button" class="btn btn-ghost btn-xs" style="justify-self:start" data-copy="${tok}" data-copy-msg="Token copied.">${I('d-copy')}Copy token</button></div>`;
+    $('[data-tf-foot]').innerHTML = '<button class="btn btn-dark btn-s" data-tf-done>Done</button>';
+  });
+
+  // security
+  const SESS = [['Firefox on Arch Linux', 'Lagos · this browser', 'd-home', 1], ['bit 0.3.1 on MacBook Pro', 'Lagos · signed in with bit auth login · 2 hours ago', 'i-terminal'], ['Lorx for iPhone', 'Lagos · yesterday', 'd-bell'], ['Chrome on Windows', 'London · 12 days ago', 'd-home']];
+  let sess = SESS.slice();
+  const renderS = () => { $('[data-sessions]').innerHTML = sess.map(([n, m, ic, me], i) => `<div class="krow">${I(ic)}<div><b>${esc(n)}</b><small>${esc(m)}</small></div>${me ? '<span class="lb solid">You are here</span>' : `<button class="btn btn-ghost btn-xs" data-sout="${i}">Sign out</button>`}</div>`).join(''); $('[data-s-n]').textContent = sess.length; };
+  const mkCodes = () => Array.from({ length: 8 }, () => Array.from(crypto.getRandomValues(new Uint8Array(5)), b => b.toString(36).padStart(2, '0')).join('').slice(0, 5) + '-' + Array.from(crypto.getRandomValues(new Uint8Array(5)), b => b.toString(36).padStart(2, '0')).join('').slice(0, 5));
+  let codes = mkCodes(); const paintCodes = () => $('[data-codes-list]').innerHTML = codes.map(c => `<span>${c}</span>`).join('');
+
+  document.addEventListener('click', e => {
+    const a = e.target.closest('[data-p]'); if (a) { e.preventDefault(); history.replaceState(null, '', '#' + a.dataset.p); show(a.dataset.p); }
+    const rk = e.target.closest('[data-rm-key]'); if (rk) { const k = KEYS.splice(+rk.dataset.rmKey, 1)[0]; renderK(); toast(`Removed ${k.n}. It can no longer push or sign.`); }
+    if (e.target.closest('[data-add-key]')) { $('[data-kf]').reset(); $('[data-k-err]').hidden = true; $('#key').showModal(); $('[data-k-name]').focus(); }
+    if (e.target.closest('[data-add-token]')) { $('[data-tf-body]').innerHTML = tbody0; $('[data-tf-foot]').innerHTML = tfoot0; $('#tok').showModal(); $('[data-t-name]').focus(); }
+    const rv = e.target.closest('[data-revoke]'); if (rv) { const t = TOK.splice(+rv.dataset.revoke, 1)[0]; renderT(); toast(`${t.dead ? 'Deleted' : 'Revoked'} ${t.n}.`); }
+    const rn = e.target.closest('[data-renew]'); if (rn) { const t = TOK[+rn.dataset.renew]; t.dead = 0; t.exp = 'expires in 30 days'; renderT(); toast(`Renewed ${t.n} for 30 days. Same token, same permissions.`); }
+    const so = e.target.closest('[data-sout]'); if (so) { const s = sess.splice(+so.dataset.sout, 1)[0]; renderS(); toast(`Signed out ${s[0]}.`); }
+    if (e.target.closest('[data-out-all]')) { sess = sess.filter(s => s[3]); renderS(); toast('Signed out everywhere else, including bit on other machines.'); }
+    if (e.target.closest('[data-codes]')) { paintCodes(); $('#codes').showModal(); }
+    if (e.target.closest('[data-regen]')) { codes = mkCodes(); paintCodes(); toast('New codes made. The old ones stopped working.'); }
+    if (e.target.closest('[data-copy-codes]')) copy(codes.join('\n'), 'Codes copied.');
+    const tt = e.target.closest('[data-toast]'); if (tt) toast(tt.dataset.toast);
+  });
+  renderK(); renderT(); renderS();
+})();
+</script>
+</body>
+</html>

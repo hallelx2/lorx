@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "kind": "html",
+  "title": "lorx/site/pricing.html",
+  "entry": "lorx/site/pricing.html",
+  "renderer": "html",
+  "status": "complete",
+  "exports": [
+    "html",
+    "pdf",
+    "zip"
+  ],
+  "createdAt": "2026-09-22T22:27:50.281Z",
+  "updatedAt": "2026-09-22T22:27:50.281Z",
+  "metadata": {
+    "inferred": true,
+    "reconciled": true
+  }
+}

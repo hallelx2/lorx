@@ -356,6 +356,27 @@ Built for Step 3 (HAL-1495): what changed, pushed to open web and mobile screens
 - Every `live.recheck_secs` (60 s) the caller is checked again (`authz::revalidate`: the token still live and its device signed in, the session not revoked or expired, the account enabled), and so is every topic. When that fails, the stream sends `revoked` and ends. A stream never outlives the access that opened it. A check that cannot be made (the database is unreachable) keeps the stream and tries again, rather than signing everyone out.
 - At most `live.max_streams` (10,000) streams are open at once, and `live.max_streams_per_client` (16) per account or, anonymously, per address.
 
+## Merging
+
+Built for Step 3 (HAL-1437). A change request merges into its base on the server, three ways. Git makes each result itself, with no working tree:
+- `merge`: a merge commit of the base and the head, always a new commit (as `git merge --no-ff`). The merger authors it.
+- `squash`: one commit of the change on the base (as `git merge --squash`), authored by the request's author and committed by the merger. The title defaults to "<title> (#n)" and the body to the request's.
+- `rebase`: the head's commits replayed onto the base one by one (`git replay`, as `git rebase`), each keeping its author, with the merger as committer. If a commit does not replay cleanly the merge is refused (`rebase_conflicts`), and merge or squash still work.
+
+**What cannot merge:**
+- a draft;
+- a request that conflicts (the files are named);
+- a head already in the base;
+- a head that moved since the caller looked (`head_sha`).
+
+**Moving the base.** The base moves as the merger's push would (`hooks::server_move_branch`):
+- The branch rules apply, except that a base that changes only through change requests accepts this merge; that exemption is for merging into a base and nothing else.
+- The update is recorded with the merger as pusher.
+- It applies only if the base still holds what was merged against (a concurrent push wins, and the merge answers `moved`).
+- It is settled with its push event, so everything that follows pushes follows merges.
+
+The request is then marked merged by the merger, with the base's new tip, and its head branch deleted if asked (under its own rules; never the default branch). The tests check each strategy's tree against the local git command's.
+
 ## Mergeability and conflicts
 
 Built for Step 3 (HAL-1497).

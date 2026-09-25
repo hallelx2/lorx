@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Change requests · lorx/lorx · Lorx</title>
+<script>(function(){try{var q=new URLSearchParams(location.search).get("theme"),t=(q==="dark"||q==="light")?q:localStorage.getItem("lorx-theme");if(t!=="dark"&&t!=="light")t=matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light";document.documentElement.dataset.theme=t}catch(e){}})()</script>
+<meta name="color-scheme" content="light dark" />
+<link rel="stylesheet" href="css/lorx.css" />
+<link rel="stylesheet" href="css/app.css" />
+<style>
+  .box-h .utabs { border: 0; gap: 18px; }
+  .box-h .utabs button { height: 52px; }
+  .box-h { padding-top: 0; padding-bottom: 0; }
+  .lrow .t > a { margin-right: 8px; }
+  .lrow .tags { display: inline-flex; gap: 6px; vertical-align: 2px; flex-wrap: wrap; }
+  .stackline { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; color: var(--ink-2); }
+  .ck { display: inline-flex; align-items: center; gap: 5px; }
+  .ck svg { width: 15px; height: 15px; }
+  .ck.ok { color: var(--accent-text); } .ck.bad { color: var(--bad); } .ck.run { color: var(--fg); }
+  .rev-s { font-size: 12.5px; }
+  .rev-s.need { color: var(--fg); font-weight: 600; }
+  .rev-s.high { color: var(--bad); font-weight: 600; }
+  .stack-kids { padding-left: 34px; }
+  .stack-kids .lrow { padding-left: 20px; position: relative; }
+  .stack-kids .lrow::before { content: ''; position: absolute; left: -14px; top: 0; bottom: 50%; width: 14px; border-left: 1px solid var(--line); border-bottom: 1px solid var(--line); border-bottom-left-radius: 10px; }
+  .hint-bar { display: flex; align-items: center; gap: 12px; margin-top: 16px; padding: 14px 18px; border-radius: 16px; box-shadow: inset 0 0 0 1px var(--line); font-size: 13.5px; color: var(--muted); }
+  .hint-bar code { padding: 2px 8px; border-radius: 8px; background: var(--sub); color: var(--fg); font-size: 12.5px; }
+  .hint-bar svg { width: 16px; height: 16px; flex: none; }
+</style>
+</head>
+<body class="app" data-page="app" data-nav="crs" data-rtab="crs">
+<div data-slot="appbar"></div>
+<div data-slot="repo"></div>
+
+<main id="main" class="wrap page">
+  <div class="toolbar" data-od-id="cr-toolbar">
+    <div class="search"><svg><use href="#i-search"/></svg><input data-q value="" placeholder="Filter by title, number, branch or author" aria-label="Filter change requests" /></div>
+    <div class="dd"><button class="fbtn" data-dd="m-author" aria-expanded="false"><svg><use href="#i-users"/></svg>Author <b data-author-l></b><svg><use href="#d-chev-d"/></svg></button>
+      <div class="menu" id="m-author" hidden data-author-menu>
+        <button class="mi" data-author="">Anyone</button><button class="mi" data-author="anna">anna</button><button class="mi" data-author="tomi">tomi</button><button class="mi" data-author="agent">Agents</button><button class="mi" data-author="hallelx2">You</button>
+      </div></div>
+    <div class="dd"><button class="fbtn" data-dd="m-sort" aria-expanded="false"><svg><use href="#d-sort"/></svg>Newest<svg><use href="#d-chev-d"/></svg></button>
+      <div class="menu" id="m-sort" hidden><button class="mi" data-sort="new">Newest</button><button class="mi" data-sort="old">Oldest</button><button class="mi" data-sort="upd">Recently updated</button></div></div>
+    <a href="compare.html" class="btn btn-dark btn-s"><svg><use href="#d-plus"/></svg>New change request</a>
+  </div>
+
+  <section class="box" data-od-id="cr-list">
+    <div class="box-h">
+      <div class="utabs" role="tablist" data-state-tabs>
+        <button role="tab" aria-selected="true" data-s="open"><svg><use href="#i-cr"/></svg>Open <span class="n" data-n="open"></span></button>
+        <button role="tab" aria-selected="false" data-s="merged"><svg><use href="#i-merge"/></svg>Merged <span class="n" data-n="merged"></span></button>
+        <button role="tab" aria-selected="false" data-s="closed"><svg><use href="#d-x"/></svg>Closed <span class="n" data-n="closed"></span></button>
+      </div>
+      <label class="check r" style="font-size:13.5px;font-weight:500;color:var(--muted)"><input type="checkbox" data-mine />Needs my review</label>
+    </div>
+    <div class="rows" data-list></div>
+  </section>
+
+  <div class="hint-bar"><svg><use href="#i-terminal"/></svg>From the terminal, <code>bit cr create</code> pushes your branch and opens the change. <code>bit cr stack</code> opens a stack, one change per commit.</div>
+</main>
+
+<script src="js/lorx.js"></script>
+<script src="js/app.js"></script>
+<script>
+(() => {
+  const { $, $$, esc, I, toast } = LorxApp;
+  const P = n => `../assets/people/${n}.jpg`;
+  // state: open | merged | closed. ck: ok | bad | run | none. rev: text + class. parent: stacked on #.
+  const CRS = [
+    { n: 45, s: 'open', t: 'retry failed leases with backoff', a: 'agent', av: 'bot', br: 'fix/lease-retry', ago: '1 hour ago', age: 1, issue: 'LX-131', ck: 'ok', ckt: '5/5', rev: ['Needs your approval', 'need'], c: 1, tags: ['agent'], mine: 1 },
+    { n: 42, s: 'open', t: 'actions: plan the job graph from needs', a: 'anna', av: 'women-68', br: 'feat/dag', ago: '12 minutes ago', age: 0, issue: 'LX-123', ck: 'ok', ckt: '5/5', rev: ['1 high finding', 'high'], c: 4, tags: ['actions'], mine: 1, stack: 1 },
+    { n: 43, s: 'open', t: 'actions: run each level with a concurrency limit', a: 'anna', av: 'women-68', br: 'feat/dag-limit', ago: '10 minutes ago', age: 0, ck: 'run', ckt: '3/5', rev: ['Review running', ''], c: 0, tags: ['actions'], parent: 42 },
+    { n: 44, s: 'open', t: 'runner: heartbeat every 5s and drop stale leases', a: 'tomi', av: 'women-21', br: 'feat/heartbeat', ago: '3 hours ago', age: 3, issue: 'LX-129', ck: 'bad', ckt: '4/5', rev: ['Draft', ''], c: 2, tags: ['runner', 'draft'] },
+    { n: 41, s: 'merged', t: 'server: ack push on quorum of 3 replicas', a: 'abrar', av: 'men-75', br: 'feat/quorum', ago: '2 hours ago', age: 2, ck: 'ok', ckt: '5/5', rev: ['Approved', ''], c: 6, tags: ['storage'] },
+    { n: 40, s: 'merged', t: 'bit: cr create opens the change after push', a: 'hallelx2', av: 'men-32', br: 'feat/bit-cr', ago: '1 day ago', age: 24, ck: 'ok', ckt: '5/5', rev: ['Approved', ''], c: 3, tags: ['bit'] },
+    { n: 39, s: 'merged', t: 'core: content-addressed step cache keys', a: 'tobi', av: 'men-11', br: 'feat/step-cache', ago: '6 days ago', age: 144, ck: 'ok', ckt: '5/5', rev: ['Approved', ''], c: 9, tags: ['actions'] },
+    { n: 38, s: 'merged', t: 'review: severity from rule config', a: 'aliva', av: 'women-44', br: 'feat/severity', ago: '1 week ago', age: 170, ck: 'ok', ckt: '5/5', rev: ['Approved', ''], c: 2, tags: ['review'] },
+    { n: 37, s: 'closed', t: 'runner: try gVisor instead of Firecracker', a: 'tomi', av: 'women-21', br: 'spike/gvisor', ago: '2 weeks ago', age: 340, ck: 'bad', ckt: '2/5', rev: ['Closed without merging', ''], c: 11, tags: ['runner'] },
+  ];
+  const TOTAL = { open: 4, merged: 128, closed: 14 };
+  let st = 'open', author = '', sort = 'new';
+
+  const ckIcon = { ok: 'd-okc', bad: 'd-fail', run: 'd-run', none: 'd-wait' };
+  const ckLabel = { ok: 'Checks passed', bad: 'A check failed', run: 'Checks running', none: 'No checks' };
+  const stIcon = s => s === 'merged' ? I('i-merge') : s === 'closed' ? I('d-x') : I('i-cr', 'open');
+  const row = c => `<div class="lrow">${stIcon(c.s)}
+    <div class="t"><a href="change-request.html">${esc(c.t)}</a><span class="tags">${c.tags.map(t => `<span class="lb">${esc(t)}</span>`).join('')}</span>
+      <div class="sub"><span>#${c.n}</span><span>${c.s === 'merged' ? 'merged' : 'opened'} ${esc(c.ago)} by ${c.av === 'bot' ? `<b style="color:var(--fg);font-weight:600">an agent</b>` : esc(c.a)}</span><code>${esc(c.br)}</code>${c.issue ? `<a href="issue.html">${esc(c.issue)}</a>` : ''}${c.stack ? `<span class="stackline">${I('i-branch')}Stack of 2</span>` : ''}${c.parent ? `<span>on #${c.parent}</span>` : ''}</div></div>
+    <div class="side"><span class="rev-s ${c.rev[1]} hide-s">${esc(c.rev[0])}</span><span class="ck ${c.ck}" title="${ckLabel[c.ck]}">${I(ckIcon[c.ck])}${c.ckt}</span><span class="hide-s" title="${c.c} comments">${I('i-chat')} ${c.c}</span>${c.av === 'bot' ? `<span class="av-s" style="display:grid;place-items:center;background:var(--tint-2);color:var(--ink-2)">${I('d-bot')}</span>` : `<img class="av-s" src="${P(c.av)}" alt="${esc(c.a)}" />`}</div>
+  </div>`;
+
+  const render = () => {
+    const q = $('[data-q]').value.trim().toLowerCase(), mine = $('[data-mine]').checked;
+    let list = CRS.filter(c => c.s === st && (!author || c.a === author) && (!mine || c.mine) && (!q || `${c.t} #${c.n} ${c.br} ${c.a} ${c.issue || ''}`.toLowerCase().includes(q)));
+    list.sort((a, b) => sort === 'old' ? b.age - a.age : a.age - b.age);
+    // keep stacked children under their parent
+    const kids = list.filter(c => c.parent && list.some(p => p.n === c.parent));
+    const tops = list.filter(c => !kids.includes(c));
+    $('[data-list]').innerHTML = tops.length ? tops.map(c => row(c) + (kids.some(k => k.parent === c.n) ? `<div class="stack-kids">${kids.filter(k => k.parent === c.n).map(row).join('')}</div>` : '')).join('')
+      : `<div class="empty"><b>No change requests match</b>Try a different filter, or <a href="#" data-clear style="text-decoration:underline">clear filters</a>.</div>`;
+    ['open', 'merged', 'closed'].forEach(s => $(`[data-n="${s}"]`).textContent = TOTAL[s]);
+    $('[data-author-l]').textContent = author ? (author === 'agent' ? 'Agents' : author) : '';
+  };
+  $$('[data-state-tabs] button').forEach(b => b.addEventListener('click', () => { $$('[data-state-tabs] button').forEach(x => x.setAttribute('aria-selected', x === b)); st = b.dataset.s; render(); }));
+  $('[data-q]').addEventListener('input', render);
+  $('[data-mine]').addEventListener('change', render);
+  document.addEventListener('click', e => {
+    const a = e.target.closest('[data-author]'); if (a) { author = a.dataset.author; LorxApp.closeMenus(); render(); }
+    const s = e.target.closest('[data-sort]'); if (s) { sort = s.dataset.sort; $('[data-dd="m-sort"]').childNodes[1].textContent = s.textContent; LorxApp.closeMenus(); render(); }
+    if (e.target.closest('[data-clear]')) { e.preventDefault(); author = ''; $('[data-q]').value = ''; $('[data-mine]').checked = false; render(); }
+  });
+  render();
+})();
+</script>
+</body>
+</html>

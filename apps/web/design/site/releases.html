@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Releases · lorx/lorx · Lorx</title>
+<script>(function(){try{var q=new URLSearchParams(location.search).get("theme"),t=(q==="dark"||q==="light")?q:localStorage.getItem("lorx-theme");if(t!=="dark"&&t!=="light")t=matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light";document.documentElement.dataset.theme=t}catch(e){}})()</script>
+<meta name="color-scheme" content="light dark" />
+<link rel="stylesheet" href="css/lorx.css" />
+<link rel="stylesheet" href="css/app.css" />
+<style>
+  .rel-grid { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 36px; align-items: start; }
+  .reltl { display: grid; gap: 2px; }
+  .reltl a { display: grid; grid-template-columns: 12px minmax(0, 1fr); gap: 12px; align-items: start; padding: 10px; border-radius: 12px; }
+  .reltl a:hover { background: var(--tint); }
+  .reltl a[aria-current="true"] { background: var(--tint-2); }
+  .reltl i { width: 10px; height: 10px; margin-top: 5px; border-radius: 50%; box-shadow: inset 0 0 0 2px var(--muted); }
+  .reltl a[aria-current="true"] i { background: var(--fg); box-shadow: none; }
+  .reltl b { display: block; font: 600 14px var(--mono); }
+  .reltl small { display: block; font-size: 12.5px; color: var(--muted); }
+  .rel { border-radius: 22px; background: var(--surface); box-shadow: inset 0 0 0 1px var(--line); overflow: hidden; }
+  .rel-h { display: flex; align-items: flex-start; gap: 14px; flex-wrap: wrap; padding: 22px 24px 18px; border-bottom: 1px solid var(--line); }
+  .rel-h h2 { font-size: 26px; font-weight: 650; letter-spacing: -0.02em; }
+  .rel-h .meta { display: flex; flex-wrap: wrap; gap: 6px 16px; margin-top: 8px; font-size: 13px; color: var(--muted); }
+  .rel-h .meta span { display: inline-flex; align-items: center; gap: 6px; }
+  .rel-h .meta svg { width: 14px; height: 14px; }
+  .rel-h .meta code { font-size: 12.5px; color: var(--fg); }
+  .rel-h .acts { margin-left: auto; display: flex; gap: 8px; }
+  .rel-b { padding: 22px 24px; display: grid; gap: 24px; }
+  .notes h3 { font-size: 14px; font-weight: 650; margin-bottom: 8px; }
+  .notes ul { display: grid; gap: 7px; }
+  .notes li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; font-size: 14.5px; line-height: 1.5; }
+  .notes li span.w { color: var(--muted); font-size: 13px; white-space: nowrap; }
+  .notes li a:hover { text-decoration: underline; text-underline-offset: 3px; }
+  .dep { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .dep a { display: grid; grid-template-columns: 16px 58px minmax(0, 1fr); gap: 10px; align-items: center; padding: 10px 12px; border-radius: 12px; box-shadow: inset 0 0 0 1px var(--line); font-size: 13.5px; }
+  .dep a:hover { box-shadow: inset 0 0 0 1px var(--muted); }
+  .dep code { font-size: 12px; color: var(--muted); }
+  .dep span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .assets { display: grid; }
+  .asset { display: grid; grid-template-columns: 18px minmax(0, 1fr) 80px auto; gap: 14px; align-items: center; padding: 11px 0; border-top: 1px solid var(--line); font-size: 13.5px; }
+  .asset:first-child { border-top: 0; }
+  .asset svg { width: 16px; height: 16px; color: var(--muted); }
+  .asset code { font-size: 13px; }
+  .asset small { color: var(--muted); font-size: 12.5px; text-align: right; }
+  .verify { display: flex; align-items: center; gap: 10px; padding: 12px 14px; border-radius: 12px; background: var(--sub); font-size: 13px; color: var(--ink-2); }
+  .verify svg { width: 16px; height: 16px; color: var(--accent-text); flex: none; }
+  .verify code { font-size: 12px; }
+  .gen-list { display: grid; gap: 6px; max-height: none; padding: 12px 14px; border-radius: 12px; background: var(--sub); font-size: 13px; }
+  @media (max-width: 980px) { .rel-grid { grid-template-columns: 1fr; } .reltl { grid-auto-flow: column; grid-auto-columns: max-content; } .dep { grid-template-columns: 1fr; } .asset { grid-template-columns: 18px minmax(0, 1fr) auto; } .asset small { display: none; } }
+</style>
+</head>
+<body class="app" data-page="app" data-nav="" data-rtab="code">
+<div data-slot="appbar"></div>
+<div data-slot="repo"></div>
+
+<main id="main" class="wrap page">
+  <div class="ph"><div><h1>Releases</h1><p>Tags with notes written from the change requests they contain. Issues move to Deployed when a release ships.</p></div>
+    <div class="acts"><a href="#" class="btn btn-ghost btn-s"><svg><use href="#d-tag"/></svg>Tags <span class="muted">3</span></a><button class="btn btn-dark btn-s" data-draft><svg><use href="#d-plus"/></svg>Draft a release</button></div></div>
+
+  <div class="rel-grid">
+    <nav class="reltl sticky" aria-label="Releases" data-tl data-od-id="release-list"></nav>
+    <article class="rel" data-rel data-od-id="release-detail"></article>
+  </div>
+</main>
+
+<dialog class="modal" id="draft" aria-labelledby="dr-t" style="width:min(640px,calc(100% - 32px))">
+  <form method="dialog" data-df novalidate>
+    <div class="modal-h"><h2 id="dr-t">Draft a release</h2><button type="button" class="icon-btn sm" data-close aria-label="Close"><svg><use href="#d-x"/></svg></button></div>
+    <div class="modal-b">
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
+        <div class="field"><label for="d-tag">Tag</label><input id="d-tag" class="inp mono" value="v0.1.0" data-d-tag /><span class="err-t" data-d-err hidden>Use a version like v0.1.0.</span></div>
+        <div class="field"><label for="d-tgt">From</label><select id="d-tgt" class="sel"><option>main · b41e0d9</option><option>release/0.1</option></select></div>
+      </div>
+      <div class="field"><span class="lbl">Notes</span><div class="gen-list" data-gen></div><span class="hint">Written from 7 change requests merged since v0.0.1. Edit after creating.</span></div>
+      <label class="check"><input type="checkbox" data-d-pre />This is a pre-release<small>It won't be marked Latest, and issues won't move to Deployed.</small></label>
+      <label class="check"><input type="checkbox" checked />Build and attach bit binaries with ci</label>
+    </div>
+    <div class="modal-f"><button type="button" class="btn btn-ghost btn-s" data-close>Cancel</button><button class="btn btn-dark btn-s">Publish release</button></div>
+  </form>
+</dialog>
+
+<script src="js/lorx.js"></script>
+<script src="js/app.js"></script>
+<script>
+(() => {
+  const { $, $$, esc, I, toast, copy } = LorxApp;
+  const ASSETS = v => [['bit-x86_64-linux', '7.8 MB'], ['bit-aarch64-linux', '7.4 MB'], ['bit-aarch64-macos', '7.1 MB'], [`lorx-${v}-x86_64-linux.tar.gz`, '24.6 MB'], ['SHA256SUMS', '1 KB'], ['sbom.spdx.json', '212 KB']];
+  let RELS = [
+    { v: 'v0.0.1', latest: 1, when: 'Sep 21, 2026', by: 'tobi', commit: 'a4c1e90', since: 'v0.0.1-rc.2',
+      notes: [['New', [['bit cr create opens the change after pushing', 40, 'hallelx2'], ['Content-addressed step cache keys', 39, 'tobi'], ['Findings get their severity from .lorx/review.yml', 38, 'aliva']]],
+              ['Fixed', [['Pushes are acknowledged only after 3 replicas agree', 41, 'abrar']]]],
+      deployed: [['LX-118', 'Content-addressed step cache keys'], ['LX-120', 'Ack a push only on a quorum of 3 replicas'], ['LX-112', 'bit cr create'], ['LX-109', 'Severity from rule config']] },
+    { v: 'v0.0.1-rc.2', pre: 1, when: 'Sep 14, 2026', by: 'tobi', commit: '71bd0c3', since: 'v0.0.1-rc.1', notes: [['Fixed', [['Runner leases survive a server restart', 33, 'tomi']]]], deployed: [] },
+    { v: 'v0.0.1-rc.1', pre: 1, when: 'Sep 7, 2026', by: 'hallelx2', commit: '09e4f55', since: 'first release', notes: [['New', [['First public build of lorx serve and bit', 21, 'hallelx2']]]], deployed: [] },
+  ];
+  let cur = 0;
+  const tl = () => $('[data-tl]').innerHTML = RELS.map((r, i) => `<a href="#" data-i="${i}" aria-current="${i === cur}"><i></i><span><b>${esc(r.v)}</b><small>${esc(r.when)}${r.latest ? ' · Latest' : r.pre ? ' · Pre-release' : ''}</small></span></a>`).join('');
+  const detail = () => {
+    const r = RELS[cur];
+    $('[data-rel]').innerHTML = `<header class="rel-h"><div><div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><h2 class="mono">${esc(r.v)}</h2>${r.latest ? '<span class="lb solid">Latest</span>' : ''}${r.pre ? '<span class="lb">Pre-release</span>' : ''}</div>
+        <div class="meta"><span>${I('d-tag')}<code>${esc(r.v)}</code> at <code>${esc(r.commit)}</code></span><span>${I('d-clock')}${esc(r.when)} by ${esc(r.by)}</span><span>${I('i-commit')}changes since ${esc(r.since)}</span></div></div>
+        <div class="acts"><a href="compare.html" class="btn btn-ghost btn-xs">Compare</a><button class="btn btn-ghost btn-xs" data-edit>Edit</button></div></header>
+      <div class="rel-b">
+        <section class="notes">${r.notes.map(([h, items]) => `<h3>${esc(h)}</h3><ul>${items.map(([t, n, who]) => `<li><span>${esc(t)} <a href="change-request.html" class="muted">#${n}</a></span><span class="w">${esc(who)}</span></li>`).join('')}</ul>`).join('<div style="height:14px"></div>')}</section>
+        ${r.deployed.length ? `<section><h3 class="h" style="font-size:14px;margin-bottom:8px">Deployed with this release <span class="count">${r.deployed.length}</span></h3><div class="dep">${r.deployed.map(([id, t]) => `<a href="issue.html"><svg class="ring done"><use href="#s-done"/></svg><code>${id}</code><span>${esc(t)}</span></a>`).join('')}</div></section>` : `<p class="muted" style="font-size:13.5px">Pre-releases don't move issues to Deployed.</p>`}
+        <section><h3 class="h" style="font-size:14px;margin-bottom:6px">Assets <span class="count">${ASSETS(r.v).length}</span></h3><div class="assets">${ASSETS(r.v).map(([n, s]) => `<div class="asset">${I(n.startsWith('SHA') || n.startsWith('sbom') ? 'i-doc' : 'd-file')}<code>${esc(n)}</code><small>${s}</small><button class="icon-btn sm" data-dl="${esc(n)}" aria-label="Download ${esc(n)}">${I('d-download')}</button></div>`).join('')}</div></section>
+        <div class="verify">${I('d-shield')}<span>Built by <a href="run.html" style="text-decoration:underline;text-underline-offset:3px">ci #300</a> from <code>${esc(r.commit)}</code> and signed. Check a download with <code>bit verify ${esc(r.v)}</code>.</span><button class="icon-btn sm" style="margin-left:auto" data-copy="bit verify ${esc(r.v)}" data-copy-msg="Command copied." aria-label="Copy command">${I('d-copy')}</button></div>
+      </div>`;
+  };
+  document.addEventListener('click', e => {
+    const a = e.target.closest('[data-i]'); if (a) { e.preventDefault(); cur = +a.dataset.i; tl(); detail(); }
+    const d = e.target.closest('[data-dl]'); if (d) toast(`Downloading ${d.dataset.dl}.`);
+    if (e.target.closest('[data-edit]')) toast('Edit the title, notes and assets. The tag itself can’t change after publishing.');
+    if (e.target.closest('[data-draft]')) $('#draft').showModal();
+  });
+  const GEN = [['New', 'Plan jobs from needs, independent jobs run together', 42], ['New', 'Retry failed leases with backoff', 45], ['New', 'Jobs run only when their paths change', 46], ['Fixed', 'Lease errors carry the lease id', 42], ['Fixed', 'macOS image checksum published with the image', 47], ['Internal', 'Heartbeat every 5s', 44], ['Internal', 'Review rules updated', 47]];
+  $('[data-gen]').innerHTML = GEN.map(([k, t, n]) => `<div style="display:flex;gap:10px"><span class="muted" style="width:62px;flex:none">${k}</span><span>${esc(t)} <span class="muted">#${n}</span></span></div>`).join('');
+  $('[data-df]').addEventListener('submit', e => {
+    const t = $('[data-d-tag]'), ok = /^v\d+\.\d+\.\d+(-[\w.]+)?$/.test(t.value.trim()); $('[data-d-err]').hidden = ok; t.setAttribute('aria-invalid', !ok);
+    if (!ok || RELS.some(r => r.v === t.value.trim())) { e.preventDefault(); if (ok) { $('[data-d-err]').textContent = 'That tag already exists.'; $('[data-d-err]').hidden = false; } return; }
+    const pre = $('[data-d-pre]').checked;
+    if (!pre) RELS.forEach(r => r.latest = 0);
+    RELS.unshift({ v: t.value.trim(), latest: !pre, pre, when: 'Sep 23, 2026', by: 'you', commit: 'b41e0d9', since: 'v0.0.1', notes: [['New', GEN.filter(g => g[0] === 'New').map(g => [g[1], g[2], '—'])], ['Fixed', GEN.filter(g => g[0] === 'Fixed').map(g => [g[1], g[2], '—'])]], deployed: pre ? [] : [['LX-123', 'Plan jobs from needs'], ['LX-131', 'Retry failed leases'], ['LX-134', 'Path-aware triggering']] });
+    cur = 0; tl(); detail(); toast(pre ? `Published ${t.value.trim()} as a pre-release.` : `Published ${t.value.trim()}. 3 issues moved to Deployed.`);
+  });
+  tl(); detail();
+})();
+</script>
+</body>
+</html>

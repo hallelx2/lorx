@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "kind": "html",
+  "title": "lorx/site/docs.html",
+  "entry": "lorx/site/docs.html",
+  "renderer": "html",
+  "status": "complete",
+  "exports": [
+    "html",
+    "pdf",
+    "zip"
+  ],
+  "createdAt": "2026-09-22T22:30:14.395Z",
+  "updatedAt": "2026-09-22T22:30:14.395Z",
+  "metadata": {
+    "inferred": true,
+    "reconciled": true
+  }
+}

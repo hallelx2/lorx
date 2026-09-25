@@ -1,0 +1,494 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Lorx · The code forge that reviews before you push</title>
+<meta name="description" content="Lorx is a code forge built on plain git, with a native actions engine, an automatic review engine and bit, a Rust CLI." />
+<script>(function(){try{var q=new URLSearchParams(location.search).get("theme"),t=(q==="dark"||q==="light")?q:localStorage.getItem("lorx-theme");if(t!=="dark"&&t!=="light")t=matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light";document.documentElement.dataset.theme=t}catch(e){}})()</script>
+<meta name="color-scheme" content="light dark" />
+<link rel="stylesheet" href="css/lorx.css" />
+<style>
+  /* hero */
+  .hero { position: relative; z-index: 1; padding-top: 70px; text-align: center; }
+  .hero .display { margin: 26px auto 0; max-width: 19ch; }
+  .hero .lead { margin: 26px auto 0; max-width: 52ch; }
+  .hero-actions { margin-top: 38px; display: flex; gap: 14px; justify-content: center; flex-wrap: wrap; }
+  .proof { margin-top: 44px; display: inline-flex; align-items: center; gap: 16px; text-align: left; }
+  .avatars { display: flex; }
+  .avatars img { width: 46px; height: 46px; border-radius: 50%; border: 3px solid var(--surface); object-fit: cover; }
+  .avatars img + img { margin-left: -12px; }
+  .proof b { display: block; font-size: 24px; font-weight: 600; letter-spacing: -0.02em; line-height: 1.1; }
+  .proof span { font-size: 14px; color: var(--muted); }
+
+  .stage { position: relative; height: 600px; max-width: 1180px; margin: 64px auto 0; -webkit-mask-image: linear-gradient(to bottom, #000 78%, transparent); mask-image: linear-gradient(to bottom, #000 78%, transparent); }
+  .stage .phone { left: 50%; top: 20px; width: 350px; height: 720px; margin-left: -175px; padding: 58px 18px 0; z-index: 2; text-align: left; }
+  .ph-head { display: flex; align-items: center; gap: 12px; }
+  .ph-head img { width: 44px; height: 44px; border-radius: 50%; object-fit: cover; }
+  .ph-head b { display: block; font-size: 16px; font-weight: 650; line-height: 1.2; } .ph-head span { font-size: 14px; color: var(--muted); }
+  .bell { margin-left: auto; width: 46px; height: 46px; border-radius: 50%; background: var(--surface); display: grid; place-items: center; box-shadow: var(--shadow-sm); }
+  .ph-bal { margin-top: 26px; text-align: center; }
+  .ph-bal small { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); }
+  .ph-bal strong { display: block; margin-top: 4px; font-size: 36px; font-weight: 560; letter-spacing: -0.02em; }
+  .ph-bal strong span { color: var(--muted); }
+  .ph-actions { margin-top: 22px; display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+  .ph-actions button { height: 78px; border-radius: 20px; background: var(--surface); display: grid; place-items: center; align-content: center; gap: 6px; font-size: 13px; }
+  .ph-actions button:hover { background: var(--tint); }
+  .ph-actions svg { width: 22px; height: 22px; }
+  .ph-sub { margin-top: 24px; display: flex; justify-content: space-between; align-items: baseline; font-size: 17px; font-weight: 600; }
+  .ph-sub a { font-size: 13px; color: var(--muted); font-weight: 500; } .ph-sub a:hover { color: var(--fg); text-decoration: underline; }
+  .ph-card { position: relative; margin-top: 14px; height: 176px; }
+  .ph-card .bank-card { inset: 0; padding: 18px; display: flex; flex-direction: column; justify-content: space-between; }
+  .ph-card .bank-card .row { display: flex; justify-content: space-between; align-items: flex-end; font-size: 13px; }
+  .ph-card .pan { font-size: 19px; letter-spacing: .03em; }
+  .ph-tx { margin-top: 12px; display: grid; gap: 10px; }
+  .ph-tx .tx-row { height: 62px; padding: 0 18px 0 10px; font-size: 15px; } .ph-tx img { width: 42px; height: 42px; } .ph-tx span { font-size: 12px; }
+
+  .s-chart { left: 40px; top: 120px; width: 330px; height: 228px; z-index: 3; }
+  .chart-top { display: flex; justify-content: space-between; align-items: center; padding: 20px 20px 0; }
+  .chart-top b { font-size: 14px; }
+  .chart-svg { position: absolute; left: 0; right: 0; bottom: 14px; width: 100%; height: 150px; }
+  .tip { position: absolute; left: 132px; top: 70px; padding: 5px 10px; border-radius: 999px; background: var(--accent); color: var(--on-fill); font-size: 14px; font-weight: 600; }
+  .tip::after { content: ''; position: absolute; left: 50%; bottom: -5px; margin-left: -5px; border: 5px solid transparent; border-bottom: 0; border-top-color: var(--accent); }
+  .s-list { right: 40px; top: 90px; width: 290px; padding: 14px; display: grid; gap: 8px; z-index: 3; }
+  .s-list .tx-row { height: 52px; padding: 0 14px 0 8px; gap: 10px; border-radius: 16px; font-size: 13px; }
+  .s-list img { width: 34px; height: 34px; } .s-list span { font-size: 10px; }
+  .s-recv { left: 150px; top: 400px; display: flex; align-items: center; gap: 14px; padding: 14px 22px 14px 14px; border-radius: 999px; z-index: 3; text-align: left; }
+  .s-recv img { width: 48px; height: 48px; border: 2px solid var(--surface); box-shadow: var(--shadow-sm); }
+  .s-recv small { display: block; font-size: 12px; color: var(--muted); } .s-recv b { font-size: 18px; font-weight: 650; }
+  .s-card { right: 150px; top: 360px; width: 250px; height: 156px; transform: rotate(-8deg); z-index: 1; padding: 18px; display: flex; flex-direction: column; justify-content: space-between; text-align: left; box-shadow: var(--shadow); }
+  .s-card .row { display: flex; justify-content: space-between; font-size: 13px; }
+
+  /* bento */
+  .bento { display: grid; grid-template-columns: repeat(3, 1fr); gap: 26px; }
+  .feature { position: relative; height: 530px; border-radius: var(--r-lg); background: var(--tint); overflow: hidden; transition: transform .25s, box-shadow .25s; }
+  .feature:hover { transform: translateY(-4px); box-shadow: var(--shadow); }
+  .feature.dark { background: var(--ink); color: var(--on-fill); }
+  .f-ico { position: absolute; top: 28px; right: 30px; width: 50px; height: 50px; border-radius: 50%; background: var(--accent); display: grid; place-items: center; color: var(--on-fill); }
+  .f-ico svg { width: 26px; height: 26px; }
+  .feature h3 { position: absolute; top: 90px; right: 30px; text-align: right; font-size: 38px; line-height: 1.2; font-weight: 480; }
+  /* tilted product cards — positions match the original shot (bank-w-landing.html) */
+  .tilt { position: absolute; background: var(--surface); color: var(--fg); border-radius: 22px; box-shadow: var(--shadow); }
+  .t-transfer { left: -4px; top: 202px; width: 356px; height: 300px; transform: rotate(10deg); transform-origin: 0 0; padding: 34px 30px; }
+  .t-transfer .lbl { font-size: 17px; color: var(--ink-2); }
+  .t-transfer .val { margin-top: 12px; font-size: 44px; letter-spacing: -0.01em; }
+  .slider { position: absolute; left: -20px; right: 60px; top: 205px; height: 10px; border-radius: 6px; background: var(--accent-soft); }
+  .slider::before { content: ''; position: absolute; inset: 0 22% 0 0; border-radius: 6px; background: var(--accent); }
+  .slider::after { content: ''; position: absolute; left: 76%; top: -13px; width: 9px; height: 36px; border-radius: 6px; background: var(--accent); box-shadow: 0 0 0 3px var(--surface); }
+  .t-profit { left: 44px; top: 232px; width: 262px; height: 262px; transform: rotate(12deg); padding: 24px 20px; }
+  .t-profit .lbl { font-size: 15px; }
+  .gauge { width: 150px; margin: 30px auto 0; }
+  .gauge-legend { display: flex; justify-content: space-between; padding: 0 12px; font-size: 14px; }
+  .gauge-legend small { display: block; font-size: 7px; color: var(--muted); }
+  .pill-balance { position: absolute; left: 230px; top: 286px; width: 150px; height: 70px; border-radius: 999px; background: var(--surface); box-shadow: var(--shadow-sm); padding: 14px 0 0 32px; font-size: 15px; }
+  .pill-balance small { display: block; font-size: 10px; color: var(--muted); margin-bottom: 2px; }
+  .pill-balance::before { content: ''; position: absolute; left: -2px; top: -2px; width: 16px; height: 16px; border-radius: 50%; background: var(--accent); border: 3px solid var(--surface); }
+  .coin { width: 34px; height: 34px; border-radius: 50%; background: var(--accent-soft); border: 6px solid color-mix(in oklch, var(--accent) 12%, var(--surface)); display: grid; place-items: center; color: var(--accent-text); flex: none; }
+  .coin svg { width: 16px; height: 16px; }
+  .coin-solid { background: var(--accent); color: var(--on-fill); border-color: var(--accent-soft); }
+  .t-usd { left: -10px; top: 400px; width: 200px; height: 240px; transform: rotate(-50deg); transform-origin: 0 0; padding: 22px 20px; }
+  .t-usd .top, .t-eur .top { display: flex; align-items: center; gap: 12px; font-size: 18px; font-weight: 500; }
+  .t-usd .top svg:last-child, .t-eur .top svg:last-child { width: 14px; height: 14px; }
+  .t-usd .big { margin: 18px 0 0 40px; font-size: 40px; }
+  .t-received { left: 121px; top: 318px; width: 222px; height: 80px; transform: rotate(10deg); display: flex; align-items: center; gap: 12px; padding: 0 16px; border-radius: 18px; z-index: 2; }
+  .t-received img { width: 50px; height: 50px; border-radius: 50%; object-fit: cover; border: 2px solid var(--surface); box-shadow: var(--shadow-sm); }
+  .t-received small { display: block; font-size: 13px; }
+  .t-received b { font-size: 17px; font-weight: 500; }
+  .t-eur { left: 225px; top: 430px; width: 200px; height: 200px; transform: rotate(-30deg); transform-origin: 0 0; padding: 20px; }
+  .wide { grid-column: span 2; height: 380px; }
+  .ccy-list { position: absolute; right: 30px; bottom: 30px; left: 45%; display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; }
+  .ccy-list div { display: flex; align-items: center; gap: 12px; padding: 14px 16px; border-radius: 18px; background: var(--surface); box-shadow: var(--shadow-sm); font-size: 15px; }
+  .ccy-list img { width: 30px; height: 30px; }
+  .ccy-list b { margin-left: auto; font-weight: 650; }
+  .ccy-list .code { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; background: var(--tint-2); font-size: 11px; font-weight: 700; }
+  .feature .bottom { position: absolute; left: 32px; bottom: 32px; max-width: 36%; }
+  .feature .bottom h3 { position: static; text-align: left; }
+  .feature .bottom p { margin-top: 12px; font-size: 15px; line-height: 1.6; color: var(--muted); }
+  .cards-fan { position: absolute; left: 50%; top: 150px; width: 240px; height: 150px; margin-left: -120px; }
+  .cards-fan .bank-card { inset: 0; padding: 16px; box-shadow: var(--shadow); display: flex; flex-direction: column; justify-content: space-between; font-size: 12px; }
+  .cards-fan .bank-card:nth-child(1) { transform: rotate(-14deg) translate(-30px, 10px); }
+  .cards-fan .bank-card:nth-child(2) { transform: rotate(-4deg); }
+  .cards-fan .bank-card:nth-child(3) { transform: rotate(8deg) translate(30px, 6px); }
+  .feature:hover .cards-fan .bank-card:nth-child(1) { transform: rotate(-20deg) translate(-56px, 14px); }
+  .feature:hover .cards-fan .bank-card:nth-child(3) { transform: rotate(14deg) translate(56px, 8px); }
+  .cards-fan .bank-card { transition: transform .4s; }
+
+  /* how it works */
+  .steps { margin-top: 40px; display: grid; gap: 6px; }
+  .step { border-radius: 22px; padding: 0 28px; transition: background .2s; }
+  .step button { display: flex; align-items: center; gap: 18px; width: 100%; min-height: 68px; text-align: left; font-size: 22px; font-weight: 560; color: var(--ink-2); }
+  .step button:hover { color: var(--fg); }
+  .step .n { width: 34px; height: 34px; flex: none; border-radius: 50%; background: var(--surface); display: grid; place-items: center; font-size: 14px; font-weight: 700; color: var(--fg); }
+  .step p { display: none; margin: -8px 0 0 52px; padding-bottom: 24px; font-size: 16px; line-height: 1.7; color: var(--muted); max-width: 44ch; }
+  .step.open { background: var(--surface); } .step.open button { color: var(--fg); }
+  .step.open .n { background: var(--accent); color: var(--on-fill); } .step.open p { display: block; }
+
+  .converter { padding: 36px; border-radius: var(--r-lg); background: var(--surface); box-shadow: var(--shadow); }
+  .converter h3 { font-size: 24px; }
+  .conv-box { margin-top: 24px; padding: 18px 20px; border-radius: 22px; background: var(--tint); }
+  .conv-box label { font-size: 13px; font-weight: 600; color: var(--muted); }
+  .conv-line { margin-top: 6px; display: flex; align-items: center; gap: 12px; }
+  .conv-line input, .conv-line output { flex: 1; min-width: 0; border: 0; background: none; font-size: 34px; font-weight: 600; letter-spacing: -0.02em; outline: none; }
+  .conv-cur { position: relative; display: flex; align-items: center; gap: 8px; height: 48px; padding: 0 12px; border-radius: 999px; background: var(--surface); box-shadow: var(--shadow-sm); }
+  .conv-cur img { width: 24px; height: 24px; }
+  .conv-cur select { appearance: none; border: 0; background: none; font-weight: 700; font-size: 16px; padding-right: 18px; cursor: pointer; outline: none; }
+  .conv-cur svg { position: absolute; right: 10px; width: 12px; height: 12px; pointer-events: none; }
+  .conv-cur:focus-within { box-shadow: 0 0 0 2px var(--accent); }
+  .swap-row { display: flex; align-items: center; gap: 14px; margin: -6px 0; padding-left: 20px; position: relative; z-index: 1; }
+  .swap { width: 44px; height: 44px; border-radius: 50%; background: var(--ink); color: var(--on-fill); display: grid; place-items: center; transition: transform .3s, background .18s; }
+  .swap:hover { background: var(--fg-hi); transform: rotate(180deg); }
+  .swap svg { width: 20px; height: 20px; }
+  .swap-row span { font-size: 14px; font-weight: 600; color: var(--ink-2); }
+  .conv-meta { margin-top: 20px; display: grid; gap: 10px; font-size: 15px; }
+  .conv-meta div { display: flex; justify-content: space-between; }
+  .conv-meta dt { color: var(--muted); } .conv-meta dd { margin: 0; font-weight: 650; }
+  .converter .btn { width: 100%; margin-top: 24px; }
+  .disclaim { margin-top: 14px; font-size: 12.5px; color: var(--muted); text-align: center; }
+
+  /* security */
+  .sec-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 20px; margin-top: 64px; }
+  .sec-item { padding: 34px 30px; border-radius: 28px; background: color-mix(in oklch, var(--on-fill) 6%, var(--ink)); border: 1px solid color-mix(in oklch, var(--on-fill) 10%, transparent); transition: background .2s; }
+  .sec-item:hover { background: color-mix(in oklch, var(--on-fill) 11%, var(--ink)); }
+  .sec-item .ico { margin-bottom: 26px; }
+  .sec-item h3 { font-size: 22px; } .sec-item p { margin-top: 10px; font-size: 15px; line-height: 1.65; color: var(--on-dark-2); }
+  .section.dark .rings { width: 900px; right: -300px; top: -300px; color: color-mix(in oklch, var(--on-fill) 7%, transparent); }
+
+  /* business */
+  .biz-visual { position: relative; padding: 34px; border-radius: var(--r-lg); background: var(--tint); }
+  .payout { padding: 26px; border-radius: 26px; background: var(--surface); box-shadow: var(--shadow); }
+  .payout-head { display: flex; justify-content: space-between; align-items: center; }
+  .payout-head b { font-size: 18px; } .payout-head span { font-size: 13px; color: var(--muted); }
+  .payout-rows { margin-top: 18px; display: grid; gap: 4px; }
+  .payout-rows div { display: grid; grid-template-columns: 40px 1fr auto 86px; gap: 12px; align-items: center; padding: 10px 8px; border-radius: 14px; font-size: 15px; }
+  .payout-rows div:hover { background: var(--tint); }
+  .payout-rows img { width: 38px; height: 38px; border-radius: 50%; object-fit: cover; }
+  .payout-rows small { display: block; font-size: 12px; color: var(--muted); }
+  .st { justify-self: end; height: 26px; padding: 0 12px; border-radius: 999px; font-size: 12px; font-weight: 700; display: inline-flex; align-items: center; }
+  .st.paid { background: color-mix(in oklch, var(--up) 14%, var(--surface)); color: var(--up-text); }
+  .st.pend { background: var(--accent-ghost); color: var(--accent-text); }
+  .payout-foot { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--border); display: flex; justify-content: space-between; align-items: center; }
+  .biz-badge { position: absolute; right: -18px; top: -22px; display: flex; align-items: center; gap: 10px; padding: 12px 18px; border-radius: 999px; background: var(--ink); color: var(--on-fill); font-size: 14px; font-weight: 600; box-shadow: var(--shadow); }
+  .ticks { margin-top: 30px; display: grid; gap: 14px; }
+  .ticks li { display: flex; gap: 12px; font-size: 17px; }
+  .ticks svg { width: 22px; height: 22px; color: var(--accent-text); flex: none; margin-top: 2px; }
+
+  /* pricing teaser */
+  .plans { display: grid; grid-template-columns: repeat(2, 1fr); gap: 28px; }
+  .plan .btn { margin-top: auto; } .plan ul { margin-bottom: 40px; }
+
+  /* app */
+  .app-panel { position: relative; overflow: hidden; border-radius: var(--r-lg); background: var(--tint); padding: 90px 80px 0; display: grid; grid-template-columns: 1fr 420px; gap: 40px; }
+  .app-panel .rings { width: 900px; left: -260px; top: -200px; }
+  .app-panel h2 { position: relative; font-size: clamp(42px, 5.4vw, 76px); line-height: 1.1; }
+  .app-panel .body { position: relative; margin-top: 22px; max-width: 46ch; }
+  .app-btns { position: relative; margin: 40px 0 90px; display: flex; gap: 14px; flex-wrap: wrap; }
+  .app-phone { position: relative; height: 470px; }
+  .app-phone .phone { left: 50%; top: 0; width: 320px; height: 620px; margin-left: -160px; padding: 60px 18px 0; box-shadow: var(--shadow); }
+  .app-phone .bank-card { position: relative; height: 170px; padding: 18px; display: flex; flex-direction: column; justify-content: space-between; font-size: 13px; }
+  .app-phone .limits { margin-top: 16px; padding: 18px; border-radius: 20px; background: var(--surface); }
+  .app-phone .limits b { font-size: 14px; } .bar { margin-top: 12px; height: 8px; border-radius: 6px; background: var(--tint-2); overflow: hidden; }
+  .bar i { display: block; width: 62%; height: 100%; border-radius: 6px; background: var(--accent); }
+  .app-phone .limits small { display: flex; justify-content: space-between; margin-top: 8px; font-size: 12px; color: var(--muted); }
+  .toggle-row { margin-top: 12px; display: flex; justify-content: space-between; align-items: center; padding: 14px 18px; border-radius: 18px; background: var(--surface); font-size: 14px; }
+  .switch { width: 44px; height: 26px; border-radius: 999px; background: var(--accent); position: relative; }
+  .switch::after { content: ''; position: absolute; right: 3px; top: 3px; width: 20px; height: 20px; border-radius: 50%; background: var(--surface); transition: right .2s; }
+  .switch[aria-checked="false"] { background: var(--muted); } .switch[aria-checked="false"]::after { right: 21px; }
+
+  @media (max-width: 1180px) {
+    .stage { zoom: .78; } .bento { grid-template-columns: 1fr 1fr; } .wide { grid-column: span 2; }
+    .sec-grid { grid-template-columns: 1fr 1fr; } .app-panel { grid-template-columns: 1fr; padding: 70px 48px 0; } .app-btns { margin-bottom: 20px; }
+  }
+  @media (max-width: 920px) {
+    .stage { zoom: .5; height: 640px; } .bento, .plans, .sec-grid { grid-template-columns: 1fr; } .wide { grid-column: auto; height: 520px; }
+    .ccy-list { left: 30px; bottom: 30px; } .feature .bottom { position: absolute; top: 32px; bottom: auto; max-width: 70%; }
+    .app-panel { padding: 56px 24px 0; border-radius: 28px; } .biz-badge { right: 10px; }
+    .payout-rows div { grid-template-columns: 38px 1fr auto; } .payout-rows .st { grid-column: 2 / -1; justify-self: start; }
+  }
+</style>
+<style>
+  /* Lorx additions on top of the shared home layout */
+  :root { --mono: 'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, monospace; --t-ok: oklch(0.82 0.14 158); --t-high: oklch(0.76 0.15 32); --t-low: oklch(0.8 0.1 235); --term: oklch(0.2 0.012 205); }
+  code { font-family: var(--mono); font-size: .9em; }
+  .repo-chip { display: grid; place-items: center; }
+  .repo-chip svg { width: 16px; height: 16px; color: var(--on-fill); }
+  .ph-card .pan { font-weight: 600; }
+  .check-disc { width: 48px; height: 48px; border-radius: 50%; background: var(--accent); color: var(--on-fill); display: grid; place-items: center; flex: none; }
+  .check-disc svg { width: 22px; height: 22px; }
+  .remotes .code { width: auto; min-width: 34px; padding: 0 8px; border-radius: 999px; font: 700 10.5px var(--mono); }
+  .remotes .code svg { width: 16px; height: 16px; }
+  .remotes b { font: 600 13px var(--mono); white-space: nowrap; }
+  .remotes div { white-space: nowrap; }
+  .bitbox .bit-cmds { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+  .bitbox .bit-cmds button { height: 38px; padding: 0 14px; border-radius: 999px; background: var(--surface); box-shadow: var(--shadow-sm); font: 600 13px var(--mono); color: var(--ink-2); transition: background .18s, color .18s; }
+  .bitbox .bit-cmds button:hover { color: var(--fg); background: var(--tint-2); }
+  .bitbox .bit-cmds button[aria-selected="true"] { background: var(--accent); color: var(--on-fill); }
+  .app-phone .term-phone { background: var(--term); border-color: color-mix(in oklch, var(--on-fill) 12%, var(--term)); color: var(--on-fill); padding: 18px 22px 0; }
+
+  /* terminal placements */
+  .try-term { margin-top: 14px; }
+  .term.s-card { position: absolute; right: 140px; top: 372px; padding: 0; width: 270px; height: auto; display: flex; background: var(--t-bg); transform: rotate(-6deg); z-index: 1; }
+  .app-phone { position: relative; }
+  .panel-term { position: absolute; left: 0; right: 0; top: 0; }
+  @media (max-width: 1180px) { .panel-term { position: relative; } .app-phone { height: auto !important; margin-bottom: 40px; } }
+</style>
+</head>
+<body data-page="home">
+<div data-slot="nav"></div>
+<div class="glow" aria-hidden="true"><i class="g-base"></i><i class="g-lilac"></i><i class="g-violet"></i><i class="g-peri"></i><i class="g-peach"></i><i class="g-pink"></i><i class="g-mint"></i></div>
+
+<main id="main">
+  <section class="hero container" data-od-id="hero">
+    <span class="tag"><i><svg width="12" height="12"><use href="#i-bolt"/></svg></i>New · Jobs that start in under a second</span>
+    <h1 class="display" data-od-id="hero-title">The code forge that reviews before you push</h1>
+    <p class="lead">Host your code on plain git, run CI with a native actions engine, and get an automatic review on every change — from the web or from bit, our Rust CLI.</p>
+    <div class="hero-actions">
+      <a href="register.html" class="btn btn-accent btn-lg" data-od-id="hero-cta">Get started free</a>
+      <a href="#how" class="btn btn-ghost btn-lg">See how it works</a>
+    </div>
+    <div class="proof" data-od-id="hero-proof">
+      <div class="avatars"><img src="../assets/people/women-44.jpg" width="128" height="128" alt="" /><img src="../assets/people/women-65.jpg" width="128" height="128" alt="" /><img src="../assets/people/men-11.jpg" width="128" height="128" alt="" /><img src="../assets/people/men-46.jpg" width="128" height="128" alt="" /></div>
+      <div><b>Open source · Apache-2.0</b><span>Self-host it, or use Lorx Cloud.</span></div>
+    </div>
+
+    <div class="stage" data-od-id="hero-stage" aria-label="Lorx app preview">
+      <div class="float s-chart">
+        <div class="chart-top"><b>CI run time</b><span class="select-pill">Week <svg width="9" height="9"><use href="#i-chev"/></svg></span></div>
+        <svg class="chart-svg" viewBox="0 0 330 150" preserveAspectRatio="none" aria-hidden="true">
+          <path d="M0 110H330M0 130H330" stroke="var(--border)"/>
+          <path d="M0 60C40 58 70 72 110 70S160 86 200 90 250 100 290 104 320 108 330 110" fill="none" stroke="var(--curve-2)" stroke-width="1.6" stroke-dasharray="3 4"/>
+          <path d="M0 90C30 88 60 96 100 100S140 110 160 112 220 120 260 122 300 124 330 124" fill="none" stroke="var(--accent)" stroke-width="2"/>
+          <circle cx="160" cy="112" r="6" fill="var(--accent)" stroke="var(--surface)" stroke-width="3"/>
+        </svg>
+        <span class="tip num" style="top:78px">2m 31s</span>
+      </div>
+
+      <div class="phone">
+        <div class="status"><span class="num">9:41</span><svg viewBox="0 0 60 12" aria-hidden="true"><g fill="currentColor"><rect x="0" y="8" width="3" height="4" rx="1"/><rect x="5" y="6" width="3" height="6" rx="1"/><rect x="10" y="3" width="3" height="9" rx="1"/><rect x="15" y="0" width="3" height="12" rx="1"/><path d="M29 11.5 25.4 7.9a5 5 0 0 1 7.2 0Zm0-6.8a8.6 8.6 0 0 0-6.2 2.6l-1.4-1.4a10.6 10.6 0 0 1 15.2 0l-1.4 1.4A8.6 8.6 0 0 0 29 4.7Z"/><rect x="40" y="1.5" width="17" height="9" rx="2.4" fill="none" stroke="currentColor" opacity=".4"/><rect x="41.8" y="3.3" width="13.4" height="5.4" rx="1.2"/></g></svg></div>
+        <div class="ph-head"><img src="../assets/people/men-32.jpg" width="128" height="128" alt="" /><div><b>Welcome Back</b><span>hallelx2</span></div><span class="bell"><svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16V11a6 6 0 0 1 9-5.2M18 11v5l1.5 2h-15L6 16M10 20.5a2 2 0 0 0 4 0" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><circle cx="17.5" cy="6.5" r="3" fill="var(--accent)"/></svg></span></div>
+        <div class="ph-bal"><small>Waiting on your review</small><strong class="num">3 <span>change requests</span></strong></div>
+        <div class="ph-actions"><button><svg><use href="#i-review"/></svg>Review</button><button><svg><use href="#i-merge"/></svg>Merge</button><button><svg><use href="#i-actions"/></svg>Runs</button></div>
+        <div class="ph-sub"><span>My Repositories</span><a href="product.html#hosting">See all</a></div>
+        <div class="ph-card"><div class="bank-card c-violet"><span class="chip repo-chip"><svg><use href="#i-repo"/></svg></span><span class="pan">lorx / lorx</span><div class="row"><span>Rust · Apache-2.0</span><span class="num">main</span></div></div></div>
+        <div class="ph-tx"><div class="tx-row"><img src="../assets/people/women-68.jpg" width="128" height="128" alt="" /><span class="who"><b>CR #42</b><span>anna · feat/dag</span></span><span class="amt num">5/5<span class="up">checks passed</span></span></div></div>
+      </div>
+
+      <div class="float s-list">
+        <div class="tx-row"><img src="../assets/people/women-68.jpg" width="128" height="128" alt="" /><span class="who"><b>anna</b><span>Approved · CR #42</span></span><span class="amt">5/5<span class="up">checks</span></span></div>
+        <div class="tx-row"><img src="../assets/people/men-75.jpg" width="128" height="128" alt="" /><span class="who"><b>lorx review</b><span>2 findings · lease.rs</span></span><span class="amt">2<span class="down">1 high</span></span></div>
+        <div class="tx-row"><img src="../assets/people/women-21.jpg" width="128" height="128" alt="" /><span class="who"><b>aliva</b><span>Merged · CR #39</span></span><span class="amt">+214<span class="up">−38</span></span></div>
+      </div>
+      <div class="float s-recv"><span class="check-disc"><svg><use href="#i-check"/></svg></span><div><small>ci · run #318</small><b class="num">5 of 5 passed</b></div></div>
+      <div class="term mini s-card" aria-hidden="true"><div class="term-bar"><span class="term-dots"><i></i><i></i><i></i></span><span class="term-title">~/lorx</span><span></span></div><div class="term-body"><div class="tb"><div class="tb-head"><span class="tb-path">~/lorx</span><span class="tb-status ok">exit 0 <span class="tb-dur">31s</span></span></div><div class="tb-cmd">bit run ci</div></div></div></div>
+    </div>
+  </section>
+
+  <section class="section container" id="tools" data-od-id="tools">
+    <div class="sec-head">
+      <div><span class="tag">Tools</span><h2 class="h2" data-od-id="tools-title">Everything Your Code Needs, Built In</h2></div>
+      <div><p class="body">Hosting, CI, code review and the CLI come from one team and one codebase, so they work together from the first push.</p><a href="product.html" class="link" style="margin-top:18px">Explore the product <svg><use href="#i-arrow"/></svg></a></div>
+    </div>
+    <div class="bento">
+      <a href="product.html#actions" class="feature dark reveal" data-od-id="feature-card-actions">
+        <span class="f-ico"><svg><use href="#i-actions"/></svg></span><h3>Actions<br>Engine</h3>
+        <div class="tilt t-transfer"><p class="lbl">Workflow run #318</p><p class="val num">2m 31s</p><span class="slider"></span></div>
+      </a>
+      <a href="product.html#review" class="feature reveal" data-od-id="feature-card-review">
+        <span class="f-ico"><svg><use href="#i-review"/></svg></span><h3>Automatic<br>Code Review</h3>
+        <div class="tilt t-profit"><p class="lbl">Review findings</p>
+          <svg class="gauge" viewBox="0 0 150 84" aria-label="70 percent of findings resolved, 30 percent open"><path d="M16 76a59 59 0 0 1 96-46" fill="none" stroke="var(--accent)" stroke-width="22" stroke-linecap="round"/><path d="M124 44a59 59 0 0 1 10 30" fill="none" stroke="var(--accent-soft)" stroke-width="22" stroke-linecap="round"/></svg>
+          <div class="gauge-legend num"><span><small>Resolved</small>70%</span><span><small>Open</small>30%</span></div></div>
+        <div class="pill-balance num"><small>Checks passed</small>5 of 5</div>
+      </a>
+      <a href="product.html#requests" class="feature reveal" data-od-id="feature-card-requests">
+        <span class="f-ico"><svg><use href="#i-cr"/></svg></span><h3>Change<br>Requests</h3>
+        <div class="tilt t-usd"><div class="top"><span class="coin coin-solid"><svg><use href="#i-branch"/></svg></span>feat/dag <svg><use href="#i-chev"/></svg></div><p class="big num">#42</p></div>
+        <div class="tilt t-received"><img src="../assets/people/women-68.jpg" width="128" height="128" alt="" /><div><small>Approved by</small><b>anna · 2 reviews</b></div></div>
+        <div class="tilt t-eur"><div class="top"><span class="coin"><svg><use href="#i-merge"/></svg></span>MERGE <svg><use href="#i-chev"/></svg></div></div>
+      </a>
+      <a href="product.html#hosting" class="feature wide reveal" data-od-id="feature-card-hosting">
+        <span class="f-ico"><svg><use href="#i-repo"/></svg></span>
+        <div class="bottom"><h3 class="h3">Git hosting that's just git</h3><p>Every repository is a real git repository. Clone it however you like, and bring your history over with one push.</p></div>
+        <div class="ccy-list remotes">
+          <div><span class="code">https</span>HTTPS<b>clone</b></div>
+          <div><span class="code">ssh</span>SSH<b>git@</b></div>
+          <div><span class="code">bit</span>bit CLI<b>clone</b></div>
+          <div><span class="code"><svg><use href="#i-mirror"/></svg></span>Migrate<b>--mirror</b></div>
+        </div>
+      </a>
+      <a href="product.html#runners" class="feature dark reveal" data-od-id="feature-card-runners">
+        <span class="f-ico"><svg><use href="#i-runner"/></svg></span>
+        <div class="bottom" style="max-width:80%"><h3 class="h3">Runners on any machine</h3><p style="color:var(--on-dark-2)">Warm microVMs start jobs in under a second. Attach your own machines to any Lorx, even the cloud.</p></div>
+        <div class="cards-fan" aria-hidden="true"><div class="bank-card c-teal"><span class="chip"></span><span class="num">gpu · self-hosted</span></div><div class="bank-card c-indigo"><span class="chip"></span><span class="num">macos · arm64</span></div><div class="bank-card c-violet"><span class="chip"></span><span class="num">linux · x86_64</span></div></div>
+      </a>
+    </div>
+  </section>
+
+  <section class="section tint" id="how" data-od-id="how-it-works">
+    <div class="container split">
+      <div>
+        <span class="tag on-tint">How it works</span>
+        <h2 class="h2" style="margin-top:20px">From push to merge in three steps</h2>
+        <p class="body" style="margin-top:20px;max-width:48ch">One push starts CI and an automatic review at the same time, so feedback arrives before your teammates even open the change.</p>
+        <div class="steps" data-accordion="always" data-od-id="how-steps">
+          <div class="step open"><button aria-expanded="true"><span class="n">1</span>Push your code</button><p>Add Lorx as your git remote and push. Any git client works, and nothing about your repository changes.</p></div>
+          <div class="step"><button aria-expanded="false"><span class="n">2</span>Open a change request</button><p>The jobs in <code>.lorx/ci.yml</code> that your change affects run automatically, and the review engine leaves inline comments with a severity on each one.</p></div>
+          <div class="step"><button aria-expanded="false"><span class="n">3</span>Merge with confidence</button><p>Resolve the findings, watch the checks turn green, and merge. Branch protection enforces both.</p></div>
+        </div>
+      </div>
+      <div class="converter bitbox reveal" data-od-id="try-bit">
+        <h3>Try bit</h3>
+        <div class="conv-box"><label>Pick a command</label>
+          <div class="bit-cmds" role="tablist" aria-label="bit commands">
+            <button role="tab" aria-selected="true" data-scene="0">bit status</button><button role="tab" aria-selected="false" data-scene="1">bit run ci</button><button role="tab" aria-selected="false" data-scene="2">bit review</button><button role="tab" aria-selected="false" data-scene="3">bit cr create</button>
+          </div></div>
+        <div class="term try-term" id="try-term"><div class="term-bar"><span class="term-dots"><i></i><i></i><i></i></span><span class="term-title"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6.5A1.5 1.5 0 0 1 4.5 5H9l2 2.5h8.5A1.5 1.5 0 0 1 21 9v9.5a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18.5Z" fill="none" stroke="currentColor" stroke-width="1.8"/></svg><b>lorx</b> — bit</span><span class="term-meta">zsh</span></div><div class="term-body" aria-live="polite" style="--term-h:330px"></div></div>
+        <dl class="conv-meta"><div><dt>Anything bit doesn't know</dt><dd>Goes straight to git</dd></div><div><dt>Runs CI and review</dt><dd>Before you push</dd></div></dl>
+        <button class="btn btn-dark btn-lg" type="button" data-copy-install>Copy install command</button>
+        <p class="disclaim"><code>cargo install --git https://github.com/hallelx2/lorx bit</code></p>
+      </div>
+    </div>
+  </section>
+
+  <section class="section dark" id="security" data-od-id="security">
+    <svg class="rings" aria-hidden="true" viewBox="0 0 400 400"><use href="#i-rings"/></svg>
+    <div class="container" style="position:relative">
+      <div class="sec-head" style="margin-bottom:0">
+        <div><span class="tag" style="background:color-mix(in oklch, var(--on-fill) 10%, transparent);color: var(--on-fill);box-shadow:none">Security</span><h2 class="h2" style="margin-top:20px">Your code, protected at every step</h2></div>
+        <p class="body">Every job runs in its own sandbox, every push lands on three replicas, and nothing reaches your main branch without the checks you require.</p>
+      </div>
+      <div class="sec-grid">
+        <div class="sec-item reveal"><span class="ico"><svg><use href="#i-sandbox"/></svg></span><h3>Sandboxed runners</h3><p>Containers for your own branches. Firecracker microVMs for untrusted changes from forks.</p></div>
+        <div class="sec-item reveal"><span class="ico"><svg><use href="#i-key"/></svg></span><h3>Scoped secrets</h3><p>Secrets are masked in logs and never exposed to runs from forks.</p></div>
+        <div class="sec-item reveal"><span class="ico"><svg><use href="#i-cloud"/></svg></span><h3>Replicated storage</h3><p>Every push is written to three replicas and acknowledged on quorum.</p></div>
+        <div class="sec-item reveal"><span class="ico"><svg><use href="#i-shield"/></svg></span><h3>Branch protection</h3><p>Require passing CI and a clean review before anything merges.</p></div>
+      </div>
+      <a href="about.html#security" class="link" style="margin-top:40px;color: var(--on-fill)">How we keep your code safe <svg><use href="#i-arrow"/></svg></a>
+    </div>
+  </section>
+
+  <section class="section container" id="teams" data-od-id="teams">
+    <div class="split">
+      <div class="biz-visual reveal">
+        <span class="biz-badge"><svg width="18" height="18"><use href="#i-users"/></svg>Team of 12 · 3 code owners</span>
+        <div class="payout">
+          <div class="payout-head"><div><b>Review queue</b><br><span>lorx/lorx · this week</span></div><span class="select-pill">main <svg width="9" height="9"><use href="#i-chev"/></svg></span></div>
+          <div class="payout-rows">
+            <div><img src="../assets/people/men-32.jpg" width="128" height="128" alt="" /><span>bit: add cr create<small>hallelx2 · CR #44</small></span><b class="num">+212</b><span class="st paid">Approved</span></div>
+            <div><img src="../assets/people/women-68.jpg" width="128" height="128" alt="" /><span>actions: plan job graph<small>anna · CR #42</small></span><b class="num">+38</b><span class="st paid">Approved</span></div>
+            <div><img src="../assets/people/men-75.jpg" width="128" height="128" alt="" /><span>runner: renew leases<small>abrar · CR #41</small></span><b class="num">+9</b><span class="st pend">Changes</span></div>
+            <div><img src="../assets/people/women-21.jpg" width="128" height="128" alt="" /><span>docs: architecture<small>aliva · CR #40</small></span><b class="num">+64</b><span class="st pend">Pending</span></div>
+          </div>
+          <div class="payout-foot"><span class="small">4 open · 2 ready to merge</span><b class="num" style="font-size:20px">+323 lines</b></div>
+        </div>
+      </div>
+      <div>
+        <span class="tag">Lorx for Teams</span>
+        <h2 class="h2" style="margin-top:20px">Built for teams that ship every day</h2>
+        <p class="body" style="margin-top:20px;max-width:46ch">Code owners, required checks and a shared review queue keep a busy repository moving without anything slipping through.</p>
+        <ul class="ticks">
+          <li><svg><use href="#i-check"/></svg>Branch protection with required checks</li>
+          <li><svg><use href="#i-check"/></svg>Code owners and multi-step approvals</li>
+          <li><svg><use href="#i-check"/></svg>Self-hosted runners with labels</li>
+          <li><svg><use href="#i-check"/></svg>Lorx Projects: issues that move themselves on push, review and merge</li>
+        </ul>
+        <div style="margin-top:36px;display:flex;gap:14px;flex-wrap:wrap"><a href="product.html#teams" class="btn btn-dark">Explore Teams</a><a href="company.html#contact" class="btn btn-ghost">Talk to us</a></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="section tint" id="pricing" data-od-id="pricing">
+    <div class="container">
+      <div class="sec-head">
+        <div><span class="tag on-tint">Pricing</span><h2 class="h2" style="margin-top:20px">Choose How You Run Lorx</h2></div>
+        <div><p class="body">Lorx is open source, and Cloud runs the same code. No feature is Cloud-only — Cloud adds the operations: replication, a microVM fleet and a global edge.</p><a href="pricing.html" class="link" style="margin-top:18px">Compare every feature <svg><use href="#i-arrow"/></svg></a></div>
+      </div>
+      <div class="plans">
+        <div class="plan dark reveal" data-od-id="plan-card-self"><svg class="rings" aria-hidden="true" viewBox="0 0 400 400"><use href="#i-rings"/></svg>
+          <h3>Self-hosted</h3><p class="for">For teams who run their own infrastructure</p><p class="price">Free<small> · Apache-2.0</small></p>
+          <ul><li><svg><use href="#i-check"/></svg>Hosting, actions, review and Projects</li><li><svg><use href="#i-check"/></svg>Everything in one process with <code>lorx serve</code></li><li><svg><use href="#i-check"/></svg>Bring your own review model</li></ul>
+          <a href="https://github.com/hallelx2/lorx" class="btn btn-on-dark">Get the source</a></div>
+        <div class="plan violet reveal" data-od-id="plan-card-cloud"><svg class="rings" aria-hidden="true" viewBox="0 0 400 400"><use href="#i-rings"/></svg><span class="plan-badge">Coming soon</span>
+          <h3>Lorx Cloud</h3><p class="for">For teams who want it managed</p><p class="price">Soon<small> · [pricing TBA]</small></p>
+          <ul><li><svg><use href="#i-check"/></svg>The same code, fully managed</li><li><svg><use href="#i-check"/></svg>A warm microVM runner fleet</li><li><svg><use href="#i-check"/></svg>Replicated storage and a global edge</li></ul>
+          <a href="register.html?plan=cloud" class="btn btn-on-dark">Join the waitlist</a></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="section container" id="faq" data-od-id="faq">
+    <div class="split" style="align-items:start">
+      <div><span class="tag">FAQ</span><h2 class="h2" style="margin-top:20px">Have Questions?<br>We Have Answers!</h2><p class="body" style="margin-top:20px">Everything you need to know before your first push.</p><a href="docs.html" class="link" style="margin-top:20px">Read the docs <svg><use href="#i-arrow"/></svg></a></div>
+      <div class="qa" data-accordion>
+        <div class="qa-item open"><button aria-expanded="true">Is Lorx a new version control system?<svg><use href="#i-chev"/></svg></button><p class="a">No. Every repository on Lorx is a real git repository, served over git's own HTTP and SSH protocols. You keep git, your editor and your habits; Lorx adds the forge around them.</p></div>
+        <div class="qa-item"><button aria-expanded="false">Do I have to use the bit CLI?<svg><use href="#i-chev"/></svg></button><p class="a">No. Plain git works for everything. bit adds what git can't do on its own: opening change requests, running CI locally and reviewing before you push. Anything bit doesn't recognise is passed to git.</p></div>
+        <div class="qa-item"><button aria-expanded="false">Can I bring my GitHub Actions workflows?<svg><use href="#i-chev"/></svg></button><p class="a">Yes. bit ci import converts a GitHub Actions workflow into one .lorx/ci.yml file, where top-level keys are jobs and a bare string is a command. Toolchains and caches are inferred from your lockfiles, so most of the setup steps disappear.</p></div>
+        <div class="qa-item"><button aria-expanded="false">What does the review engine look at?<svg><use href="#i-chev"/></svg></button><p class="a">The diff, the files it touches, your repository's rules in .lorx/review.yml and AGENTS.md, and earlier review threads. It posts inline comments with a severity and reports a check that branch protection can require. Self-hosted, you choose the model: Anthropic, OpenAI or one you run locally.</p></div>
+        <div class="qa-item"><button aria-expanded="false">Can AI agents work in Lorx?<svg><use href="#i-chev"/></svg></button><p class="a">Yes, and safely. Assigning an issue to an agent gives it a copy-on-write workspace and a short-lived token scoped to one repo, branch pattern and set of actions. Every change records which agent, model, session and task produced it, and an operation log lets you undo any step.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="container" id="bit" data-od-id="bit-download">
+    <div class="app-panel">
+      <svg class="rings ink" aria-hidden="true" viewBox="0 0 400 400"><use href="#i-rings"/></svg>
+      <div>
+        <h2>Get the bit Command Line</h2>
+        <p class="body">bit is git with your forge built in: a single static binary, written in Rust. Open change requests, run CI locally and review your changes before you push, all from the terminal.</p>
+        <div class="app-btns"><button class="btn btn-dark btn-lg" data-copy-install aria-label="Copy the bit install command"><svg><use href="#i-terminal"/></svg>Install bit</button><a href="https://github.com/hallelx2/lorx" class="btn btn-light btn-lg"><svg><use href="#i-github"/></svg>View source</a></div>
+      </div>
+      <div class="app-phone" aria-label="A bit session in the terminal">
+        <div class="term panel-term" id="panel-term"><div class="term-bar"><span class="term-dots"><i></i><i></i><i></i></span><span class="term-title"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6.5A1.5 1.5 0 0 1 4.5 5H9l2 2.5h8.5A1.5 1.5 0 0 1 21 9v9.5a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18.5Z" fill="none" stroke="currentColor" stroke-width="1.8"/></svg><b>lorx</b> — bit</span><span class="term-meta">zsh</span></div><div class="term-body" aria-live="polite" style="--term-h:440px"></div></div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<div data-slot="footer"></div>
+<script src="js/lorx.js"></script>
+<script>
+  // Terminal demos — shared LorxTerm component (js/lorx.js)
+  const SCENES = [
+    { cmd: 'bit status', branch: 'feat/dag', status: ['ok', 'via git'], dur: '12ms', lines: [
+      { k: 'dim', l: 'On branch **feat/dag**, 2 files changed' },
+      { i: 'modified', l: 'crates/lorx-actions/src/planner.rs', r: '+38 −4' },
+      { i: 'modified', l: 'crates/lorx-runner/src/lease.rs', r: '+9 −1' },
+      { k: 'sub', l: 'not a bit command, so git ran it' } ] },
+    { cmd: 'bit run ci', branch: 'feat/dag', status: ['ok', 'exit 0'], dur: '31.2s', lines: [
+      { k: 'dim', i: 'Planning', l: '`.lorx/ci.yml`, 5 jobs in 3 levels' },
+      { k: 'ok', i: 'Cached', l: 'fmt' },
+      { k: 'ok', i: 'Passed', l: 'clippy', r: '4.1s' },
+      { k: 'ok', i: 'Passed', l: 'test (linux)', r: '24.8s' },
+      { k: 'warn', i: 'Skipped', l: 'test (macos), no local runner' },
+      { k: 'ok', i: 'Passed', l: 'build-bit', r: '2.3s' },
+      { i: 'Finished', l: '4 passed, 1 skipped', r: '31.2s' } ] },
+    { cmd: 'bit review', branch: 'feat/dag', status: ['warn', '2 findings'], dur: '8.4s', lines: [
+      { k: 'dim', i: 'Reviewing', l: '3 files against `.lorx/review.yml`' },
+      { k: 'err', i: 'high', l: '**lease.rs:20** token written to job log' },
+      { k: 'sub', l: 'fix: log the lease id instead' },
+      { k: 'warn', i: 'low', l: '**planner.rs:5** doc comment out of date' },
+      { i: 'Finished', l: 'nothing pushed' } ] },
+    { cmd: 'bit cr create', branch: 'feat/dag', status: ['ok', 'exit 0'], dur: '1.1s', lines: [
+      { k: 'dim', i: 'Pushing', l: '**feat/dag** to lorx.dev/lorx/lorx' },
+      { k: 'ok', i: 'Opened', l: 'change request **#42**' },
+      { i: 'Moved', l: '**LX-123** to In Review' },
+      { k: 'dim', i: 'Queued', l: '`ci`, `lorx review`' } ] },
+  ];
+  const tabs = [...document.querySelectorAll('.bit-cmds button')];
+  const tryT = LorxTerm.mount(document.getElementById('try-term'), { scenes: SCENES, keep: 1 });
+  const pick = i => { tabs.forEach(t => t.setAttribute('aria-selected', t.dataset.scene == i)); tryT.play(i); };
+  tabs.forEach(t => t.addEventListener('click', () => pick(+t.dataset.scene)));
+  const panelT = LorxTerm.mount(document.getElementById('panel-term'), { scenes: SCENES, keep: 2 });
+  const shot = new URLSearchParams(location.search).has('shot');
+  if (shot) { tryT.render([0]); panelT.render([2, 1]); }
+  else {
+    const onView = (el, fn) => new IntersectionObserver((es, o) => es.forEach(e => { if (e.isIntersecting) { fn(); o.disconnect(); } }), { threshold: .3 }).observe(el);
+    onView(document.getElementById('try-term'), () => pick(0));
+    onView(document.getElementById('panel-term'), () => panelT.queue([2, 1, 3]));
+  }
+  document.querySelectorAll('[data-copy-install]').forEach(b => b.addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText('cargo install --git https://github.com/hallelx2/lorx bit'); } catch (e) {}
+    lorxToast('Install command copied. Paste it into your terminal.');
+  }));
+</script>
+</body>
+</html>

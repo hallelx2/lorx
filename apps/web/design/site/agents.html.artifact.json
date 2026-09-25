@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "kind": "html",
+  "title": "lorx/site/agents.html",
+  "entry": "lorx/site/agents.html",
+  "renderer": "html",
+  "status": "complete",
+  "exports": [
+    "html",
+    "pdf",
+    "zip"
+  ],
+  "createdAt": "2026-09-23T06:16:43.432Z",
+  "updatedAt": "2026-09-23T06:16:43.432Z",
+  "metadata": {
+    "inferred": true,
+    "reconciled": true
+  }
+}

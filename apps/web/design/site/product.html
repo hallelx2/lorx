@@ -1,0 +1,259 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Product · Lorx</title>
+<meta name="description" content="Git hosting, an actions engine, automatic code review and the bit CLI from Lorx." />
+<script>(function(){try{var q=new URLSearchParams(location.search).get("theme"),t=(q==="dark"||q==="light")?q:localStorage.getItem("lorx-theme");if(t!=="dark"&&t!=="light")t=matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light";document.documentElement.dataset.theme=t}catch(e){}})()</script>
+<meta name="color-scheme" content="light dark" />
+<link rel="stylesheet" href="css/lorx.css" />
+<style>
+  .tabs-bar { display: flex; justify-content: center; margin-bottom: 48px; }
+  .svc-card { display: flex; flex-direction: column; min-height: 300px; }
+  .svc-card .link { margin-top: auto; padding-top: 26px; }
+  .detail { padding-block: 110px; }
+  .detail + .detail { border-top: 1px solid var(--border); }
+  .detail .split > div:first-child { order: 0; }
+  .detail.flip .visual { order: 2; }
+  .visual { position: relative; min-height: 440px; border-radius: var(--r-lg); background: var(--tint); overflow: hidden; display: grid; place-items: center; padding: 40px; }
+  .visual.dark { background: var(--ink); }
+  .visual .rings { width: 700px; left: -200px; top: -220px; }
+  .ticks { margin-top: 28px; display: grid; gap: 14px; }
+  .ticks li { display: flex; gap: 12px; font-size: 17px; }
+  .ticks svg { width: 22px; height: 22px; color: var(--accent-text); flex: none; margin-top: 2px; }
+  .detail h2 { margin-top: 20px; }
+  .detail .body { margin-top: 20px; max-width: 48ch; }
+  .detail .btn { margin-top: 34px; }
+
+  /* visuals */
+  .v-transfer { position: relative; width: 100%; max-width: 420px; display: grid; gap: 14px; }
+  .v-row { display: flex; align-items: center; gap: 14px; padding: 16px 20px; border-radius: 22px; background: var(--surface); box-shadow: var(--shadow-sm); }
+  .v-row img { width: 44px; height: 44px; border-radius: 50%; object-fit: cover; }
+  .v-row .who { flex: 1; line-height: 1.3; } .v-row .who small { display: block; font-size: 13px; color: var(--muted); }
+  .v-row b { font-size: 18px; }
+  .track { padding: 22px; border-radius: 22px; background: var(--surface); box-shadow: var(--shadow); }
+  .track ol { margin: 14px 0 0; padding: 0; list-style: none; display: grid; gap: 14px; }
+  .track li { display: flex; align-items: center; gap: 12px; font-size: 15px; color: var(--muted); }
+  .track li i { width: 22px; height: 22px; border-radius: 50%; border: 2px solid var(--border); flex: none; }
+  .track li.done { color: var(--fg); } .track li.done i { border-color: var(--accent); background: var(--accent); box-shadow: inset 0 0 0 4px var(--surface); }
+  .track li.now i { border-color: var(--accent); }
+  .v-wallets { width: 100%; max-width: 440px; display: grid; gap: 12px; }
+  .v-wallets .v-row { justify-content: space-between; }
+  .v-wallets .code { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; background: var(--tint-2); font-weight: 700; font-size: 14px; }
+  .v-cards { position: relative; width: 340px; height: 300px; }
+  .v-cards .bank-card { width: 300px; height: 188px; padding: 22px; display: flex; flex-direction: column; justify-content: space-between; font-size: 14px; box-shadow: var(--shadow); transition: transform .4s; }
+  .v-cards .bank-card:nth-child(1) { left: 0; top: 0; transform: rotate(-10deg); }
+  .v-cards .bank-card:nth-child(2) { left: 40px; top: 100px; transform: rotate(4deg); }
+  .visual:hover .v-cards .bank-card:nth-child(1) { transform: rotate(-14deg) translate(-16px, -10px); }
+  .visual:hover .v-cards .bank-card:nth-child(2) { transform: rotate(7deg) translate(12px, 10px); }
+  .v-cards .row { display: flex; justify-content: space-between; align-items: flex-end; }
+  .v-cards .pan { font-size: 20px; letter-spacing: .03em; }
+  .card-ctrl { position: absolute; right: -10px; bottom: 0; display: flex; align-items: center; gap: 12px; padding: 12px 16px; border-radius: 999px; background: var(--surface); box-shadow: var(--shadow); font-size: 14px; z-index: 3; color: var(--fg); }
+  .switch { width: 44px; height: 26px; border-radius: 999px; background: var(--accent); position: relative; }
+  .switch::after { content: ''; position: absolute; right: 3px; top: 3px; width: 20px; height: 20px; border-radius: 50%; background: var(--surface); transition: right .2s; }
+  .switch[aria-checked="false"] { background: var(--muted); } .switch[aria-checked="false"]::after { right: 21px; }
+  .v-budget { width: 100%; max-width: 440px; padding: 28px; border-radius: 26px; background: var(--surface); box-shadow: var(--shadow); }
+  .v-budget h4 { font-size: 18px; display: flex; justify-content: space-between; }
+  .v-budget h4 span { font-size: 14px; color: var(--muted); font-weight: 500; }
+  .cat { margin-top: 18px; }
+  .cat div { display: flex; justify-content: space-between; font-size: 15px; }
+  .cat small { color: var(--muted); }
+  .bar { margin-top: 8px; height: 10px; border-radius: 6px; background: var(--tint-2); overflow: hidden; }
+  .bar i { display: block; height: 100%; border-radius: 6px; background: var(--accent); }
+  .bar i.warn { background: var(--curve-2); }
+  .v-biz { width: 100%; max-width: 460px; display: grid; gap: 14px; }
+  .approve { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 20px 22px; border-radius: 22px; background: var(--surface); box-shadow: var(--shadow-sm); }
+  .approve b { display: block; font-size: 17px; } .approve small { font-size: 13px; color: var(--muted); }
+  .approve .acts { display: flex; gap: 8px; }
+  .approve[data-state="approved"] .acts { display: none; }
+  .approve .done-lbl { display: none; height: 30px; padding: 0 12px; border-radius: 999px; background: color-mix(in oklch, var(--up) 14%, var(--surface)); color: var(--up-text); font-size: 13px; font-weight: 700; align-items: center; }
+  .approve[data-state="approved"] .done-lbl { display: inline-flex; }
+  @media (max-width: 1180px) { .detail.flip .visual { order: 0; } }
+  @media (max-width: 920px) { .detail { padding-block: 70px; } .visual { min-height: 360px; padding: 24px; } .v-cards { zoom: .8; } }
+</style>
+<style>
+  :root { --mono: 'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, monospace; --t-ok: oklch(0.82 0.14 158); --t-high: oklch(0.76 0.15 32); --t-low: oklch(0.8 0.1 235); --term: oklch(0.2 0.012 205); }
+  code { font-family: var(--mono); font-size: .9em; }
+</style>
+<style>
+
+  .v-wallets .code { display: grid; place-items: center; }
+  .v-wallets .code svg { width: 20px; height: 20px; }
+  .ok-disc { background: var(--accent) !important; color: var(--on-fill); }
+  .run-disc { background: color-mix(in oklch, var(--curve-2) 20%, var(--surface)) !important; }
+  .spin-dot { width: 18px; height: 18px; border-radius: 50%; border: 2.5px solid var(--curve-2); border-right-color: transparent; animation: spin 1s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .v-budget h4 { font-family: var(--mono); }
+  .finding .sev { align-self: flex-start; height: 26px; padding: 0 10px; border-radius: 999px; display: inline-flex; align-items: center; font: 700 12px var(--mono); background: color-mix(in oklch, var(--on-fill) 22%, transparent); color: var(--on-fill); }
+  .finding .row { flex-direction: column; align-items: flex-start !important; gap: 4px; font-size: 14px; }
+  .finding .pan { font-family: var(--mono); }
+  @media (prefers-reduced-motion: reduce) { .spin-dot { animation: none; } }
+
+</style>
+</head>
+<body data-page="product">
+<div data-slot="nav"></div>
+<div class="glow soft" aria-hidden="true"><i class="g-base"></i><i class="g-lilac"></i><i class="g-violet"></i><i class="g-peri"></i><i class="g-peach"></i><i class="g-mint"></i></div>
+
+<main id="main">
+  <header class="page-head container" data-od-id="product-head">
+    <nav class="crumbs" aria-label="Breadcrumb"><a href="index.html">Home</a><span aria-hidden="true">/</span><span aria-current="page">Product</span></nav>
+    <h1 class="display">Everything you need to ship, in one forge</h1>
+    <p class="lead">Git hosting, fast CI, automatic code review, planning and a CLI that runs it all before you push — for you, your team and your agents.</p>
+    <div class="actions"><a href="register.html" class="btn btn-accent btn-lg">Get started free</a><a href="pricing.html" class="btn btn-ghost btn-lg">See pricing</a></div>
+  </header>
+
+  <section class="container" data-od-id="product-overview" style="position:relative;z-index:1">
+    <div class="tabs-bar"><div class="seg" role="tablist" aria-label="Audience" data-tabs>
+      <button role="tab" id="tab-you" aria-selected="true" aria-controls="panel-you">For you</button>
+      <button role="tab" id="tab-teams" aria-selected="false" aria-controls="panel-teams" tabindex="-1">For teams</button>
+      <button role="tab" id="tab-agents" aria-selected="false" aria-controls="panel-agents" tabindex="-1">For agents</button>
+    </div></div>
+    <div id="panel-you" role="tabpanel" aria-labelledby="tab-you" class="grid-4">
+      <a href="#hosting" class="card white lift svc-card"><span class="ico"><svg><use href="#i-repo"/></svg></span><h3>Git hosting</h3><p>Real git repositories over HTTPS and SSH. Nothing new to learn.</p><span class="link">Learn more <svg><use href="#i-arrow"/></svg></span></a>
+      <a href="#actions" class="card white lift svc-card"><span class="ico"><svg><use href="#i-actions"/></svg></span><h3>Actions engine</h3><p>Jobs start in under a second and skip anything that already passed.</p><span class="link">Learn more <svg><use href="#i-arrow"/></svg></span></a>
+      <a href="#review" class="card white lift svc-card"><span class="ico"><svg><use href="#i-review"/></svg></span><h3>Code review</h3><p>An automatic review with inline comments on every change.</p><span class="link">Learn more <svg><use href="#i-arrow"/></svg></span></a>
+      <a href="#bit" class="card white lift svc-card"><span class="ico"><svg><use href="#i-terminal"/></svg></span><h3>bit CLI</h3><p>Run CI and review on your machine before you push.</p><span class="link">Learn more <svg><use href="#i-arrow"/></svg></span></a>
+    </div>
+    <div id="panel-teams" role="tabpanel" aria-labelledby="tab-teams" class="grid-4" hidden>
+      <a href="#teams" class="card white lift svc-card"><span class="ico"><svg><use href="#i-shield"/></svg></span><h3>Branch protection</h3><p>Require passing checks and a clean review before merging.</p><span class="link">Learn more <svg><use href="#i-arrow"/></svg></span></a>
+      <a href="#teams" class="card white lift svc-card"><span class="ico"><svg><use href="#i-users"/></svg></span><h3>Code owners</h3><p>The right people are asked to review the right files.</p><span class="link">Learn more <svg><use href="#i-arrow"/></svg></span></a>
+      <a href="#teams" class="card white lift svc-card"><span class="ico"><svg><use href="#i-runner"/></svg></span><h3>Self-hosted runners</h3><p>Run jobs on your own machines, with labels you choose.</p><span class="link">Learn more <svg><use href="#i-arrow"/></svg></span></a>
+      <a href="#projects" class="card white lift svc-card"><span class="ico"><svg><use href="#i-doc"/></svg></span><h3>Lorx Projects</h3><p>Initiatives, milestones and issues that move on push and merge.</p><span class="link">Learn more <svg><use href="#i-arrow"/></svg></span></a>
+    </div>
+    <div id="panel-agents" role="tabpanel" aria-labelledby="tab-agents" class="grid-4" hidden>
+      <a href="#agents" class="card white lift svc-card"><span class="ico"><svg><use href="#i-branch"/></svg></span><h3>Instant workspaces</h3><p>A copy-on-write workspace for every task, ready in an instant.</p><span class="link">Learn more <svg><use href="#i-arrow"/></svg></span></a>
+      <a href="#agents" class="card white lift svc-card"><span class="ico"><svg><use href="#i-key"/></svg></span><h3>Scoped tokens</h3><p>Short-lived access to one repo, branch pattern, path and action.</p><span class="link">Learn more <svg><use href="#i-arrow"/></svg></span></a>
+      <a href="#agents" class="card white lift svc-card"><span class="ico"><svg><use href="#i-users"/></svg></span><h3>Provenance</h3><p>Every change records the agent, model, session, task and approver.</p><span class="link">Learn more <svg><use href="#i-arrow"/></svg></span></a>
+      <a href="#agents" class="card white lift svc-card"><span class="ico"><svg><use href="#i-mirror"/></svg></span><h3>Undoable history</h3><p>Automatic snapshots and an operation log you can roll back.</p><span class="link">Learn more <svg><use href="#i-arrow"/></svg></span></a>
+    </div>
+  </section>
+
+  <section class="detail container" id="hosting" data-od-id="product-hosting">
+    <div class="split">
+      <div class="visual reveal"><svg class="rings ink" aria-hidden="true" viewBox="0 0 400 400"><use href="#i-rings"/></svg>
+        <div class="v-transfer">
+          <div class="v-row"><img src="../assets/people/women-68.jpg" width="128" height="128" alt="" /><span class="who">anna pushed to feat/dag<small>lorx / lorx</small></span><b class="num">e07d3b4</b></div>
+          <div class="track"><b>What happens after a push</b><ol><li class="done"><i></i>Push received over git</li><li class="done"><i></i>Workflows started</li><li class="now"><i></i>Automatic review running</li><li><i></i>Checks reported on CR #42</li></ol></div>
+        </div>
+      </div>
+      <div><span class="tag">Hosting</span><h2 class="h2">Push to a real git repository</h2>
+        <p class="body">Every repository on Lorx is plain git, served over git's own protocols. Add Lorx as your remote and push — every client, editor and tool you use keeps working.</p>
+        <ul class="ticks"><li><svg><use href="#i-check"/></svg>HTTPS and SSH, with any git client</li><li><svg><use href="#i-check"/></svg>Move a repo over with one <code>git push --mirror</code></li><li><svg><use href="#i-check"/></svg>Every push stored on three replicas, acknowledged on quorum</li><li><svg><use href="#i-check"/></svg>git keeps working even if the web app is down</li></ul>
+        <a href="register.html" class="btn btn-dark">Create a repository</a></div>
+    </div>
+  </section>
+
+  <section class="detail flip container" id="actions" data-od-id="product-actions">
+    <div class="split">
+      <div><span class="tag">Actions</span><h2 class="h2">CI that starts in under a second</h2>
+        <p class="body">Your whole pipeline is one file, <code>.lorx/ci.yml</code>. Top-level keys are jobs and a bare string is a command. Lorx works out toolchains and caches from your lockfiles, and runs only the jobs your change affects.</p>
+        <ul class="ticks"><li><svg><use href="#i-check"/></svg>Warm microVMs restored from memory snapshots</li><li><svg><use href="#i-check"/></svg>Runners sit next to git storage, so checkout is a local copy</li><li><svg><use href="#i-check"/></svg>Steps that already passed with the same files, command and env are skipped</li><li><svg><use href="#i-check"/></svg>Bring GitHub Actions over with <code>bit ci import</code></li></ul>
+        <a href="docs.html" class="btn btn-dark">Write your ci.yml</a></div>
+      <div class="visual reveal">
+        <div class="v-wallets" aria-label="Run 318 of the ci workflow">
+          <div class="v-row"><span class="code ok-disc"><svg><use href="#i-check"/></svg></span><span class="who">fmt<small>unchanged · skipped from cache</small></span><b class="num">0s</b></div>
+          <div class="v-row"><span class="code ok-disc"><svg><use href="#i-check"/></svg></span><span class="who">clippy<small>started in 0.4s · warm microVM</small></span><b class="num">41s</b></div>
+          <div class="v-row"><span class="code run-disc"><span class="spin-dot"></span></span><span class="who">test · macos<small>needs fmt · matrix</small></span><b class="num" data-run-t>1m 12s</b></div>
+          <div class="v-row"><span class="code"><svg><use href="#i-actions"/></svg></span><span class="who">build-bit<small>waiting on test</small></span><button class="btn btn-sm btn-ghost" onclick="lorxToast('Run 318 queued again with the same inputs.')">Re-run</button></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="detail container" id="review" data-od-id="product-review">
+    <div class="split">
+      <div class="visual dark reveal"><svg class="rings" aria-hidden="true" viewBox="0 0 400 400" style="color:color-mix(in oklch, var(--on-fill) 8%, transparent)"><use href="#i-rings"/></svg>
+        <div class="v-cards">
+          <div class="bank-card c-indigo finding"><span class="sev low">low · docs</span><div class="row"><span class="pan">planner.rs:5</span><span>doc comment out of date</span></div></div>
+          <div class="bank-card c-violet finding"><span class="sev high">high · security</span><div class="row"><span class="pan">lease.rs:20</span><span>token written to job log</span></div></div>
+          <div class="card-ctrl">Block merge on high <button class="switch" role="switch" aria-checked="true" aria-label="Block merge on high findings" onclick="const on=this.getAttribute('aria-checked')!=='true';this.setAttribute('aria-checked',on);lorxToast(on?'High findings now block merging.':'High findings no longer block merging.')"></button></div>
+        </div>
+      </div>
+      <div><span class="tag">Review</span><h2 class="h2">A reviewer that has read your conventions</h2>
+        <p class="body">Every change request gets an automatic review with inline comments and a severity on each one. It reads your rules, so its feedback sounds like your team, not a linter.</p>
+        <ul class="ticks"><li><svg><use href="#i-check"/></svg>Reads the diff, <code>.lorx/review.yml</code> and <code>AGENTS.md</code></li><li><svg><use href="#i-check"/></svg>A check that branch protection can require</li><li><svg><use href="#i-check"/></svg>Runs before you push with <code>bit review</code></li><li><svg><use href="#i-check"/></svg>Self-hosted: bring your own model — Anthropic, OpenAI or local</li></ul>
+        <a href="register.html" class="btn btn-dark">Turn on review</a></div>
+    </div>
+  </section>
+
+  <section class="detail flip container" id="bit" data-od-id="product-bit">
+    <div class="split">
+      <div><span class="tag">bit CLI</span><h2 class="h2">Your forge, in the terminal</h2>
+        <p class="body">bit is git with Lorx built in: a single static binary, written in Rust. Anything it doesn't recognise goes straight to git. What it adds is what git can't know about.</p>
+        <ul class="ticks"><li><svg><use href="#i-check"/></svg><code>bit run</code> runs your CI locally, with the server's engine</li><li><svg><use href="#i-check"/></svg><code>bit review</code> shows findings before you push</li><li><svg><use href="#i-check"/></svg><code>bit ci check</code> validates <code>.lorx/ci.yml</code></li><li><svg><use href="#i-check"/></svg><code>--json</code> on every command, for scripts and agents</li></ul>
+        <a href="index.html#bit" class="btn btn-dark">Install bit</a></div>
+      <div class="visual reveal">
+        <div class="v-budget" aria-label="A local bit run of the ci workflow">
+          <h4>$ bit run ci <span>on your machine</span></h4>
+          <div class="cat"><div><span>fmt</span><small class="num">6s</small></div><div class="bar"><i style="width:100%"></i></div></div>
+          <div class="cat"><div><span>clippy</span><small class="num">41s</small></div><div class="bar"><i style="width:100%"></i></div></div>
+          <div class="cat"><div><span>test · linux</span><small class="num">running</small></div><div class="bar"><i class="warn" style="width:68%"></i></div></div>
+          <div class="cat"><div><span>build-bit</span><small class="num">waiting</small></div><div class="bar"><i style="width:4%"></i></div></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="detail container" id="teams" data-od-id="product-teams">
+    <span id="requests" class="sr-only"></span><span id="runners" class="sr-only"></span>
+    <div class="split">
+      <div class="visual reveal">
+        <div class="v-biz">
+          <div class="approve"><div><b>CR #44 · bit: add cr create</b><small>5 of 5 checks passed · review clean</small></div><div class="acts"><button class="btn btn-sm btn-ghost" onclick="lorxToast('Changes requested on CR #44.')">Request changes</button><button class="btn btn-sm btn-accent" onclick="this.closest('.approve').dataset.state='approved';lorxToast('CR #44 approved.')">Approve</button></div><span class="done-lbl">Approved</span></div>
+          <div class="approve" data-state="approved"><div><b>CR #42 · actions: plan job graph</b><small>Approved by anna and hallelx2</small></div><span class="done-lbl">Merged</span></div>
+          <div class="approve"><div><b>Runner · gpu-box</b><small>labels: linux, gpu · self-hosted</small></div><div class="acts"><button class="btn btn-sm btn-accent" onclick="this.closest('.approve').dataset.state='approved';lorxToast('Runner gpu-box registered.')">Register</button></div><span class="done-lbl">Online</span></div>
+        </div>
+      </div>
+      <div><span class="tag">Teams</span><h2 class="h2">Controls for teams that ship every day</h2>
+        <p class="body">Protect the branches that matter, route reviews to the people who own the code, and run jobs on your own hardware.</p>
+        <ul class="ticks"><li><svg><use href="#i-check"/></svg>Branch protection with required checks</li><li><svg><use href="#i-check"/></svg>Code owners and multi-step approvals</li><li><svg><use href="#i-check"/></svg>Your own runners, attached to any Lorx — even the cloud</li><li><svg><use href="#i-check"/></svg>Sign in with OIDC or SAML</li></ul>
+        <div style="display:flex;gap:14px;flex-wrap:wrap"><a href="register.html?type=team" class="btn btn-dark">Start a team</a><a href="company.html#contact" class="btn btn-ghost" style="margin-top:34px">Talk to us</a></div></div>
+    </div>
+  </section>
+
+  <section class="detail flip container" id="projects" data-od-id="product-projects">
+    <div class="split">
+      <div><span class="tag">Lorx Projects</span><h2 class="h2">Planning that moves by itself</h2>
+        <p class="body">Initiatives, projects, milestones and issues live above your repositories. Because Lorx owns git, change requests, CI and review, an issue's status updates itself as the work happens.</p>
+        <ul class="ticks"><li><svg><use href="#i-check"/></svg>Reference <code>LX-123</code> in a branch or trailer to link the work</li><li><svg><use href="#i-check"/></svg>One issue can span many repositories and change requests</li><li><svg><use href="#i-check"/></svg>Cycles, milestones and sub-issues for the whole organisation</li></ul>
+        <a href="docs.html" class="btn btn-dark">Plan your first project</a></div>
+      <div class="visual reveal"><svg class="rings ink" aria-hidden="true" viewBox="0 0 400 400"><use href="#i-rings"/></svg>
+        <div class="v-transfer">
+          <div class="v-row"><img src="../assets/people/women-68.jpg" width="128" height="128" alt="" /><span class="who">LX-123 · Plan jobs from needs<small>Actions engine · milestone M2</small></span><b class="num">2 repos</b></div>
+          <div class="track"><b>Status, updated by Lorx</b><ol><li class="done"><i></i>In Progress — branch pushed</li><li class="done"><i></i>In Review — CR #42 opened</li><li class="now"><i></i>Done — waiting on merge</li><li><i></i>Deployed — when the deploy job passes</li></ol></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="detail container" id="agents" data-od-id="product-agents">
+    <div class="split">
+      <div class="visual reveal">
+        <div class="v-wallets" aria-label="An agent working on issue LX-123">
+          <div class="v-row"><span class="code"><svg><use href="#i-branch"/></svg></span><span class="who">Workspace ready<small>copy-on-write · LX-123</small></span><b class="num">instant</b></div>
+          <div class="v-row"><span class="code"><svg><use href="#i-key"/></svg></span><span class="who">Token scoped<small>lorx/lorx · feat/* · push, cr</small></span><b class="num">1h</b></div>
+          <div class="v-row"><span class="code ok-disc"><svg><use href="#i-check"/></svg></span><span class="who">Verified before push<small>ci and review passed</small></span><b class="num">5/5</b></div>
+          <div class="v-row"><span class="code"><svg><use href="#i-mirror"/></svg></span><span class="who">Operation log<small>12 snapshots · every step undoable</small></span><button class="btn btn-sm btn-ghost" onclick="lorxToast('Rolled the workspace back one step.')">Undo</button></div>
+        </div>
+      </div>
+      <div><span class="tag">Agents</span><h2 class="h2">Built for agents, not just people</h2>
+        <p class="body">Assign an issue to an agent and it gets its own workspace and a scoped, short-lived token. Everything it does is verified before it pushes and linked back to the issue.</p>
+        <ul class="ticks"><li><svg><use href="#i-check"/></svg>Provenance on every change: agent, model, session, task and approver</li><li><svg><use href="#i-check"/></svg>Code search and symbol APIs without cloning</li><li><svg><use href="#i-check"/></svg>Leases so agents and people don't collide</li><li><svg><use href="#i-check"/></svg>Stacked changes with stable change IDs, stored in plain git</li></ul>
+        <a href="docs.html" class="btn btn-dark">Connect an agent</a></div>
+    </div>
+  </section>
+
+  <section class="container" data-od-id="product-cta">
+    <div class="cta-panel"><svg class="rings" aria-hidden="true" viewBox="0 0 400 400"><use href="#i-rings"/></svg>
+      <div><h2>Ready to push your first repository?</h2><p>Create an account, add Lorx as a remote, and push. Your history, your CI and your review rules come with you.</p></div>
+      <div class="actions"><a href="register.html" class="btn btn-on-dark btn-lg">Get started free</a><a href="pricing.html" class="btn btn-outline-light btn-lg">Compare plans</a></div>
+    </div>
+  </section>
+</main>
+
+<div data-slot="footer"></div>
+<script src="js/lorx.js"></script>
+</body>
+</html>

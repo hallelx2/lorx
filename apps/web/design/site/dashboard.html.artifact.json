@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "kind": "html",
+  "title": "lorx/site/dashboard.html",
+  "entry": "lorx/site/dashboard.html",
+  "renderer": "html",
+  "status": "complete",
+  "exports": [
+    "html",
+    "pdf",
+    "zip"
+  ],
+  "createdAt": "2026-09-22T22:59:04.088Z",
+  "updatedAt": "2026-09-22T22:59:04.088Z",
+  "metadata": {
+    "inferred": true,
+    "reconciled": true
+  }
+}

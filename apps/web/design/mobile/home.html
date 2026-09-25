@@ -1,0 +1,195 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>Home · Lorx</title>
+<script>(function(){try{var q=new URLSearchParams(location.search).get("theme"),t=(q==="dark"||q==="light")?q:localStorage.getItem("lorx-theme");if(t!=="dark"&&t!=="light")t=matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light";document.documentElement.dataset.theme=t}catch(e){}})()</script>
+<meta name="color-scheme" content="light dark" />
+<link rel="stylesheet" href="mobile.css" />
+<style>
+  .greet { display: flex; align-items: center; gap: 10px; padding: 0 20px; margin-top: 2px; font-size: 15px; color: var(--muted); }
+  .greet b { color: var(--fg); font-weight: 600; }
+  .carousel { display: flex; gap: 12px; overflow-x: auto; scroll-snap-type: x mandatory; padding: 0 20px 4px; scroll-padding: 0 20px; scrollbar-width: none; overscroll-behavior-x: contain; }
+  .carousel::-webkit-scrollbar { display: none; }
+  .need { flex: 0 0 292px; scroll-snap-align: start; display: grid; gap: 10px; align-content: start; min-height: 172px; padding: 16px; border-radius: 22px; background: var(--surface); transition: transform .15s; }
+  html[data-theme="light"] .need { box-shadow: 0 0 0 .5px var(--line), 0 8px 24px -16px oklch(0 0 0 / .18); }
+  .need:active { transform: scale(.98); }
+  .need .top { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); }
+  .need .top svg { width: 16px; height: 16px; color: var(--fg); }
+  .need .top .sp { flex: 1; }
+  .need h3 { font-size: 17px; font-weight: 600; line-height: 1.3; letter-spacing: -0.02em; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .need .why { font-size: 14px; color: var(--muted); line-height: 1.4; }
+  .need .why b { color: var(--fg); font-weight: 550; }
+  .need .foot { display: flex; align-items: center; gap: 8px; margin-top: auto; }
+  .need .foot .ppl { display: flex; }
+  .need .foot .ppl img { width: 24px; height: 24px; border-radius: 50%; object-fit: cover; box-shadow: 0 0 0 2px var(--surface); }
+  .need .foot .ppl img + img { margin-left: -7px; }
+  .need .foot .sp { flex: 1; }
+  .need.dark { background: var(--fg); color: var(--bg); box-shadow: none !important; }
+  .need.dark .top, .need.dark .why { color: color-mix(in srgb, var(--bg) 62%, var(--fg)); }
+  .need.dark .top svg, .need.dark .why b { color: var(--bg); }
+  .need.dark .btn-soft { background: color-mix(in srgb, var(--bg) 16%, var(--fg)); color: var(--bg); }
+  .pager { display: flex; justify-content: center; gap: 6px; margin-top: 12px; }
+  .pager i { width: 6px; height: 6px; border-radius: 3px; background: var(--fill-2); transition: width .3s var(--ease), background .3s; }
+  .pager i.on { width: 18px; background: var(--fg); }
+  .favs .cell .tx b { font-family: var(--mono); font-size: 15px; font-weight: 500; letter-spacing: -0.01em; }
+  .repo-av { width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center; background: var(--fg); color: var(--bg); flex: none; }
+  .repo-av svg { width: 20px; height: 20px; }
+  .repo-av img { width: 100%; height: 100%; border-radius: inherit; object-fit: cover; }
+  .ci { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); }
+  .act { display: grid; grid-template-columns: 34px minmax(0, 1fr); gap: 12px; padding: 12px 16px; }
+  .act + .act { border-top: .5px solid var(--line); }
+  .act img { width: 34px; height: 34px; border-radius: 50%; object-fit: cover; }
+  .act p { font-size: 15px; line-height: 1.4; }
+  .act p b { font-weight: 600; }
+  .act p .o { font-family: var(--mono); font-size: 13.5px; }
+  .act small { display: block; margin-top: 2px; font-size: 13px; color: var(--muted); }
+  .act .commits { margin-top: 8px; display: grid; gap: 4px; font-size: 13.5px; color: var(--ink-2); }
+  .act .commits code { color: var(--muted); font-size: 12.5px; margin-right: 6px; }
+  .field { display: block; width: 100%; padding: 13px 14px; border-radius: 14px; background: var(--fill); font-size: 16px; outline: none; }
+  .field::placeholder { color: var(--muted); }
+  textarea.field { min-height: 120px; resize: none; line-height: 1.45; }
+  .field + .field { margin-top: 10px; }
+  .props { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 14px; }
+</style>
+</head>
+<body data-tab="home">
+<main class="view" data-ptr>
+  <header class="nav"><div class="nav-bar">
+    <button class="nbtn" data-sheet-open="switch" aria-label="Switch account"><img class="av" src="../assets/people/men-32.jpg" alt="" /></button>
+    <span class="title">Home</span><span class="sp"></span>
+    <button class="nbtn" data-sheet-open="new" aria-label="New">${d-plus}</button>
+  </div></header>
+  <div class="large"><h1>Home</h1></div>
+  <p class="greet"><span class="dot run"></span><span><b>3 things</b> need you. ci #319 is running on <b>feat/dag</b>.</span></p>
+
+  <section class="sec" style="padding:0">
+    <div class="sec-h" style="padding:0 24px 8px"><h2>Needs you</h2><small data-count>1 of 4</small></div>
+    <div class="carousel" data-carousel>
+      <a class="need dark" href="cr.html">
+        <div class="top">${i-cr}<span>lorx/lorx #42</span><span class="sp"></span><span class="sev high" style="color:inherit">review</span></div>
+        <h3>Planner: run jobs as a DAG</h3>
+        <p class="why"><b>anna</b> asked for your review. The review engine found <b>1 high</b> finding in <span class="mono" style="font-size:12.5px">planner.rs</span>.</p>
+        <div class="foot"><span class="ppl"><img src="../assets/people/women-68.jpg" alt="" /><img src="../assets/people/women-21.jpg" alt="" /></span><span style="font-size:13px">+214 −61</span><span class="sp"></span><span class="btn btn-soft btn-sm">Review</span></div>
+      </a>
+      <a class="need" href="issue.html?id=LX-131">
+        <div class="top">${s-prog}<span>LX-131</span><span class="sp"></span><span class="sev high">urgent</span></div>
+        <h3>Lease renewal drops the heartbeat under load</h3>
+        <p class="why">Assigned to you by <b>abrar</b>. Two runners lost their lease on ci #318.</p>
+        <div class="foot"><span class="ppl"><img src="../assets/people/men-75.jpg" alt="" /></span><span style="font-size:13px" class="muted">Cycle 14 · due Fri</span><span class="sp"></span><span class="btn btn-soft btn-sm">Open</span></div>
+      </a>
+      <a class="need" href="agent.html">
+        <div class="top">${d-agent}<span>Session 7f3b</span><span class="sp"></span><span class="dot run"></span></div>
+        <h3>Agent is ready to open a change request</h3>
+        <p class="why">It fixed <b>LX-127</b> in 4 files and wants your approval before pushing.</p>
+        <div class="foot"><span style="font-size:13px" class="muted">12 ops · 3 snapshots</span><span class="sp"></span><span class="btn btn-soft btn-sm">Approve</span></div>
+      </a>
+      <a class="need" href="run.html?fail">
+        <div class="top">${d-fail}<span>ci #318 · main</span><span class="sp"></span><span class="sev high">failed</span></div>
+        <h3>test (macos) failed on main</h3>
+        <p class="why"><b>queue::lease_renews_under_load</b> timed out after 30s.</p>
+        <div class="foot"><span style="font-size:13px" class="muted">38 minutes ago</span><span class="sp"></span><span class="btn btn-soft btn-sm">Logs</span></div>
+      </a>
+    </div>
+    <div class="pager" data-pager aria-hidden="true"><i class="on"></i><i></i><i></i><i></i></div>
+  </section>
+
+  <section class="sec">
+    <div class="sec-h"><h2>My work</h2></div>
+    <div class="group">
+      <a class="cell" href="list.html?kind=cr"><span class="ic">${i-cr}</span><span class="tx"><b>Change requests</b></span><span class="val">4</span>${d-chev-r:chev}</a>
+      <a class="cell" href="list.html?kind=issues"><span class="ic">${d-issue}</span><span class="tx"><b>Issues</b></span><span class="val">12</span>${d-chev-r:chev}</a>
+      <a class="cell" href="run.html"><span class="ic">${i-actions}</span><span class="tx"><b>Runs</b></span><span class="val"><span class="dot run" style="display:inline-block;vertical-align:1px;margin-right:6px"></span>1 running</span>${d-chev-r:chev}</a>
+      <a class="cell" href="agent.html"><span class="ic">${d-agent}</span><span class="tx"><b>Agent sessions</b></span><span class="val">2</span>${d-chev-r:chev}</a>
+      <a class="cell" href="repo.html"><span class="ic">${i-repo}</span><span class="tx"><b>Repositories</b></span><span class="val">9</span>${d-chev-r:chev}</a>
+      <a class="cell" href="profile.html"><span class="ic">${i-users}</span><span class="tx"><b>Organisations</b></span><span class="val">2</span>${d-chev-r:chev}</a>
+    </div>
+  </section>
+
+  <section class="sec favs">
+    <div class="sec-h"><h2>Favourites</h2><button data-toast-msg="Drag to reorder, swipe to remove." data-toast-icon="d-edit">Edit</button></div>
+    <div class="group">
+      <a class="cell" href="repo.html"><span class="repo-av">${d-mark}</span><span class="tx"><b>lorx/lorx</b><small class="ci"><span class="dot run"></span>ci #319 running · feat/dag</small></span>${d-chev-r:chev}</a>
+      <a class="cell" href="repo.html?repo=lorx/bit"><span class="repo-av">${i-terminal}</span><span class="tx"><b>lorx/bit</b><small class="ci"><span class="dot ok"></span>passed · v0.9.0 released yesterday</small></span>${d-chev-r:chev}</a>
+      <a class="cell" href="repo.html?repo=lorx/runner-images"><span class="repo-av">${i-runner}</span><span class="tx"><b>lorx/runner-images</b><small class="ci"><span class="dot bad"></span>failed · ubuntu-24.04 image</small></span>${d-chev-r:chev}</a>
+      <a class="cell" href="repo.html?repo=hallelx2/dotfiles"><span class="repo-av"><img src="../assets/people/men-32.jpg" alt="" /></span><span class="tx"><b>hallelx2/dotfiles</b><small class="ci"><span class="dot"></span>no runs · updated 3 days ago</small></span>${d-chev-r:chev}</a>
+    </div>
+  </section>
+
+  <section class="sec">
+    <div class="sec-h"><h2>Recent</h2></div>
+    <div class="group" data-feed>
+      <div class="act"><img src="../assets/people/women-21.jpg" alt="" /><div><p><b>tomi</b> pushed 3 commits to <span class="o">feat/dag</span></p><div class="commits"><span><code>a41c9e2</code>Schedule ready jobs in topological order</span><span><code>7d02b1f</code>Cancel dependants when a job fails</span><span><code>e5f8c30</code>Planner tests for diamond graphs</span></div><small>12 minutes ago · lorx/lorx</small></div></div>
+      <div class="act"><img src="../assets/people/women-68.jpg" alt="" /><div><p><b>anna</b> commented on <b>LX-123</b> “Workflow graph view”</p><small>“The graph should collapse matrix jobs into one node.” · 40 minutes ago</small></div></div>
+      <div class="act"><img src="../assets/people/men-11.jpg" alt="" /><div><p><b>tobi</b> released <b>v0.9.0</b> of <span class="o">lorx/bit</span></p><small>bit stack, faster clone, signed pushes · yesterday</small></div></div>
+      <div class="act"><img src="../assets/people/women-44.jpg" alt="" /><div><p><b>aliva</b> merged <b>#45</b> “Cache warm runners by image digest”</p><small>Yesterday · lorx/lorx</small></div></div>
+    </div>
+  </section>
+</main>
+
+<div class="sheet" id="new">
+  <div class="sh-h"><h3>New</h3><button class="xbtn" data-sheet-close aria-label="Close">${d-x}</button></div>
+  <div class="sh-b">
+    <button class="opt" data-sheet-open="new-issue"><span class="cell" style="padding:0;min-height:0"><span class="ic">${d-issue}</span></span><span class="tx"><b>Issue</b><small>Track a bug, a task or an idea</small></span></button>
+    <button class="opt" data-toast-msg="Push a branch with bit, then open it from here." data-toast-icon="i-cr"><span class="cell" style="padding:0;min-height:0"><span class="ic">${i-cr}</span></span><span class="tx"><b>Change request</b><small>From a branch you’ve pushed</small></span></button>
+    <button class="opt" data-toast-msg="Agent sessions start from an issue. Open LX-127 to try." data-toast-icon="d-agent"><span class="cell" style="padding:0;min-height:0"><span class="ic">${d-agent}</span></span><span class="tx"><b>Agent session</b><small>Hand an issue to an agent in a sandbox</small></span></button>
+    <button class="opt" data-toast-msg="Repositories are created from the web or with bit init." data-toast-icon="i-repo"><span class="cell" style="padding:0;min-height:0"><span class="ic">${i-repo}</span></span><span class="tx"><b>Repository</b><small>Or run <code class="inl-code">bit init</code> on your machine</small></span></button>
+  </div>
+</div>
+
+<div class="sheet" id="new-issue">
+  <div class="sh-h"><button class="nbtn" data-sheet-close style="font-size:17px;padding:0 4px">Cancel</button><h3 style="font-size:17px">New issue</h3><button class="nbtn" data-create style="font-weight:600;color:var(--accent-text);padding:0 4px" disabled>Create</button></div>
+  <div class="sh-b">
+    <div class="cell flush" style="padding:0 0 12px;min-height:0"><span class="repo-av" style="width:26px;height:26px;border-radius:8px">${d-mark}</span><span class="tx"><b class="mono" style="font-size:14px">lorx/lorx</b></span></div>
+    <input class="field" placeholder="Title" aria-label="Title" data-title />
+    <textarea class="field" placeholder="Describe it. Markdown works." aria-label="Description"></textarea>
+    <div class="props"><button class="chip" data-cycle="prio" aria-pressed="false">No priority</button><button class="chip" data-cycle="state" aria-pressed="false">Todo</button><button class="chip" aria-pressed="false" data-toast-msg="Labels: bug, runner, planner, docs" data-toast-icon="d-tag">Labels</button><button class="chip" aria-pressed="false" data-me>Assign to me</button></div>
+  </div>
+</div>
+
+<div class="sheet" id="switch">
+  <div class="sh-h"><h3>Accounts</h3><button class="xbtn" data-sheet-close aria-label="Close">${d-x}</button></div>
+  <div class="sh-b">
+    <button class="opt" aria-checked="true"><img src="../assets/people/men-32.jpg" alt="" style="width:40px;height:40px;border-radius:50%" /><span class="tx"><b>hallelx2</b><small>lorx.dev · signed in with a passkey</small></span>${m-tick:tick}</button>
+    <button class="opt" data-toast-msg="Add another Lorx account or a self-hosted server." data-toast-icon="d-user-plus"><span style="width:40px;height:40px;border-radius:50%;background:var(--fill-2);display:grid;place-items:center">${d-plus}</span><span class="tx"><b>Add account</b><small>Another account or a self-hosted server</small></span></button>
+  </div>
+</div>
+
+<script src="mobile.js"></script>
+<script>
+(() => {
+  const { $, $$, I, toast, closeSheet, openSheet, view } = M;
+  // carousel pager
+  const car = $('[data-carousel]'), pager = $$('[data-pager] i'), count = $('[data-count]');
+  car.addEventListener('scroll', () => {
+    const i = Math.round(car.scrollLeft / 304);
+    pager.forEach((p, k) => p.classList.toggle('on', k === i));
+    count.textContent = `${i + 1} of ${pager.length}`;
+  }, { passive: true });
+  // new issue
+  const title = $('[data-title]'), create = $('[data-create]');
+  title.addEventListener('input', () => create.disabled = !title.value.trim());
+  const cyc = { prio: ['No priority', 'Urgent', 'High', 'Medium', 'Low'], state: ['Todo', 'In progress', 'Backlog'] };
+  document.addEventListener('click', e => {
+    const c = e.target.closest('[data-cycle]');
+    if (c) { const l = cyc[c.dataset.cycle]; const n = l[(l.indexOf(c.textContent) + 1) % l.length]; c.textContent = n; c.setAttribute('aria-pressed', n !== l[0]); }
+    const me = e.target.closest('[data-me]');
+    if (me) { const on = me.getAttribute('aria-pressed') !== 'true'; me.setAttribute('aria-pressed', on); me.textContent = on ? 'hallelx2' : 'Assign to me'; }
+  });
+  create.addEventListener('click', () => { closeSheet(); toast(`LX-142 created: ${M.esc(title.value.trim())}`, 'd-issue'); title.value = ''; create.disabled = true; });
+  $('#new-issue').addEventListener('sheet:open', () => setTimeout(() => title.focus(), 400));
+  // pull to refresh
+  view.addEventListener('ptr:refresh', () => {
+    const f = $('[data-feed]');
+    if (!f.dataset.fresh) {
+      f.dataset.fresh = 1;
+      f.insertAdjacentHTML('afterbegin', `<div class="act" style="animation:fadein .5s"><img src="../assets/people/women-68.jpg" alt="" /><div><p><b>anna</b> approved <b>#42</b> with one suggestion</p><small>Just now · lorx/lorx</small></div></div>`);
+      toast('1 new update', 'd-bell');
+    } else toast('You’re up to date', 'd-okc');
+  });
+})();
+</script>
+<style>@keyframes fadein { from { opacity: 0; transform: translateY(-8px); } }</style>
+</body>
+</html>

@@ -1,0 +1,438 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Dashboard · Lorx</title>
+<script>(function(){try{var q=new URLSearchParams(location.search).get("theme"),t=(q==="dark"||q==="light")?q:localStorage.getItem("lorx-theme");if(t!=="dark"&&t!=="light")t=matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light";document.documentElement.dataset.theme=t}catch(e){}})()</script>
+<meta name="color-scheme" content="light dark" />
+<link rel="stylesheet" href="css/lorx.css" />
+<link rel="stylesheet" href="css/app.css" />
+<style>
+  /* One accent (Lorx green) for primary actions and progress. Red only for something broken. Everything else is ink and grey. */
+  :root { --bad: oklch(0.56 0.19 27); --line: var(--border); --sub: color-mix(in srgb, var(--fg) 4%, var(--surface)); }
+  html[data-theme="dark"] { --bad: oklch(0.72 0.16 27); --sub: color-mix(in srgb, var(--fg) 5%, var(--surface)); }
+  body { background: var(--bg); }
+  .mono { font-family: var(--mono); font-variant-ligatures: none; }
+  a:focus-visible, button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+  /* ─── app bar ─── */
+  .appbar { position: sticky; top: 0; z-index: 40; background: color-mix(in srgb, var(--bg) 88%, transparent); backdrop-filter: blur(16px); border-bottom: 1px solid var(--line); }
+  .appbar-row { display: flex; align-items: center; gap: 16px; height: 64px; padding: 0 28px; max-width: 1560px; margin: 0 auto; }
+  .appbar .brand { font-size: 22px; } .appbar .brand svg { width: 32px; height: 32px; }
+  .app-links { display: flex; gap: 4px; margin-left: 12px; }
+  .app-links a { position: relative; height: 64px; padding: 0 12px; display: inline-flex; align-items: center; gap: 8px; font-size: 15px; color: var(--muted); }
+  .app-links svg { width: 17px; height: 17px; flex: none; }
+  .app-links a:hover { color: var(--fg); }
+  .app-links a[aria-current="page"] { color: var(--fg); font-weight: 650; }
+  .app-links a[aria-current="page"]::after { content: ''; position: absolute; left: 12px; right: 12px; bottom: -1px; height: 2px; border-radius: 2px; background: var(--fg); }
+  .cmdk { margin-left: auto; display: flex; align-items: center; gap: 10px; width: 320px; height: 40px; padding: 0 8px 0 14px; border-radius: 999px; background: var(--surface); box-shadow: inset 0 0 0 1px var(--line); color: var(--muted); font-size: 14.5px; }
+  .cmdk:hover { box-shadow: inset 0 0 0 1px var(--muted); }
+  .cmdk svg { width: 16px; height: 16px; }
+  .cmdk kbd { margin-left: auto; padding: 2px 8px; border-radius: 999px; box-shadow: inset 0 0 0 1px var(--line); font: 500 11.5px var(--mono); color: var(--muted); }
+  .tools { display: flex; align-items: center; gap: 8px; }
+  .icon-btn { position: relative; width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; color: var(--muted); }
+  .icon-btn:hover { color: var(--fg); background: var(--tint); }
+  .icon-btn svg { width: 19px; height: 19px; }
+  .icon-btn .dot { position: absolute; top: 9px; right: 10px; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 2px var(--bg); }
+  .theme-btn.icon-btn { box-shadow: none; background: none; } .theme-btn.icon-btn:hover { background: var(--tint); }
+  .new-btn { height: 40px; padding: 0 16px 0 12px; }
+  .new-btn svg { width: 16px; height: 16px; }
+  .me { width: 36px; height: 36px; border-radius: 50%; object-fit: cover; display: block; }
+  .menu { position: absolute; top: calc(100% + 10px); right: 0; z-index: 50; min-width: 250px; padding: 6px; border-radius: 16px; background: var(--surface); box-shadow: inset 0 0 0 1px var(--line), var(--shadow); }
+  .menu a, .menu button.mi { display: flex; align-items: flex-start; gap: 12px; width: 100%; padding: 9px 10px; border-radius: 10px; font-size: 14.5px; text-align: left; }
+  .menu a:hover, .menu button.mi:hover { background: var(--tint); }
+  .menu svg { width: 17px; height: 17px; margin-top: 2px; color: var(--muted); flex: none; }
+  .menu small { display: block; color: var(--muted); font-size: 12.5px; }
+  .menu .sep { height: 1px; margin: 6px 4px; background: var(--line); }
+  .menu-h { padding: 8px 10px 6px; font-size: 12px; font-weight: 650; color: var(--muted); }
+  .dd { position: relative; }
+
+  /* ─── shell ─── */
+  .shell { display: grid; grid-template-columns: 280px minmax(0, 1fr) 320px; gap: 40px; max-width: 1560px; margin: 0 auto; padding: 32px 28px 96px; align-items: start; }
+  /* rails never get their own scrollbar: they scroll with the page and pin once their end is on screen */
+  .rail { position: sticky; top: min(96px, calc(100vh - var(--rail-h, 0px) - 24px)); display: grid; grid-template-columns: minmax(0, 1fr); gap: 32px; }
+  /* one quiet page scrollbar */
+  html { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--fg) 18%, transparent) transparent; }
+  ::-webkit-scrollbar { width: 10px; height: 10px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb { border: 3px solid transparent; border-radius: 10px; background: color-mix(in srgb, var(--fg) 18%, transparent) padding-box; }
+  ::-webkit-scrollbar-thumb:hover { background-color: color-mix(in srgb, var(--fg) 32%, transparent); }
+  .sec-t { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; font-size: 14px; font-weight: 650; }
+  .sec-t .more { margin-left: auto; font-size: 13px; font-weight: 500; color: var(--muted); }
+  .sec-t .more:hover { color: var(--fg); }
+  .count { font-weight: 500; color: var(--muted); }
+
+  /* left rail */
+  .who { display: flex; align-items: center; gap: 12px; padding-bottom: 24px; border-bottom: 1px solid var(--line); }
+  .who img { width: 40px; height: 40px; border-radius: 50%; object-fit: cover; }
+  .who > div { min-width: 0; flex: 1; }
+  .who b { display: block; font-size: 15px; } .who span { display: block; font-size: 13px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .ctx { width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; color: var(--muted); }
+  .ctx:hover { background: var(--tint); color: var(--fg); }
+  .ctx svg { width: 14px; height: 14px; }
+  .filter { position: relative; margin-bottom: 6px; }
+  .filter input { width: 100%; height: 36px; padding: 0 12px 0 34px; border-radius: 10px; border: 0; background: var(--surface); box-shadow: inset 0 0 0 1px var(--line); font-size: 14px; }
+  .filter input:focus { outline: none; box-shadow: inset 0 0 0 1.5px var(--fg); }
+  .filter svg { position: absolute; left: 11px; top: 10px; width: 16px; height: 16px; color: var(--muted); pointer-events: none; }
+  .repos { display: grid; grid-template-columns: minmax(0, 1fr); }
+  .repo { display: flex; align-items: center; gap: 10px; height: 36px; padding: 0 8px; margin: 0 -8px; border-radius: 10px; font-size: 14px; }
+  .repo:hover { background: var(--tint); }
+  .repo .av { width: 20px; height: 20px; border-radius: 6px; flex: none; object-fit: cover; }
+  .repo .av.org { display: grid; place-items: center; background: var(--fg); }
+  .repo .av.org svg { width: 13px; height: 13px; }
+  .repo .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .repo .nm span { color: var(--muted); }
+  .repo .lock { width: 13px; height: 13px; color: var(--muted); flex: none; }
+  .repo .rflag { flex: none; font-size: 12px; color: var(--bad); font-weight: 600; }
+  .repo .rflag.run { color: var(--muted); font-weight: 500; }
+  .no-repos { display: none; padding: 10px 0; font-size: 13.5px; color: var(--muted); }
+  .show-all { margin-top: 4px; font-size: 13.5px; color: var(--muted); }
+  .show-all:hover { color: var(--fg); }
+  .teams { display: grid; }
+  .team { display: flex; align-items: center; gap: 10px; height: 36px; padding: 0 8px; margin: 0 -8px; border-radius: 10px; font-size: 14px; }
+  .team:hover { background: var(--tint); }
+  .team i { width: 20px; height: 20px; border-radius: 6px; display: grid; place-items: center; font: 700 10px var(--font); font-style: normal; background: var(--tint-2); color: var(--ink-2); }
+  .team small { margin-left: auto; font-size: 12.5px; color: var(--muted); }
+  .bit-note { padding: 16px; border-radius: 16px; box-shadow: inset 0 0 0 1px var(--line); }
+  .bit-note b { font-size: 14px; } .bit-note p { margin-top: 4px; font-size: 13px; line-height: 1.5; color: var(--muted); }
+  .cmdline { margin-top: 12px; display: flex; align-items: center; gap: 6px; height: 36px; padding: 0 4px 0 12px; border-radius: 10px; background: var(--sub); font: 500 12px var(--mono); font-variant-ligatures: none; }
+  .cmdline span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .cmdline button { width: 28px; height: 28px; border-radius: 8px; display: grid; place-items: center; color: var(--muted); }
+  .cmdline button:hover { color: var(--fg); background: var(--tint-2); }
+  .cmdline svg { width: 14px; height: 14px; }
+
+  /* centre */
+  .greet h1 { font-size: 30px; line-height: 1.15; letter-spacing: -0.025em; font-weight: 600; }
+  .greet p { margin-top: 6px; color: var(--muted); font-size: 15px; }
+  .box { margin-top: 28px; border-radius: 20px; background: var(--surface); box-shadow: inset 0 0 0 1px var(--line); }
+  .box-h { display: flex; align-items: center; gap: 10px; height: 52px; padding: 0 20px; border-bottom: 1px solid var(--line); font-size: 14px; font-weight: 650; }
+  .box-h .more { margin-left: auto; font-size: 13px; font-weight: 500; color: var(--muted); }
+  .box-h .more:hover { color: var(--fg); }
+  .inbox { display: grid; }
+  .row { display: grid; grid-template-columns: 20px minmax(0, 1fr) auto auto; gap: 14px; align-items: center; min-height: 60px; padding: 10px 20px; border-top: 1px solid var(--line); transition: background .15s; }
+  .row:first-child { border-top: 0; }
+  .row:hover { background: var(--sub); }
+  .row > svg { width: 18px; height: 18px; color: var(--muted); }
+  .row.bad > svg { color: var(--bad); }
+  .row .t { min-width: 0; }
+  .row .t b { display: block; font-size: 14.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .row .t span { display: block; font-size: 13px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .row time { font-size: 12.5px; color: var(--muted); white-space: nowrap; }
+  .row .acts { display: flex; align-items: center; gap: 4px; }
+  .row .x { width: 30px; height: 30px; border-radius: 8px; display: grid; place-items: center; color: var(--muted); opacity: 0; }
+  .row:hover .x, .row .x:focus-visible { opacity: 1; }
+  .row .x:hover { color: var(--fg); background: var(--tint); }
+  .row .x svg { width: 14px; height: 14px; }
+  .btn-xs { height: 32px; padding: 0 14px; font-size: 13px; }
+  .inbox-empty { display: none; padding: 28px 20px; text-align: center; font-size: 14px; color: var(--muted); }
+
+  .feed-head { display: flex; align-items: center; gap: 20px; margin-top: 40px; border-bottom: 1px solid var(--line); }
+  .feed-head h2 { font-size: 18px; letter-spacing: -0.01em; font-weight: 650; margin-right: auto; }
+  .ftabs { display: flex; gap: 18px; }
+  .ftabs button { position: relative; height: 44px; font-size: 14px; color: var(--muted); }
+  .ftabs button:hover { color: var(--fg); }
+  .ftabs button[aria-selected="true"] { color: var(--fg); font-weight: 600; }
+  .ftabs button[aria-selected="true"]::after { content: ''; position: absolute; left: 0; right: 0; bottom: -1px; height: 2px; border-radius: 2px; background: var(--fg); }
+  .feed { position: relative; display: grid; padding-top: 8px; }
+  .feed::before { content: ''; position: absolute; left: 15px; top: 24px; bottom: 24px; width: 1px; background: var(--line); }
+  .ev { position: relative; display: grid; grid-template-columns: 32px minmax(0, 1fr); gap: 14px; padding: 16px 0; animation: evin .3s ease both; }
+  @keyframes evin { from { opacity: 0; transform: translateY(4px); } }
+  .ev-av { position: relative; z-index: 1; width: 32px; height: 32px; }
+  .ev-av img { width: 32px; height: 32px; border-radius: 50%; object-fit: cover; box-shadow: 0 0 0 4px var(--bg); }
+  .ev-av .sys { width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; background: var(--bg); box-shadow: inset 0 0 0 1px var(--line), 0 0 0 4px var(--bg); color: var(--muted); }
+  .ev-av .sys svg { width: 15px; height: 15px; }
+  .ev-av .sys.bad { color: var(--bad); }
+  .ev-line { padding-top: 5px; font-size: 14.5px; line-height: 1.5; color: var(--muted); }
+  .ev-line b, .ev-line a { color: var(--fg); font-weight: 600; }
+  .ev-line a:hover { text-decoration: underline; text-underline-offset: 3px; }
+  .ev-line time { margin-left: 6px; font-size: 13px; }
+  .ecard { margin-top: 12px; padding: 16px 18px; border-radius: 16px; background: var(--surface); box-shadow: inset 0 0 0 1px var(--line); }
+  .ecard .ct { display: flex; align-items: baseline; gap: 8px; font-size: 15px; font-weight: 600; }
+  .ecard .ct span { font-weight: 500; color: var(--muted); }
+  .ecard p { margin-top: 4px; font-size: 14px; color: var(--muted); }
+  .meta { margin-top: 12px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; font-size: 13px; color: var(--muted); }
+  .meta > span { display: inline-flex; align-items: center; gap: 6px; }
+  .meta svg { width: 14px; height: 14px; }
+  .meta .bad { color: var(--bad); font-weight: 600; }
+  .meta code, .ecard code { font-size: 12.5px; }
+  .card-acts { margin-top: 14px; display: flex; gap: 8px; flex-wrap: wrap; }
+  .findings { display: grid; }
+  .findings div { display: grid; grid-template-columns: 44px minmax(0, 1fr); gap: 10px; align-items: baseline; padding: 8px 0; border-top: 1px solid var(--line); font-size: 14px; }
+  .findings div:first-child { border-top: 0; padding-top: 0; }
+  .findings div:last-child { padding-bottom: 0; }
+  .sev { font: 600 11px var(--mono); text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+  .sev.high { color: var(--bad); }
+  .findings code { font-weight: 600; color: var(--fg); }
+  .commits { margin-top: 10px; display: grid; gap: 6px; }
+  .commits div { display: flex; gap: 12px; align-items: baseline; font-size: 14px; }
+  .commits code { font-size: 12.5px; color: var(--muted); }
+  .star.on { background: var(--fg); color: var(--bg); box-shadow: none; }
+  .star svg { width: 15px; height: 15px; }
+  .load-more { margin: 8px 0 0 46px; }
+  .feed-empty { display: none; padding: 32px 0 8px 46px; font-size: 14px; color: var(--muted); }
+
+  /* right rail */
+  .cycle-top { display: flex; align-items: baseline; justify-content: space-between; font-size: 13px; color: var(--muted); }
+  .cycle-top b { font-size: 14px; color: var(--fg); font-weight: 600; }
+  .bar { margin-top: 10px; height: 6px; border-radius: 6px; background: var(--tint-2); overflow: hidden; display: flex; gap: 2px; }
+  .bar i { display: block; height: 100%; border-radius: 6px; }
+  .bar .done { background: var(--accent); } .bar .rev { background: var(--muted); opacity: .5; }
+  .issues { margin-top: 14px; display: grid; }
+  .issue { display: grid; grid-template-columns: 16px 52px minmax(0, 1fr); gap: 10px; align-items: center; height: 36px; padding: 0 8px; margin: 0 -8px; border-radius: 10px; font-size: 14px; }
+  .issue:hover { background: var(--tint); }
+  .issue code { font-size: 12px; color: var(--muted); }
+  .issue span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ring { width: 14px; height: 14px; color: var(--muted); }
+  .ring.rev { color: var(--fg); }
+  .list { display: grid; }
+  .li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px; align-items: center; padding: 9px 0; border-top: 1px solid var(--line); font-size: 14px; }
+  .li:first-child { border-top: 0; padding-top: 0; }
+  .li b { display: block; font-weight: 550; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .li small { display: block; font-size: 12.5px; color: var(--muted); }
+  .li .s { font-size: 12.5px; color: var(--muted); white-space: nowrap; }
+  .li .s.you { color: var(--fg); font-weight: 600; }
+  .li .s.live::before { content: ''; display: inline-block; width: 6px; height: 6px; margin-right: 7px; border-radius: 50%; background: var(--accent); vertical-align: 1px; animation: pulse 1.6s infinite; }
+  @keyframes pulse { 50% { opacity: .3; } }
+  .li code { font-size: 13px; }
+  .li.off code { color: var(--muted); }
+  .news { display: grid; gap: 14px; }
+  .news a { display: block; font-size: 14px; }
+  .news b { font-weight: 600; } .news a:hover b { text-decoration: underline; text-underline-offset: 3px; }
+  .news span { display: block; margin-top: 2px; font-size: 13px; color: var(--muted); }
+  .news time { font-size: 12px; color: var(--muted); }
+
+  /* command palette */
+  dialog.pal { width: min(600px, calc(100% - 32px)); margin-top: 12vh; padding: 0; border: 0; border-radius: 20px; background: var(--surface); color: var(--fg); box-shadow: inset 0 0 0 1px var(--line), var(--shadow); }
+  dialog.pal::backdrop { background: oklch(0.2 0.01 220 / .3); backdrop-filter: blur(2px); }
+  .pal-in { display: flex; align-items: center; gap: 12px; padding: 0 18px; height: 58px; border-bottom: 1px solid var(--line); }
+  .pal-in svg { width: 18px; height: 18px; color: var(--muted); }
+  .pal-in input { flex: 1; border: 0; background: none; font-size: 16px; outline: none; }
+  .pal-list { max-height: 360px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; padding: 6px; }
+  .pal-list::-webkit-scrollbar { display: none; }
+  .pal-list .grp { padding: 10px 12px 4px; font-size: 12px; font-weight: 650; color: var(--muted); }
+  .pal-list a { display: flex; align-items: center; gap: 12px; padding: 9px 12px; border-radius: 10px; font-size: 14.5px; }
+  .pal-list a[aria-selected="true"] { background: var(--tint); }
+  .pal-list a svg { width: 16px; height: 16px; color: var(--muted); }
+  .pal-list a code { margin-left: auto; font-size: 12px; color: var(--muted); }
+  .pal-foot { display: flex; gap: 16px; padding: 10px 18px; border-top: 1px solid var(--line); font-size: 12.5px; color: var(--muted); }
+  .pal-foot kbd { padding: 1px 6px; border-radius: 6px; box-shadow: inset 0 0 0 1px var(--line); font: 500 11px var(--mono); }
+
+  @media (max-width: 1320px) { .app-links a span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); } .shell { grid-template-columns: 250px minmax(0, 1fr); gap: 32px; } .rail-right { grid-column: 2; position: static; max-height: none; grid-template-columns: repeat(2, minmax(0, 1fr)); } .cmdk { width: 260px; } }
+  @media (max-width: 980px) { .shell { grid-template-columns: 1fr; padding: 20px 16px 64px; } .rail { position: static; max-height: none; } .rail-right { grid-column: auto; grid-template-columns: 1fr; } .app-links, .cmdk { display: none; } .appbar-row { padding: 0 16px; } .tools { margin-left: auto; } .row { grid-template-columns: 20px minmax(0, 1fr) auto; } .row time { display: none; } [data-od-id="centre"] { order: -1; } }
+</style>
+</head>
+<body class="app" data-page="app" data-nav="dashboard">
+<div data-slot="appbar"></div>
+
+<main class="shell" id="main">
+  <!-- ─── left: you, repositories, teams ─── -->
+  <aside class="rail" aria-label="Your repositories" data-od-id="left-rail">
+    <div class="who">
+      <img src="../assets/people/men-32.jpg" width="128" height="128" alt="" />
+      <div><b>hallelx2</b><span>Personal account</span></div>
+      <button class="ctx" aria-label="Switch account"><svg><use href="#d-swap"/></svg></button>
+    </div>
+
+    <section data-od-id="repo-list">
+      <div class="sec-t">Repositories <span class="count" data-repo-count>14</span><a href="#" class="more" data-modal="new-repo">New</a></div>
+      <div class="filter"><svg><use href="#i-search"/></svg><label for="rf" class="sr-only">Find a repository</label><input id="rf" placeholder="Find a repository" autocomplete="off" /></div>
+      <div class="repos" data-repos></div>
+      <p class="no-repos" data-no-repos>No repository matches.</p>
+      <button class="show-all" data-show-all>Show all 14</button>
+    </section>
+
+    <section>
+      <div class="sec-t">Teams<a href="settings-access.html" class="more">Manage</a></div>
+      <div class="teams">
+        <a href="#" class="team"><i>L</i>lorx<small>6</small></a>
+        <a href="#" class="team"><i>R</i>runner-crew<small>3</small></a>
+        <a href="#" class="team"><i>D</i>design<small>2</small></a>
+      </div>
+    </section>
+
+    <section class="bit-note">
+      <b>Work from the terminal</b>
+      <p>bit is git with Lorx built in. Run CI and review before you push.</p>
+      <div class="cmdline"><span>cargo install --git https://github.com/hallelx2/lorx bit</span><button data-copy="cargo install --git https://github.com/hallelx2/lorx bit" aria-label="Copy install command"><svg><use href="#d-copy"/></svg></button></div>
+    </section>
+  </aside>
+
+  <!-- ─── centre: what needs you, then activity ─── -->
+  <section aria-label="Activity" data-od-id="centre">
+    <div class="greet">
+      <h1 data-greet>Good morning, hallelx2</h1>
+      <p data-greet-sub>4 things need you. Everything else is moving on its own.</p>
+    </div>
+
+    <div class="box" data-od-id="needs-you">
+      <div class="box-h">Needs you <span class="count" data-inbox-count>4</span><a href="change-requests.html" class="more">All change requests</a></div>
+      <div class="inbox" data-inbox>
+        <div class="row"><svg><use href="#i-review"/></svg><div class="t"><b>actions: plan the job graph from needs</b><span>anna asked for your review · lorx/lorx #42</span></div><time>12m</time><div class="acts"><a href="change-request.html" class="btn btn-dark btn-xs">Review</a><button class="x" data-dismiss aria-label="Dismiss"><svg><use href="#d-x"/></svg></button></div></div>
+        <div class="row bad"><svg><use href="#d-fail"/></svg><div class="t"><b>ci failing on main</b><span>test (macos) · lorx/runner-images</span></div><time>34m</time><div class="acts"><a href="run.html?fail" class="btn btn-ghost btn-xs">Open run</a><button class="x" data-dismiss aria-label="Dismiss"><svg><use href="#d-x"/></svg></button></div></div>
+        <div class="row"><svg><use href="#d-bot"/></svg><div class="t"><b>retry failed leases with backoff</b><span>An agent opened this for LX-131 and needs your approval · #45</span></div><time>1h</time><div class="acts"><a href="change-request.html" class="btn btn-ghost btn-xs">Review</a><button class="x" data-dismiss aria-label="Dismiss"><svg><use href="#d-x"/></svg></button></div></div>
+        <div class="row"><svg><use href="#d-issue"/></svg><div class="t"><b>LX-127 · bit ci check error messages</b><span>Assigned to you · In Progress · Cycle 14</span></div><time>2d</time><div class="acts"><a href="issue.html" class="btn btn-ghost btn-xs">Open</a><button class="x" data-dismiss aria-label="Dismiss"><svg><use href="#d-x"/></svg></button></div></div>
+      </div>
+      <p class="inbox-empty" data-inbox-empty>You're all caught up.</p>
+    </div>
+
+    <div class="feed-head">
+      <h2>Activity</h2>
+      <div class="ftabs" role="tablist" aria-label="Filter activity" data-feed-tabs>
+        <button role="tab" aria-selected="true" data-f="all">For you</button>
+        <button role="tab" aria-selected="false" data-f="ci">CI and review</button>
+        <button role="tab" aria-selected="false" data-f="agents">Agents</button>
+      </div>
+    </div>
+    <div class="feed" id="feed" data-feed data-od-id="activity-feed"></div>
+    <p class="feed-empty" data-feed-empty>Nothing here yet.</p>
+    <button class="btn btn-ghost btn-sm load-more" data-load-more>Show earlier activity</button>
+  </section>
+
+  <!-- ─── right: cycle, agents, runners, changelog ─── -->
+  <aside class="rail rail-right" aria-label="Your work" data-od-id="right-rail">
+    <section data-od-id="cycle">
+      <div class="sec-t">Cycle 14<a href="projects.html?p=actions" class="more">Actions engine</a></div>
+      <div class="cycle-top"><b>9 of 16 done</b><span>4 days left</span></div>
+      <div class="bar" role="img" aria-label="9 done, 3 in review, 4 to do"><i class="done" style="width:56%"></i><i class="rev" style="width:19%"></i></div>
+      <div class="issues">
+        <a href="issue.html" class="issue" title="In Review"><svg class="ring rev"><use href="#s-rev"/></svg><code>LX-123</code><span>Plan jobs from needs</span></a>
+        <a href="issue.html" class="issue" title="In Progress"><svg class="ring"><use href="#s-prog"/></svg><code>LX-127</code><span>bit ci check error messages</span></a>
+        <a href="issue.html" class="issue" title="In Review"><svg class="ring rev"><use href="#s-rev"/></svg><code>LX-131</code><span>Retry failed leases</span></a>
+        <a href="issue.html" class="issue" title="To do"><svg class="ring"><use href="#s-todo"/></svg><code>LX-134</code><span>Path-aware triggering</span></a>
+      </div>
+    </section>
+
+    <section data-od-id="agents">
+      <div class="sec-t">Agent sessions<a href="settings-access.html#agents" class="more">All</a></div>
+      <div class="list">
+        <div class="li"><div><b>LX-131 · retry leases</b><small>Opened #45</small></div><span class="s you">Waiting on you</span></div>
+        <div class="li"><div><b>LX-134 · path triggers</b><small>Workspace, 7 snapshots</small></div><span class="s live">Working</span></div>
+      </div>
+    </section>
+
+    <section data-od-id="runners">
+      <div class="sec-t">Runners <span class="count">3 of 4 online</span><a href="actions.html" class="more">Manage</a></div>
+      <div class="list">
+        <div class="li"><code class="mono">lorx-hosted-01</code><span class="s">idle</span></div>
+        <div class="li"><code class="mono">anna-mbp</code><span class="s live">ci #318</span></div>
+        <div class="li"><code class="mono">lorx-hosted-02</code><span class="s">idle</span></div>
+        <div class="li off"><code class="mono">gpu-box</code><span class="s">offline 3h</span></div>
+      </div>
+    </section>
+
+    <section data-od-id="whats-new">
+      <div class="sec-t">What's new</div>
+      <div class="news">
+        <a href="docs.html"><b>bit ci import</b><span>Turn a GitHub Actions workflow into <code>.lorx/ci.yml</code>.</span></a>
+        <a href="docs.html"><b>Issues move themselves</b><span>Put <code>LX-123</code> in a branch name and Lorx tracks it.</span></a>
+        <a href="docs.html"><b>Bring your own review model</b><span>Anthropic, OpenAI or local, when self-hosted.</span></a>
+      </div>
+    </section>
+  </aside>
+</main>
+
+
+<script src="js/lorx.js"></script>
+<script src="js/app.js"></script>
+<script>
+(() => {
+  const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
+  const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const toast = m => LorxApp.toast(m);
+  const I = id => `<svg><use href="#${id}"/></svg>`;
+
+  // pin each rail by its bottom edge when it is taller than the viewport
+  const railRO = new ResizeObserver(es => es.forEach(e => e.target.style.setProperty('--rail-h', e.target.offsetHeight + 'px')));
+  $$('.rail').forEach(r => railRO.observe(r));
+
+  const h = new Date().getHours();
+  $('[data-greet]').textContent = `${h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening'}, hallelx2`;
+
+  // repositories: owner avatar, private lock, and a flag only when something needs attention
+  const ME = '../assets/people/men-32.jpg';
+  const REPOS = [
+    ['lorx', 'lorx', ''], ['lorx', 'runner-images', 'fail'], ['hallelx2', 'bit-demo', 'run'], ['lorx', 'docs', ''],
+    ['lorx', 'review-rules', '', 1], ['hallelx2', 'dotfiles', ''], ['lorx', 'microvm-snapshots', '', 1], ['design', 'lorx-web', '', 1],
+    ['hallelx2', 'aoc-2026', ''], ['lorx', 'gix-bench', ''], ['runner-crew', 'firecracker-images', 'run', 1], ['lorx', 'nats-bridge', '', 1],
+    ['hallelx2', 'blog', ''], ['lorx', 'ci-importer', ''],
+  ];
+  const av = o => o === 'hallelx2' ? `<img class="av" src="${ME}" alt="" />` : o === 'lorx' ? `<span class="av org" style="color:var(--bg)"><svg><use href="#d-mark"/></svg></span>` : `<span class="av org" style="background:var(--tint-2);color:var(--ink-2);font:700 10px var(--font)">${esc(o[0].toUpperCase())}</span>`;
+  let showAll = false;
+  const renderRepos = () => {
+    const q = $('#rf').value.trim().toLowerCase();
+    const list = REPOS.filter(([o, n]) => `${o}/${n}`.includes(q));
+    const shown = q || showAll ? list : list.slice(0, 7);
+    $('[data-repos]').innerHTML = shown.map(([o, n, st, priv]) => `<a href="repo.html" class="repo">${av(o)}<span class="nm"><span>${esc(o)}/</span>${esc(n)}</span>${priv ? `<svg class="lock" aria-label="Private"><use href="#d-lock"/></svg>` : ''}${st === 'fail' ? '<span class="rflag">failing</span>' : st === 'run' ? '<span class="rflag run">running</span>' : ''}</a>`).join('');
+    $('[data-no-repos]').style.display = list.length ? 'none' : 'block';
+    const btn = $('[data-show-all]'); btn.hidden = !!q; btn.textContent = showAll ? 'Show fewer' : `Show all ${REPOS.length}`;
+  };
+  $('#rf').addEventListener('input', renderRepos);
+  $('[data-show-all]').addEventListener('click', () => { showAll = !showAll; renderRepos(); });
+  renderRepos();
+
+  // needs-you inbox
+  const syncInbox = () => {
+    const n = $$('[data-inbox] .row').length;
+    $('[data-inbox-count]').textContent = n;
+    $('[data-inbox-empty]').style.display = n ? 'none' : 'block';
+    $('[data-greet-sub]').textContent = n ? `${n} ${n === 1 ? 'thing needs' : 'things need'} you. Everything else is moving on its own.` : 'Nothing needs you right now.';
+  };
+  $('[data-inbox]').addEventListener('click', e => { const x = e.target.closest('[data-dismiss]'); if (x) { x.closest('.row').remove(); syncInbox(); toast('Dismissed. It stays in your inbox.'); } });
+
+  // activity feed
+  const P = n => `../assets/people/${n}.jpg`;
+  const person = n => `<div class="ev-av"><img src="${P(n)}" width="128" height="128" alt="" /></div>`;
+  const sys = (id, bad) => `<div class="ev-av"><span class="sys${bad ? ' bad' : ''}">${I(id)}</span></div>`;
+  const EVENTS = [
+    { f: 'all', html: `${person('women-68')}<div><p class="ev-line"><b>anna</b> opened a change request in <a href="repo.html">lorx/lorx</a><time>12m</time></p>
+      <div class="ecard"><div class="ct">actions: plan the job graph from needs <span>#42</span></div>
+      <p>Turns <code>needs</code> into a graph and runs independent jobs side by side.</p>
+      <div class="meta"><span>ci passed, 5 of 5</span><span>lorx review: 1 high, 1 low</span><span><code>feat/dag</code></span><span>LX-123</span><span>+214 −38</span></div>
+      <div class="card-acts"><a href="change-request.html" class="btn btn-dark btn-xs">Review changes</a></div></div></div>` },
+    { f: 'ci', html: `${sys('i-review')}<div><p class="ev-line"><b>lorx review</b> left 2 findings on <a href="change-request.html">#42</a><time>11m</time></p>
+      <div class="ecard findings"><div><span class="sev high">high</span><span><code>lease.rs:20</code> token written to the job log</span></div><div><span class="sev">low</span><span><code>planner.rs:5</code> doc comment out of date</span></div></div></div>` },
+    { f: 'agents', html: `${sys('d-bot')}<div><p class="ev-line">An <b>agent</b> working on <a href="issue.html">LX-131</a> opened <a href="change-request.html">#45</a> in lorx/lorx<time>1h</time></p>
+      <div class="ecard"><div class="ct">retry failed leases with backoff <span>#45</span></div>
+      <p>Ran ci and review before pushing. Both clean.</p>
+      <div class="meta"><span>session 7f3a</span><span>token scoped to feat/*</span><span>approver: you</span></div>
+      <div class="card-acts"><a href="change-request.html" class="btn btn-dark btn-xs">Review and merge</a><a href="change-request.html" class="btn btn-ghost btn-xs">Provenance</a></div></div></div>` },
+    { f: 'ci', html: `${sys('d-fail', 1)}<div><p class="ev-line"><b>ci</b> failed on <a href="run.html?fail">lorx/runner-images</a> at main<time>34m</time></p>
+      <div class="ecard"><div class="ct">test (macos) exited 101</div>
+      <p class="mono" style="font-size:13px">image checksum mismatch: firecracker-v1.9.rootfs</p>
+      <div class="meta"><span class="bad">1 of 4 jobs failed</span><span>on anna-mbp</span></div>
+      <div class="card-acts"><a href="run.html?fail" class="btn btn-ghost btn-xs">Open run</a><button class="btn btn-ghost btn-xs" data-rerun>Re-run failed job</button></div></div></div>` },
+    { f: 'all', html: `${sys('d-issue')}<div><p class="ev-line"><a href="issue.html">LX-123</a> moved to <b>In Review</b> when #42 opened<time>12m</time></p></div>` },
+    { f: 'all', html: `${person('men-75')}<div><p class="ev-line"><b>abrar</b> pushed 3 commits to <a href="repo.html">lorx/lorx</a> at main<time>2h</time></p>
+      <div class="commits"><div><code>8f3a2c1</code>server: stream pack negotiation over gix</div><div><code>b41e0d9</code>server: ack push on quorum of 3 replicas</div><div><code>2c9f7aa</code>docs: storage section</div></div></div>` },
+    { f: 'all', html: `${person('women-44')}<div><p class="ev-line"><b>aliva</b> starred a repository<time>3h</time></p>
+      <div class="ecard"><div class="ct">lorx/gix-bench</div><p>Benchmarks for reads through gix versus system git.</p>
+      <div class="meta"><span>Rust</span><span>212 stars</span></div>
+      <div class="card-acts"><button class="btn btn-ghost btn-xs star" data-star aria-pressed="false">${I('i-star')}<span>Star</span></button></div></div></div>` },
+    { f: 'ci', html: `${sys('i-actions')}<div><p class="ev-line"><b>ci</b> passed on <a href="repo.html">lorx/lorx</a> at feat/dag<time>14m</time></p>
+      <div class="meta" style="margin-top:6px"><span>5 of 5 in 31.2s</span><span>3 steps from cache</span><span>started in 0.4s</span></div></div>` },
+  ];
+  const OLDER = [
+    { f: 'all', html: `${person('men-11')}<div><p class="ev-line"><b>tobi</b> tagged <a href="repo.html">v0.0.1</a> in lorx/lorx<time>yesterday</time></p></div>` },
+    { f: 'agents', html: `${sys('d-bot')}<div><p class="ev-line">An <b>agent</b> started a workspace for <a href="issue.html">LX-134</a><time>yesterday</time></p><div class="meta" style="margin-top:6px"><span>token: lorx/lorx, feat/*, push and cr</span></div></div>` },
+  ];
+  let filter = 'all', loaded = false;
+  const renderFeed = () => {
+    const shown = [...EVENTS, ...(loaded ? OLDER : [])].filter(e => filter === 'all' || e.f === filter);
+    $('[data-feed]').innerHTML = shown.map(e => `<article class="ev">${e.html}</article>`).join('');
+    $('[data-feed-empty]').style.display = shown.length ? 'none' : 'block';
+    $('[data-load-more]').hidden = loaded;
+  };
+  $$('[data-feed-tabs] [role="tab"]').forEach(t => t.addEventListener('click', () => { $$('[data-feed-tabs] [role="tab"]').forEach(x => x.setAttribute('aria-selected', x === t)); filter = t.dataset.f; renderFeed(); }));
+  $('[data-load-more]').addEventListener('click', () => { loaded = true; renderFeed(); });
+  $('[data-feed]').addEventListener('click', e => {
+    const s = e.target.closest('[data-star]');
+    if (s) { const on = s.classList.toggle('on'); s.setAttribute('aria-pressed', on); s.querySelector('span').textContent = on ? 'Starred' : 'Star'; toast(on ? 'Starred lorx/gix-bench.' : 'Removed the star.'); }
+    if (e.target.closest('[data-rerun]')) toast('Re-running test (macos) on lorx/runner-images.');
+  });
+  renderFeed();
+
+})();
+</script>
+</body>
+</html>

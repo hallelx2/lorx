@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Sign in bit on a device · Lorx</title>
+<script>(function(){try{var q=new URLSearchParams(location.search).get("theme"),t=(q==="dark"||q==="light")?q:localStorage.getItem("lorx-theme");if(t!=="dark"&&t!=="light")t=matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light";document.documentElement.dataset.theme=t}catch(e){}})()</script>
+<meta name="color-scheme" content="light dark" />
+<link rel="stylesheet" href="css/lorx.css" />
+<link rel="stylesheet" href="css/app.css" />
+<style>
+  .dev { max-width: 520px; margin: 56px auto 0; }
+  .dev-card { border-radius: 24px; background: var(--surface); box-shadow: inset 0 0 0 1px var(--line), 0 30px 60px -40px oklch(0 0 0 / .35); padding: 30px; }
+  .dev-card h1 { font-size: 24px; font-weight: 650; letter-spacing: -0.02em; }
+  .dev-card p.l { margin-top: 6px; font-size: 14.5px; color: var(--muted); line-height: 1.55; }
+  .steps-i { display: flex; gap: 6px; margin-bottom: 22px; }
+  .steps-i i { flex: 1; height: 4px; border-radius: 4px; background: var(--tint-2); }
+  .steps-i i.on { background: var(--fg); }
+  .code-in { display: flex; align-items: center; gap: 10px; margin-top: 22px; }
+  .code-in input { width: 100%; height: 64px; border: 0; border-radius: 16px; background: var(--sub); box-shadow: inset 0 0 0 1px var(--line); text-align: center; font: 600 28px var(--mono); letter-spacing: .18em; text-transform: uppercase; color: var(--fg); }
+  .code-in input:focus { outline: none; box-shadow: inset 0 0 0 1.5px var(--fg); }
+  .code-in input[aria-invalid="true"] { box-shadow: inset 0 0 0 1.5px var(--bad); }
+  .dev-row { display: grid; grid-template-columns: 40px minmax(0, 1fr); gap: 14px; align-items: center; margin-top: 22px; padding: 14px 16px; border-radius: 16px; background: var(--sub); }
+  .dev-row .ic { width: 40px; height: 40px; border-radius: 12px; display: grid; place-items: center; background: var(--surface); box-shadow: inset 0 0 0 1px var(--line); }
+  .dev-row .ic svg { width: 19px; height: 19px; }
+  .dev-row b { display: block; font-size: 15px; font-weight: 600; }
+  .dev-row small { display: block; font-size: 13px; color: var(--muted); margin-top: 2px; }
+  .will { margin-top: 18px; display: grid; gap: 9px; }
+  .will div { display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 10px; font-size: 14px; }
+  .will svg { width: 16px; height: 16px; color: var(--muted); margin-top: 2px; }
+  .acts { display: flex; gap: 8px; margin-top: 24px; }
+  .acts .btn { flex: 1; }
+  .warn { margin-top: 18px; font-size: 13px; color: var(--muted); line-height: 1.5; }
+  .warn b { color: var(--fg); }
+  .term3 { margin-top: 20px; padding: 14px 16px; border-radius: 14px; background: var(--log-bg); color: var(--log-fg); font: 400 12.5px/1.8 var(--mono); white-space: pre-wrap; }
+  .term3 .d { color: var(--log-dim); } .term3 .ok { color: oklch(0.8 0.14 158); }
+  .big-ic { width: 52px; height: 52px; border-radius: 16px; display: grid; place-items: center; background: var(--tint-2); margin-bottom: 18px; }
+  .big-ic svg { width: 24px; height: 24px; }
+  .big-ic.ok svg { color: var(--accent-text); } .big-ic.bad svg { color: var(--bad); }
+  .foot { margin-top: 16px; text-align: center; font-size: 13px; color: var(--muted); }
+  .foot a { text-decoration: underline; text-underline-offset: 3px; }
+</style>
+</head>
+<body class="app" data-page="app" data-nav="">
+<div data-slot="appbar"></div>
+
+<main id="main" class="wrap page">
+  <div class="dev">
+    <section class="dev-card" data-card data-od-id="device-flow"></section>
+    <p class="foot">Didn't start this? Close the tab. Nothing happens until you approve. <a href="settings-account.html#security">See your sessions</a></p>
+  </div>
+</main>
+
+<script src="js/lorx.js"></script>
+<script src="js/app.js"></script>
+<script>
+(() => {
+  const { $, esc, I, toast } = LorxApp;
+  const card = $('[data-card]');
+  const VALID = 'WDJB-MJHT';
+  const bar = n => `<div class="steps-i" aria-hidden="true">${[1, 2, 3].map(i => `<i class="${i <= n ? 'on' : ''}"></i>`).join('')}</div>`;
+  const stepCode = (val = '', err = '') => {
+    card.innerHTML = `${bar(1)}<h1>Sign in bit on a device</h1><p class="l">Type the code that <code>bit auth login</code> printed in your terminal.</p>
+      <form data-cf novalidate><label class="sr-only" for="code">Device code</label><div class="code-in"><input id="code" data-code maxlength="9" autocomplete="one-time-code" autocapitalize="characters" spellcheck="false" placeholder="XXXX-XXXX" value="${esc(val)}" ${err ? 'aria-invalid="true" aria-describedby="code-err"' : ''} /></div>
+      ${err ? `<p class="err-t" id="code-err" style="margin-top:10px">${esc(err)}</p>` : ''}
+      <div class="acts"><button class="btn btn-dark btn-s">Continue</button></div></form>
+      <div class="term3"><span class="d">$</span> bit auth login
+<span class="d">! Open https://lorx.dev/device and enter</span> ${VALID}
+<span class="d">  Waiting for you to approve…</span></div>`;
+    const inp = $('[data-code]'); inp.focus();
+    inp.addEventListener('input', () => { let v = inp.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8); if (v.length > 4) v = v.slice(0, 4) + '-' + v.slice(4); inp.value = v; });
+    $('[data-cf]').addEventListener('submit', e => { e.preventDefault(); const v = inp.value.trim();
+      if (v.length < 9) return stepCode(v, 'The code has 8 letters and numbers.');
+      if (v === 'AAAA-AAAA') return expired();
+      if (v !== VALID) return stepCode(v, 'That code doesn’t match a waiting device. Check the terminal and try again.');
+      stepConfirm(); });
+  };
+  const stepConfirm = () => {
+    card.innerHTML = `${bar(2)}<h1>Allow this device?</h1><p class="l">bit will act as <b>hallelx2</b> from this machine until you sign it out.</p>
+      <div class="dev-row"><span class="ic">${I('i-terminal')}</span><div><b>bit 0.3.1 on hallelx2-mbp</b><small>macOS 15 · arm64 · Lagos · asked 12 seconds ago</small></div></div>
+      <div class="will"><div>${I('i-code')}<span>Clone and push to repositories you can write to</span></div><div>${I('i-cr')}<span>Open and update change requests, and run <code>bit review</code></span></div><div>${I('i-actions')}<span>Run ci on hosted runners and read job logs</span></div><div>${I('d-key')}<span>Add this machine's SSH key for signing commits</span></div></div>
+      <p class="warn">It <b>can't</b> change settings, secrets or who has access. You'll confirm with your passkey.</p>
+      <div class="acts"><button class="btn btn-ghost btn-s" data-deny>Deny</button><button class="btn btn-dark btn-s" data-allow>Allow with passkey</button></div>`;
+    $('[data-allow]').addEventListener('click', e => { e.currentTarget.disabled = true; e.currentTarget.innerHTML = `${I('d-run')}Waiting for your passkey…`; setTimeout(done, 1500); });
+    $('[data-deny]').addEventListener('click', denied);
+  };
+  const done = () => {
+    card.innerHTML = `${bar(3)}<div class="big-ic ok">${I('d-okc')}</div><h1>bit is signed in</h1><p class="l">You can close this tab and go back to your terminal.</p>
+      <div class="term3"><span class="d">$</span> bit auth login
+<span class="ok">Signed in</span> as hallelx2 on lorx.dev
+<span class="ok">Added</span> hallelx2-mbp's key for signing
+<span class="d">$</span> <span class="d">▍</span></div>
+      <div class="acts"><a href="dashboard.html" class="btn btn-ghost btn-s">Go to your dashboard</a></div>`;
+    toast('hallelx2-mbp can now use bit as you.');
+  };
+  const denied = () => { card.innerHTML = `<div class="big-ic bad">${I('d-fail')}</div><h1>Denied</h1><p class="l">That device wasn't signed in. bit shows an error in the terminal. If you didn't start this, change nothing; the code has already stopped working.</p><div class="acts"><button class="btn btn-ghost btn-s" data-again>Enter another code</button></div>`; $('[data-again]').addEventListener('click', () => stepCode()); };
+  const expired = () => { card.innerHTML = `<div class="big-ic bad">${I('d-clock')}</div><h1>That code has expired</h1><p class="l">Codes last 15 minutes. Run <code>bit auth login</code> again for a new one.</p><div class="acts"><button class="btn btn-ghost btn-s" data-again>Enter a new code</button></div>`; $('[data-again]').addEventListener('click', () => stepCode()); };
+  const pre = new URLSearchParams(location.search).get('code');
+  pre ? stepCode(pre.toUpperCase()) : stepCode();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Issues · lorx/lorx · Lorx</title>
+<script>(function(){try{var q=new URLSearchParams(location.search).get("theme"),t=(q==="dark"||q==="light")?q:localStorage.getItem("lorx-theme");if(t!=="dark"&&t!=="light")t=matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light";document.documentElement.dataset.theme=t}catch(e){}})()</script>
+<meta name="color-scheme" content="light dark" />
+<link rel="stylesheet" href="css/lorx.css" />
+<link rel="stylesheet" href="css/app.css" />
+<style>
+  .grp-h { display: flex; align-items: center; gap: 10px; height: 44px; padding: 0 20px; background: var(--sub); font-size: 13.5px; font-weight: 650; }
+  .grp-h .count { font-weight: 500; }
+  .grp-h svg { width: 15px; height: 15px; }
+  .grp-h .add { margin-left: auto; }
+  .irow { display: grid; grid-template-columns: 18px 16px 64px minmax(0, 1fr) auto; gap: 12px; align-items: center; min-height: 46px; padding: 6px 20px; font-size: 14px; transition: background .15s; }
+  .irow:hover { background: var(--sub); }
+  .irow .pri { width: 16px; height: 16px; color: var(--muted); }
+  .irow code { font-size: 12.5px; color: var(--muted); }
+  .irow .ti { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .irow .ti a { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 550; }
+  .irow .ti a:hover { text-decoration: underline; text-underline-offset: 3px; }
+  .irow .r { display: flex; align-items: center; gap: 12px; font-size: 12.5px; color: var(--muted); white-space: nowrap; }
+  .irow .r .inl { display: inline-flex; align-items: center; gap: 5px; }
+  .irow .r svg { width: 14px; height: 14px; }
+  .stbtn { display: grid; place-items: center; width: 22px; height: 22px; border-radius: 6px; margin: -3px; }
+  .stbtn:hover { background: var(--tint-2); }
+  .smenu { min-width: 200px; }
+  .view-toggle { margin-left: auto; }
+  .board .bcard a:hover { text-decoration: underline; text-underline-offset: 3px; }
+  .bcard .pri { width: 14px; height: 14px; color: var(--muted); }
+  [data-board] { margin-top: 4px; }
+  .cyclebar { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin-bottom: 18px; padding: 14px 18px; border-radius: 16px; box-shadow: inset 0 0 0 1px var(--line); font-size: 13.5px; }
+  .cyclebar b { font-weight: 650; }
+  .cyclebar .bar { flex: 1; min-width: 160px; height: 6px; border-radius: 6px; background: var(--tint-2); display: flex; gap: 2px; overflow: hidden; }
+  .cyclebar .bar i { display: block; height: 100%; border-radius: 6px; }
+  .modal .ta { min-height: 140px; }
+  @media (max-width: 640px) { .irow { grid-template-columns: 16px 56px minmax(0, 1fr) auto; padding: 6px 16px; } .irow > .pri { display: none; } .irow .ti .lb, .irow .r .inl { display: none; } .grp-h { padding: 0 16px; } }
+  .props { display: flex; gap: 8px; flex-wrap: wrap; }
+  .props .sel { width: auto; height: 34px; font-size: 13px; }
+</style>
+</head>
+<body class="app" data-page="app" data-nav="issues" data-rtab="issues">
+<div data-slot="appbar"></div>
+<div data-slot="repo"></div>
+
+<main id="main" class="wrap page">
+  <div class="cyclebar" data-od-id="cycle-bar">
+    <svg style="width:16px;height:16px;color:var(--muted)"><use href="#d-cycle"/></svg><b>Cycle 14</b><span class="muted">Actions engine · ends in 4 days</span>
+    <div class="bar" role="img" aria-label="Cycle progress"><i style="width:56%;background:var(--accent)"></i><i style="width:19%;background:var(--muted);opacity:.5"></i></div>
+    <span class="muted"><b style="color:var(--fg)">9</b> of 16 done</span><a href="projects.html" class="btn btn-ghost btn-xs">Open project</a>
+  </div>
+
+  <div class="toolbar" data-od-id="issue-toolbar">
+    <div class="search"><svg><use href="#i-search"/></svg><input data-q placeholder="Filter issues by title, ID or label" aria-label="Filter issues" /></div>
+    <div class="dd"><button class="fbtn" data-dd="m-asg" aria-expanded="false"><svg><use href="#i-users"/></svg>Assignee <b data-asg-l></b><svg><use href="#d-chev-d"/></svg></button>
+      <div class="menu" id="m-asg" hidden><button class="mi" data-asg="">Anyone</button><button class="mi" data-asg="hallelx2">Me</button><button class="mi" data-asg="anna">anna</button><button class="mi" data-asg="tomi">tomi</button><button class="mi" data-asg="abrar">abrar</button><button class="mi" data-asg="agent">Agents</button><button class="mi" data-asg="none">No one</button></div></div>
+    <div class="dd"><button class="fbtn" data-dd="m-lbl" aria-expanded="false"><svg><use href="#d-tag"/></svg>Label <b data-lbl-l></b><svg><use href="#d-chev-d"/></svg></button>
+      <div class="menu" id="m-lbl" hidden><button class="mi" data-lbl="">Any label</button><button class="mi" data-lbl="actions">actions</button><button class="mi" data-lbl="runner">runner</button><button class="mi" data-lbl="bit">bit</button><button class="mi" data-lbl="review">review</button><button class="mi" data-lbl="bug">bug</button></div></div>
+    <div class="seg2 view-toggle" role="tablist" aria-label="View"><button role="tab" aria-selected="true" data-view="list"><svg><use href="#d-list"/></svg>List</button><button role="tab" aria-selected="false" data-view="board"><svg><use href="#d-board"/></svg>Board</button></div>
+    <button class="btn btn-dark btn-s" data-new-issue><svg><use href="#d-plus"/></svg>New issue</button>
+  </div>
+
+  <section class="box" data-list-view data-od-id="issue-list"><div data-groups></div></section>
+  <section class="board" data-board hidden data-od-id="issue-board"></section>
+</main>
+
+<dialog class="modal" id="new-issue" aria-labelledby="ni-t" style="width:min(640px,calc(100% - 32px))">
+  <form method="dialog" data-ni novalidate>
+    <div class="modal-h"><span class="lb">lorx/lorx</span><h2 id="ni-t" class="sr-only">New issue</h2><button type="button" class="icon-btn sm" data-close aria-label="Close"><svg><use href="#d-x"/></svg></button></div>
+    <div class="modal-b">
+      <input class="inp" data-ni-title placeholder="Issue title" aria-label="Title" style="height:46px;font-size:17px;font-weight:600;box-shadow:none;padding:0" />
+      <p class="err-t" data-ni-err hidden>Give it a title.</p>
+      <textarea class="ta" data-ni-body placeholder="Describe it. Markdown works." aria-label="Description" style="box-shadow:none;padding:0"></textarea>
+      <div class="props">
+        <select class="sel" data-ni-state aria-label="Status"><option value="todo">To do</option><option value="backlog">Backlog</option><option value="prog">In Progress</option></select>
+        <select class="sel" data-ni-pri aria-label="Priority"><option value="0">No priority</option><option value="1">Urgent</option><option value="2">High</option><option value="3">Medium</option><option value="4">Low</option></select>
+        <select class="sel" data-ni-asg aria-label="Assignee"><option value="none">Unassigned</option><option value="hallelx2">Me</option><option value="anna">anna</option><option value="tomi">tomi</option></select>
+        <select class="sel" data-ni-lbl aria-label="Label"><option value="">No label</option><option>actions</option><option>runner</option><option>bit</option><option>review</option><option>bug</option></select>
+        <select class="sel" aria-label="Cycle"><option>Cycle 14</option><option>Cycle 15</option><option>No cycle</option></select>
+      </div>
+    </div>
+    <div class="modal-f"><label class="check" style="margin-right:auto;font-size:13.5px"><input type="checkbox" data-ni-more />Create another</label><button type="button" class="btn btn-ghost btn-s" data-close>Cancel</button><button class="btn btn-dark btn-s">Create issue</button></div>
+  </form>
+</dialog>
+
+<script src="js/lorx.js"></script>
+<script src="js/app.js"></script>
+<script>
+(() => {
+  const { $, $$, esc, I, toast } = LorxApp;
+  const P = n => n === 'agent' ? null : `../assets/people/${{ hallelx2: 'men-32', anna: 'women-68', tomi: 'women-21', abrar: 'men-75', tobi: 'men-11', aliva: 'women-44' }[n]}.jpg`;
+  const STATES = [['prog', 'In Progress', 's-prog'], ['rev', 'In Review', 's-rev'], ['todo', 'To do', 's-todo'], ['backlog', 'Backlog', 's-back'], ['done', 'Done', 's-done']];
+  const SN = Object.fromEntries(STATES.map(s => [s[0], s]));
+  // priority glyphs: urgent = filled square with bang, others = 3 bars filled to level
+  const pri = p => p === 1 ? `<svg class="pri" viewBox="0 0 16 16" aria-label="Urgent"><rect x="1.5" y="1.5" width="13" height="13" rx="3" fill="currentColor"/><path d="M8 4.5v4.5M8 11.2v.3" stroke="var(--surface)" stroke-width="1.8" stroke-linecap="round"/></svg>`
+    : p ? `<svg class="pri" viewBox="0 0 16 16" aria-label="${['', '', 'High', 'Medium', 'Low'][p]} priority">${[0, 1, 2].map(i => `<rect x="${2 + i * 4.5}" y="${10 - i * 3.5}" width="3" height="${4 + i * 3.5}" rx="1" fill="currentColor" opacity="${3 - i >= p - 1 ? 1 : .25}"/>`).join('')}</svg>`
+    : `<svg class="pri" viewBox="0 0 16 16" aria-label="No priority"><path d="M3 8h2M7 8h2M11 8h2" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>`;
+  let ISSUES = [
+    { id: 123, t: 'Plan jobs from needs', s: 'rev', p: 2, a: 'anna', l: ['actions'], cr: 42, c: 14 },
+    { id: 127, t: 'bit ci check: point at the line that is wrong', s: 'prog', p: 3, a: 'hallelx2', l: ['bit'], c: 14 },
+    { id: 131, t: 'Retry failed leases with backoff', s: 'rev', p: 2, a: 'agent', l: ['runner'], cr: 45, c: 14 },
+    { id: 129, t: 'Runner heartbeat every 5s, drop stale leases', s: 'prog', p: 2, a: 'tomi', l: ['runner'], cr: 44, c: 14 },
+    { id: 134, t: 'Path-aware triggering for jobs', s: 'todo', p: 3, a: 'agent', l: ['actions'], c: 14 },
+    { id: 136, t: 'macOS runner image checksum mismatch', s: 'todo', p: 1, a: 'tomi', l: ['runner', 'bug'], c: 14 },
+    { id: 138, t: 'Review: suggest fixes as applyable diffs', s: 'todo', p: 3, a: 'none', l: ['review'], c: 14 },
+    { id: 140, t: 'Show step cache hits in the run summary', s: 'backlog', p: 4, a: 'none', l: ['actions'] },
+    { id: 141, t: 'bit cr stack: reorder changes interactively', s: 'backlog', p: 0, a: 'none', l: ['bit'] },
+    { id: 142, t: 'Import GitHub Actions matrix include/exclude', s: 'backlog', p: 3, a: 'none', l: ['actions'] },
+    { id: 118, t: 'Content-addressed step cache keys', s: 'done', p: 2, a: 'tobi', l: ['actions'], cr: 39, c: 14 },
+    { id: 120, t: 'Ack a push only on a quorum of 3 replicas', s: 'done', p: 1, a: 'abrar', l: ['storage'], cr: 41, c: 14 },
+  ];
+  let view = new URLSearchParams(location.search).get('view') === 'board' ? 'board' : 'list', asg = '', lbl = '';
+  const avatar = a => a === 'none' ? `<span class="av-s" style="box-shadow:inset 0 0 0 1px var(--line);border:1px dashed var(--muted);background:none" title="Unassigned"></span>` : a === 'agent' ? `<span class="av-s" title="Agent" style="display:grid;place-items:center;background:var(--tint-2);color:var(--ink-2)">${I('d-bot')}</span>` : `<img class="av-s" src="${P(a)}" alt="${esc(a)}" title="${esc(a)}" />`;
+  const filtered = () => { const q = $('[data-q]').value.trim().toLowerCase(); return ISSUES.filter(i => (!asg || i.a === asg) && (!lbl || i.l.includes(lbl)) && (!q || `lx-${i.id} ${i.t} ${i.l.join(' ')}`.toLowerCase().includes(q))); };
+
+  const renderList = () => {
+    const list = filtered();
+    $('[data-groups]').innerHTML = STATES.map(([k, name, ic]) => {
+      const rows = list.filter(i => i.s === k); if (!rows.length) return '';
+      return `<div class="grp-h"><svg class="ring ${k === 'done' ? 'done' : k === 'rev' ? 'rev' : ''}"><use href="#${ic}"/></svg>${name}<span class="count">${rows.length}</span><button class="icon-btn sm add" data-new-issue data-state="${k}" aria-label="New issue in ${name}">${I('d-plus')}</button></div>
+        ${rows.map(i => `<div class="irow">${pri(i.p)}<div class="dd"><button class="stbtn" data-dd="st-${i.id}" aria-label="Status: ${SN[i.s][1]}"><svg class="ring ${i.s === 'done' ? 'done' : i.s === 'rev' ? 'rev' : ''}"><use href="#${SN[i.s][2]}"/></svg></button>
+          <div class="menu left smenu" id="st-${i.id}" hidden>${STATES.map(([sk, sn, si]) => `<button class="mi" data-set-state="${sk}" data-id="${i.id}"${sk === i.s ? ' aria-selected="true"' : ''}><svg class="ring"><use href="#${si}"/></svg>${sn}</button>`).join('')}</div></div>
+          <code>LX-${i.id}</code><div class="ti"><a href="issue.html">${esc(i.t)}</a>${i.l.map(x => `<span class="lb">${esc(x)}</span>`).join('')}</div>
+          <div class="r">${i.cr ? `<a class="inl" href="change-request.html" title="Change request #${i.cr}">${I('i-cr')}#${i.cr}</a>` : ''}${i.c ? `<span class="inl hide-s">${I('d-cycle')}${i.c}</span>` : ''}${avatar(i.a)}</div></div>`).join('')}`;
+    }).join('') || `<div class="empty"><b>No issues match</b>Try another filter.</div>`;
+  };
+  const renderBoard = () => {
+    const list = filtered();
+    $('[data-board]').innerHTML = [...STATES.slice(3, 4), ...STATES.slice(2, 3), ...STATES.slice(0, 2), STATES[4]].map(([k, name, ic]) => {
+      const cards = list.filter(i => i.s === k);
+      return `<div class="bcol" data-col="${k}"><div class="bcol-h"><svg class="ring ${k === 'done' ? 'done' : k === 'rev' ? 'rev' : ''}"><use href="#${ic}"/></svg>${name}<span class="count">${cards.length}</span><button class="icon-btn sm add" data-new-issue data-state="${k}" aria-label="New issue in ${name}">${I('d-plus')}</button></div>
+        ${cards.map(i => `<div class="bcard" draggable="true" data-card="${i.id}"><div class="top"><code>LX-${i.id}</code>${pri(i.p)}${avatar(i.a)}</div><a href="issue.html"><b>${esc(i.t)}</b></a><div class="bot">${i.l.map(x => `<span class="lb">${esc(x)}</span>`).join('')}${i.cr ? `<span class="lb">${I('i-cr')}#${i.cr}</span>` : ''}</div></div>`).join('')}</div>`;
+    }).join('');
+  };
+  const render = () => { $('[data-list-view]').hidden = view !== 'list'; $('[data-board]').hidden = view !== 'board'; view === 'list' ? renderList() : renderBoard(); $('[data-asg-l]').textContent = asg ? (asg === 'hallelx2' ? 'Me' : asg) : ''; $('[data-lbl-l]').textContent = lbl; };
+  const setState = (id, s) => { const i = ISSUES.find(x => x.id === +id); if (!i || i.s === s) return; i.s = s; render(); toast(`LX-${id} moved to ${SN[s][1]}.`); };
+
+  $$('[data-view]').forEach(b => b.addEventListener('click', () => { $$('[data-view]').forEach(x => x.setAttribute('aria-selected', x === b)); view = b.dataset.view; const q = new URLSearchParams(location.search); view === 'board' ? q.set('view', 'board') : q.delete('view'); history.replaceState(null, '', '?' + q); render(); }));
+  $$('[data-view]').forEach(b => b.setAttribute('aria-selected', b.dataset.view === view));
+  $('[data-q]').addEventListener('input', render);
+  document.addEventListener('click', e => {
+    const a = e.target.closest('[data-asg]'); if (a) { asg = a.dataset.asg; LorxApp.closeMenus(); render(); }
+    const l = e.target.closest('[data-lbl]'); if (l) { lbl = l.dataset.lbl; LorxApp.closeMenus(); render(); }
+    const s = e.target.closest('[data-set-state]'); if (s) { LorxApp.closeMenus(); setState(s.dataset.id, s.dataset.setState); }
+    const n = e.target.closest('[data-new-issue]'); if (n) openNew(n.dataset.state);
+  });
+
+  // drag and drop on the board
+  let drag = null;
+  document.addEventListener('dragstart', e => { const c = e.target.closest('[data-card]'); if (!c) return; drag = c.dataset.card; c.classList.add('dragging'); e.dataTransfer.effectAllowed = 'move'; });
+  document.addEventListener('dragend', e => { e.target.closest?.('[data-card]')?.classList.remove('dragging'); $$('.bcol.over').forEach(x => x.classList.remove('over')); });
+  document.addEventListener('dragover', e => { const col = e.target.closest('[data-col]'); if (!col || !drag) return; e.preventDefault(); $$('.bcol.over').forEach(x => x !== col && x.classList.remove('over')); col.classList.add('over'); });
+  document.addEventListener('drop', e => { const col = e.target.closest('[data-col]'); if (!col || !drag) return; e.preventDefault(); setState(drag, col.dataset.col); drag = null; });
+
+  // new issue
+  const dlg = $('#new-issue');
+  const openNew = st => { $('[data-ni]').reset(); $('[data-ni-err]').hidden = true; if (st && ['todo', 'backlog', 'prog'].includes(st)) $('[data-ni-state]').value = st; dlg.showModal(); $('[data-ni-title]').focus(); };
+  $('[data-ni]').addEventListener('submit', e => {
+    const t = $('[data-ni-title]').value.trim();
+    if (!t) { e.preventDefault(); $('[data-ni-err]').hidden = false; $('[data-ni-title]').focus(); return; }
+    const id = Math.max(...ISSUES.map(i => i.id)) + 1;
+    ISSUES.unshift({ id, t, s: $('[data-ni-state]').value, p: +$('[data-ni-pri]').value, a: $('[data-ni-asg]').value, l: $('[data-ni-lbl]').value ? [$('[data-ni-lbl]').value] : [], c: 14 });
+    render(); toast(`Created LX-${id}. Put LX-${id} in a branch name and Lorx tracks it.`);
+    if ($('[data-ni-more]').checked) { e.preventDefault(); $('[data-ni-title]').value = ''; $('[data-ni-body]').value = ''; $('[data-ni-title]').focus(); }
+  });
+  render();
+  if (new URLSearchParams(location.search).has('new')) openNew();
+})();
+</script>
+</body>
+</html>

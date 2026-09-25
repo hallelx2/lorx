@@ -1,0 +1,352 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>lorx/lorx · Lorx</title>
+<script>(function(){try{var q=new URLSearchParams(location.search).get("theme"),t=(q==="dark"||q==="light")?q:localStorage.getItem("lorx-theme");if(t!=="dark"&&t!=="light")t=matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light";document.documentElement.dataset.theme=t}catch(e){}})()</script>
+<meta name="color-scheme" content="light dark" />
+<link rel="stylesheet" href="css/lorx.css" />
+<link rel="stylesheet" href="css/app.css" />
+<style>
+  .crumb { display: flex; align-items: center; gap: 6px; font-size: 15px; min-width: 0; }
+  .crumb a { font-weight: 600; } .crumb a:hover { text-decoration: underline; text-underline-offset: 3px; }
+  .crumb .sl { color: var(--muted); }
+  .crumb b { font-weight: 650; }
+  .branch-btn { font-weight: 600; }
+  .branch-btn svg:first-child { color: var(--muted); }
+  .bmenu { min-width: 320px; padding: 10px; }
+  .bmenu .inp { height: 36px; margin-bottom: 8px; }
+  .bmenu .seg2 { margin-bottom: 6px; }
+  .bmenu .opt { display: flex; align-items: center; gap: 10px; width: 100%; height: 34px; padding: 0 10px; border-radius: 10px; font-size: 14px; text-align: left; }
+  .bmenu .opt:hover, .bmenu .opt[aria-selected="true"] { background: var(--tint); }
+  .bmenu .opt .ok { width: 14px; height: 14px; }
+  .bmenu .opt small { margin-left: auto; color: var(--muted); font-size: 12px; }
+  .lastc { display: grid; grid-template-columns: 24px minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 12px 20px; border-bottom: 1px solid var(--line); background: var(--sub); border-radius: 20px 20px 0 0; font-size: 14px; }
+  .lastc .msg { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .lastc .msg b { font-weight: 600; margin-right: 6px; }
+  .lastc .r { display: flex; align-items: center; gap: 14px; color: var(--muted); font-size: 13px; white-space: nowrap; }
+  .lastc .r svg { width: 15px; height: 15px; vertical-align: -3px; }
+  .lastc .r a { display: inline-flex; align-items: center; gap: 6px; }
+  .lastc .r a:hover { color: var(--fg); }
+  .lastc .okc { color: var(--accent-text); }
+  .readme-h { display: flex; align-items: center; gap: 10px; height: 50px; padding: 0 20px; border-bottom: 1px solid var(--line); font-size: 14px; font-weight: 600; }
+  .readme-h svg { width: 16px; height: 16px; color: var(--muted); }
+  .readme-b { padding: 28px 32px 32px; }
+  .file-h { display: flex; align-items: center; gap: 12px; min-height: 50px; padding: 8px 12px 8px 20px; border-bottom: 1px solid var(--line); font-size: 13.5px; color: var(--muted); flex-wrap: wrap; }
+  .file-h .r { margin-left: auto; display: flex; gap: 6px; }
+  .lang { display: flex; height: 8px; border-radius: 6px; overflow: hidden; gap: 2px; margin-bottom: 10px; }
+  .lang i { display: block; height: 100%; }
+  .lang-l { display: grid; gap: 6px; font-size: 13px; }
+  .lang-l div { display: flex; align-items: center; gap: 8px; }
+  .lang-l i { width: 8px; height: 8px; border-radius: 3px; }
+  .lang-l span { margin-left: auto; color: var(--muted); }
+  .stats { display: grid; gap: 8px; font-size: 14px; }
+  .stats a { display: flex; align-items: center; gap: 10px; color: var(--ink-2); }
+  .stats a:hover { color: var(--fg); }
+  .stats svg { width: 16px; height: 16px; color: var(--muted); }
+  .topics { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
+  .about-p { font-size: 15px; line-height: 1.55; }
+  .about-link { display: inline-flex; align-items: center; gap: 6px; margin-top: 10px; font-size: 14px; font-weight: 600; }
+  .about-link svg { width: 15px; height: 15px; }
+  .about-link:hover { text-decoration: underline; text-underline-offset: 3px; }
+  .rel { display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 10px; font-size: 14px; }
+  .rel svg { width: 16px; height: 16px; margin-top: 2px; color: var(--accent-text); }
+  .rel small { display: block; color: var(--muted); font-size: 12.5px; }
+  .ckl { display: grid; gap: 8px; font-size: 14px; }
+  .ckl div { display: flex; align-items: center; gap: 10px; }
+  .ckl svg { width: 16px; height: 16px; color: var(--accent-text); }
+  .ckl span { margin-left: auto; font-size: 12.5px; color: var(--muted); }
+</style>
+</head>
+<body class="app" data-page="app" data-nav="" data-rtab="code">
+<div data-slot="appbar"></div>
+<div data-slot="repo"></div>
+
+<main id="main" class="wrap page">
+  <div class="split-r">
+    <div style="min-width:0">
+      <div class="toolbar" data-od-id="repo-toolbar">
+        <div class="dd">
+          <button class="fbtn branch-btn" data-dd="m-branch" aria-expanded="false" aria-haspopup="listbox"><svg><use href="#i-branch"/></svg><span data-branch>main</span><svg><use href="#d-chev-d"/></svg></button>
+          <div class="menu left bmenu" id="m-branch" hidden>
+            <div class="seg2" role="tablist" data-ref-tabs><button role="tab" aria-selected="true" data-k="b">Branches</button><button role="tab" aria-selected="false" data-k="t">Tags</button></div>
+            <input class="inp" placeholder="Find a branch" data-ref-q aria-label="Find a branch or tag" />
+            <div data-ref-list role="listbox"></div>
+          </div>
+        </div>
+        <div class="crumb" data-crumb></div>
+        <span class="muted hide-s" style="font-size:13.5px;margin-left:4px" data-refcount><a href="#">14 branches</a> · <a href="#">3 tags</a></span>
+        <div style="margin-left:auto;display:flex;gap:8px">
+          <div class="search" style="min-width:220px;flex:none;width:240px"><svg><use href="#i-search"/></svg><input placeholder="Go to file" data-gofile aria-label="Go to file" list="files-dl" /><datalist id="files-dl"></datalist></div>
+          <a href="compare.html" class="btn btn-ghost btn-s"><svg><use href="#i-cr"/></svg>Compare</a>
+        </div>
+      </div>
+
+      <section class="box" data-od-id="file-browser" style="overflow:hidden">
+        <div class="lastc">
+          <img class="av-s" src="../assets/people/men-75.jpg" alt="" style="width:24px;height:24px" />
+          <div class="msg"><b>abrar</b><a href="#" data-lastmsg>server: ack push on quorum of 3 replicas</a></div>
+          <div class="r"><a href="run.html" class="okc" title="ci passed, 5 of 5"><svg><use href="#d-okc"/></svg></a><code>b41e0d9</code><span>2 hours ago</span><a href="#"><svg><use href="#d-history"/></svg> 1,284 commits</a></div>
+        </div>
+        <div data-view></div>
+      </section>
+
+      <section class="box" data-od-id="readme" data-readme style="margin-top:20px">
+        <div class="readme-h"><svg><use href="#i-doc"/></svg>README.md<button class="icon-btn sm" style="margin-left:auto" aria-label="Edit README"><svg><use href="#d-edit"/></svg></button></div>
+        <div class="readme-b prose">
+          <h1>Lorx</h1>
+          <p>A code forge that reviews before you push. Plain git hosting, a native actions engine, automatic code review and <b>bit</b>, a git-compatible CLI written in Rust.</p>
+          <h2>Why</h2>
+          <ul>
+            <li><b>git is the wire format.</b> Every repository is a real git repository. Clone it with anything.</li>
+            <li><b>CI in one file.</b> <code>.lorx/ci.yml</code>: top-level keys are jobs, a bare string is a run. Jobs start on warm Firecracker microVMs next to the git storage.</li>
+            <li><b>Review on every change.</b> Findings arrive inline before a teammate opens the change. Rules live in <code>.lorx/review.yml</code>.</li>
+            <li><b>Built for agents too.</b> Copy-on-write workspaces, scoped tokens, leases and provenance on every change.</li>
+          </ul>
+          <h2>Run it</h2>
+          <pre><code>cargo install --git https://github.com/hallelx2/lorx lorx
+lorx serve            # hosting, API, web app, scheduler and a runner, on SQLite</code></pre>
+          <p>Swap in Postgres, S3 or R2, and NATS as you grow. Lorx Cloud runs the same code.</p>
+          <h2>bit</h2>
+          <pre><code>cargo install --git https://github.com/hallelx2/lorx bit
+bit run ci      # run .lorx/ci.yml locally
+bit review      # review your diff before pushing
+bit cr create   # push and open a change request</code></pre>
+          <p>Anything bit doesn't know goes straight to git.</p>
+          <h2>Licence</h2>
+          <p>Apache-2.0.</p>
+        </div>
+      </section>
+    </div>
+
+    <aside class="meta-side sticky" aria-label="About this repository" data-od-id="repo-about">
+      <section>
+        <h3>About <button aria-label="Edit details"><svg><use href="#d-edit"/></svg></button></h3>
+        <p class="about-p">The code forge that reviews before you push. Git hosting, actions, review and the bit CLI.</p>
+        <a class="about-link" href="index.html"><svg><use href="#d-link"/></svg>lorx.dev</a>
+        <div class="topics"><span class="lb">rust</span><span class="lb">git</span><span class="lb">ci</span><span class="lb">code-review</span><span class="lb">firecracker</span><span class="lb">self-hosted</span></div>
+      </section>
+      <section>
+        <div class="stats">
+          <a href="#"><svg><use href="#i-doc"/></svg>Readme</a>
+          <a href="#"><svg><use href="#i-shield"/></svg>Apache-2.0</a>
+          <a href="#"><svg><use href="#i-star"/></svg><b>212</b> stars</a>
+          <a href="#"><svg><use href="#i-eye"/></svg><b>34</b> watching</a>
+          <a href="#"><svg><use href="#i-fork"/></svg><b>18</b> forks</a>
+        </div>
+      </section>
+      <section>
+        <h3>On main</h3>
+        <div class="ckl">
+          <div><svg><use href="#d-okc"/></svg><a href="run.html">ci</a><span>5 of 5 · 31s</span></div>
+          <div><svg><use href="#d-okc"/></svg><a href="settings-rules.html#review">lorx review</a><span>enabled</span></div>
+          <div><svg><use href="#d-shield"/></svg><a href="settings-rules.html">Protected</a><span>2 rules</span></div>
+        </div>
+      </section>
+      <section>
+        <h3><a href="releases.html">Releases</a> <span class="count" style="font-weight:500">3</span></h3>
+        <div class="rel"><svg><use href="#d-tag"/></svg><div><a href="releases.html"><b>v0.0.1</b></a> <span class="lb solid" style="height:20px;font-size:11px">Latest</span><small>yesterday</small></div></div>
+      </section>
+      <section>
+        <h3>Contributors <span class="count" style="font-weight:500">9</span></h3>
+        <div class="stack" style="flex-wrap:wrap;gap:0">
+          <img class="av-m" src="../assets/people/men-32.jpg" alt="hallelx2" title="hallelx2" /><img class="av-m" src="../assets/people/women-68.jpg" alt="anna" title="anna" /><img class="av-m" src="../assets/people/men-75.jpg" alt="abrar" title="abrar" /><img class="av-m" src="../assets/people/women-21.jpg" alt="tomi" title="tomi" /><img class="av-m" src="../assets/people/women-44.jpg" alt="aliva" title="aliva" /><img class="av-m" src="../assets/people/men-11.jpg" alt="tobi" title="tobi" />
+        </div>
+      </section>
+      <section>
+        <h3>Languages</h3>
+        <div class="lang" role="img" aria-label="Rust 82%, TypeScript 14%, other 4%"><i style="width:82%;background:var(--fg)"></i><i style="width:14%;background:var(--muted)"></i><i style="width:4%;background:var(--tint-2)"></i></div>
+        <div class="lang-l"><div><i style="background:var(--fg)"></i>Rust<span>82.1%</span></div><div><i style="background:var(--muted)"></i>TypeScript<span>14.2%</span></div><div><i style="background:var(--tint-2)"></i>Other<span>3.7%</span></div></div>
+      </section>
+    </aside>
+  </div>
+</main>
+
+<script src="js/lorx.js"></script>
+<script src="js/app.js"></script>
+<script>
+(() => {
+  const { $, $$, esc, I, toast } = LorxApp;
+
+  /* ─── repository tree: folders navigate in place, files open in the code view ─── */
+  const F = (msg, t) => ({ msg, t });
+  const TREE = {
+    '': { '.lorx': F('ci: build bit only when its paths change', '3 days ago'), 'apps': F('web: dashboard shell', '5 hours ago'), 'crates': F('server: ack push on quorum of 3 replicas', '2 hours ago'), 'docs': F('docs: storage section', '2 hours ago'),
+      '.gitignore': F('initial commit', '3 months ago'), 'Cargo.lock': F('deps: gix 0.66', '4 days ago'), 'Cargo.toml': F('workspace: add lorx-review', '2 weeks ago'), 'LICENSE': F('Apache-2.0', '3 months ago'), 'README.md': F('readme: bit section', '1 week ago'), 'rust-toolchain.toml': F('toolchain: 1.82', '1 month ago') },
+    '.lorx': { 'ci.yml': F('ci: build bit only when its paths change', '3 days ago'), 'review.yml': F('review: flag secrets in job logs', '1 week ago') },
+    'apps': { 'web': F('web: dashboard shell', '5 hours ago') },
+    'apps/web': { 'src': F('web: dashboard shell', '5 hours ago'), 'index.html': F('web: vite entry', '2 weeks ago'), 'package.json': F('web: vite 6', '2 weeks ago'), 'vite.config.ts': F('web: embed build output in the binary', '2 weeks ago') },
+    'crates': { 'bit': F('bit: cr create opens the change after push', '1 day ago'), 'lorx-actions': F('actions: plan jobs from needs', '12 minutes ago'), 'lorx-core': F('core: content-addressed step cache keys', '6 days ago'), 'lorx-review': F('review: severity from rule config', '1 week ago'), 'lorx-runner': F('runner: heartbeat every 5s', '3 days ago'), 'lorx-server': F('server: ack push on quorum of 3 replicas', '2 hours ago') },
+    'docs': { 'ARCHITECTURE.md': F('docs: storage section', '2 hours ago'), 'self-hosting.md': F('docs: NATS and S3', '1 week ago') },
+  };
+  ['bit', 'lorx-actions', 'lorx-core', 'lorx-review', 'lorx-runner', 'lorx-server'].forEach(c => TREE['crates/' + c] = { 'src': F(TREE.crates[c].msg, TREE.crates[c].t), 'Cargo.toml': F('workspace deps', '2 weeks ago') });
+  TREE['crates/lorx-actions/src'] = { 'lib.rs': F('actions: expose planner', '1 week ago'), 'planner.rs': F('actions: plan jobs from needs', '12 minutes ago'), 'matrix.rs': F('actions: expand matrix axes', '2 weeks ago'), 'cache.rs': F('actions: cache key from inputs', '6 days ago') };
+  TREE['apps/web/src'] = { 'main.ts': F('web: dashboard shell', '5 hours ago') };
+
+  const SRC = {
+    '.lorx/ci.yml': ['yaml', `# One file. Top-level keys are jobs; a bare string is a run.
+fmt: cargo fmt --all --check
+clippy: cargo clippy --workspace -- -D warnings
+
+test:
+  needs: [fmt]
+  matrix:
+    os: [linux, macos]
+  run: cargo test --workspace
+
+build-bit:
+  needs: [clippy, test]
+  paths: [crates/bit/**, crates/lorx-core/**]
+  run: cargo build -p bit --release
+  artifacts: [target/release/bit]`],
+    '.lorx/review.yml': ['yaml', `# Rules for lorx review. Findings land inline on the change request.
+model: default          # self-hosted: anthropic, openai or local
+block_merge_on: high
+
+rules:
+  - id: no-secrets-in-logs
+    severity: high
+    say: "Never write tokens or keys to job logs."
+  - id: docs-follow-code
+    severity: low
+    say: "Public items need a doc comment that matches the code."
+
+ignore: [target/**, "**/*.lock"]`],
+    'Cargo.toml': ['toml', `[workspace]
+resolver = "2"
+members = [
+  "crates/bit",
+  "crates/lorx-actions",
+  "crates/lorx-core",
+  "crates/lorx-review",
+  "crates/lorx-runner",
+  "crates/lorx-server",
+]
+
+[workspace.package]
+edition = "2021"
+license = "Apache-2.0"
+
+[workspace.dependencies]
+gix = "0.66"
+tokio = { version = "1", features = ["full"] }
+serde = { version = "1", features = ["derive"] }`],
+    'crates/lorx-actions/src/planner.rs': ['rust', `//! Turns \`needs\` into levels of jobs that can run side by side.
+use std::collections::{BTreeMap, BTreeSet};
+
+use crate::{Job, PlanError};
+
+/// A job graph, split into levels. Every job in a level can start at once.
+pub struct Plan {
+    pub levels: Vec<Vec<String>>,
+}
+
+pub fn plan(jobs: &BTreeMap<String, Job>) -> Result<Plan, PlanError> {
+    let mut done: BTreeSet<&str> = BTreeSet::new();
+    let mut levels = Vec::new();
+
+    while done.len() < jobs.len() {
+        let ready: Vec<String> = jobs
+            .iter()
+            .filter(|(name, _)| !done.contains(name.as_str()))
+            .filter(|(_, job)| job.needs.iter().all(|n| done.contains(n.as_str())))
+            .map(|(name, _)| name.clone())
+            .collect();
+
+        if ready.is_empty() {
+            return Err(PlanError::Cycle);
+        }
+        for name in &ready {
+            done.insert(jobs.get_key_value(name).unwrap().0);
+        }
+        levels.push(ready);
+    }
+    Ok(Plan { levels })
+}`],
+    'rust-toolchain.toml': ['toml', `[toolchain]
+channel = "1.82"
+components = ["rustfmt", "clippy"]`],
+    '.gitignore': ['text', `/target
+node_modules/
+apps/web/dist/
+*.db`],
+  };
+
+  const hl = (lang, line) => {
+    let s = esc(line);
+    if (lang === 'yaml') {
+      const ci = s.search(/(^|\s)#/); let c = '';
+      if (ci >= 0) { c = `<span class="tk-c">${s.slice(ci)}</span>`; s = s.slice(0, ci); }
+      s = s.replace(/^(\s*-?\s*)([\w.-]+)(:)/, '$1<span class="tk-k">$2</span>$3').replace(/(&quot;[^&]*&quot;)/g, '<span class="tk-s">$1</span>');
+      return s + c;
+    }
+    if (lang === 'toml') {
+      if (/^\s*\[/.test(line)) return `<span class="tk-k">${s}</span>`;
+      return s.replace(/^(\s*)([\w.-]+)(\s*=)/, '$1<span class="tk-k">$2</span>$3').replace(/(&quot;[^&]*?&quot;)/g, '<span class="tk-s">$1</span>');
+    }
+    if (lang === 'rust') {
+      if (/^\s*\/\//.test(line)) return `<span class="tk-c">${s}</span>`;
+      return s.replace(/(&quot;[^&]*?&quot;)/g, '<span class="tk-s">$1</span>')
+        .replace(/\b(pub|fn|use|let|mut|while|for|in|if|return|struct|impl|crate|match|Ok|Err|Some|None|self|Self)\b/g, '<span class="tk-k">$1</span>')
+        .replace(/\b([a-z_]+)(?=\()/g, '<span class="tk-f">$1</span>');
+    }
+    return s;
+  };
+
+  const view = $('[data-view]'), crumb = $('[data-crumb]'), readme = $('[data-readme]');
+  const isDir = p => p in TREE;
+  const crumbHTML = p => {
+    const parts = p ? p.split('/') : [];
+    return `<a href="#" data-go="">lorx</a>${parts.map((x, i) => `<span class="sl">/</span>${i === parts.length - 1 ? `<b>${esc(x)}</b>` : `<a href="#" data-go="${esc(parts.slice(0, i + 1).join('/'))}">${esc(x)}</a>`}`).join('')}`;
+  };
+  const open = p => {
+    crumb.innerHTML = p ? crumbHTML(p) : '';
+    $('[data-refcount]').hidden = !!p;
+    if (isDir(p)) {
+      const entries = Object.entries(TREE[p]).sort(([a], [b]) => (isDir((p ? p + '/' : '') + b) - isDir((p ? p + '/' : '') + a)) || a.localeCompare(b));
+      view.innerHTML = `<div class="ftree" role="list">${p ? `<a href="#" class="frow" data-go="${esc(p.split('/').slice(0, -1).join('/'))}" role="listitem"><span></span><span class="muted">..</span><span></span><span></span></a>` : ''}${entries.map(([n, m]) => {
+        const full = (p ? p + '/' : '') + n, dir = isDir(full);
+        return `<div class="frow" role="listitem">${I(dir ? 'd-folder' : 'd-file')}<a href="#" class="fname" data-go="${esc(full)}">${esc(n)}</a><a href="#" class="msg">${esc(m.msg)}</a><time>${esc(m.t)}</time></div>`;
+      }).join('')}</div>`;
+      readme.hidden = !!p;
+    } else {
+      const [lang, src] = SRC[p] || ['text', `// ${p}\n// Preview not included in this design.`];
+      const lines = src.split('\n');
+      view.innerHTML = `<div class="file-h"><span><b style="color:var(--fg)">${lines.length} lines</b> · ${(src.length / 1024).toFixed(1)} KB</span>
+        <div class="r"><button class="btn btn-ghost btn-xs" data-copy="${esc(src)}" data-copy-msg="File copied.">${I('d-copy')}Copy</button><a href="#" class="btn btn-ghost btn-xs">${I('d-history')}History</a><a href="#" class="btn btn-ghost btn-xs">${I('d-edit')}Edit</a></div></div>
+        <div class="code"><table>${lines.map((l, i) => `<tr id="L${i + 1}"><td class="ln"><a href="#L${i + 1}" data-ln>${i + 1}</a></td><td>${hl(lang, l) || ' '}</td></tr>`).join('')}</table></div>`;
+      readme.hidden = true;
+    }
+    const q = new URLSearchParams(location.search); p ? q.set('path', p) : q.delete('path');
+    history.replaceState(null, '', location.pathname + (q.toString() ? '?' + q : ''));
+  };
+  document.addEventListener('click', e => {
+    const g = e.target.closest('[data-go]'); if (g) { e.preventDefault(); open(g.dataset.go); scrollTo({ top: 0 }); }
+    const ln = e.target.closest('[data-ln]'); if (ln) { e.preventDefault(); $$('.code tr').forEach(r => r.classList.remove('hl')); ln.closest('tr').classList.add('hl'); }
+  });
+
+  // go to file
+  const all = []; const walk = p => Object.keys(TREE[p]).forEach(n => { const f = (p ? p + '/' : '') + n; isDir(f) ? walk(f) : all.push(f); }); walk('');
+  $('#files-dl').innerHTML = all.map(f => `<option value="${esc(f)}">`).join('');
+  $('[data-gofile]').addEventListener('change', e => { if (all.includes(e.target.value)) { open(e.target.value); e.target.value = ''; } });
+
+  // branch / tag picker
+  const REFS = { b: [['main', 'default'], ['feat/dag', '12m'], ['fix/lease-retry', '1h'], ['feat/path-triggers', '1d'], ['docs/storage', '2h'], ['release/0.1', '1w']], t: [['v0.0.1', 'yesterday'], ['v0.0.1-rc.2', '1w'], ['v0.0.1-rc.1', '2w']] };
+  let refK = 'b', cur = 'main';
+  const renderRefs = () => {
+    const q = $('[data-ref-q]').value.trim().toLowerCase();
+    const list = REFS[refK].filter(([n]) => n.includes(q));
+    $('[data-ref-list]').innerHTML = list.length ? list.map(([n, s]) => `<button class="opt" role="option" aria-selected="${n === cur}" data-ref="${esc(n)}">${n === cur ? I('d-ok', 'ok') : '<span style="width:14px"></span>'}${esc(n)}<small>${esc(s)}</small></button>`).join('') : `<p class="muted" style="padding:8px 10px;font-size:13.5px">Nothing matches.</p>`;
+    $('[data-ref-q]').placeholder = refK === 'b' ? 'Find a branch' : 'Find a tag';
+  };
+  $$('[data-ref-tabs] button').forEach(b => b.addEventListener('click', () => { $$('[data-ref-tabs] button').forEach(x => x.setAttribute('aria-selected', x === b)); refK = b.dataset.k; renderRefs(); }));
+  $('[data-ref-q]').addEventListener('input', renderRefs);
+  $('[data-ref-list]').addEventListener('click', e => { const r = e.target.closest('[data-ref]'); if (!r) return; cur = r.dataset.ref; $('[data-branch]').textContent = cur; LorxApp.closeMenus(); renderRefs(); toast(`Switched to ${cur}.`); });
+  renderRefs();
+
+  open(new URLSearchParams(location.search).get('path') || '');
+})();
+</script>
+</body>
+</html>

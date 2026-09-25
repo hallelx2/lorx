@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "kind": "html",
+  "title": "lorx/site/register.html",
+  "entry": "lorx/site/register.html",
+  "renderer": "html",
+  "status": "complete",
+  "exports": [
+    "html",
+    "pdf",
+    "zip"
+  ],
+  "createdAt": "2026-09-22T22:31:02.780Z",
+  "updatedAt": "2026-09-22T22:31:02.780Z",
+  "metadata": {
+    "inferred": true,
+    "reconciled": true
+  }
+}

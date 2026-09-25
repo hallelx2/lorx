@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Lorx for iPhone</title>
+<meta name="color-scheme" content="light dark" />
+<style>
+  @font-face { font-family: 'Geist'; src: url('../fonts/geist.woff2') format('woff2'); font-weight: 100 900; font-display: swap; }
+  @font-face { font-family: 'Geist Mono'; src: url('../fonts/geist-mono.woff2') format('woff2'); font-weight: 100 900; font-display: swap; }
+  @font-face { font-family: 'Urbanist'; src: url('../fonts/urbanist-latin.woff2') format('woff2'); font-weight: 100 900; font-display: swap; }
+  :root { --bg: oklch(0.955 0.003 250); --fg: oklch(0.235 0 0); --muted: oklch(0.53 0.02 220); --line: oklch(0.9 0.006 220); --card: oklch(1 0 0); --accent: oklch(0.56 0.15 158); }
+  html[data-theme="dark"] { --bg: oklch(0.1 0.008 215); --fg: oklch(0.955 0.006 200); --muted: oklch(0.7 0.02 205); --line: oklch(0.26 0.014 205); --card: oklch(0.17 0.012 210); --accent: oklch(0.62 0.15 158); }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: var(--bg); color: var(--fg); font: 400 16px/1.5 Geist, system-ui, sans-serif; letter-spacing: -0.01em; -webkit-font-smoothing: antialiased; }
+  a { color: inherit; }
+  .top { display: flex; align-items: center; gap: 18px; max-width: 1400px; margin: 0 auto; padding: 22px 32px; font-size: 14px; }
+  .top .wm { font: 650 20px Urbanist, sans-serif; letter-spacing: -0.02em; text-decoration: none; display: inline-flex; align-items: center; gap: 8px; }
+  .top .wm svg { width: 24px; height: 24px; }
+  .top .sp { flex: 1; }
+  .top a:not(.wm) { color: var(--muted); text-decoration: none; }
+  .top a:not(.wm):hover { color: var(--fg); }
+  .tog { display: inline-flex; padding: 3px; border-radius: 999px; box-shadow: inset 0 0 0 1px var(--line); background: var(--card); }
+  .tog button { height: 32px; padding: 0 14px; border: 0; border-radius: 999px; background: none; color: var(--muted); font: inherit; font-size: 13.5px; cursor: pointer; }
+  .tog [aria-pressed="true"] { background: var(--fg); color: var(--bg); }
+  .hero { max-width: 1400px; margin: 0 auto; padding: 40px 32px 0; text-align: center; }
+  .hero .k { display: inline-flex; align-items: center; gap: 8px; height: 30px; padding: 0 12px; border-radius: 15px; box-shadow: inset 0 0 0 1px var(--line); font: 500 12.5px 'Geist Mono', monospace; color: var(--muted); }
+  .hero .k i { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); animation: pulse 1.4s infinite; }
+  @keyframes pulse { 50% { opacity: .3; } }
+  .hero h1 { margin: 18px auto 0; max-width: 16ch; font-size: clamp(40px, 6vw, 76px); line-height: 1.02; font-weight: 700; letter-spacing: -0.05em; }
+  .hero p { margin: 18px auto 0; max-width: 56ch; font-size: 18px; color: var(--muted); line-height: 1.55; }
+  .trio { display: flex; justify-content: center; align-items: flex-end; gap: 28px; margin-top: 56px; perspective: 2000px; }
+  .ph { position: relative; flex: none; width: calc(414px * var(--s)); height: calc(868px * var(--s)); --s: .74; }
+  .ph iframe { position: absolute; top: 0; left: 0; width: 414px; height: 868px; border: 0; transform: scale(var(--s)); transform-origin: 0 0; background: transparent; }
+  .ph.hot { --s: .86; z-index: 2; }
+  .ph.side { opacity: .96; }
+  .ph .shade { position: absolute; inset: auto 10% -30px; height: 40px; border-radius: 50%; background: oklch(0 0 0 / .18); filter: blur(22px); z-index: -1; }
+  .ph .try { position: absolute; left: 50%; bottom: -46px; transform: translateX(-50%); font-size: 13px; color: var(--muted); white-space: nowrap; }
+  .feats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; max-width: 1400px; margin: 110px auto 0; padding: 0 32px; }
+  .feat { padding: 22px; border-radius: 24px; background: var(--card); box-shadow: 0 0 0 1px var(--line); }
+  .feat .n { font: 500 12.5px 'Geist Mono', monospace; color: var(--muted); }
+  .feat h3 { margin-top: 10px; font-size: 19px; font-weight: 650; letter-spacing: -0.025em; }
+  .feat p { margin-top: 6px; font-size: 15px; color: var(--muted); line-height: 1.5; }
+  section.set { max-width: 1400px; margin: 96px auto 0; padding: 0 32px; }
+  .set-h { display: flex; align-items: baseline; justify-content: space-between; gap: 20px; border-top: 1px solid var(--line); padding-top: 20px; }
+  .set-h h2 { font-size: 28px; font-weight: 650; letter-spacing: -0.035em; }
+  .set-h p { color: var(--muted); font-size: 15px; max-width: 54ch; }
+  .row { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 40px 24px; margin-top: 30px; }
+  .shot { display: grid; justify-items: center; text-decoration: none; }
+  .shot .ph { --s: .6; transition: transform .25s cubic-bezier(.2,.8,.2,1); }
+  .shot:hover .ph { transform: translateY(-6px); }
+  .shot iframe { pointer-events: none; }
+  .shot .cap { margin-top: 14px; text-align: center; }
+  .shot .cap b { display: block; font-size: 15.5px; font-weight: 600; }
+  .shot .cap span { font-size: 13.5px; color: var(--muted); }
+  footer { max-width: 1400px; margin: 110px auto 0; padding: 26px 32px 60px; border-top: 1px solid var(--line); display: flex; gap: 20px; justify-content: space-between; font-size: 13.5px; color: var(--muted); }
+  footer code { font-family: 'Geist Mono', monospace; font-size: 12.5px; color: var(--fg); }
+  @media (max-width: 1100px) { .feats { grid-template-columns: repeat(2, minmax(0, 1fr)); } .ph.side:first-child { display: none; } }
+  @media (max-width: 760px) { .ph.side { display: none; } .feats { grid-template-columns: 1fr; } .ph.hot { --s: .78; } .set-h { flex-direction: column; } }
+</style>
+<script>(function(){try{var t=localStorage.getItem("lorx-theme");if(t!=="dark"&&t!=="light")t=matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light";document.documentElement.dataset.theme=t}catch(e){}})()</script>
+</head>
+<body>
+<header class="top">
+  <a class="wm" href="../app.html"><svg viewBox="0 0 48 48" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-linecap="round"><path d="M40 17A18 18 0 1 0 31 40.6" stroke-width="3.2"/><path d="M17 11v19a6 6 0 0 0 6 6h13" stroke-width="4"/></g><circle cx="17" cy="11" r="4.2" fill="currentColor"/><circle cx="37" cy="36" r="4.6" fill="currentColor"/></svg>lorx</a>
+  <span class="sp"></span>
+  <a href="../app.html">Web app</a><a href="home.html">Open the prototype</a>
+  <div class="tog" role="group" aria-label="Theme"><button data-t="light">Light</button><button data-t="dark">Dark</button></div>
+</header>
+
+<section class="hero">
+  <span class="k"><i></i>ci #319 · 62% · feat/dag</span>
+  <h1>Lorx, in your pocket.</h1>
+  <p>Review a change request on the train, merge it with a slide and Face ID, and follow the run in the Dynamic Island until it passes. Same type and the same rules as the web app: monochrome, and green only when something is moving forward.</p>
+  <div class="trio" data-trio></div>
+</section>
+
+<div class="feats">
+  <div class="feat"><span class="n">01 · Live Activity</span><h3>The run follows you</h3><p>ci #319 sits in the Dynamic Island from every screen. Tap it to see every job and jump straight to the run.</p></div>
+  <div class="feat"><span class="n">02 · Merge</span><h3>Slide, then Face ID</h3><p>Merge waits on high findings. Resolve or apply the suggestion, then slide to merge. It confirms with Face ID.</p></div>
+  <div class="feat"><span class="n">03 · Inbox</span><h3>Triage with your thumb</h3><p>Swipe left for done and right to save. Filters for review requests, runs and agents. Inbox zero is a real screen.</p></div>
+  <div class="feat"><span class="n">04 · Agents</span><h3>Approve before it pushes</h3><p>Watch the op log live, pause it, take over with <code style="font-family:'Geist Mono';font-size:13px">bit session attach</code>, or approve the push.</p></div>
+</div>
+
+<section class="set"><div class="set-h"><h2>Tabs</h2><p>Four tabs, a frosted bar, large titles that fold into the nav bar as you scroll.</p></div><div class="row" data-set="tabs"></div></section>
+<section class="set"><div class="set-h"><h2>Repository</h2><p>Branches in a sheet, lists you can filter, and code with line links.</p></div><div class="row" data-set="repo"></div></section>
+<section class="set"><div class="set-h"><h2>Review and merge</h2><p>Conversation, files and checks for #42, with the review engine’s findings inline.</p></div><div class="row" data-set="cr"></div></section>
+<section class="set"><div class="set-h"><h2>Runs, issues, agents</h2><p>Live job state and logs, an issue’s lifecycle, and an agent session waiting for you.</p></div><div class="row" data-set="live"></div></section>
+
+<footer><span>Lorx for iPhone · prototype · iPhone 16 Pro, 390 × 844</span><span>Open any screen on a phone and it goes full screen. <code>?theme=dark</code> works everywhere.</span></footer>
+
+<script>
+  const SETS = {
+    tabs: [['home.html', 'Home', 'Needs you, my work, favourites'], ['inbox.html', 'Inbox', 'Swipe to triage'], ['search.html?q=lease', 'Search', 'Code, changes, issues, people'], ['profile.html', 'You', 'Contributions, settings, devices']],
+    repo: [['repo.html', 'Repository', 'Star, watch, branches, README'], ['list.html?kind=cr', 'Change requests', 'Stacks, checks, reviewers'], ['list.html?kind=issues', 'Issues', 'Priority, cycle, labels'], ['code.html?path=crates/lorx-server/src/queue.rs', 'Code', 'Highlighted, wraps, line links']],
+    cr: [['cr.html', 'Conversation', 'Findings with Apply suggestion'], ['cr.html#files', 'Files', 'Unified diff, marked viewed'], ['cr.html#checks', 'Checks', 'Live from ci #319'], ['cr.html', 'Slide to merge', 'Squash, then Face ID', '&sheet=mergesheet']],
+    live: [['run.html', 'Run', 'Graph, jobs and streaming logs', '&island=open'], ['run.html?fail', 'Failed run', 'Re-run failed jobs'], ['issue.html', 'Issue', 'Lifecycle, sub-issues, comments'], ['agent.html', 'Agent session', 'Op log and approval']],
+  };
+  let theme = document.documentElement.dataset.theme;
+  const src = (u, extra = '') => { const [p, h] = u.split('#'); return `${p}${p.includes('?') ? '&' : '?'}embed&live=0.62&theme=${theme}${extra}${h ? '#' + h : ''}`; };
+  const page = u => { const [p, h] = u.split('#'); return `${p}${p.includes('?') ? '&' : '?'}theme=${theme}${h ? '#' + h : ''}`; };
+  const render = () => {
+    document.documentElement.dataset.theme = theme;
+    document.querySelectorAll('[data-t]').forEach(b => b.setAttribute('aria-pressed', b.dataset.t === theme));
+    document.querySelector('[data-trio]').innerHTML = [['cr.html', 'side'], ['home.html', 'hot'], ['run.html', 'side', '&island=open']].map(([u, c, x]) => `<div class="ph ${c}"><iframe title="${u}" ${c === 'hot' ? 'name="hot" ' : ''}src="${src(u, x)}"${c === 'hot' ? '' : ' tabindex="-1" style="pointer-events:none"'}></iframe><span class="shade"></span>${c === 'hot' ? '<span class="try">This one works. Tap around.</span>' : ''}</div>`).join('');
+    Object.entries(SETS).forEach(([k, list]) => document.querySelector(`[data-set="${k}"]`).innerHTML = list.map(([u, t, d, x]) => `<a class="shot" href="${page(u)}"><div class="ph"><iframe loading="lazy" tabindex="-1" aria-hidden="true" src="${src(u, x)}"></iframe></div><div class="cap"><b>${t}</b><span>${d}</span></div></a>`).join(''));
+  };
+  document.querySelectorAll('[data-t]').forEach(b => b.addEventListener('click', () => { theme = b.dataset.t; try { localStorage.setItem('lorx-theme', theme); } catch (e) {} render(); }));
+  render();
+</script>
+</body>
+</html>

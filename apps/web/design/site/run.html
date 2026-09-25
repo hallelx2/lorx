@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>ci #318 · lorx/lorx · Lorx</title>
+<script>(function(){try{var q=new URLSearchParams(location.search).get("theme"),t=(q==="dark"||q==="light")?q:localStorage.getItem("lorx-theme");if(t!=="dark"&&t!=="light")t=matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light";document.documentElement.dataset.theme=t}catch(e){}})()</script>
+<meta name="color-scheme" content="light dark" />
+<link rel="stylesheet" href="css/lorx.css" />
+<link rel="stylesheet" href="css/app.css" />
+<style>
+  .back { display: inline-flex; align-items: center; gap: 6px; font-size: 13.5px; color: var(--muted); margin-bottom: 12px; }
+  .back:hover { color: var(--fg); }
+  .back svg { width: 14px; height: 14px; transform: rotate(180deg); }
+  .rtitle { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+  .rtitle > svg { width: 26px; height: 26px; }
+  .rtitle > svg.ok { color: var(--accent-text); } .rtitle > svg.bad { color: var(--bad); }
+  .rtitle h1 { font-size: 26px; letter-spacing: -0.02em; font-weight: 650; }
+  .rtitle h1 span { color: var(--muted); font-weight: 400; }
+  .rtitle .acts { margin-left: auto; display: flex; gap: 8px; }
+  .summary { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); margin: 22px 0 20px; }
+  .summary div { padding: 16px 20px; border-left: 1px solid var(--line); font-size: 13px; color: var(--muted); min-width: 0; }
+  .summary div:first-child { border-left: 0; }
+  .summary b { display: block; margin-top: 4px; font-size: 15px; color: var(--fg); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .summary b.ok { color: var(--accent-text); } .summary b.bad { color: var(--bad); }
+  .run-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; }
+  .ann { display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 12px; padding: 14px 20px; font-size: 14px; }
+  .ann svg { width: 16px; height: 16px; margin-top: 2px; }
+  .ann small { display: block; margin-top: 2px; font-size: 12.5px; color: var(--muted); }
+  .art { display: grid; grid-template-columns: 18px minmax(0, 1fr) auto auto; gap: 12px; align-items: center; padding: 12px 20px; font-size: 14px; }
+  .art svg { width: 16px; height: 16px; color: var(--muted); }
+  .art code { font-size: 13px; }
+  .art span { font-size: 12.5px; color: var(--muted); }
+  .log-search { width: 200px; height: 30px; padding: 0 10px; border-radius: 8px; border: 0; background: oklch(1 0 0 / .07); color: var(--log-fg); font: 400 12.5px var(--font); }
+  .log-search::placeholder { color: var(--log-dim); }
+  .log-search:focus { outline: 1px solid oklch(1 0 0 / .3); }
+  @media (max-width: 980px) { .summary { grid-template-columns: repeat(2, minmax(0, 1fr)); } .summary div:nth-child(odd) { border-left: 0; } .log-search { display: none; } }
+</style>
+</head>
+<body class="app" data-page="app" data-nav="actions" data-rtab="actions">
+<div data-slot="appbar"></div>
+<div data-slot="repo"></div>
+
+<main id="main" class="wrap page">
+  <a href="actions.html" class="back"><svg><use href="#i-right"/></svg>All runs</a>
+  <div class="rtitle" data-od-id="run-header">
+    <svg data-st-icon><use href="#d-okc"/></svg>
+    <h1><span data-rtitle>actions: plan the job graph from needs</span> <span data-rnum>ci #318</span></h1>
+    <div class="acts"><button class="btn btn-ghost btn-s" data-rerun-failed hidden><svg><use href="#d-rerun"/></svg>Re-run failed jobs</button><button class="btn btn-dark btn-s" data-rerun><svg><use href="#d-rerun"/></svg>Re-run all jobs</button></div>
+  </div>
+
+  <section class="box summary" data-od-id="run-summary">
+    <div>Status<b data-sum-st class="ok">Passed</b></div>
+    <div>Trigger<b data-sum-tr>Change request #42</b></div>
+    <div>Commit<b><code style="font-size:13.5px" data-sum-c>7bd20f1</code> <span class="muted" style="font-weight:400" data-sum-br>feat/dag</span></b></div>
+    <div>Duration<b data-sum-d>31.2s</b></div>
+    <div>Started in<b>0.4s · 3 cached</b></div>
+  </section>
+
+  <div class="run-grid">
+    <section class="box" data-od-id="job-graph">
+      <div class="box-h">Jobs<span class="count" data-jobs-n>5</span><span class="more" style="font-weight:500">From <a href="workflows.html" style="text-decoration:underline;text-underline-offset:3px">.lorx/ci.yml</a>, planned into 3 levels</span></div>
+      <div class="graph" data-graph><div class="graph-in" data-graph-in></div></div>
+    </section>
+
+    <section class="log" data-od-id="job-log">
+      <div class="log-h"><b data-log-t>test (macos)</b><span style="color:var(--log-dim);font-size:13px" data-log-sub>anna-mbp · 29.9s</span>
+        <div class="r"><input class="log-search" placeholder="Search log" data-log-q aria-label="Search log" /><button class="icon-btn sm" data-expand-all aria-label="Expand all steps"><svg><use href="#d-list"/></svg></button><button class="icon-btn sm" data-dl aria-label="Download log"><svg><use href="#d-download"/></svg></button></div></div>
+      <div data-steps></div>
+    </section>
+
+    <section class="box" data-od-id="annotations" data-ann-box>
+      <div class="box-h">Annotations<span class="count" data-ann-n>1</span></div>
+      <div class="rows" data-ann></div>
+    </section>
+
+    <section class="box" data-od-id="artifacts">
+      <div class="box-h">Artifacts<span class="count">1</span><span class="more">Kept for 30 days</span></div>
+      <div class="rows" data-arts>
+        <div class="art"><svg><use href="#d-file"/></svg><code>bit-x86_64-linux</code><span>7.8 MB</span><button class="btn btn-ghost btn-xs" data-dlart><svg><use href="#d-download"/></svg>Download</button></div>
+      </div>
+    </section>
+  </div>
+</main>
+
+<script src="js/lorx.js"></script>
+<script src="js/app.js"></script>
+<script>
+(() => {
+  const { $, $$, esc, I, toast } = LorxApp;
+  const FAIL = new URLSearchParams(location.search).has('fail');
+  // levels come from the planner (#42): fmt+clippy → tests → build-bit
+  const JOBS = FAIL ? [
+    [{ id: 'fmt', s: 'ok', t: 'cached' }, { id: 'clippy', s: 'ok', t: '4.4s' }],
+    [{ id: 'test (linux)', s: 'ok', t: '26.1s', needs: ['fmt'] }, { id: 'test (macos)', s: 'bad', t: '12.0s', needs: ['fmt'] }],
+    [{ id: 'build-bit', s: 'skip', t: 'skipped', needs: ['clippy', 'test (linux)', 'test (macos)'] }],
+  ] : [
+    [{ id: 'fmt', s: 'ok', t: 'cached' }, { id: 'clippy', s: 'ok', t: '4.1s' }],
+    [{ id: 'test (linux)', s: 'ok', t: '24.8s', needs: ['fmt'] }, { id: 'test (macos)', s: 'ok', t: '29.9s', needs: ['fmt'] }],
+    [{ id: 'build-bit', s: 'ok', t: '2.3s', needs: ['clippy', 'test (linux)', 'test (macos)'] }],
+  ];
+  const IC = { ok: 'd-okc', bad: 'd-fail', skip: 'd-skip', run: 'd-run' };
+  if (FAIL) {
+    $('[data-st-icon]').classList.add('bad'); $('[data-st-icon] use').setAttribute('href', '#d-fail');
+    $('[data-rtitle]').textContent = 'runner-images: bump firecracker to 1.9'; $('[data-rnum]').textContent = 'ci #317';
+    const s = $('[data-sum-st]'); s.textContent = 'Failed'; s.className = 'bad';
+    $('[data-sum-tr]').textContent = 'Push to main'; $('[data-sum-c]').textContent = 'c81f02a'; $('[data-sum-br]').textContent = 'main'; $('[data-sum-d]').textContent = '1m 04s';
+    $('[data-rerun-failed]').hidden = false; document.title = 'ci #317 · lorx/lorx · Lorx';
+    $('[data-arts]').innerHTML = `<div class="empty" style="padding:24px">No artifacts. build-bit was skipped because a job it needs failed.</div>`;
+  } else { $('[data-st-icon]').classList.add('ok'); }
+
+  // ─── graph ───
+  const gin = $('[data-graph-in]');
+  gin.innerHTML = JOBS.map((lvl, i) => `<div class="gcol"><h4>Level ${i + 1}</h4>${lvl.map(j => `<button class="job" data-job="${esc(j.id)}">${I(IC[j.s], j.s === 'skip' ? '' : j.s)}<span>${esc(j.id)}</span><span class="tm">${esc(j.t)}</span></button>`).join('')}</div>`).join('') + '<svg class="wires" aria-hidden="true"></svg>';
+  const wires = () => {
+    const svg = $('svg.wires', gin), base = gin.getBoundingClientRect(); let d = '';
+    JOBS.flat().forEach(j => (j.needs || []).forEach(n => {
+      const a = $(`[data-job="${CSS.escape(n)}"]`, gin).getBoundingClientRect(), b = $(`[data-job="${CSS.escape(j.id)}"]`, gin).getBoundingClientRect();
+      const x1 = a.right - base.left, y1 = a.top + a.height / 2 - base.top, x2 = b.left - base.left, y2 = b.top + b.height / 2 - base.top, mx = (x1 + x2) / 2;
+      d += `<path d="M${x1} ${y1} C${mx} ${y1} ${mx} ${y2} ${x2} ${y2}" data-from="${esc(n)}" data-to="${esc(j.id)}"/>`;
+    }));
+    svg.innerHTML = d;
+  };
+  requestAnimationFrame(wires); addEventListener('resize', wires);
+
+  // ─── logs ───
+  const L = (t, cls = '') => ({ t, cls });
+  const common = (job, runner) => [
+    { n: 'Start microVM', s: 'ok', d: '0.4s', lines: [L(`Leased ${runner} for ${job}`, 'dim'), L('Restored snapshot rust-1.82 (warm)', 'dim'), L('Ready in 0.38s', 'ok')] },
+    { n: 'Check out 7bd20f1', s: 'ok', d: '0.2s', lines: [L('git fetch --depth=1 origin 7bd20f1 (local mirror)', 'dim'), L('HEAD is now at 7bd20f1 runner: carry the lease id on errors')] },
+    { n: 'Restore step cache', s: 'ok', d: '0.9s', lines: [L('key target-9f2c1a… hit (412 MB)', 'ok')] },
+  ];
+  const LOGS = {
+    'fmt': { r: 'cache', d: 'cached', steps: [{ n: 'cargo fmt --all --check', s: 'ok', d: 'cached', lines: [L('Inputs unchanged since 3e1a9c4. Result restored from the step cache.', 'dim')] }] },
+    'clippy': { r: 'lorx-hosted-01', d: '4.1s', steps: [...common('clippy', 'lorx-hosted-01'), { n: 'cargo clippy --workspace -- -D warnings', s: 'ok', d: '2.6s', lines: [L('$ cargo clippy --workspace -- -D warnings', 'cmd'), L('    Checking lorx-core v0.1.0', 'dim'), L('    Checking lorx-actions v0.1.0', 'dim'), L('    Checking lorx-runner v0.1.0', 'dim'), L('    Finished `dev` profile in 2.51s', 'ok')] }] },
+    'test (linux)': { r: 'lorx-hosted-02', d: '24.8s', steps: [...common('test (linux)', 'lorx-hosted-02'), { n: 'cargo test --workspace', s: 'ok', d: '23.3s', lines: [L('$ cargo test --workspace', 'cmd'), L('     Running unittests src/lib.rs (lorx-actions)', 'dim'), L('test planner::tests::independent_jobs_share_a_level ... ok'), L('test planner::tests::needs_wait_for_their_level ... ok'), L('test planner::tests::cycle_is_rejected ... ok'), L('test matrix::tests::expands_os_axis ... ok'), L('test result: ok. 214 passed; 0 failed; 0 ignored; finished in 21.9s', 'ok')] }, { n: 'Save step cache', s: 'ok', d: '0.4s', lines: [L('key target-4be7d2… saved (18 MB delta)', 'dim')] }] },
+    'test (macos)': FAIL
+      ? { r: 'anna-mbp', d: '12.0s', steps: [{ n: 'Start microVM', s: 'bad', d: '12.0s', open: 1, lines: [L('Leased anna-mbp for test (macos)', 'dim'), L('Fetching image firecracker-v1.9.rootfs (1.1 GB)', 'dim'), L('Verifying sha256…', 'dim'), L('error: image checksum mismatch: firecracker-v1.9.rootfs', 'err'), L('  expected 5b1d0e…c3a9', 'err'), L('  got      9a77f2…0e14', 'err'), L('hint: the image was rebuilt after the manifest was published. Re-run publish-images, or pin the previous digest.', 'dim'), L('Process exited with code 101', 'err')] }, { n: 'cargo test --workspace', s: 'skip', d: 'skipped', lines: [L('Skipped: the microVM did not start.', 'dim')] }] }
+      : { r: 'anna-mbp', d: '29.9s', steps: [...common('test (macos)', 'anna-mbp'), { n: 'cargo test --workspace', s: 'ok', d: '28.1s', lines: [L('$ cargo test --workspace', 'cmd'), L('     Running unittests src/lib.rs (lorx-actions)', 'dim'), L('test planner::tests::independent_jobs_share_a_level ... ok'), L('test planner::tests::cycle_is_rejected ... ok'), L('test result: ok. 214 passed; 0 failed; 0 ignored; finished in 26.4s', 'ok')] }] },
+    'build-bit': FAIL ? { r: '—', d: 'skipped', steps: [{ n: 'Skipped', s: 'skip', d: '', open: 1, lines: [L('A job this one needs failed: test (macos).', 'dim')] }] }
+      : { r: 'lorx-hosted-01', d: '2.3s', steps: [...common('build-bit', 'lorx-hosted-01'), { n: 'cargo build -p bit --release', s: 'ok', d: '0.7s', lines: [L('$ cargo build -p bit --release', 'cmd'), L('   Compiling bit v0.3.1', 'dim'), L('    Finished `release` profile in 0.66s (incremental, cached deps)', 'ok')] }, { n: 'Upload artifact', s: 'ok', d: '0.1s', lines: [L('target/release/bit → bit-x86_64-linux (7.8 MB)', 'ok')] }] },
+  };
+  let cur = FAIL ? 'test (macos)' : 'test (linux)';
+  const showJob = id => {
+    cur = id; const lg = LOGS[id], q = $('[data-log-q]').value.trim();
+    $$('[data-job]').forEach(b => b.setAttribute('aria-current', b.dataset.job === id));
+    $$('svg.wires path').forEach(p => p.classList.toggle('hot', p.dataset.to === id || p.dataset.from === id));
+    $('[data-log-t]').textContent = id; $('[data-log-sub]').textContent = `${lg.r} · ${lg.d}`;
+    let n = 0;
+    const mark = s => { const e = esc(s); return q ? e.replace(new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi'), m => `<mark>${m}</mark>`) : e; };
+    $('[data-steps]').innerHTML = lg.steps.map((s, i) => `<div class="lstep${s.open || i === lg.steps.length - 1 || s.s === 'bad' || (q && s.lines.some(l => l.t.toLowerCase().includes(q.toLowerCase()))) ? ' open' : ''}"><button aria-expanded="false"><svg class="cv"><use href="#d-chev-r"/></svg><svg class="ic ${s.s === 'skip' ? 'sk' : s.s}"><use href="#${IC[s.s]}"/></svg><span>${esc(s.n)}</span><span class="tm">${esc(s.d)}</span></button>
+      <div class="lines">${s.lines.map(l => `<div class="lline ${l.cls}"><span class="n">${++n}</span><span>${mark(l.t)}</span></div>`).join('')}</div></div>`).join('');
+  };
+  gin.addEventListener('click', e => { const j = e.target.closest('[data-job]'); if (j) showJob(j.dataset.job); });
+  $('[data-log-q]').addEventListener('input', () => showJob(cur));
+  $('[data-expand-all]').addEventListener('click', () => { const all = $$('.lstep'); const open = !all.every(s => s.classList.contains('open')); all.forEach(s => s.classList.toggle('open', open)); });
+  $('[data-dl]').addEventListener('click', () => toast(`Downloading the log for ${cur}.`));
+  document.addEventListener('click', e => { if (e.target.closest('[data-dlart]')) toast('Downloading bit-x86_64-linux (7.8 MB).'); });
+  requestAnimationFrame(() => showJob(cur));
+
+  // annotations
+  $('[data-ann]').innerHTML = FAIL
+    ? `<div class="ann"><svg style="color:var(--bad)"><use href="#d-fail"/></svg><div><b>test (macos): image checksum mismatch</b><small>firecracker-v1.9.rootfs was rebuilt after its manifest was published. This is also tracked as LX-136.</small></div></div>`
+    : `<div class="ann"><svg style="color:var(--muted)"><use href="#d-clock"/></svg><div><b>3 steps came from the cache</b><small>fmt, and the dependency builds for clippy and build-bit. Saved about 1m 50s.</small></div></div>`;
+
+  // re-run
+  const rerun = only => {
+    const btns = $$('[data-job]').filter(b => !only || $('svg', b).classList.contains('bad') || b.dataset.job === 'build-bit');
+    btns.forEach(b => { $('use', b).setAttribute('href', '#d-run'); $('svg', b).setAttribute('class', 'run'); $('.tm', b).textContent = 'queued'; });
+    const st = $('[data-sum-st]'); st.textContent = 'Running'; st.className = '';
+    $('[data-st-icon]').setAttribute('class', ''); $('[data-st-icon] use').setAttribute('href', '#d-run');
+    toast(only ? 'Re-running the failed job and the jobs that need it.' : 'Re-running all 5 jobs. Unchanged steps will come from the cache.');
+  };
+  $('[data-rerun]').addEventListener('click', () => rerun(false));
+  $('[data-rerun-failed]').addEventListener('click', () => rerun(true));
+})();
+</script>
+</body>
+</html>
