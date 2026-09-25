@@ -13,8 +13,9 @@ export async function generateMetadata({ params }: { params: Promise<Params> }):
 
 export default async function Page({ params, searchParams }: { params: Promise<Params>; searchParams: Promise<{ file?: string }> }) {
   const { sha } = await params;
-  const { owner, repo } = await gate(params, (o, r) => commitPath(o, r, sha));
-  const { file } = await searchParams;
+  const search = await searchParams;
+  const { owner, repo } = await gate(params, (o, r) => commitPath(o, r, sha), search);
+  const { file } = search;
   const { repo: r, detail } = await loadCommit(owner, repo, sha, file);
   return <CommitView repo={r} detail={detail} />;
 }

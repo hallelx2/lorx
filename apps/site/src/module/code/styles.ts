@@ -4,6 +4,10 @@
 const css = String.raw`
   span.add { color: oklch(0.55 0.15 152); } html[data-theme="dark"] span.add { color: oklch(0.75 0.15 152); }
   .lastc > svg { width: 18px; height: 18px; color: var(--muted); justify-self: center; }
+  .refs .status { position: static; font-weight: 500; font-size: 13.5px; }
+  .meta-side li > svg { width: 15px; height: 15px; flex: none; color: var(--muted); }
+  .meta-side li code { font-size: 12.5px; overflow-wrap: anywhere; }
+  .meta-side li .muted { margin-left: auto; font-size: 12.5px; }
   .code-empty { padding: 40px 20px; text-align: center; color: var(--muted); font-size: 14.5px; }
   .code-empty b { display: block; margin-bottom: 4px; color: var(--fg); font-size: 16px; }
   .code-empty .btn { margin-top: 14px; }

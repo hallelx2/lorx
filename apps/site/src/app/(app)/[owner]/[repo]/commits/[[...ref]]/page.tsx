@@ -16,8 +16,9 @@ export async function generateMetadata({ params }: { params: Promise<Params> }):
 
 export default async function Page({ params, searchParams }: { params: Promise<Params>; searchParams: Promise<Search> }) {
   const { ref } = await params;
-  const { owner, repo } = await gate(params, (o, r) => commitsPath(o, r, (ref ?? []).join("/")));
-  const l = await loadCommits(owner, repo, ref, await searchParams);
+  const search = await searchParams;
+  const { owner, repo } = await gate(params, (o, r) => commitsPath(o, r, (ref ?? []).join("/")), search);
+  const l = await loadCommits(owner, repo, ref, search);
   if (l.kind !== "view") redirect(l.kind === "redirect" ? l.to : `/${owner}/${repo}`);
   return <CommitsView {...l.props} />;
 }

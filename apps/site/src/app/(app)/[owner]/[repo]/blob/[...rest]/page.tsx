@@ -15,8 +15,9 @@ export async function generateMetadata({ params }: { params: Promise<Params> }):
 
 export default async function Page({ params, searchParams }: { params: Promise<Params>; searchParams: Promise<Search> }) {
   const { rest } = await params;
-  const { owner, repo } = await gate(params, (o, r) => blobPath(o, r, rest[0] ?? "", rest.slice(1).join("/")));
-  const { view } = await searchParams;
+  const search = await searchParams;
+  const { owner, repo } = await gate(params, (o, r) => blobPath(o, r, rest[0] ?? "", rest.slice(1).join("/")), search);
+  const { view } = search;
   const l = await loadBlob(owner, repo, rest, view);
   if (l.kind !== "view") redirect(l.kind === "redirect" ? l.to : `/${owner}/${repo}`);
   return <BlobView {...l.props} />;

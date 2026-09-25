@@ -27,12 +27,21 @@ import type { CompareViewProps } from "./views/CompareView";
 
 export type Loaded<P> = { kind: "view"; props: P } | { kind: "empty"; repo: Repo } | { kind: "redirect"; to: string };
 
-/** The route's owner and repo, decoded, after the session gate for `path(owner, repo)`. */
-export async function gate(params: Promise<{ owner: string; repo: string }>, path: (o: string, r: string) => string = repoPath) {
+/**
+ * The route's owner and repo, decoded, after the session gate. A signed-out visitor signs in and
+ * comes back to `path(owner, repo)` with the page's query (`search`) kept.
+ */
+export async function gate(
+  params: Promise<{ owner: string; repo: string }>,
+  path: (o: string, r: string) => string = repoPath,
+  search?: Record<string, string | string[] | undefined>,
+) {
   const p = await params;
   const owner = safeDecode(p.owner),
     repo = safeDecode(p.repo);
-  await requireSession(path(owner, repo));
+  const q = new URLSearchParams();
+  for (const [k, v] of Object.entries(search ?? {})) for (const x of Array.isArray(v) ? v : v === undefined ? [] : [v]) q.append(k, x);
+  await requireSession(path(owner, repo) + (q.size ? `?${q}` : ""));
   return { owner, repo };
 }
 

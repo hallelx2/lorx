@@ -16,8 +16,9 @@ export async function generateMetadata({ params }: { params: Promise<Params> }):
 
 export default async function Page({ params, searchParams }: { params: Promise<Params>; searchParams: Promise<{ file?: string }> }) {
   const { spec } = await params;
-  const { owner, repo } = await gate(params, (o, r) => `${repoPath(o, r)}/compare${spec?.length ? `/${spec.join("/")}` : ""}`);
-  const { file } = await searchParams;
+  const search = await searchParams;
+  const { owner, repo } = await gate(params, (o, r) => `${repoPath(o, r)}/compare${spec?.length ? `/${spec.join("/")}` : ""}`, search);
+  const { file } = search;
   const l = await loadCompare(owner, repo, spec, file);
   if (l.kind !== "view") redirect(l.kind === "redirect" ? l.to : repoPath(owner, repo));
   return <CompareView {...l.props} />;

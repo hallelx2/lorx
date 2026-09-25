@@ -14,8 +14,9 @@ export async function generateMetadata({ params, searchParams }: { params: Promi
 }
 
 export default async function Page({ params, searchParams }: { params: Promise<Params>; searchParams: Promise<Search> }) {
-  const { owner, repo } = await gate(params, branchesPath);
-  const { kind, q } = await searchParams;
+  const search = await searchParams;
+  const { owner, repo } = await gate(params, branchesPath, search);
+  const { kind, q } = search;
   const data = await loadBranches(owner, repo, kind === "tag" ? "tag" : "branch", q ?? "");
   return <BranchesView {...data} />;
 }
