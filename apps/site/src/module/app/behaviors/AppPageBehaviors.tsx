@@ -21,8 +21,9 @@ export function AppPageBehaviors({ page, body = {} }: Props) {
     set.forEach(([k, v]) => (document.body.dataset[k] = v));
     const disposeSite = initSite();
     initApp((href) => router.push(href));
-    (wiredInits[page] ?? pageInits[page])?.(timers);
+    const disposePage = (wiredInits[page] ?? pageInits[page])?.(timers);
     return () => {
+      if (typeof disposePage === "function") disposePage();
       disposeSite();
       set.forEach(([k]) => delete document.body.dataset[k]);
     };

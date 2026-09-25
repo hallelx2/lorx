@@ -1,67 +1,20 @@
-// URLs of the app's repository pages, in one place. A ref may contain slashes
-// (`feature/login`) and is kept as path segments; every other segment is encoded.
+// The app's URLs for accounts and repositories, in one place. Refs keep their slashes
+// (`feature/login`), as the routes resolve the longest ref that exists; every other segment is
+// encoded.
 
 const seg = (s: string) => encodeURIComponent(s);
-/** A `/`-separated value (a ref or a path in the tree), each segment encoded. */
-const segs = (s: string) =>
-  s
-    .split("/")
-    .filter((x) => x !== "")
-    .map(seg)
-    .join("/");
+const refPath = (ref: string) => ref.split("/").map(seg).join("/");
+const filePath = (path: string) => path.replace(/^\/+/, "").split("/").filter(Boolean).map(seg).join("/");
 
-/** /{owner}/{repo}: the repository's home. */
-export function repoPath(owner: string, repo: string): string {
-  return `/${seg(owner)}/${seg(repo)}`;
-}
-
-/** /{owner}/{repo}/tree/{ref}/{path}: a directory at a ref (the root when `path` is empty). */
-export function treePath(owner: string, repo: string, ref: string, path?: string): string {
-  const p = path ? segs(path) : "";
-  return `${repoPath(owner, repo)}/tree/${segs(ref)}${p ? `/${p}` : ""}`;
-}
-
-/** /{owner}/{repo}/blob/{ref}/{path}: a file at a ref. */
-export function blobPath(owner: string, repo: string, ref: string, path: string): string {
-  return `${repoPath(owner, repo)}/blob/${segs(ref)}/${segs(path)}`;
-}
-
-/** /{owner}/{repo}/commits/{ref}: the history of a ref. */
-export function commitsPath(owner: string, repo: string, ref: string): string {
-  return `${repoPath(owner, repo)}/commits/${segs(ref)}`;
-}
-
-/** /{owner}/{repo}/commit/{sha}: one commit and its diff. */
-export function commitPath(owner: string, repo: string, sha: string): string {
-  return `${repoPath(owner, repo)}/commit/${seg(sha)}`;
-}
-
-/** /{owner}/{repo}/branches */
-export function branchesPath(owner: string, repo: string): string {
-  return `${repoPath(owner, repo)}/branches`;
-}
-
-/** /{owner}/{repo}/compare/{base}...{head}: three-dot, as a change request compares. */
-export function comparePath(owner: string, repo: string, base: string, head: string): string {
-  return `${repoPath(owner, repo)}/compare/${segs(base)}...${segs(head)}`;
-}
-
-/** /{owner}/{repo}/crs: the repository's change requests. */
-export function crsPath(owner: string, repo: string): string {
-  return `${repoPath(owner, repo)}/crs`;
-}
-
-/** /{owner}/{repo}/crs/{n}: one change request. */
-export function crPath(owner: string, repo: string, n: number | string): string {
-  return `${crsPath(owner, repo)}/${seg(String(n))}`;
-}
-
-/** /{owner}: an account's profile. */
-export function profilePath(owner: string): string {
-  return `/${seg(owner)}`;
-}
-
-/** /new: create a repository. */
-export function newRepoPath(): string {
-  return "/new";
-}
+export const profilePath = (owner: string) => `/${seg(owner)}`;
+export const newRepoPath = () => "/new";
+export const repoPath = (owner: string, repo: string) => `/${seg(owner)}/${seg(repo)}`;
+export const treePath = (owner: string, repo: string, ref: string, path?: string) =>
+  `${repoPath(owner, repo)}/tree/${refPath(ref)}${path && filePath(path) ? `/${filePath(path)}` : ""}`;
+export const blobPath = (owner: string, repo: string, ref: string, path: string) => `${repoPath(owner, repo)}/blob/${refPath(ref)}/${filePath(path)}`;
+export const commitsPath = (owner: string, repo: string, ref: string) => `${repoPath(owner, repo)}/commits/${refPath(ref)}`;
+export const commitPath = (owner: string, repo: string, sha: string) => `${repoPath(owner, repo)}/commit/${seg(sha)}`;
+export const branchesPath = (owner: string, repo: string) => `${repoPath(owner, repo)}/branches`;
+export const comparePath = (owner: string, repo: string, base: string, head: string) => `${repoPath(owner, repo)}/compare/${refPath(base)}...${refPath(head)}`;
+export const crsPath = (owner: string, repo: string) => `${repoPath(owner, repo)}/crs`;
+export const crPath = (owner: string, repo: string, n: number | string) => `${repoPath(owner, repo)}/cr/${seg(String(n))}`;

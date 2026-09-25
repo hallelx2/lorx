@@ -69,6 +69,7 @@ export function startStubApi(port) {
   let settled = new Set(); // device codes already approved or denied
   let mode = {};
   let csrfToken = "verify";
+  let repos = [];
 
   const server = createServer(async (req, res) => {
     const url = new URL(req.url ?? "/", "http://stub");
@@ -134,6 +135,51 @@ export function startStubApi(port) {
       return res.end();
     }
 
+    // Repositories: the account starts with none (the dashboard's empty state); POST /repos
+    // applies the real server's name rule, visibility check and conflict answer.
+    const userRepos = path.match(/^\/users\/([^/]+)\/repos$/);
+    if (req.method === "GET" && userRepos) {
+      if (decodeURIComponent(userRepos[1]).toLowerCase() !== ME.username) return error(res, 404, "not_found", "No such user.");
+      const mine = session && session !== REVOKED_SESSION;
+      return res.end(JSON.stringify({ items: repos.filter((r) => mine || r.visibility === "public"), next_cursor: null }));
+    }
+    if (route === "POST /repos") {
+      if (!session || session === REVOKED_SESSION) return error(res, 401, "unauthenticated", "Sign in first.");
+      const name = String(payload.name ?? "").trim();
+      const fields = {};
+      if (!/^[A-Za-z0-9._-]{1,100}$/.test(name) || name === "." || name === ".." || name.toLowerCase().endsWith(".git")) {
+        fields.name = "Use 1 to 100 letters, digits, '.', '-' or '_' (not '.', '..', or ending in '.git').";
+      }
+      if (!["public", "private"].includes(payload.visibility)) fields.visibility = "Choose public or private.";
+      if (String(payload.description ?? "").length > 350) fields.description = "Keep it under 350 characters.";
+      if (Object.keys(fields).length) {
+        res.statusCode = 422;
+        return res.end(JSON.stringify({ error: { code: "validation_failed", message: "Check the highlighted fields.", request_id: "req_stub", fields } }));
+      }
+      if (repos.some((r) => r.name.toLowerCase() === name.toLowerCase())) return error(res, 409, "conflict", "You already have a repository with that name.");
+      const now = new Date().toISOString();
+      const repo = {
+        id: `stub_repo_${repos.length + 1}`,
+        owner: { id: "stub_user", username: ME.username },
+        name,
+        full_name: `${ME.username}/${name}`,
+        description: String(payload.description ?? "").trim(),
+        visibility: payload.visibility,
+        default_branch: payload.default_branch || "main",
+        empty: !payload.init_readme,
+        clone_urls: { https: `http://127.0.0.1:${port}/${ME.username}/${name}.git`, ssh: null },
+        created_at: now,
+        updated_at: now,
+        deleted_at: null,
+        restorable_until: null,
+        viewer: { can: ["read", "push", "admin"] },
+      };
+      repos.unshift(repo);
+      res.statusCode = 201;
+      return res.end(JSON.stringify(repo));
+    }
+    if (req.method === "GET" && /^\/repos\/[^/]+\/[^/]+\/refs\/history$/.test(path)) return res.end(JSON.stringify({ items: [], next_cursor: null }));
+
     const device = path.match(/^\/device\/([^/]+)(\/approve|\/deny)?$/);
     if (device) {
       const code = decodeURIComponent(device[1]).toUpperCase();
@@ -177,6 +223,7 @@ export function startStubApi(port) {
       for (const k of Object.keys(bodies)) delete bodies[k];
       stepUps.clear();
       settled = new Set();
+      repos = [];
       mode = {};
       csrfToken = "verify";
     },

@@ -8,6 +8,9 @@ export type Screen = keyof typeof ROUTES & string;
 
 /** Screens that are live on the API. A screen joins this list in the change that wires it. */
 const LIVE: ReadonlySet<Screen> = new Set<Screen>([
+  "dashboard",
+  "profile",
+  "repo-new",
   // The repository browser (src/app/(app)/[owner]/[repo]): home, tree, file, blame, history,
   // commit, branches (HAL-1446, HAL-1447).
   "repo",

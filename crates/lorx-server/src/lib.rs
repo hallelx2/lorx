@@ -5,6 +5,7 @@ pub mod api;
 pub mod audit;
 pub mod auth;
 pub mod authz;
+pub mod auto_merge;
 pub mod change_requests;
 pub mod code;
 pub mod config;
@@ -133,6 +134,8 @@ pub async fn build(config: Config, opts: BuildOptions) -> anyhow::Result<App> {
     audit::spawn_retention(state.clone());
     // Change requests follow pushes to their branches (HAL-1435).
     change_requests::spawn(state.clone());
+    // Armed change requests whose moment came while the server was down (HAL-1499).
+    auto_merge::resume(&state);
     // New events, fanned out to live streams (HAL-1495).
     live::spawn_tail(state.clone());
     // git left running by a server that died, this one's predecessor included (HAL-1536).

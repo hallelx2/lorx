@@ -9,14 +9,14 @@
 import { chromium } from "playwright";
 import { spawn } from "node:child_process";
 import { startStubApi, SESSION_COOKIE, STUB_PASSWORD, STUB_DEVICE_CODE, STUB_EXPIRED_CODE, REVOKED_SESSION } from "./stub-api.mjs";
-import { wiredPairs, toDesign } from "./wired-text.mjs";
+import { wiredPairs, toDesign, liveScreens } from "./wired-text.mjs";
 import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
 import { readFileSync } from "node:fs";
 import { join, extname } from "node:path";
 
 const ROOT = new URL("..", import.meta.url).pathname;
-const DESIGN_PORT = 4049, SITE_PORT = 4051;
+const DESIGN_PORT = Number(process.env.DESIGN_PORT ?? 4049), SITE_PORT = Number(process.env.SITE_PORT ?? 4051);
 const ROUTES = Object.fromEntries(
   [...readFileSync(join(ROOT, "src/module/app/routes.ts"), "utf8").matchAll(/^  "?([a-z-]+)"?: "(\/[^"]*)",?$/gm)].map((m) => [m[1], m[2]]),
 );
@@ -32,11 +32,12 @@ const SCENARIOS = {
     ["click", "[data-theme-btn]"],
     ["press", "Escape"],
   ]],
-  "shell: palette search and jump": ["dashboard", [["press", "Control+k"], ["fill", "#pq", "issues"], ["press", "ArrowDown"], ["press", "Enter"]], { realtime: true }],
-  "shell: keyboard g i": ["dashboard", [["press", "g"], ["press", "i"]]],
+  "shell: palette search and jump": ["inbox", [["press", "Control+k"], ["fill", "#pq", "issues"], ["press", "ArrowDown"], ["press", "Enter"]], { realtime: true }],
+  "shell: keyboard g i": ["inbox", [["press", "g"], ["press", "i"]]],
   "shell: c on /issues opens New issue": ["issues", [["press", "c"]], { realtime: true }],
   "shell: palette search everything from /search": ["search.html?q=lease", [["press", "Control+k"], ["fill", "#pq", "queue"], ["press", "End"], ["press", "Enter"]], { realtime: true }],
-  "shell: shortcuts and new repo validation": ["dashboard", [["press", "?"], ["press", "Escape"], ["click", '[data-dd="m-new"]'], ["click", '[data-modal="new-repo"]'], ["fill", "#nr-n", "bad name!"], ["click", '#new-repo button[value="ok"]']]],
+  // The new-repository dialog creates repositories for real now (scripts/e2e-repos.mjs checks it).
+  "shell: shortcuts": ["inbox", [["press", "?"], ["press", "Escape"]]],
   "dashboard: star, dismiss, rerun": ["dashboard", [["click", "[data-star]"], ["click", "[data-dismiss]"], ["click", "[data-rerun]"]]],
   "repo: open a file from the tree": ["repo", [["click", "[data-go]"]]],
   "repo: file view": ["repo.html?path=crates/lorx-actions/src/planner.rs", [["click", "[data-ln]", 3]]],
@@ -88,7 +89,7 @@ const design = createServer(async (req, res) => {
   }
 }).listen(DESIGN_PORT);
 const SITE_ORIGIN = `http://localhost:${SITE_PORT}`;
-const stubApi = startStubApi(4052);
+const stubApi = startStubApi(Number(process.env.STUB_PORT ?? 4052));
 const server = spawn("bunx", ["next", process.env.DEV ? "dev" : "start", "-p", String(SITE_PORT)], { cwd: ROOT, stdio: "ignore", env: { ...process.env, LORX_API_ORIGIN: stubApi.origin } });
 for (let i = 0; ; i++) {
   try {
@@ -167,8 +168,14 @@ async function run(side, start, steps, { realtime = false } = {}) {
 const browser = await chromium.launch();
 let failures = 0;
 const only = process.env.ONLY?.split(",");
+// Screens on real data are checked end to end (scripts/e2e-repos.mjs), not against the design's sample.
+const LIVE = liveScreens(ROOT);
 for (const [name, [start, steps, opts]] of Object.entries(SCENARIOS)) {
   if (only && !only.some((o) => name.includes(o))) continue;
+  if (LIVE.has(start.match(/^[a-z-]+/)[0])) {
+    console.log(`skip ${name} (live on the API)`);
+    continue;
+  }
   const d = await run("design", start, steps, opts);
   const p = await run("port", start, steps, opts);
   // Values a wired page shows from the API compare as the design's examples (see wired-text.mjs).

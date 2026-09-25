@@ -36,4 +36,13 @@ Hand-written parts, to update by hand if the design changes them:
 
 `public/css/*.css` are served as-is rather than bundled: Next's CSS compiler rewrites `oklch()` colours, which changes `color-mix()` results.
 
-The app renders the design's mock data. Each screen moves to the lorx-server API as its endpoints land.
+The app renders the design's mock data. Each screen moves to the lorx-server API as its endpoints land, and joins `LIVE` in `src/lib/data-source.ts`.
+
+## Screens on real data
+
+`/dashboard`, `/{owner}` (an account and its repositories; the design's `/profile` redirects there) and `/new` (the design's `/repo-new` redirects there) are rendered on the server from the API with the design's markup and classes (`src/module/app/views/Live*View.tsx`, `NewRepoView.tsx`), and wired by `behaviors/wired/*`. Their `page.tsx` is hand-written, so `bun run convert` leaves it alone. Sections the API cannot fill yet say "Not available yet" rather than show the design's samples.
+
+- `verify` and `test:app` leave live screens out: a diff against the design's sample data says nothing about them.
+- `bun run test:e2e:repos` checks them against a real server instead: `SITE=http://localhost:4051 LORX_E2E_USERNAME=… LORX_E2E_PASSWORD=… bun run test:e2e:repos` (a test account; it creates and deletes a repository).
+- Account and repository URLs come from `src/lib/paths.ts`.
+- Push instructions shown before a repository exists use `LORX_GIT_ORIGIN` (e.g. `https://git.lorx.space`); unset, the API origin with `api.` swapped for `git.`.
