@@ -61,24 +61,34 @@ const LOGIN_WINDOW: Duration = Duration::from_secs(900);
 const MAILS_PER_ADDRESS_PER_SOURCE: u32 = 5;
 const MAILS_PER_ADDRESS: u32 = 50;
 
-/// Names that cannot be usernames because routes or roles use them.
+/// Names that are not usernames: the web app's own top-level routes (`/{owner}` lives beside them,
+/// and one of these as an account would never be reachable), and words that would mislead.
+/// `reserved_names_cover_the_web_app_routes` fails when the site gains a route not listed here.
 const RESERVED: &[&str] = &[
     "about",
+    "actions",
     "admin",
     "administrator",
+    "agents",
     "api",
     "app",
     "assets",
     "auth",
     "billing",
     "blog",
+    "change-request",
+    "change-requests",
+    "company",
+    "compare",
     "dashboard",
     "device",
     "docs",
+    "error",
     "explore",
     "forgot-password",
     "help",
     "inbox",
+    "issue",
     "issues",
     "lorx",
     "login",
@@ -89,11 +99,16 @@ const RESERVED: &[&str] = &[
     "orgs",
     "pricing",
     "product",
+    "profile",
+    "projects",
     "register",
+    "releases",
     "repo",
+    "repo-new",
     "repos",
     "reset-password",
     "root",
+    "run",
     "search",
     "security",
     "settings",
@@ -108,6 +123,7 @@ const RESERVED: &[&str] = &[
     "teams",
     "user",
     "users",
+    "workflows",
     "www",
 ];
 
@@ -1132,5 +1148,39 @@ mod tests {
         ] {
             assert!(email_error(bad).is_some(), "{bad}");
         }
+    }
+
+    /// Every first path segment of the web app (`apps/site/src/app`, route groups skipped) is a
+    /// reserved name: an account called `projects` would have a profile nobody could reach.
+    #[test]
+    fn reserved_names_cover_the_web_app_routes() {
+        let app = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/site/src/app");
+        if !app.is_dir() {
+            return; // Built outside the monorepo.
+        }
+        fn first_segments(dir: &std::path::Path, out: &mut Vec<String>) {
+            for entry in std::fs::read_dir(dir).unwrap().flatten() {
+                let name = entry.file_name().to_string_lossy().into_owned();
+                if !entry.path().is_dir() || name.starts_with('[') || name.starts_with('_') {
+                    continue;
+                }
+                if name.starts_with('(') {
+                    first_segments(&entry.path(), out);
+                } else {
+                    out.push(name);
+                }
+            }
+        }
+        let mut routes = Vec::new();
+        first_segments(&app, &mut routes);
+        assert!(!routes.is_empty());
+        let missing: Vec<&String> = routes
+            .iter()
+            .filter(|r| !RESERVED.contains(&r.as_str()))
+            .collect();
+        assert!(
+            missing.is_empty(),
+            "web routes that are not reserved usernames: {missing:?}"
+        );
     }
 }
