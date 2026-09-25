@@ -14,6 +14,7 @@ mod m20260924_000008_code_cache;
 mod m20260924_000009_ssh_keys_unique;
 mod m20260924_000010_change_requests;
 mod m20260925_000011_events_by_repo;
+mod m20260925_000012_cr_comments;
 
 pub struct Migrator;
 
@@ -32,6 +33,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20260924_000009_ssh_keys_unique::Migration),
             Box::new(m20260924_000010_change_requests::Migration),
             Box::new(m20260925_000011_events_by_repo::Migration),
+            Box::new(m20260925_000012_cr_comments::Migration),
         ]
     }
 }

@@ -356,6 +356,25 @@ Built for Step 3 (HAL-1495): what changed, pushed to open web and mobile screens
 - Every `live.recheck_secs` (60 s) the caller is checked again (`authz::revalidate`: the token still live and its device signed in, the session not revoked or expired, the account enabled), and so is every topic. When that fails, the stream sends `revoked` and ends. A stream never outlives the access that opened it. A check that cannot be made (the database is unreachable) keeps the stream and tries again, rather than signing everyone out.
 - At most `live.max_streams` (10,000) streams are open at once, and `live.max_streams_per_client` (16) per account or, anonymously, per address.
 
+## Comments and reviews
+
+Built for Step 3 (HAL-1436): conversations on change requests.
+
+**Threads.** A thread is general, or anchored to lines of a file as they were in one revision: the head's version (`side: new`) or the merge base's (`side: old`). The anchor is checked when it is written: the file is there, as text, with those lines.
+- **Where it is now** is worked out whenever the thread is read, against the latest revision, never stored, so it cannot go stale. The file is followed across renames, and the lines through the changes above them (`code::map_lines`: a diff of the two versions shifts them).
+- **Outdated.** A thread whose lines were changed, removed, or split by an inserted line is marked `outdated` and shown where it was written. Nothing is lost.
+- **Replies** go to the thread (replying to any of its comments joins it).
+- **Edits and deletes.** Only a comment's author edits it. Its author or the repository's admins delete it, and its place in the thread stays.
+- **Resolving** is for the thread's author, the request's author and those who can write to the request.
+
+**Reviews.** A review is a verdict (`approve`, `request_changes` or `comment`) with a body and any number of inline comments. They are written together in one transaction, and each inline comment starts a thread that names the review.
+- A review is of the latest revision; a later push makes it `stale`.
+- A request's author may comment on it but not approve it or request changes, and a closed or merged request takes comments, not verdicts.
+
+**Who takes part.** Anyone signed in who can read a repository's change requests can comment, reply and review, as on other hosts. A token needs write access to change requests.
+
+**Events.** Commenting, replying and reviewing write `change_request_commented` and `change_request_reviewed` to the outbox, and resolving writes `change_request_updated`, each with its timeline entry, in the same transaction. Live streams on `cr:` topics carry them.
+
 ## Change requests
 
 Built for Step 3 (HAL-1435): Lorx's pull requests, from one branch to another in the same repository.

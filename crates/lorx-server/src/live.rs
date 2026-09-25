@@ -208,7 +208,9 @@ impl Topic {
             Topic::Repo { .. } => true,
             Topic::Cr { number, .. } => match &live.event {
                 Event::ChangeRequestOpened { number: n, .. }
-                | Event::ChangeRequestUpdated { number: n, .. } => n == number,
+                | Event::ChangeRequestUpdated { number: n, .. }
+                | Event::ChangeRequestCommented { number: n, .. }
+                | Event::ChangeRequestReviewed { number: n, .. } => n == number,
                 _ => false,
             },
         }
@@ -220,9 +222,10 @@ impl Topic {
 fn area_of(event: &Event) -> Area {
     match event {
         Event::Push { .. } => Area::Code,
-        Event::ChangeRequestOpened { .. } | Event::ChangeRequestUpdated { .. } => {
-            Area::ChangeRequests
-        }
+        Event::ChangeRequestOpened { .. }
+        | Event::ChangeRequestUpdated { .. }
+        | Event::ChangeRequestCommented { .. }
+        | Event::ChangeRequestReviewed { .. } => Area::ChangeRequests,
         Event::Schedule { .. } | Event::Manual { .. } => Area::Runs,
     }
 }

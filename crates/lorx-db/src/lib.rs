@@ -13,6 +13,7 @@ mod accounts;
 pub mod admin;
 mod change_requests;
 mod code_cache;
+mod cr_comments;
 mod devices;
 mod entity;
 mod identities;
@@ -30,6 +31,7 @@ pub use change_requests::{
     ChangeRequest, CrEdit, CrEvent, CrFilter, CrState, CrTotals, NewChangeRequest, NewRevision,
     Revision,
 };
+pub use cr_comments::{Anchor, Comment, NewComment, NewReview, Review};
 pub use devices::{
     DeviceAuthorization, DeviceClient, DeviceStatus, NewDeviceAuthorization, NewDeviceSession,
     NewDeviceTokens, Poll, Refresh,
