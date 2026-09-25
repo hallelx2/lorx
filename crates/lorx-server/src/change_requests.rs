@@ -371,7 +371,11 @@ pub fn schedule_mergeability(state: &AppState, repo: &Repo, number: i64) {
             && cr.auto_merge.is_some()
             && cr.state.is_open()
         {
-            crate::auto_merge::retry_later(&state, &repo, &cr.id, number);
+            crate::auto_merge::retry_later(&state, &repo, number);
+        }
+        // Worked out: a later failure starts a fresh run of retries.
+        if matches!(outcome, Ok(Refreshed::Done)) {
+            crate::auto_merge::retries_done(&repo.id, number);
         }
         // Merging cleanly may be the last thing an armed request waited for.
         crate::auto_merge::look(&state, &repo, number).await;

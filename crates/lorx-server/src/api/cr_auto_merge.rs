@@ -112,7 +112,7 @@ pub async fn arm(
         return Err(closed());
     }
     // A new arming starts its retries afresh.
-    crate::auto_merge::retries_done(&cr.id);
+    crate::auto_merge::retries_done(&repo.id, number);
     state.events.notify();
     audit::record_after(
         &state,
@@ -190,7 +190,7 @@ pub async fn disarm(
     // Held only for the write: what follows needs no protection from a merge.
     drop(held);
     if disarmed {
-        crate::auto_merge::retries_done(&cr.id);
+        crate::auto_merge::retries_done(&repo.id, number);
         state.events.notify();
         audit::record_after(
             &state,

@@ -66,49 +66,72 @@ impl Drop for Flight {
     }
 }
 
-/// Armed requests waiting to be looked at again, by id, with how many tries are left: one
-/// pending retry per request, however many things ask for one.
-static RETRIES: LazyLock<Mutex<HashMap<String, u32>>> = LazyLock::new(Default::default);
+/// A request's retries: how many are left in a row, and the token of the one waiting, if any.
+struct Retries {
+    left: u32,
+    pending: Option<u64>,
+}
+
+/// Armed requests waiting to be looked at again, by `<repo id>#<number>`: one pending retry
+/// per request, however many things ask for one.
+static RETRIES: LazyLock<Mutex<HashMap<String, Retries>>> = LazyLock::new(Default::default);
+/// Tokens telling one pending retry from the next.
+static RETRY_TOKENS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 /// How long before an armed request whose mergeability or merge failed is tried again.
 pub const RETRY_AFTER: std::time::Duration = std::time::Duration::from_secs(61);
-/// How many times, before it is left to the next push or restart.
-const RETRIES_PER_ARMING: u32 = 10;
+/// How many times in a row, before it is left to the next push or restart.
+const RETRIES_IN_A_ROW: u32 = 10;
+
+fn retry_key(repo_id: &str, number: i64) -> String {
+    format!("{repo_id}#{number}")
+}
 
 /// Tries armed request `number` again after [`RETRY_AFTER`]: its mergeability could not be
 /// worked out or its merge failed on the server, and nothing else would prompt another try with
-/// every client closed. One pending retry per request; ten at most in a row.
-pub fn retry_later(state: &AppState, repo: &Repo, cr_id: &str, number: i64) {
+/// every client closed. One pending retry per request; ten at most in a row (a success refills
+/// them, see [`retries_done`]).
+pub fn retry_later(state: &AppState, repo: &Repo, number: i64) {
+    let key = retry_key(&repo.id, number);
+    let token = RETRY_TOKENS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     {
         let mut retries = RETRIES.lock().expect("auto-merge retries");
-        match retries.get_mut(cr_id) {
+        let r = retries.entry(key.clone()).or_insert(Retries {
+            left: RETRIES_IN_A_ROW,
+            pending: None,
+        });
+        if r.pending.is_some() {
             // One is already waiting.
-            Some(left) if *left & PENDING != 0 => return,
-            Some(left) if *left == 0 => {
-                tracing::warn!(repo = %repo.id, number, "an armed change request keeps failing; left to the next push");
-                return;
-            }
-            Some(left) => *left = (*left - 1) | PENDING,
-            None => {
-                retries.insert(cr_id.to_owned(), (RETRIES_PER_ARMING - 1) | PENDING);
-            }
+            return;
         }
+        if r.left == 0 {
+            tracing::warn!(repo = %repo.id, number, "an armed change request keeps failing; left to the next push");
+            return;
+        }
+        r.left -= 1;
+        r.pending = Some(token);
     }
-    let (state, repo, id) = (state.clone(), repo.clone(), cr_id.to_owned());
+    let (state, repo) = (state.clone(), repo.clone());
     tokio::spawn(async move {
         tokio::time::sleep(RETRY_AFTER).await;
-        if let Some(left) = RETRIES.lock().expect("auto-merge retries").get_mut(&id) {
-            *left &= !PENDING;
+        {
+            let mut retries = RETRIES.lock().expect("auto-merge retries");
+            match retries.get_mut(&key) {
+                // Still this retry's turn (not reset or replaced meanwhile).
+                Some(r) if r.pending == Some(token) => r.pending = None,
+                _ => return,
+            }
         }
         crate::change_requests::schedule_mergeability(&state, &repo, number);
     });
 }
 
-/// Marks a retry as waiting, in [`RETRIES`]'s counts.
-const PENDING: u32 = 1 << 31;
-
-/// Forgets a request's retries: it merged, or its arming changed.
-pub(crate) fn retries_done(cr_id: &str) {
-    RETRIES.lock().expect("auto-merge retries").remove(cr_id);
+/// Forgets a request's retries: it merged, its arming changed, or its mergeability was worked
+/// out, which refills them. A retry still sleeping finds itself replaced and does nothing.
+pub(crate) fn retries_done(repo_id: &str, number: i64) {
+    RETRIES
+        .lock()
+        .expect("auto-merge retries")
+        .remove(&retry_key(repo_id, number));
 }
 
 /// Looks at request `number` in the background.
@@ -266,12 +289,12 @@ async fn attempt(state: &AppState, repo_id: &str, cr_id: &str, number: i64) {
     };
     match cr_merge::perform(state, &ctx, &principal, repo, number, req, true).await {
         Ok(merged) => {
-            retries_done(&cr.id);
+            retries_done(&repo.id, number);
             tracing::info!(repo = %repo.id, number, sha = %merged.merge_sha, "auto-merged");
         }
         Err(e) if e.status().is_server_error() => {
             tracing::warn!(repo = %repo.id, number, code = e.code(), "auto-merge failed; it stays armed and is tried again");
-            retry_later(state, repo, &cr.id, number);
+            retry_later(state, repo, number);
         }
         Err(e) if e.code() == "branch_missing" => {
             // It may come back (restored, or pushed again); meanwhile the timeline says why it
