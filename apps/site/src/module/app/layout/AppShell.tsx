@@ -19,7 +19,7 @@ export function AppShell({ children, username }: { children: React.ReactNode; us
         <IconSprite />
         <AppBar username={username} />
         {children}
-        <AppDialogs />
+        <AppDialogs username={username} />
         <div className="toast" role="status" aria-live="polite"></div>
       </body>
     </html>

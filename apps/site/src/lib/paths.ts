@@ -1,0 +1,20 @@
+// The app's URLs for accounts and repositories, in one place. Refs keep their slashes
+// (`feature/login`), as the routes resolve the longest ref that exists; every other segment is
+// encoded.
+
+const seg = (s: string) => encodeURIComponent(s);
+const refPath = (ref: string) => ref.split("/").map(seg).join("/");
+const filePath = (path: string) => path.replace(/^\/+/, "").split("/").filter(Boolean).map(seg).join("/");
+
+export const profilePath = (owner: string) => `/${seg(owner)}`;
+export const newRepoPath = () => "/new";
+export const repoPath = (owner: string, repo: string) => `/${seg(owner)}/${seg(repo)}`;
+export const treePath = (owner: string, repo: string, ref: string, path?: string) =>
+  `${repoPath(owner, repo)}/tree/${refPath(ref)}${path && filePath(path) ? `/${filePath(path)}` : ""}`;
+export const blobPath = (owner: string, repo: string, ref: string, path: string) => `${repoPath(owner, repo)}/blob/${refPath(ref)}/${filePath(path)}`;
+export const commitsPath = (owner: string, repo: string, ref: string) => `${repoPath(owner, repo)}/commits/${refPath(ref)}`;
+export const commitPath = (owner: string, repo: string, sha: string) => `${repoPath(owner, repo)}/commit/${seg(sha)}`;
+export const branchesPath = (owner: string, repo: string) => `${repoPath(owner, repo)}/branches`;
+export const comparePath = (owner: string, repo: string, base: string, head: string) => `${repoPath(owner, repo)}/compare/${refPath(base)}...${refPath(head)}`;
+export const crsPath = (owner: string, repo: string) => `${repoPath(owner, repo)}/crs`;
+export const crPath = (owner: string, repo: string, n: number | string) => `${repoPath(owner, repo)}/cr/${seg(String(n))}`;

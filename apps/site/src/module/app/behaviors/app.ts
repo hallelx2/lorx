@@ -9,6 +9,7 @@
 import { toast as siteToast } from "@/module/site/behaviors/site";
 import { ME } from "../components/Icon";
 import { route } from "../routes";
+import { wireCreateRepoForm } from "./create-repo";
 
 type Navigate = (href: string) => void;
 
@@ -228,23 +229,9 @@ export function initApp(clientNavigate: Navigate) {
     }
   });
 
-  // new repository
+  // new repository: the dialog creates it for real, as /new does
   const nr = $<HTMLFormElement>("[data-new-repo]");
-  nr?.addEventListener("submit", (e) => {
-    const n = $<HTMLInputElement>("#nr-n")!,
-      ok = /^[\w.-]{1,100}$/.test(n.value.trim());
-    n.setAttribute("aria-invalid", String(!ok));
-    $("[data-nr-err]")!.hidden = ok;
-    if (!ok) {
-      e.preventDefault();
-      n.focus();
-      return;
-    }
-    const full = `${$<HTMLSelectElement>("#nr-o")!.value}/${n.value.trim()}`;
-    toast(`Created ${full}.`);
-    nr.reset();
-    setTimeout(() => navigate(route(`repo-new.html?repo=${encodeURIComponent(full)}`)), 500);
-  });
+  if (nr) wireCreateRepoForm(nr, toast);
 
   /* ─── command palette ─── */
   const pal = $<HTMLDialogElement>("#pal")!,
