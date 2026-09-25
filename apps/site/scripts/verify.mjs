@@ -120,15 +120,7 @@ async function shoot(ctx, url, errors, restore = []) {
   return { png, text };
 }
 
-// Screens live on the API (src/lib/data-source.ts, LIVE) render the account's real data and say
-// plainly what the server cannot do yet, so they no longer match the design's examples pixel for
-// pixel. They are checked by test:app (against the stand-in API) and e2e-account instead.
-const LIVE = new Set([...(readFileSync(join(ROOT, "src/lib/data-source.ts"), "utf8").match(/const LIVE[^[]*\[([^\]]*)\]/)?.[1] ?? "").matchAll(/"([a-z-]+)"/g)].map((m) => m[1]));
 for (const [key, file, route] of pages) {
-  if (LIVE.has(file.replace(/\.html.*$/, ""))) {
-    console.log(`skip ${key}: live on the API (checked by test:app and e2e-account)`);
-    continue;
-  }
   for (const width of widths) {
     for (const theme of themes) {
       const ctx = await browser.newContext({ viewport: { width, height: 900 }, deviceScaleFactor: 1, reducedMotion: "reduce" });

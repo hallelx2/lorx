@@ -27,7 +27,10 @@ export function ThemeChoice() {
     const t = v === "system" ? (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light") : v;
     document.documentElement.dataset.theme = t;
     try {
-      localStorage.setItem("lorx-theme", t);
+      // "system" leaves no theme stored, so the boot script (components/DesignHead.tsx) follows
+      // prefers-color-scheme on every load instead of pinning today's answer.
+      if (v === "system") localStorage.removeItem("lorx-theme");
+      else localStorage.setItem("lorx-theme", t);
       localStorage.setItem("lorx-theme-pref", v);
     } catch {}
     toast(v === "system" ? "Following your system." : `Theme set to ${v}.`);

@@ -91,7 +91,7 @@ export function AccountSettingsView({ me, data, gitHttps }: { me: Me; data: Acco
           </Link>
         </div>
 
-        <StepUpProvider githubSignIn={data.githubSignIn}>
+        <StepUpProvider githubSignIn={data.githubSignIn} hasPassword={me.has_password ?? false}>
           <AccountSections
             sections={{
               profile: (

@@ -98,6 +98,8 @@ export function initApp(clientNavigate: Navigate) {
     root.dataset.theme = root.dataset.theme === "dark" ? "light" : "dark";
     try {
       localStorage.setItem("lorx-theme", root.dataset.theme);
+      // An explicit choice: Settings → Account → Appearance shows it as one.
+      localStorage.setItem("lorx-theme-pref", root.dataset.theme);
     } catch {}
     lbl();
   };

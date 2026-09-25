@@ -191,15 +191,30 @@ check(!(await page.content()).includes(secret), "not even after reload");
 const pushed = pushWithToken(secret);
 check(pushed.ok, `the new token pushes to ${REPO} over HTTPS${pushed.ok ? (pushed.cleaned ? " (branch cleaned up)" : " (branch left behind)") : `: ${pushed.why}`}`);
 
+await page.evaluate((n) => (window.__e2eToken = n), tokenName);
 // The step-up id lives in the page's memory only, so after the reload above renewing asks again.
-await row.locator("[data-renew]").click();
+// Two risky actions refused together share one password dialog, and both go ahead on its answer
+// (the probe account's own probe-git token is renewed alongside, which only extends it).
+const second = page.locator('[data-token="probe-git"] [data-renew]');
+const both = USER === "lorx-probe" && (await second.count()) === 1 && (await second.isEnabled());
+await page.evaluate((both) => {
+  document.querySelector(`[data-token="${CSS.escape(window.__e2eToken)}"] [data-renew]`)?.click();
+  if (both) document.querySelector('[data-token="probe-git"] [data-renew]')?.click();
+}, both).catch(() => {});
 const askedAgain = await page.locator("#su-pw").waitFor({ timeout: 5000 }).then(() => true, () => false);
 if (askedAgain) {
+  check((await page.locator("dialog[open] #su-pw").count()) === 1, "one password dialog, however many actions asked");
   await page.locator("#su-pw").fill(PASSWORD);
   await page.getByRole("button", { name: "Confirm", exact: true }).click();
 }
 const renewed = await toast(/^Renewed /);
 check(/^Renewed /.test(renewed), `renew: "${renewed}"${askedAgain ? " (confirmed again after the reload)" : ""}`);
+if (both) {
+  await page.waitForTimeout(2500);
+  check(!(await page.locator("dialog[open]").count()), "no dialog left open after confirming once");
+  check(await row.locator("[data-renew]").isEnabled(), "the first action finished (its button is not stuck)");
+  check(await second.isEnabled(), "the second action finished too, on the same confirmation");
+}
 // Within the same page, the confirmation is reused: renewing again does not ask.
 await page.waitForTimeout(3500);
 await row.locator("[data-renew]").click();

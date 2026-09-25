@@ -20,7 +20,7 @@ const PROVIDER: Record<string, string> = { github: "GitHub" };
 
 export function SignInMethods({ hasPassword, identities, githubSignIn, now: serverNow }: { hasPassword: boolean; identities: Loaded<Identity[]>; githubSignIn: boolean; now: number }) {
   const router = useRouter();
-  const { run } = useStepUp();
+  const { run, confirmed } = useStepUp();
   const [confirmNode, confirm] = useConfirm();
   const [items, setItems] = useState<Identity[]>(identities.ok ? identities.data : []);
   useEffect(() => setItems(identities.ok ? identities.data : []), [identities]);
@@ -58,8 +58,17 @@ export function SignInMethods({ hasPassword, identities, githubSignIn, now: serv
     }
   };
 
-  const link = () => {
-    location.href = `/api/v1/auth/github/start?intent=link&return_to=${encodeURIComponent("/settings/account#security")}`;
+  // Linking adds a lasting way into the account, so it needs step-up; a navigation cannot send
+  // the header, so the id goes in the query.
+  const link = async () => {
+    let stepUp: string;
+    try {
+      stepUp = await confirmed();
+    } catch (err) {
+      if (!(err instanceof StepUpCancelled)) toast("Couldn't confirm it's you. Try again.");
+      return;
+    }
+    location.href = `/api/v1/auth/github/start?intent=link&step_up=${encodeURIComponent(stepUp)}&return_to=${encodeURIComponent("/settings/account#security")}`;
   };
 
   const github = items.filter((i) => i.provider === "github");

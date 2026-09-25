@@ -24,7 +24,14 @@ export class StepUpCancelled extends Error {
 /** Headers for a risky call: the step-up id when there is one. */
 export type StepUpHeaders = Record<string, string>;
 
-type Ctx = { run: <T>(action: (headers: StepUpHeaders) => Promise<T>) => Promise<T> };
+type Ctx = {
+  run: <T>(action: (headers: StepUpHeaders) => Promise<T>) => Promise<T>;
+  /**
+   * A step-up id for a navigation, which cannot carry the header (linking GitHub): the one in
+   * hand if it has time left, else the password dialog's. Rejects with StepUpCancelled.
+   */
+  confirmed: () => Promise<string>;
+};
 const StepUpContext = createContext<Ctx | null>(null);
 
 export function useStepUp(): Ctx {
@@ -36,16 +43,18 @@ export function useStepUp(): Ctx {
 /** A step-up the GitHub round trip brought back is good for this long (the server's TTL is 5 minutes). */
 const BROUGHT_BACK_MS = 4 * 60_000;
 
-type Pending = { resolve: () => void; reject: (e: unknown) => void };
+type Pending = { resolve: () => void; reject: (e: unknown) => void; promise: Promise<void> };
 
-export function StepUpProvider({ children, githubSignIn }: { children: React.ReactNode; githubSignIn: boolean }) {
+export function StepUpProvider({ children, githubSignIn, hasPassword }: { children: React.ReactNode; githubSignIn: boolean; hasPassword: boolean }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const current = useRef<{ id: string; until: number } | null>(null);
   const pending = useRef<Pending | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const [noPassword, setNoPassword] = useState(false);
+  // An account with no password (GitHub only) is offered GitHub straight away.
+  const [noPassword, setNoPassword] = useState(!hasPassword);
+  useEffect(() => setNoPassword(!hasPassword), [hasPassword]);
 
   // Back from GitHub with a confirmation: keep it for the next risky action, and out of the address bar.
   useEffect(() => {
@@ -58,23 +67,30 @@ export function StepUpProvider({ children, githubSignIn }: { children: React.Rea
     toast("Confirmed with GitHub. Go ahead.");
   }, []);
 
-  const ask = useCallback(
-    () =>
-      new Promise<void>((resolve, reject) => {
-        pending.current = { resolve, reject };
-        setError("");
-        setBusy(false);
-        dialog.current?.showModal();
-        requestAnimationFrame(() => input.current?.focus());
-      }),
-    [],
-  );
+  // One dialog at a time: a second risky action refused while it is open waits on the same
+  // answer, and both go ahead (or both stop) with it.
+  const ask = useCallback((): Promise<void> => {
+    if (pending.current) return pending.current.promise;
+    let settle!: Pick<Pending, "resolve" | "reject">;
+    const promise = new Promise<void>((resolve, reject) => (settle = { resolve, reject }));
+    pending.current = { ...settle, promise };
+    setError("");
+    setBusy(false);
+    if (!dialog.current?.open) dialog.current?.showModal();
+    requestAnimationFrame(() => input.current?.focus());
+    return promise;
+  }, []);
+
+  const fresh = () => {
+    const c = current.current;
+    return c && c.until > Date.now() + 5_000 ? c.id : null;
+  };
 
   const run = useCallback(
     async <T,>(action: (headers: StepUpHeaders) => Promise<T>): Promise<T> => {
       const headers = (): StepUpHeaders => {
-        const c = current.current;
-        return c && c.until > Date.now() + 5_000 ? { [STEP_UP_HEADER]: c.id } : {};
+        const id = fresh();
+        return id ? { [STEP_UP_HEADER]: id } : {};
       };
       try {
         return await action(headers());
@@ -88,6 +104,15 @@ export function StepUpProvider({ children, githubSignIn }: { children: React.Rea
     },
     [ask],
   );
+
+  const confirmed = useCallback(async (): Promise<string> => {
+    const have = fresh();
+    if (have) return have;
+    await ask();
+    const id = fresh();
+    if (!id) throw new StepUpCancelled();
+    return id;
+  }, [ask]);
 
   const confirm = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -132,7 +157,7 @@ export function StepUpProvider({ children, githubSignIn }: { children: React.Rea
   };
 
   return (
-    <StepUpContext.Provider value={{ run }}>
+    <StepUpContext.Provider value={{ run, confirmed }}>
       {children}
       <dialog className="modal" ref={dialog} onClose={onClose} aria-labelledby="su-t">
         <form onSubmit={confirm} noValidate>
