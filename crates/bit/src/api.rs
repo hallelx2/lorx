@@ -1,4 +1,4 @@
-//! The few Lorx API calls bit makes for signing in.
+//! The Lorx API as bit calls it: the sign-in calls, and a JSON client for everything else.
 
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
@@ -263,4 +263,150 @@ pub fn repo(host: &str, token: &str, owner: &str, name: &str) -> Result<Option<V
         return Err(refusal(res));
     }
     Ok(Some(res.json()?))
+}
+
+/// A Lorx API error: the server's `{ error: { code, message, fields } }`, with the HTTP status.
+#[derive(Debug)]
+pub struct ApiError {
+    pub status: u16,
+    pub code: String,
+    pub message: String,
+    pub fields: std::collections::BTreeMap<String, String>,
+    /// Advice bit adds for this caller (sign in, sign in again).
+    pub hint: Option<String>,
+}
+
+impl std::fmt::Display for ApiError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{} [{} {}]",
+            crate::ui::clean_line(&self.message),
+            self.status,
+            crate::ui::clean_line(&self.code)
+        )?;
+        for (field, why) in &self.fields {
+            write!(
+                f,
+                "\n  {}: {}",
+                crate::ui::clean_line(field),
+                crate::ui::clean_line(why)
+            )?;
+        }
+        if let Some(hint) = &self.hint {
+            write!(f, "\n  {hint}")?;
+        }
+        Ok(())
+    }
+}
+
+impl std::error::Error for ApiError {}
+
+/// A client for one Lorx host's JSON API, signed in or anonymous.
+pub struct Api {
+    pub host: String,
+    token: Option<String>,
+    http: reqwest::blocking::Client,
+}
+
+impl Api {
+    pub fn new(host: &str, token: Option<String>) -> Result<Self> {
+        Ok(Self {
+            host: host.to_owned(),
+            token,
+            http: client()?,
+        })
+    }
+
+    pub fn get(&self, path: &str, query: &[(&str, String)]) -> Result<Value> {
+        self.call(reqwest::Method::GET, path, query, None)
+    }
+
+    pub fn post(&self, path: &str, body: Value) -> Result<Value> {
+        self.call(reqwest::Method::POST, path, &[], Some(body))
+    }
+
+    pub fn put(&self, path: &str, body: Value) -> Result<Value> {
+        self.call(reqwest::Method::PUT, path, &[], Some(body))
+    }
+
+    pub fn patch(&self, path: &str, body: Value) -> Result<Value> {
+        self.call(reqwest::Method::PATCH, path, &[], Some(body))
+    }
+
+    pub fn delete(&self, path: &str) -> Result<Value> {
+        self.call(reqwest::Method::DELETE, path, &[], None)
+    }
+
+    fn call(
+        &self,
+        method: reqwest::Method,
+        path: &str,
+        query: &[(&str, String)],
+        body: Option<Value>,
+    ) -> Result<Value> {
+        let host = &self.host;
+        let mut req = self
+            .http
+            .request(method, format!("{host}/api/v1{path}"))
+            .query(query);
+        if let Some(t) = &self.token {
+            req = req.bearer_auth(t);
+        }
+        if let Some(b) = body {
+            req = req.json(&b);
+        }
+        let res = req
+            .send()
+            .with_context(|| format!("could not reach {host}"))?;
+        let status = res.status();
+        let text = res.text().unwrap_or_default();
+        if status.is_success() {
+            if text.trim().is_empty() {
+                return Ok(Value::Null);
+            }
+            return serde_json::from_str(&text).with_context(|| {
+                format!("{host} answered {status} with something that is not JSON")
+            });
+        }
+        let parsed: Value = serde_json::from_str(&text).unwrap_or_default();
+        let error = &parsed["error"];
+        let fields = error["fields"]
+            .as_object()
+            .map(|m| {
+                m.iter()
+                    .map(|(k, v)| (k.clone(), v.as_str().unwrap_or_default().to_owned()))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let code = error["code"].as_str().unwrap_or("unknown").to_owned();
+        let message = error["message"]
+            .as_str()
+            .map(str::to_owned)
+            .unwrap_or_else(|| {
+                let redirect = if status.is_redirection() {
+                    " (a redirect: is this the API's address?)"
+                } else {
+                    ""
+                };
+                format!("{host} answered {status}{redirect}")
+            });
+        let hint = match (status.as_u16(), self.token.is_some()) {
+            (401, true) => Some(format!(
+                "Your sign-in is no longer accepted: run bit auth login {host}"
+            )),
+            (401, false) | (404, false) => Some(format!(
+                "You are not signed in to {host}: run bit auth login {host}"
+            )),
+            _ => None,
+        };
+        Err(ApiError {
+            status: status.as_u16(),
+            code,
+            message,
+            fields,
+            hint,
+        }
+        .into())
+    }
 }
