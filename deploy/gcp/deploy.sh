@@ -1,0 +1,141 @@
+#!/usr/bin/env bash
+# Deploys lorx serve to the VM (HAL-1544), from this checkout.
+#
+#   deploy/gcp/deploy.sh --setup          # first time: prepare the host (host-setup.sh)
+#   deploy/gcp/deploy.sh --migrate-data   # once: copy the laptop's data (stop it there first)
+#   deploy/gcp/deploy.sh                  # build, then install the binary, config and units
+#   deploy/gcp/deploy.sh --release-22     # once the rest works: git over SSH takes port 22
+#
+# The binary is built in a Debian 13 container (the laptop's glibc is newer than the VM's).
+# Secrets go from ~/.config/lorx (mail in lorx.toml, the relay key in relay.env) straight
+# onto the VM over SSH: never an argument, a log line or a file in the repository.
+set -euo pipefail
+
+PROJECT="${LORX_GCP_PROJECT:-hallelx2}"
+ZONE="${LORX_GCP_ZONE:-europe-west1-b}"
+VM="${LORX_GCP_VM:-lorx-1}"
+REPO="$(cd "$(dirname "$0")/../.." && pwd)"
+HERE="$REPO/deploy/gcp"
+CONF="$HOME/.config/lorx"
+GIT_VERSION="${GIT_VERSION:-$(git --version | awk '{ print $3 }')}"
+fail() { echo "deploy: $*" >&2; exit 1; }
+
+# The admin sshd listens on 2222 once host-setup.sh has run, on 22 before.
+PORT=
+vm() {
+  local attempt
+  if [ -z "$PORT" ]; then
+    local round p
+    for round in 1 2 3 4; do
+      for p in 2222 22; do
+        if gcloud compute ssh "$VM" --project "$PROJECT" --zone "$ZONE" --tunnel-through-iap \
+          --ssh-flag="-p $p" --ssh-flag="-o ConnectTimeout=20" --command true \
+          </dev/null >/dev/null 2>&1; then
+          PORT=$p
+          break 2
+        fi
+      done
+      sleep $((round * 5))
+    done
+    [ -n "$PORT" ] || fail "cannot reach $VM over IAP"
+  fi
+  # Retried: the connection to Google's APIs from here drops now and then. A command fed on
+  # stdin (put) is tried once, since a failed attempt may have eaten its input.
+  if [ "${VM_STDIN:-}" = 1 ]; then
+    gcloud compute ssh "$VM" --project "$PROJECT" --zone "$ZONE" --tunnel-through-iap \
+      --ssh-flag="-p $PORT" --ssh-flag="-o ConnectTimeout=20" --command "$1"
+    return
+  fi
+  for attempt in 1 2 3 4; do
+    local rc=0
+    gcloud compute ssh "$VM" --project "$PROJECT" --zone "$ZONE" --tunnel-through-iap \
+      --ssh-flag="-p $PORT" --ssh-flag="-o ConnectTimeout=20" --command "$1" </dev/null || rc=$?
+    [ $rc -eq 0 ] && return 0
+    # gcloud crashing on a dropped connection exits 1, like a failing command, so any failure
+    # is retried: every command sent here is safe to run twice.
+    sleep $((attempt * 5))
+  done
+  return $rc
+}
+# put <local file> <remote path>: through stdin, so nothing lands on the VM world-readable.
+put() { VM_STDIN=1 vm "sudo install -m ${3:-0644} /dev/stdin $2 && test -s $2" < "$1"; }
+
+case "${1:-}" in
+  --setup)
+    put "$HERE/host-setup.sh" /tmp/host-setup.sh 0700
+    vm "sudo GIT_VERSION=$GIT_VERSION bash /tmp/host-setup.sh"
+    exit 0
+    ;;
+  --release-22)
+    put "$HERE/host-setup.sh" /tmp/host-setup.sh 0700
+    PORT=2222
+    vm "sudo GIT_VERSION=$GIT_VERSION bash /tmp/host-setup.sh --release-22 && sudo touch /etc/lorx/ssh-on-22"
+    python3 "$HERE/server-config.py" --ssh "$CONF/lorx.toml" \
+      | VM_STDIN=1 vm "sudo install -o root -g lorx -m 0640 /dev/stdin /etc/lorx/lorx.toml"
+    vm "sudo systemctl restart lorx && sleep 3 && sudo ss -ltnp 'sport = :22'"
+    exit 0
+    ;;
+  --migrate-data)
+    src="$HOME/.local/share/lorx"
+    [ -f "$src/lorx.db" ] || fail "no laptop data at $src"
+    if pgrep -u "$USER" -x lorx >/dev/null; then fail "stop lorx serve on the laptop first"; fi
+    vm "sudo systemctl stop lorx 2>/dev/null || true"
+    # Everything but scratch space and sockets, owned by lorx on the VM.
+    tar -C "$src" --exclude=./tmp --exclude=./run -czf - . \
+      | VM_STDIN=1 vm "sudo tar -C /var/lib/lorx/data -xzf - && sudo chown -R lorx:lorx /var/lib/lorx/data && sudo chmod 0750 /var/lib/lorx/data"
+    # Started again if it is installed; a first deploy starts it on the copied data.
+    vm "if systemctl cat lorx >/dev/null 2>&1; then sudo systemctl start lorx; fi"
+    exit 0
+    ;;
+  "") ;;
+  *) fail "unknown option $1" ;;
+esac
+
+[ -f "$CONF/lorx.toml" ] || fail "no $CONF/lorx.toml to take the mail settings from"
+[ -f "$CONF/relay.env" ] || fail "no $CONF/relay.env to take the relay key from"
+grep -Eq '^LORX_RELAY_KEY=[A-Za-z0-9_-]{32,}$' "$CONF/relay.env" \
+  || fail "relay.env must hold LORX_RELAY_KEY, 32+ characters of [A-Za-z0-9_-]"
+
+BIN="${LORX_BIN:-}"
+if [ -z "$BIN" ]; then
+  echo "building lorx for Debian 13..."
+  mkdir -p "$HOME/.cache/lorx-trixie-cargo"
+  docker run --rm -u "$(id -u):$(id -g)" -e CARGO_HOME=/cargo \
+    -v "$HOME/.cache/lorx-trixie-cargo:/cargo" -v "$REPO:/src" -w /src \
+    -e CARGO_TARGET_DIR=/src/target/trixie rust:1-trixie \
+    cargo build --release --locked -p lorx-server --bin lorx
+  BIN="$REPO/target/trixie/release/lorx"
+fi
+[ -x "$BIN" ] || fail "no binary at $BIN"
+
+echo "installing on $VM..."
+vm true  # works out the admin port
+for attempt in 1 2 3 4 5; do
+  gcloud compute scp "$BIN" "$VM:/tmp/lorx.new" --project "$PROJECT" --zone "$ZONE" \
+    --tunnel-through-iap --port "$PORT" --compress >/dev/null && break
+  [ "$attempt" -lt 5 ] || fail "could not copy the binary to $VM"
+  sleep $((attempt * 5))
+done
+# Git over SSH only once --release-22 has freed port 22.
+SSH_FLAG=$(vm "test -f /etc/lorx/ssh-on-22 && echo --ssh || true")
+python3 "$HERE/server-config.py" $SSH_FLAG "$CONF/lorx.toml" \
+  | VM_STDIN=1 vm "sudo install -o root -g lorx -m 0640 /dev/stdin /etc/lorx/lorx.toml"
+put "$CONF/relay.env" /etc/caddy/lorx.env 0600
+put "$HERE/Caddyfile" /etc/caddy/Caddyfile 0644
+put "$HERE/lorx.service" /etc/systemd/system/lorx.service 0644
+vm "sudo mkdir -p /etc/systemd/system/caddy.service.d && printf '[Service]\nEnvironmentFile=/etc/caddy/lorx.env\n' | sudo tee /etc/systemd/system/caddy.service.d/lorx.conf >/dev/null"
+vm "sudo install -m 0755 /tmp/lorx.new /usr/local/bin/lorx && rm /tmp/lorx.new \
+  && sudo systemctl daemon-reload && sudo systemctl enable --now lorx caddy \
+  && sudo systemctl restart lorx && sudo caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile --envfile /etc/caddy/lorx.env >/dev/null \
+  && sudo systemctl reload-or-restart caddy"
+
+# Up only when it answers.
+for i in $(seq 1 30); do
+  if vm "curl -fsS -o /dev/null http://127.0.0.1:4040/api/v1/health"; then
+    echo "lorx serve is up on $VM"
+    exit 0
+  fi
+  sleep 2
+done
+vm "sudo journalctl -u lorx -n 40 --no-pager" || true
+fail "lorx serve did not answer within 60 s"

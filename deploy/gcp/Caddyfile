@@ -1,0 +1,42 @@
+# Lorx (HAL-1544): TLS in front of lorx serve. Installed by deploy/gcp/deploy.sh as
+# /etc/caddy/Caddyfile; LORX_RELAY_KEY comes from /etc/caddy/lorx.env (0600).
+#
+# Caddy does the relay Worker's job (see docs/DEPLOY.md). lorx serve takes the client from
+# the last X-Forwarded-For entry (auth.proxy_hops = 1), so Caddy sends exactly one:
+#   - a request proving it comes from the web app (the shared relay key) carries the web
+#     app's own X-Forwarded-For, a single address; one with the key but no valid address is
+#     refused, rather than attributed to Vercel and rate-limited with every other web user;
+#   - anything else gets the address Caddy saw connect, whatever it claimed.
+# The key never reaches lorx serve.
+
+git.lorx.hallelx2.com, api.lorx.hallelx2.com {
+	@web {
+		header X-Lorx-Relay-Key {$LORX_RELAY_KEY}
+		header_regexp X-Forwarded-For ^[0-9A-Fa-f.:]+$
+	}
+	@web_misconfigured {
+		header X-Lorx-Relay-Key {$LORX_RELAY_KEY}
+		not header_regexp X-Forwarded-For ^[0-9A-Fa-f.:]+$
+	}
+
+	handle @web {
+		reverse_proxy 127.0.0.1:4040 {
+			header_up X-Forwarded-For {http.request.header.X-Forwarded-For}
+			header_up -X-Lorx-Relay-Key
+			header_up -Forwarded
+			header_up -X-Real-IP
+		}
+	}
+	handle @web_misconfigured {
+		header Content-Type application/json
+		respond `{"error":{"code":"relay_misconfigured","message":"The web app sent no valid client address."}}` 500
+	}
+	handle {
+		reverse_proxy 127.0.0.1:4040 {
+			header_up X-Forwarded-For {remote_host}
+			header_up -X-Lorx-Relay-Key
+			header_up -Forwarded
+			header_up -X-Real-IP
+		}
+	}
+}
