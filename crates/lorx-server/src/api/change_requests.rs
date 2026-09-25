@@ -213,15 +213,9 @@ async fn detail(
     }
     let mergeable = cr.state.is_open().then(|| {
         if cr.mergeability.state == "unknown" {
-            // Not worked out for this head and base yet: in the background, answered live.
-            let (state, repo, number) = (state.clone(), repo.clone(), cr.number);
-            tokio::spawn(async move {
-                if let Err(e) =
-                    crate::change_requests::refresh_mergeability(&state, &repo, number).await
-                {
-                    tracing::warn!(error = %e, "working out mergeability failed");
-                }
-            });
+            // Not worked out for this head and base yet: in the background (once, however
+            // many look), answered live.
+            crate::change_requests::schedule_mergeability(state, repo, cr.number);
         }
         MergeableOut {
             state: cr.mergeability.state.clone(),

@@ -135,24 +135,71 @@ pub async fn update_refs(dir: &Path, refs: &[(String, String)]) -> Result<(), Gi
 pub struct MergeTree {
     /// The merged tree; with conflict markers in the files that conflict.
     pub tree: String,
-    /// The files that conflict, with the blob of each side that has it: `(path, base, ours,
-    /// theirs)` (stages 1, 2 and 3), in path order.
+    /// The files that conflict, in path order.
     pub conflicts: Vec<Conflict>,
 }
 
+/// One conflicting file: the blob and mode of each side that has it (stages 1, 2, 3).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Conflict {
     pub path: String,
-    /// The file's mode on the side that has it (ours first): `100644`, `100755`, `120000`.
-    pub mode: String,
-    pub base: Option<String>,
-    pub ours: Option<String>,
-    pub theirs: Option<String>,
+    /// The path is not valid UTF-8 (`path` shows it with replacement characters): it cannot
+    /// be resolved through the API, only locally.
+    pub path_mangled: bool,
+    pub base: Option<(String, String)>,
+    pub ours: Option<(String, String)>,
+    pub theirs: Option<(String, String)>,
+}
+
+impl Conflict {
+    /// The mode to keep: the head's, else the base branch's, else the merge base's.
+    pub fn mode(&self) -> &str {
+        self.ours
+            .as_ref()
+            .or(self.theirs.as_ref())
+            .or(self.base.as_ref())
+            .map_or("100644", |(m, _)| m.as_str())
+    }
+}
+
+/// A directory new objects go to instead of the repository's, the repository's own objects
+/// still readable: for work that only needs to look (whether a request merges, what
+/// conflicts), so it leaves nothing behind. Removed when dropped.
+pub struct Quarantine {
+    dir: tempfile::TempDir,
+    alternates: String,
+}
+
+impl Quarantine {
+    pub fn new(repo: &Path, scratch: &Path) -> std::io::Result<Self> {
+        Ok(Self {
+            dir: tempfile::Builder::new()
+                .prefix("objects.")
+                .tempdir_in(scratch)?,
+            alternates: repo.join("objects").to_string_lossy().into_owned(),
+        })
+    }
+
+    fn env(&self) -> [(&'static str, String); 2] {
+        [
+            (
+                "GIT_OBJECT_DIRECTORY",
+                self.dir.path().to_string_lossy().into_owned(),
+            ),
+            ("GIT_ALTERNATE_OBJECT_DIRECTORIES", self.alternates.clone()),
+        ]
+    }
 }
 
 /// Merges `theirs` into `ours` as git would (`git merge-tree --write-tree`), with no working
-/// tree and nothing written but objects: the merged tree, and which files conflict.
-pub async fn merge_tree(dir: &Path, ours: &str, theirs: &str) -> Result<MergeTree, GitError> {
+/// tree: the merged tree, and which files conflict. With a quarantine, the objects it writes
+/// go there and vanish with it.
+pub async fn merge_tree(
+    dir: &Path,
+    ours: &str,
+    theirs: &str,
+    quarantine: Option<&Quarantine>,
+) -> Result<MergeTree, GitError> {
     let mut c = command(Some(dir));
     // diff3 markers: a conflicted file shows the merge base's lines too, for resolving.
     c.args([
@@ -168,6 +215,11 @@ pub async fn merge_tree(dir: &Path, ours: &str, theirs: &str) -> Result<MergeTre
     ])
     .stdout(Stdio::piped())
     .stderr(Stdio::piped());
+    if let Some(q) = quarantine {
+        for (k, v) in q.env() {
+            c.env(k, v);
+        }
+    }
     let out = c.output().await?;
     // 0: clean; 1: conflicts; anything else: git could not merge at all.
     if !matches!(out.status.code(), Some(0) | Some(1)) {
@@ -183,31 +235,31 @@ pub async fn merge_tree(dir: &Path, ours: &str, theirs: &str) -> Result<MergeTre
         .next()
         .map(|t| String::from_utf8_lossy(t).trim().to_owned())
         .unwrap_or_default();
-    let mut by_path: std::collections::BTreeMap<String, Conflict> = Default::default();
+    let mut by_path: std::collections::BTreeMap<Vec<u8>, Conflict> = Default::default();
     for p in parts {
-        let line = String::from_utf8_lossy(p);
-        let Some((meta, path)) = line.split_once('\t') else {
+        let Some(tab) = p.iter().position(|b| *b == b'\t') else {
             continue;
         };
+        let (meta, raw_path) = (&p[..tab], &p[tab + 1..]);
+        let meta = String::from_utf8_lossy(meta);
         let mut m = meta.split_whitespace();
-        let (mode, oid, stage) = (m.next(), m.next(), m.next());
-        let (Some(mode), Some(oid), Some(stage)) = (mode, oid, stage) else {
+        let (Some(mode), Some(oid), Some(stage)) = (m.next(), m.next(), m.next()) else {
             continue;
         };
-        let entry = by_path.entry(path.to_owned()).or_insert_with(|| Conflict {
-            path: path.to_owned(),
-            mode: mode.to_owned(),
-            base: None,
-            ours: None,
-            theirs: None,
-        });
+        let entry = by_path
+            .entry(raw_path.to_vec())
+            .or_insert_with(|| Conflict {
+                path: String::from_utf8_lossy(raw_path).into_owned(),
+                path_mangled: std::str::from_utf8(raw_path).is_err(),
+                base: None,
+                ours: None,
+                theirs: None,
+            });
+        let side = Some((mode.to_owned(), oid.to_owned()));
         match stage {
-            "1" => entry.base = Some(oid.to_owned()),
-            "2" => {
-                entry.ours = Some(oid.to_owned());
-                entry.mode = mode.to_owned();
-            }
-            "3" => entry.theirs = Some(oid.to_owned()),
+            "1" => entry.base = side,
+            "2" => entry.ours = side,
+            "3" => entry.theirs = side,
             _ => {}
         }
     }
@@ -215,6 +267,33 @@ pub async fn merge_tree(dir: &Path, ours: &str, theirs: &str) -> Result<MergeTre
         tree,
         conflicts: by_path.into_values().collect(),
     })
+}
+
+/// A blob's bytes, by object name (`<tree>:<path>` too), reading a quarantine's objects as
+/// well when given.
+pub async fn blob_bytes(
+    dir: &Path,
+    spec: &str,
+    quarantine: Option<&Quarantine>,
+) -> Result<Vec<u8>, GitError> {
+    let mut c = command(Some(dir));
+    c.args(["cat-file", "blob", spec])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    if let Some(q) = quarantine {
+        for (k, v) in q.env() {
+            c.env(k, v);
+        }
+    }
+    let out = c.output().await?;
+    if !out.status.success() {
+        return Err(GitError::Failed {
+            args: format!("cat-file blob {spec}"),
+            status: out.status.to_string(),
+            stderr: String::from_utf8_lossy(&out.stderr).trim().to_owned(),
+        });
+    }
+    Ok(out.stdout)
 }
 
 /// Points `name` at `new` only if it points at `old` now (all zeros: only if it does not

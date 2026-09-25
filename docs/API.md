@@ -316,7 +316,7 @@ Tables: `repo` (and its redirects), `ref_update`, `star`, `subscription`, `fork`
 **Built:** mergeability and conflicts (HAL-1497); see docs/ARCHITECTURE.md, "Mergeability and conflicts".
 - The full change request carries `mergeable: { state: unknown|clean|conflicts|unrelated, conflicts, checked_at }` for open requests, and a `change_request_mergeability` event follows each new answer.
 - `GET …/crs/{n}/conflicts` → `{ head_sha, base_sha, state, files: [{ path, base, ours, theirs, merged, hunks, binary, too_large }] }`.
-- `POST …/crs/{n}/resolve` `{ head_sha, base_sha, files: [{ path, content } | { path, delete: true }], message? }` → `{ commit }`. 409 `moved` when a branch moved since; 422 when a conflicting file is left unresolved, a non-conflicting one is named, or markers remain.
+- `POST …/crs/{n}/resolve` `{ head_sha, base_sha, files: [{ path, content } | { path, take: ours|theirs|base } | { path, delete: true }], message? }` → `{ commit }`. 409 `moved` when a branch moved since; 422 when a conflicting file is left unresolved, a non-conflicting one is named, or markers remain.
 
 **Built:** comments and reviews on change requests (HAL-1436); see docs/ARCHITECTURE.md, "Comments and reviews".
 - `GET/POST …/crs/{n}/comments` (`{ body, anchor?: { revision?, path, side?: new|old, line, end_line? } }`), `POST …/comments/{id}/replies`, `PATCH/DELETE …/comments/{id}`, `POST …/comments/{id}/resolve` and `/unresolve`, `GET/POST …/crs/{n}/reviews` (`{ verdict: approve|request_changes|comment, body, comments: [{ body, anchor }] }`).

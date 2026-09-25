@@ -22,7 +22,6 @@ use crate::{
     audit,
     auth::context::RequestContext,
     authz::{Action, Area, Principal, Resource, permit},
-    code::CodeError,
     error::{ApiError, ApiResult, ErrorBody},
     git,
     state::AppState,
@@ -55,10 +54,13 @@ pub struct ConflictFile {
     /// The merged text with diff3 markers, as `git merge` leaves it.
     pub merged: Option<String>,
     pub hunks: Vec<ConflictHunk>,
-    /// Not text: resolve by choosing a side (`content` of that side, or `delete`).
+    /// Not text (or a submodule): resolve by taking a side (`take`) or deleting it.
     pub binary: bool,
-    /// Too large to send inline.
+    /// Too large to send inline: resolve by taking a side (`take`) or deleting it.
     pub too_large: bool,
+    /// Its name is not valid UTF-8 (shown here with replacement characters): resolve it
+    /// locally, not through the API.
+    pub unresolvable_here: bool,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -69,7 +71,12 @@ pub struct Conflicts {
     /// `clean`, `conflicts` or `unrelated`
     pub state: String,
     pub files: Vec<ConflictFile>,
+    /// More files conflict than are listed (over 300); resolve locally.
+    pub truncated: bool,
 }
+
+/// Conflicting files listed at most.
+const MAX_FILES: usize = 300;
 
 fn text(data: Vec<u8>) -> (Option<String>, bool, bool) {
     if data.len() > MAX_TEXT {
@@ -135,11 +142,9 @@ fn hunks(merged: &str) -> Vec<ConflictHunk> {
     out
 }
 
-/// Whether text still has conflict markers in it.
-fn has_markers(text: &str) -> bool {
-    text.lines().any(|l| {
-        l.starts_with("<<<<<<< ") || l.starts_with(">>>>>>> ") || l == "<<<<<<<" || l == ">>>>>>>"
-    })
+/// Whether a line is a conflict marker.
+fn is_marker(l: &str) -> bool {
+    l.starts_with("<<<<<<< ") || l.starts_with(">>>>>>> ") || l == "<<<<<<<" || l == ">>>>>>>"
 }
 
 /// Where the request's branches are now: its head and base tips.
@@ -167,96 +172,82 @@ async fn tips(
     }
 }
 
+/// Merges the base into the head (in a quarantine: looking writes nothing into the
+/// repository) and reads every conflicting file's sides.
 async fn conflicts_of(
     state: &AppState,
     repo: &Repo,
     head: &str,
     base: &str,
-) -> ApiResult<(Conflicts, Option<git::MergeTree>)> {
+) -> ApiResult<Conflicts> {
     let dir = state.data.repo(&repo.id);
-    let merged = match git::merge_tree(&dir, head, base).await {
+    let quarantine = git::Quarantine::new(&dir, &state.data.tmp()).map_err(ApiError::internal)?;
+    let merged = match git::merge_tree(&dir, head, base, Some(&quarantine)).await {
         Ok(m) => m,
         Err(git::GitError::Failed { stderr, .. }) if stderr.contains("unrelated histories") => {
-            return Ok((
-                Conflicts {
-                    head_sha: head.to_owned(),
-                    base_sha: base.to_owned(),
-                    state: "unrelated".into(),
-                    files: vec![],
-                },
-                None,
-            ));
+            return Ok(Conflicts {
+                head_sha: head.to_owned(),
+                base_sha: base.to_owned(),
+                state: "unrelated".into(),
+                files: vec![],
+                truncated: false,
+            });
         }
         Err(e) => return Err(ApiError::internal(e)),
     };
-    let tree = merged.tree.clone();
-    let list = merged.conflicts.clone();
-    let files = with_repo(state, repo, move |r| {
-        let blob = |id: &Option<String>| -> Result<Option<Vec<u8>>, CodeError> {
-            let Some(id) = id else { return Ok(None) };
-            let oid = gix::ObjectId::from_hex(id.as_bytes())
-                .map_err(|e| CodeError::Git(e.to_string()))?;
-            Ok(Some(
-                r.find_blob(oid)
-                    .map_err(|e| CodeError::Git(e.to_string()))?
-                    .detach()
-                    .data,
-            ))
-        };
-        let merged_tree =
-            gix::ObjectId::from_hex(tree.as_bytes()).map_err(|e| CodeError::Git(e.to_string()))?;
-        let root = r
-            .find_tree(merged_tree)
-            .map_err(|e| CodeError::Git(e.to_string()))?;
-        let mut files = Vec::new();
-        for c in &list {
-            crate::code::budget::check()?;
-            let mut binary = false;
-            let mut too_large = false;
-            let mut read = |data: Option<Vec<u8>>| {
-                data.and_then(|d| {
-                    let (t, b, l) = text(d);
-                    binary |= b;
-                    too_large |= l;
-                    t
-                })
+    let truncated = merged.conflicts.len() > MAX_FILES;
+    let mut files = Vec::new();
+    for c in merged.conflicts.iter().take(MAX_FILES) {
+        let mut binary = c.mode() == "160000";
+        let mut too_large = false;
+        let side = |s: &Option<(String, String)>| s.as_ref().map(|(_, oid)| oid.clone());
+        let mut texts = Vec::new();
+        let merged_spec = (!c.path_mangled).then(|| format!("{}:{}", merged.tree, c.path));
+        for spec in [side(&c.base), side(&c.ours), side(&c.theirs), merged_spec] {
+            let t = match spec {
+                Some(spec) if !binary => {
+                    match git::blob_bytes(&dir, &spec, Some(&quarantine)).await {
+                        Ok(data) => {
+                            let (t, b, l) = text(data);
+                            binary |= b;
+                            too_large |= l;
+                            t
+                        }
+                        Err(_) => None,
+                    }
+                }
+                _ => None,
             };
-            let base = read(blob(&c.base)?);
-            let ours = read(blob(&c.ours)?);
-            let theirs = read(blob(&c.theirs)?);
-            let merged_blob = root
-                .lookup_entry_by_path(&c.path)
-                .map_err(|e| CodeError::Git(e.to_string()))?
-                .map(|e| e.object_id().to_string());
-            let merged = read(blob(&merged_blob)?);
-            files.push(ConflictFile {
-                hunks: merged.as_deref().map(hunks).unwrap_or_default(),
-                path: c.path.clone(),
-                base,
-                ours,
-                theirs,
-                merged,
-                binary,
-                too_large,
-            });
+            texts.push(t);
         }
-        Ok(files)
+        let merged_t = texts.pop().flatten();
+        let theirs = texts.pop().flatten();
+        let ours = texts.pop().flatten();
+        let base_t = texts.pop().flatten();
+        files.push(ConflictFile {
+            hunks: merged_t.as_deref().map(hunks).unwrap_or_default(),
+            path: c.path.clone(),
+            base: if binary { None } else { base_t },
+            ours: if binary { None } else { ours },
+            theirs: if binary { None } else { theirs },
+            merged: if binary { None } else { merged_t },
+            binary,
+            too_large,
+            unresolvable_here: c.path_mangled,
+        });
+    }
+    Ok(Conflicts {
+        head_sha: head.to_owned(),
+        base_sha: base.to_owned(),
+        state: if merged.conflicts.is_empty() {
+            "clean"
+        } else {
+            "conflicts"
+        }
+        .into(),
+        files,
+        truncated,
     })
-    .await?;
-    Ok((
-        Conflicts {
-            head_sha: head.to_owned(),
-            base_sha: base.to_owned(),
-            state: if files.is_empty() {
-                "clean"
-            } else {
-                "conflicts"
-            }
-            .into(),
-            files,
-        },
-        Some(merged),
-    ))
 }
 
 async fn readable(
@@ -299,15 +290,18 @@ pub async fn conflicts(
         .await?
         .ok_or_else(|| ApiError::not_found("Change request not found."))?;
     let (head, base) = tips(&state, &repo, &cr.head_ref, &cr.base_ref).await?;
-    Ok(Json(conflicts_of(&state, &repo, &head, &base).await?.0))
+    Ok(Json(conflicts_of(&state, &repo, &head, &base).await?))
 }
 
 #[derive(Deserialize, ToSchema)]
 pub struct ResolvedFile {
     pub path: String,
-    /// The resolved text. Absent with `delete`.
+    /// The resolved text.
     pub content: Option<String>,
-    /// Resolve by removing the file.
+    /// Or keep one side as it is: `ours` (the head's), `theirs` (the base branch's) or
+    /// `base` (the merge base's). For binary, large and submodule files.
+    pub take: Option<String>,
+    /// Or resolve by removing the file.
     #[serde(default)]
     pub delete: bool,
 }
@@ -384,14 +378,26 @@ pub async fn resolve(
             "A branch moved since these conflicts were read. Load them again and resolve the new state.",
         ));
     }
-    let (_, merged) = conflicts_of(&state, &repo, &head, &base).await?;
-    let Some(merged) = merged else {
+    // Not quarantined: the merged tree becomes part of the commit.
+    let dir = state.data.repo(&repo.id);
+    let merged = match git::merge_tree(&dir, &head, &base, None).await {
+        Ok(m) => m,
+        Err(git::GitError::Failed { stderr, .. }) if stderr.contains("unrelated histories") => {
+            return Err(ApiError::new(
+                StatusCode::CONFLICT,
+                "unrelated",
+                "The head and base share no history, so there is nothing to merge.",
+            ));
+        }
+        Err(e) => return Err(ApiError::internal(e)),
+    };
+    if merged.conflicts.iter().any(|c| c.path_mangled) {
         return Err(ApiError::new(
             StatusCode::CONFLICT,
-            "unrelated",
-            "The head and base share no history, so there is nothing to merge.",
+            "resolve_locally",
+            "A conflicting file's name is not valid UTF-8: resolve these conflicts locally and push.",
         ));
-    };
+    }
     // Exactly the conflicting files, each resolved, no markers left.
     let wanted: std::collections::BTreeSet<&str> =
         merged.conflicts.iter().map(|c| c.path.as_str()).collect();
@@ -419,42 +425,74 @@ pub async fn resolve(
         }
         return Err(ApiError::field("files", msg.trim()));
     }
+    let zero = "0".repeat(head.len());
+    let mut entries = Vec::new();
     for f in &req.files {
-        match (&f.content, f.delete) {
-            (Some(c), false) if has_markers(c) => {
+        let c = merged
+            .conflicts
+            .iter()
+            .find(|c| c.path == f.path)
+            .expect("checked above");
+        let chosen = [f.content.is_some(), f.take.is_some(), f.delete]
+            .iter()
+            .filter(|b| **b)
+            .count();
+        if chosen != 1 {
+            return Err(ApiError::field(
+                "files",
+                &format!(
+                    "{}: give its content, a side to take, or delete it.",
+                    f.path
+                ),
+            ));
+        }
+        if f.delete {
+            entries.push((f.path.clone(), "0".into(), zero.clone()));
+        } else if let Some(side) = &f.take {
+            let picked = match side.as_str() {
+                "ours" => &c.ours,
+                "theirs" => &c.theirs,
+                "base" => &c.base,
+                _ => {
+                    return Err(ApiError::field(
+                        "files",
+                        &format!("{}: take ours, theirs or base.", f.path),
+                    ));
+                }
+            };
+            let Some((mode, oid)) = picked else {
+                return Err(ApiError::field(
+                    "files",
+                    &format!("{}: that side has no such file; delete it instead.", f.path),
+                ));
+            };
+            entries.push((f.path.clone(), mode.clone(), oid.clone()));
+        } else if let Some(content) = &f.content {
+            if c.mode() == "160000" {
+                return Err(ApiError::field(
+                    "files",
+                    &format!("{} is a submodule: take a side.", f.path),
+                ));
+            }
+            // Marker lines the sides themselves contain are the file's own text.
+            let mut own = std::collections::HashSet::new();
+            for side in [&c.base, &c.ours, &c.theirs].into_iter().flatten() {
+                if let Ok(data) = git::blob_bytes(&dir, &side.1, None).await {
+                    for l in String::from_utf8_lossy(&data).lines() {
+                        own.insert(l.to_owned());
+                    }
+                }
+            }
+            if content.lines().any(|l| is_marker(l) && !own.contains(l)) {
                 return Err(ApiError::field(
                     "files",
                     &format!("{} still has conflict markers in it.", f.path),
                 ));
             }
-            (Some(_), false) | (None, true) => {}
-            _ => {
-                return Err(ApiError::field(
-                    "files",
-                    &format!("{}: give its content, or delete it.", f.path),
-                ));
-            }
-        }
-    }
-    // The merged tree with the resolved files, then the merge commit.
-    let dir = state.data.repo(&repo.id);
-    let zero = "0".repeat(head.len());
-    let mut entries = Vec::new();
-    for f in &req.files {
-        let mode = merged
-            .conflicts
-            .iter()
-            .find(|c| c.path == f.path)
-            .map(|c| c.mode.clone())
-            .unwrap_or_else(|| "100644".into());
-        match &f.content {
-            Some(c) if !f.delete => {
-                let blob = git::write_blob(&dir, c.as_bytes())
-                    .await
-                    .map_err(ApiError::internal)?;
-                entries.push((f.path.clone(), mode, blob));
-            }
-            _ => entries.push((f.path.clone(), "0".into(), zero.clone())),
+            let blob = git::write_blob(&dir, content.as_bytes())
+                .await
+                .map_err(ApiError::internal)?;
+            entries.push((f.path.clone(), c.mode().to_owned(), blob));
         }
     }
     let tree = git::replace_in_tree(&dir, &state.data.tmp(), &merged.tree, &entries)
@@ -492,12 +530,16 @@ pub async fn resolve(
         &cr.head_ref,
         &head,
         &commit,
-        true,
+        // A push to the head by the one resolving: every rule on the head branch applies.
+        false,
     )
     .await?
     {
         Ok(()) => {}
-        Err(why) => {
+        Err(crate::hooks::MoveRefused::Moved(why)) => {
+            return Err(ApiError::new(StatusCode::CONFLICT, "moved", why));
+        }
+        Err(crate::hooks::MoveRefused::Rule(why)) => {
             return Err(ApiError::new(StatusCode::CONFLICT, "refused", why));
         }
     }
@@ -528,7 +570,10 @@ mod tests {
         assert_eq!(h[0].ours, ["X"]);
         assert_eq!(h[0].base, ["b"]);
         assert_eq!(h[0].theirs, ["Y", "Z"]);
-        assert!(has_markers(merged));
-        assert!(!has_markers("a\n=======\nb\n"), "a lone separator is text");
+        assert!(merged.lines().any(is_marker));
+        assert!(
+            !"a\n=======\nb\n".lines().any(is_marker),
+            "a lone separator is text"
+        );
     }
 }

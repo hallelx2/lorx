@@ -311,11 +311,36 @@ pub async fn sync(
         state.events.notify();
     }
     // Whatever moved, whether it still merges cleanly is worked out for the branches as they
-    // are now.
-    if let Err(e) = refresh_mergeability(state, repo, cr.number).await {
-        tracing::warn!(error = %e, repo = %repo.id, number = cr.number, "working out mergeability failed");
-    }
+    // are now, in the background: a push touching many requests does not wait on them.
+    schedule_mergeability(state, repo, cr.number);
     Ok(())
+}
+
+/// Mergeability work in progress, and pairs that failed lately, by `<request>:<head>:<base>`.
+#[derive(Default)]
+struct Flights {
+    running: std::collections::HashSet<String>,
+    failed: std::collections::HashMap<String, std::time::Instant>,
+}
+
+static FLIGHTS: std::sync::LazyLock<std::sync::Mutex<Flights>> =
+    std::sync::LazyLock::new(Default::default);
+/// `git merge-tree` runs at once, server-wide.
+static MERGE_SLOTS: std::sync::LazyLock<tokio::sync::Semaphore> =
+    std::sync::LazyLock::new(|| tokio::sync::Semaphore::new(4));
+/// How long a pair that failed is left before it is tried again.
+const RETRY_AFTER: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// Works out whether a request merges cleanly, in the background: once per head and base
+/// however many ask, a few at a time server-wide, and a pair that failed not again for a
+/// minute.
+pub fn schedule_mergeability(state: &AppState, repo: &Repo, number: i64) {
+    let (state, repo) = (state.clone(), repo.clone());
+    tokio::spawn(async move {
+        if let Err(e) = refresh_mergeability(&state, &repo, number).await {
+            tracing::warn!(error = %e, repo = %repo.id, number, "working out mergeability failed");
+        }
+    });
 }
 
 /// Works out whether an open request merges cleanly into its base (as `git merge` would, with
@@ -332,8 +357,39 @@ pub async fn refresh_mergeability(
     if !cr.state.is_open() || cr.mergeability.state != "unknown" {
         return Ok(());
     }
+    let key = format!("{}:{}:{}", cr.id, cr.head_sha, cr.base_sha);
+    {
+        let mut f = FLIGHTS.lock().expect("mergeability flights");
+        if f.running.contains(&key)
+            || f.failed
+                .get(&key)
+                .is_some_and(|at| at.elapsed() < RETRY_AFTER)
+        {
+            return Ok(());
+        }
+        f.failed.retain(|_, at| at.elapsed() < RETRY_AFTER);
+        f.running.insert(key.clone());
+    }
+    let result = merge_and_record(state, repo, &cr).await;
+    let mut f = FLIGHTS.lock().expect("mergeability flights");
+    f.running.remove(&key);
+    if result.is_err() {
+        f.failed.insert(key, std::time::Instant::now());
+    }
+    result
+}
+
+async fn merge_and_record(
+    state: &AppState,
+    repo: &Repo,
+    cr: &lorx_db::ChangeRequest,
+) -> Result<(), anyhow::Error> {
+    let _slot = MERGE_SLOTS.acquire().await?;
     let dir = state.data.repo(&repo.id);
-    let (outcome, conflicts) = match git::merge_tree(&dir, &cr.base_sha, &cr.head_sha).await {
+    // Only looking: whatever git writes to work it out goes, with the quarantine.
+    let quarantine = git::Quarantine::new(&dir, &state.data.tmp())?;
+    let merged = git::merge_tree(&dir, &cr.base_sha, &cr.head_sha, Some(&quarantine)).await;
+    let (outcome, conflicts) = match merged {
         Ok(m) if m.conflicts.is_empty() => ("clean", Vec::new()),
         Ok(m) => (
             "conflicts",

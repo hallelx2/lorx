@@ -657,11 +657,20 @@ async fn post_receive(
     })
 }
 
+/// Why a server-side branch move did not happen.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MoveRefused {
+    /// A branch rule, or what may be pushed at all.
+    Rule(String),
+    /// The branch moved meanwhile: a concurrent push won.
+    Moved(String),
+}
+
 /// Moves a branch on the server (a change request merged, a conflict resolved), as a push
 /// would: checked against the branch rules, recorded as a ref update of `principal`, applied
 /// only if the branch still holds `old` (a push in between wins), and settled with its push
-/// event. `via` names the change request the move comes from: a branch that changes only
-/// through change requests accepts it. `Ok(Err(why))` when refused or overtaken.
+/// event. `via_change_request` is for merging a change request into its base, and nothing
+/// else: a base that changes only through change requests accepts that merge. `Ok(Err(why))` when refused or overtaken.
 pub async fn server_move_branch(
     state: &AppState,
     repo: &Repo,
@@ -670,7 +679,7 @@ pub async fn server_move_branch(
     old: &str,
     new: &str,
     via_change_request: bool,
-) -> Result<Result<(), String>, lorx_db::Error> {
+) -> Result<Result<(), MoveRefused>, lorx_db::Error> {
     let ref_name = format!("refs/heads/{branch}");
     let dir = state.data.repo(&repo.id);
     let ancestor = match git::is_ancestor(&dir, old, new).await {
@@ -699,7 +708,7 @@ pub async fn server_move_branch(
         rules
     };
     if let Some(why) = refusal(&update, repo, &rules) {
-        return Ok(Err(why));
+        return Ok(Err(MoveRefused::Rule(why)));
     }
     let (pusher, token) = match principal {
         Principal::Token { user, token } => (Some(user.id.as_str()), Some(token.id.as_str())),
@@ -745,9 +754,9 @@ pub async fn server_move_branch(
     if applied {
         Ok(Ok(()))
     } else {
-        Ok(Err(format!(
+        Ok(Err(MoveRefused::Moved(format!(
             "{branch} moved in the meantime. Try again with its new state."
-        )))
+        ))))
     }
 }
 

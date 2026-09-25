@@ -1333,7 +1333,7 @@ export interface components {
         ConflictFile: {
             /** @description The merge base's text (absent if the file was added on both sides). */
             base?: string | null;
-            /** @description Not text: resolve by choosing a side (`content` of that side, or `delete`). */
+            /** @description Not text (or a submodule): resolve by taking a side (`take`) or deleting it. */
             binary: boolean;
             hunks: components["schemas"]["ConflictHunk"][];
             /** @description The merged text with diff3 markers, as `git merge` leaves it. */
@@ -1343,8 +1343,13 @@ export interface components {
             path: string;
             /** @description The base branch's text (absent if the base branch deleted it). */
             theirs?: string | null;
-            /** @description Too large to send inline. */
+            /** @description Too large to send inline: resolve by taking a side (`take`) or deleting it. */
             too_large: boolean;
+            /**
+             * @description Its name is not valid UTF-8 (shown here with replacement characters): resolve it
+             *     locally, not through the API.
+             */
+            unresolvable_here: boolean;
         };
         ConflictHunk: {
             /** @description The merge base's lines. */
@@ -1366,6 +1371,8 @@ export interface components {
             head_sha: string;
             /** @description `clean`, `conflicts` or `unrelated` */
             state: string;
+            /** @description More files conflict than are listed (over 300); resolve locally. */
+            truncated: boolean;
         };
         CrCommits: {
             /** @description The head's commits that the base does not have, oldest first (the first 250). */
@@ -1912,11 +1919,16 @@ export interface components {
             commit: string;
         };
         ResolvedFile: {
-            /** @description The resolved text. Absent with `delete`. */
+            /** @description The resolved text. */
             content?: string | null;
-            /** @description Resolve by removing the file. */
+            /** @description Or resolve by removing the file. */
             delete?: boolean;
             path: string;
+            /**
+             * @description Or keep one side as it is: `ours` (the head's), `theirs` (the base branch's) or
+             *     `base` (the merge base's). For binary, large and submodule files.
+             */
+            take?: string | null;
         };
         ResolveRequest: {
             base_sha: string;

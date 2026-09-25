@@ -255,3 +255,174 @@ async fn resolving_in_the_browser_makes_the_tree_local_git_makes() {
     assert_eq!(history["items"][0]["after"], commit.as_str());
     assert_eq!(history["items"][0]["pusher"], "anna");
 }
+
+/// Loose and packed object files in the repository's object store.
+fn object_files(server: &TestServer, repo_id: &str) -> usize {
+    let dir = server.state.data.repo(repo_id).join("objects");
+    walk(&dir)
+}
+
+fn walk(dir: &std::path::Path) -> usize {
+    std::fs::read_dir(dir)
+        .map(|rd| {
+            rd.flatten()
+                .map(|e| {
+                    let p = e.path();
+                    if p.is_dir() { walk(&p) } else { 1 }
+                })
+                .sum()
+        })
+        .unwrap_or(0)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn looking_at_conflicts_writes_nothing_into_the_repository() {
+    let f = fixture().await;
+    conflict_on_main(&f.work);
+    mergeable_until(&f.anna, "conflicts").await;
+    let repo: Value = f
+        .anna
+        .get("/api/v1/repos/anna/app")
+        .await
+        .json()
+        .await
+        .unwrap();
+    let id = repo["id"].as_str().unwrap().to_owned();
+    let before = object_files(&f.server, &id);
+    for _ in 0..3 {
+        let res = f.anna.get("/api/v1/repos/anna/app/crs/1/conflicts").await;
+        assert_eq!(res.status(), 200);
+    }
+    assert_eq!(object_files(&f.server, &id), before);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_protected_head_is_not_written_through_resolving() {
+    let f = fixture().await;
+    conflict_on_main(&f.work);
+    mergeable_until(&f.anna, "conflicts").await;
+    // feature changes only through change requests: resolving pushes to it, so no.
+    let res = f
+        .anna
+        .post(
+            "/api/v1/repos/anna/app/rules",
+            json!({ "pattern": "feature", "require_change_request": true }),
+        )
+        .await;
+    assert_eq!(res.status(), 201, "{}", res.text().await.unwrap());
+    let x: Value = f
+        .anna
+        .get("/api/v1/repos/anna/app/crs/1/conflicts")
+        .await
+        .json()
+        .await
+        .unwrap();
+    let res = f
+        .anna
+        .post(
+            "/api/v1/repos/anna/app/crs/1/resolve",
+            json!({ "head_sha": x["head_sha"], "base_sha": x["base_sha"], "files": [
+                { "path": "f.txt", "content": "one\nx\nthree\n" }, { "path": "gone.txt", "delete": true } ] }),
+        )
+        .await;
+    assert_eq!(res.status(), StatusCode::CONFLICT);
+    assert_eq!(
+        res.json::<Value>().await.unwrap()["error"]["code"],
+        "refused"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn binary_files_resolve_by_a_side_and_marker_like_text_is_text() {
+    let f = fixture().await;
+    // Both sides change a binary, executable file and a file whose own text looks like markers.
+    let own = "<<<<<<< this is documentation\nabout markers\n>>>>>>> end\n";
+    f.work.run(&["switch", "-q", "main"]);
+    std::fs::write(f.work.dir().join("logo.bin"), [0u8, 1, 2]).unwrap();
+    write(&f.work, "doc.txt", &format!("{own}v1\n"));
+    commit_push(&f.work, "binary and doc");
+    f.work.run(&["switch", "-q", "feature"]);
+    f.work.run(&["merge", "-q", "--no-edit", "main"]);
+    std::fs::write(f.work.dir().join("logo.bin"), [0u8, 9, 9]).unwrap();
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(
+            f.work.dir().join("logo.bin"),
+            std::fs::Permissions::from_mode(0o755),
+        )
+        .unwrap();
+    }
+    write(&f.work, "doc.txt", &format!("{own}v2 feature\n"));
+    f.work.run(&["add", "logo.bin", "doc.txt"]);
+    f.work.run(&["commit", "-qm", "feature side"]);
+    f.work.run(&["push", "-q", "origin", "HEAD"]);
+    let head_logo = f.work.run(&["rev-parse", "HEAD:logo.bin"]);
+    f.work.run(&["switch", "-q", "main"]);
+    std::fs::write(f.work.dir().join("logo.bin"), [0u8, 7, 7]).unwrap();
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(
+            f.work.dir().join("logo.bin"),
+            std::fs::Permissions::from_mode(0o644),
+        )
+        .unwrap();
+    }
+    write(&f.work, "doc.txt", &format!("{own}v2 main\n"));
+    commit_push(&f.work, "main side");
+    let c = mergeable_until(&f.anna, "conflicts").await;
+    assert!(
+        c["mergeable"]["conflicts"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("logo.bin"))
+    );
+    let x: Value = f
+        .anna
+        .get("/api/v1/repos/anna/app/crs/1/conflicts")
+        .await
+        .json()
+        .await
+        .unwrap();
+    let logo = x["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["path"] == "logo.bin")
+        .unwrap();
+    assert_eq!(logo["binary"], true);
+    let mut files = vec![
+        json!({ "path": "logo.bin", "take": "ours" }),
+        json!({ "path": "doc.txt", "content": format!("{own}v2 both\n") }),
+    ];
+    for other in x["files"].as_array().unwrap() {
+        let p = other["path"].as_str().unwrap();
+        if p != "logo.bin" && p != "doc.txt" {
+            files.push(json!({ "path": p, "take": "ours" }));
+        }
+    }
+    let res = f
+        .anna
+        .post(
+            "/api/v1/repos/anna/app/crs/1/resolve",
+            json!({ "head_sha": x["head_sha"], "base_sha": x["base_sha"], "files": files }),
+        )
+        .await;
+    assert_eq!(res.status(), 201, "{}", res.text().await.unwrap());
+    let commit = res.json::<Value>().await.unwrap()["commit"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    f.work.run(&["fetch", "-q", "origin"]);
+    // The head's bytes and its executable bit.
+    let entry = f.work.run(&["ls-tree", &commit, "logo.bin"]);
+    assert!(entry.starts_with("100755"), "{entry}");
+    assert_eq!(
+        f.work.run(&["rev-parse", &format!("{commit}:logo.bin")]),
+        head_logo
+    );
+    assert_eq!(
+        f.work
+            .run(&["cat-file", "-p", &format!("{commit}:doc.txt")]),
+        format!("{own}v2 both").trim_end()
+    );
+}
