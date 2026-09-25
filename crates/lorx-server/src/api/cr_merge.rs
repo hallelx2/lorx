@@ -304,7 +304,7 @@ pub async fn merge(
         .store
         .record_server_merge(
             &cr.id,
-            &base,
+            (&base, &new),
             &new,
             Some(&user.id),
             vec![NewEvent {

@@ -2160,8 +2160,7 @@ export interface components {
             at: string;
             /**
              * @description What changed: `{ revision, head, before, forced }` for a revision, `{ from, to }` for a
-             *     new title or base, `{ sha, from }` for a merge (the base's new tip, and where it stood
-             *     before), `{ reason }` for a close, `{ number, branch }` for a revert opened.
+             *     new title or base, `{ sha }` for a merge, `{ reason }` for a close, `{ number, branch }` for a revert opened.
              */
             data: Record<string, never>;
             /**
@@ -4272,7 +4271,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description `not_merged`, `branch_missing` (the base is gone), `revert_conflicts` (with the files), `nothing_to_revert` (the base no longer holds it), `refused` (a branch rule), `moved` */
+            /** @description `not_merged`, `revert_unknown` (merged before Lorx recorded what merges bring in, other than by a merge commit), `branch_missing` (the base is gone), `revert_conflicts` (with the files), `nothing_to_revert` (the base no longer holds it), `refused` (a branch rule), `moved` */
             409: {
                 headers: {
                     [name: string]: unknown;

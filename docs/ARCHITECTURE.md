@@ -379,16 +379,21 @@ The request is then marked merged by the merger (even if it was closed while the
 
 ## Reverting
 
-Built for Step 3 (HAL-1499). Every merge records where the base stood just before it (`merged_from_sha`), whether the server made it or a push did (then it is the base as last synced before that push). What a merge brought in is the base's move from there to the merge's result, whichever way it merged.
+Built for Step 3 (HAL-1499). Every merge records what it brought into the base, as a diff from one commit to another:
+- **A merge the server made:** from the base's tip just before it to the merge's result. That is exactly the change, whichever way it merged.
+- **A merge made by a push:** from where the head left the base (the merge base of the head and the base before that push) to the head. That is the request's own change; anything else the same push carried is not part of it.
+- **If the server's own merge races a push's sync to record it:** the server's record wins when both name the same result.
 
-A revert is a three-way merge (`git merge-tree --merge-base=<merge result> <base now> <base before>`):
+A revert takes that diff back with a three-way merge (`git merge-tree --merge-base=<to> <base now> <from>`):
 - For a merge commit this is `git revert -m1`.
 - For a squash it is `git revert`.
 - For a rebase it reverts the replayed range as a whole.
 
 Later changes to the same lines conflict, and the files are named. If the result is the base's own tree, the base no longer holds the change and there is nothing to revert.
 
-The result is one commit on the base, by the one reverting, on a new branch pushed as theirs (so branch rules on it apply), and a change request from it. It merges like any other. Merges recorded before `merged_from_sha` existed fall back to the merge's first parent, which is right for a merge commit and a squash.
+The result is one commit on the base, by the one reverting, on a new branch pushed as theirs (so branch rules on it apply), and a change request from it. It merges like any other.
+
+Merges recorded before this was kept are reverted only if the merge is a merge commit (its first parent is the base before it). Anything else is refused (`revert_unknown`), since a revert that takes back part of a change is worse than none.
 
 ## Mergeability and conflicts
 

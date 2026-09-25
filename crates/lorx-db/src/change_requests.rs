@@ -74,8 +74,8 @@ pub struct ChangeRequest {
     pub merged_at: Option<DateTime<Utc>>,
     pub merged_by_id: Option<String>,
     pub merge_sha: Option<String>,
-    /// Where the base stood just before the merge.
-    pub merged_from_sha: Option<String>,
+    /// What the merge brought into the base: the diff from the first to the second.
+    pub merged_change: Option<(String, String)>,
     pub mergeability: Mergeability,
 }
 
@@ -116,7 +116,7 @@ fn cr(m: change_requests::Model) -> ChangeRequest {
         merged_at: m.merged_at,
         merged_by_id: m.merged_by_id,
         merge_sha: m.merge_sha,
-        merged_from_sha: m.merged_from_sha,
+        merged_change: m.merged_change_base.zip(m.merged_change_tip),
         mergeability: Mergeability {
             state: if current {
                 m.mergeable
@@ -290,7 +290,8 @@ impl Store {
                 mergeable_head: Set(None),
                 mergeable_base: Set(None),
                 mergeable_at: Set(None),
-                merged_from_sha: Set(None),
+                merged_change_base: Set(None),
+                merged_change_tip: Set(None),
             }
             .insert(&txn)
             .await;
@@ -817,18 +818,19 @@ impl Store {
     }
 
     /// Marks an open request merged (its head reached its base, by a push or a merge).
-    /// Marks a request merged: the base went from `from` to `merge_sha`.
+    /// Marks a request merged: the base is at `merge_sha`, and what the merge brought in is the
+    /// diff `change` (from, to), when it is known.
     pub async fn mark_merged(
         &self,
         cr_id: &str,
-        from: &str,
+        change: Option<(&str, &str)>,
         merge_sha: &str,
         merged_by: Option<&str>,
         events: Vec<NewEvent>,
     ) -> Result<bool, Error> {
         self.mark_merged_from(
             cr_id,
-            from,
+            change,
             merge_sha,
             merged_by,
             events,
@@ -838,31 +840,50 @@ impl Store {
     }
 
     /// Records a merge the server has already made: the base holds it, so the request is
-    /// merged even if it was closed in the meantime. Only an already-merged request stays as
-    /// it is.
+    /// merged even if it was closed in the meantime. If a push's sync got there first with the
+    /// same result, what the merge brought in is corrected to what the server knows exactly.
     pub async fn record_server_merge(
         &self,
         cr_id: &str,
-        from: &str,
+        change: (&str, &str),
         merge_sha: &str,
         merged_by: Option<&str>,
         events: Vec<NewEvent>,
     ) -> Result<bool, Error> {
-        self.mark_merged_from(
-            cr_id,
-            from,
-            merge_sha,
-            merged_by,
-            events,
-            &["open", "draft", "closed"],
-        )
-        .await
+        if self
+            .mark_merged_from(
+                cr_id,
+                Some(change),
+                merge_sha,
+                merged_by,
+                events,
+                &["open", "draft", "closed"],
+            )
+            .await?
+        {
+            return Ok(true);
+        }
+        change_requests::Entity::update_many()
+            .col_expr(
+                change_requests::Column::MergedChangeBase,
+                Expr::value(change.0),
+            )
+            .col_expr(
+                change_requests::Column::MergedChangeTip,
+                Expr::value(change.1),
+            )
+            .filter(change_requests::Column::Id.eq(cr_id))
+            .filter(change_requests::Column::State.eq("merged"))
+            .filter(change_requests::Column::MergeSha.eq(merge_sha))
+            .exec(&self.db)
+            .await?;
+        Ok(false)
     }
 
     async fn mark_merged_from(
         &self,
         cr_id: &str,
-        from: &str,
+        change: Option<(&str, &str)>,
         merge_sha: &str,
         merged_by: Option<&str>,
         events: Vec<NewEvent>,
@@ -876,7 +897,14 @@ impl Store {
             .col_expr(change_requests::Column::MergedAt, Expr::value(now))
             .col_expr(change_requests::Column::MergedById, Expr::value(merged_by))
             .col_expr(change_requests::Column::MergeSha, Expr::value(merge_sha))
-            .col_expr(change_requests::Column::MergedFromSha, Expr::value(from))
+            .col_expr(
+                change_requests::Column::MergedChangeBase,
+                Expr::value(change.map(|c| c.0)),
+            )
+            .col_expr(
+                change_requests::Column::MergedChangeTip,
+                Expr::value(change.map(|c| c.1)),
+            )
             .col_expr(change_requests::Column::UpdatedAt, Expr::value(now))
             .filter(change_requests::Column::Id.eq(cr_id))
             .filter(change_requests::Column::State.is_in(states.iter().copied()))
@@ -888,7 +916,7 @@ impl Store {
                 cr_id,
                 "merged",
                 merged_by,
-                serde_json::json!({ "sha": merge_sha, "from": from }),
+                serde_json::json!({ "sha": merge_sha }),
                 now,
             )
             .await?;

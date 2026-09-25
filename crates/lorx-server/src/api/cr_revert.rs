@@ -2,11 +2,12 @@
 //! takes back what the merge brought in, and a change request from it ("Opened #46 to revert
 //! #42").
 //!
-//! What the merge brought in is the base's move from where it stood just before the merge to
-//! the merge's result, whichever way it merged. The revert is a three-way merge from that
-//! result, of the base as it is now and the base as it was before: `git revert -m1` of a merge
-//! commit, `git revert` of a squash, and of a rebased range as a whole. Later changes to the
-//! same lines make it conflict, and it says where.
+//! What the merge brought in is recorded when it merges: for a merge the server made, the
+//! base's move from just before it to its result; for a merge by push, the request's own
+//! change, from where the head left the base to the head. The revert is a three-way merge of
+//! the base as it is now with that diff taken back: `git revert -m1` of a merge commit, `git
+//! revert` of a squash, and of a rebased range as a whole. Later changes to the same lines make
+//! it conflict, and it says where.
 
 use axum::{
     Json,
@@ -62,7 +63,7 @@ const NAME_TRIES: usize = 20;
         (status = 201, body = CrDetail),
         (status = 403, body = ErrorBody),
         (status = 404, body = ErrorBody),
-        (status = 409, description = "`not_merged`, `branch_missing` (the base is gone), `revert_conflicts` (with the files), `nothing_to_revert` (the base no longer holds it), `refused` (a branch rule), `moved`", body = ErrorBody),
+        (status = 409, description = "`not_merged`, `revert_unknown` (merged before Lorx recorded what merges bring in, other than by a merge commit), `branch_missing` (the base is gone), `revert_conflicts` (with the files), `nothing_to_revert` (the base no longer holds it), `refused` (a branch rule), `moved`", body = ErrorBody),
         (status = 422, body = ErrorBody),
     )
 )]
@@ -104,18 +105,24 @@ pub async fn revert(
         ));
     };
     let dir = state.data.repo(&repo.id);
-    // Where the base stood before the merge. Merges recorded before that was kept: the merge's
-    // first parent, which is it for a merge commit and a squash.
-    let before = match original.merged_from_sha.clone() {
-        Some(b) => b,
-        None => git::rev_parse(&dir, &format!("{after}^1"))
-            .await
-            .map_err(|_| {
-                conflict(
-                    "not_merged",
-                    "Where the base stood before this merge is not known.",
-                )
-            })?,
+    // What the merge brought in. For merges recorded before that was kept, only a merge
+    // commit says so itself (its first parent is the base before it); anything else would be
+    // a guess, and a revert that takes back part of a change is worse than none.
+    let (from, to) = match original.merged_change.clone() {
+        Some(change) => change,
+        None => {
+            let parents = git::rev_parse(&dir, &format!("{after}^2")).await.is_ok();
+            let first = git::rev_parse(&dir, &format!("{after}^1")).await;
+            match (parents, first) {
+                (true, Ok(first)) => (first, after.clone()),
+                _ => {
+                    return Err(conflict(
+                        "revert_unknown",
+                        "What this merge brought in was not recorded. Revert it locally.",
+                    ));
+                }
+            }
+        }
     };
     let br = original.base_ref.clone();
     let Some(base) = with_repo(&state, &repo, move |r| crate::code::branch_tip(r, &br)).await?
@@ -129,7 +136,7 @@ pub async fn revert(
         ));
     };
     let base = base.to_string();
-    let merged = git::merge_tree_from(&dir, Some(&after), &base, &before, None)
+    let merged = git::merge_tree_from(&dir, Some(&to), &base, &from, None)
         .await
         .map_err(ApiError::internal)?;
     if !merged.conflicts.is_empty() {
@@ -241,7 +248,9 @@ pub async fn revert(
         head: original.head_ref.clone(),
         base: original.base_ref.clone(),
     };
-    state
+    // The revert exists now: a note that cannot be written is logged, not answered as a
+    // failure (a retry would open a second one).
+    if let Err(e) = state
         .store
         .note_cr_event(
             &original.id,
@@ -254,7 +263,10 @@ pub async fn revert(
                 payload: serde_json::to_string(&event).expect("event serialises"),
             }],
         )
-        .await?;
+        .await
+    {
+        tracing::warn!(error = %e, number, revert = cr.number, "noting a revert on the original failed");
+    }
     state.events.notify();
     audit::record_after(
         &state,

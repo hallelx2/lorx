@@ -16,7 +16,7 @@ mod m20260924_000010_change_requests;
 mod m20260925_000011_events_by_repo;
 mod m20260925_000012_cr_comments;
 mod m20260925_000013_mergeability;
-mod m20260925_000014_merged_from;
+mod m20260925_000014_merged_change;
 
 pub struct Migrator;
 
@@ -37,7 +37,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20260925_000011_events_by_repo::Migration),
             Box::new(m20260925_000012_cr_comments::Migration),
             Box::new(m20260925_000013_mergeability::Migration),
-            Box::new(m20260925_000014_merged_from::Migration),
+            Box::new(m20260925_000014_merged_change::Migration),
         ]
     }
 }

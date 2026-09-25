@@ -254,3 +254,92 @@ async fn a_second_revert_gets_a_branch_of_its_own() {
         format!("{}-2", first["head"]["ref"].as_str().unwrap())
     );
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_push_that_carries_more_than_the_merge_reverts_only_the_change() {
+    let f = fixture().await;
+    // Unrelated work on main, then the merge, pushed together.
+    write(&f.work, "u.txt", "unrelated\n");
+    commit(&f.work, "unrelated");
+    f.work.run(&["merge", "-q", "--no-edit", "origin/feature"]);
+    f.work.run(&["push", "-q", "origin", "main"]);
+    wait_merged(&f.anna, 1).await;
+    let res = revert(&f.anna, 1, json!({})).await;
+    assert_eq!(res.status(), 201, "{}", res.text().await.unwrap());
+    let cr: Value = res.json().await.unwrap();
+    let head = format!("origin/{}", cr["head"]["ref"].as_str().unwrap());
+    f.work.run(&["fetch", "-q", "origin"]);
+    // The change is gone; the unrelated work stays.
+    assert_eq!(
+        f.work.run(&["ls-tree", "--name-only", &head]),
+        "README.md\na.txt\nm.txt\nu.txt"
+    );
+    assert_eq!(f.work.run(&["show", &format!("{head}:a.txt")]), "a");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_servers_merge_corrects_what_a_push_sync_recorded_first() {
+    let f = fixture().await;
+    let store = &f.server.state.store;
+    let repo = store.repo_by_slug("anna", "app").await.unwrap().unwrap();
+    let cr = store.change_request(&repo.id, 1).await.unwrap().unwrap();
+    let (x, u, m) = ("1".repeat(40), "2".repeat(40), "3".repeat(40));
+    // The push's sync marks it first, from a stale base...
+    assert!(
+        store
+            .mark_merged(&cr.id, Some((&x, &cr.head_sha)), &m, None, vec![])
+            .await
+            .unwrap()
+    );
+    // ...then the server's own merge, with the same result, says exactly what it brought in.
+    assert!(
+        !store
+            .record_server_merge(&cr.id, (&u, &m), &m, None, vec![])
+            .await
+            .unwrap()
+    );
+    let cr = store.change_request(&repo.id, 1).await.unwrap().unwrap();
+    assert_eq!(cr.merged_change, Some((u.clone(), m.clone())));
+    // Another result does not touch it.
+    store
+        .record_server_merge(&cr.id, (&x, &x), &x, None, vec![])
+        .await
+        .unwrap();
+    let cr = store.change_request(&repo.id, 1).await.unwrap().unwrap();
+    assert_eq!(cr.merged_change, Some((u, m)));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_merge_not_recorded_is_not_guessed_at() {
+    let f = fixture().await;
+    let store = &f.server.state.store;
+    let repo = store.repo_by_slug("anna", "app").await.unwrap().unwrap();
+    let cr = store.change_request(&repo.id, 1).await.unwrap().unwrap();
+    // Merged as a plain commit (the head itself), before what merges bring in was kept.
+    store
+        .mark_merged(&cr.id, None, &cr.head_sha, None, vec![])
+        .await
+        .unwrap();
+    let res = revert(&f.anna, 1, json!({})).await;
+    assert_eq!(res.status(), StatusCode::CONFLICT);
+    assert_eq!(
+        res.json::<Value>().await.unwrap()["error"]["code"],
+        "revert_unknown"
+    );
+}
+
+async fn wait_merged(web: &WebClient, number: i64) {
+    for _ in 0..100 {
+        let cr: Value = web
+            .get(&format!("/api/v1/repos/anna/app/crs/{number}"))
+            .await
+            .json()
+            .await
+            .unwrap();
+        if cr["state"] == "merged" {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    panic!("#{number} never merged");
+}
