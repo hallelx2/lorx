@@ -28,8 +28,8 @@ pub use accounts::{
     NewAuditEvent, NewPendingSignup, NewSession, PendingSignup, key as normalise_key,
 };
 pub use change_requests::{
-    ChangeRequest, CrEdit, CrEvent, CrFilter, CrState, CrTotals, NewChangeRequest, NewRevision,
-    Revision,
+    ChangeRequest, CrEdit, CrEvent, CrFilter, CrState, CrTotals, Mergeability, NewChangeRequest,
+    NewRevision, Revision,
 };
 pub use cr_comments::{Anchor, Comment, NewComment, NewReview, Review};
 pub use devices::{

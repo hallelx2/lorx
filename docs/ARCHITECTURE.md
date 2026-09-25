@@ -356,6 +356,27 @@ Built for Step 3 (HAL-1495): what changed, pushed to open web and mobile screens
 - Every `live.recheck_secs` (60 s) the caller is checked again (`authz::revalidate`: the token still live and its device signed in, the session not revoked or expired, the account enabled), and so is every topic. When that fails, the stream sends `revoked` and ends. A stream never outlives the access that opened it. A check that cannot be made (the database is unreachable) keeps the stream and tries again, rather than signing everyone out.
 - At most `live.max_streams` (10,000) streams are open at once, and `live.max_streams_per_client` (16) per account or, anonymously, per address.
 
+## Mergeability and conflicts
+
+Built for Step 3 (HAL-1497).
+
+**Mergeability.** Whether an open change request merges cleanly into its base is worked out by git itself (`git merge-tree --write-tree`, with no working tree) whenever the request is brought up to date: after every push to its head or base, opening, reopening and a new base. The answer (`clean`, `conflicts` with the files, or `unrelated`) is stored with the head and base it was worked out for, and recorded only if they are still current, so an answer for an older pair can never be mistaken for the current one. The work runs in the background: once per head and base however many ask, at most four at a time server-wide, a pair that failed not again for a minute, and in a quarantine object directory, so working out an answer leaves nothing in the repository. Reading a request whose answer is not in yet schedules it. Each new answer writes a `change_request_mergeability` event, which live `cr:` streams carry. Tests measure it within seconds of the push that caused it.
+
+**Conflicts.** `GET …/conflicts` merges the base into the head and returns, per conflicting file:
+- the merge base's, the head's and the base branch's text;
+- the merged text with diff3 markers, as `git merge` leaves it;
+- its conflicting hunks.
+
+Binary, submodule and oversized files are flagged rather than sent, and the listing stops at 300 files. Reading conflicts also runs in a quarantine: a reader writes nothing into the repository.
+
+**Resolving** takes every conflicting file's resolved text (or its deletion), with the head and base it was made against, and refuses when either moved since.
+- A file is resolved by its text, by taking one side as it is (`take: ours|theirs|base`, for binary, large and submodule files, keeping that side's mode), or by deleting it.
+- Resolved text cannot still contain markers, except marker-like lines that are the file's own text on some side, and a file that does not conflict cannot be named. Conflicts in files whose names are not valid UTF-8 are resolved locally.
+- It writes a merge commit (the base into the head) of git's merged tree with the resolved files, authored by the one resolving, and moves the head branch as a push of theirs would (`hooks::server_move_branch`).
+- The move is checked against every rule on the head branch (resolving is a push to it; the change-request exemption is only for merging into a base), recorded as a ref update with that account as the pusher, applied only if the branch still holds the old head (git's compare-and-swap, so a concurrent push wins, and the loser gets `moved`), and settled with its push event.
+- The request then follows it like any push: a new revision, and clean again.
+- The tests check the resulting tree against local git's for the same hand resolution.
+
 ## Comments and reviews
 
 Built for Step 3 (HAL-1436): conversations on change requests.

@@ -24,6 +24,12 @@ pub struct Model {
     pub merged_at: Option<DateTimeUtc>,
     pub merged_by_id: Option<String>,
     pub merge_sha: Option<String>,
+    pub mergeable: String,
+    #[sea_orm(column_type = "Text")]
+    pub conflicts: String,
+    pub mergeable_head: Option<String>,
+    pub mergeable_base: Option<String>,
+    pub mergeable_at: Option<DateTimeUtc>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

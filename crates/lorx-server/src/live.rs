@@ -210,7 +210,8 @@ impl Topic {
                 Event::ChangeRequestOpened { number: n, .. }
                 | Event::ChangeRequestUpdated { number: n, .. }
                 | Event::ChangeRequestCommented { number: n, .. }
-                | Event::ChangeRequestReviewed { number: n, .. } => n == number,
+                | Event::ChangeRequestReviewed { number: n, .. }
+                | Event::ChangeRequestMergeability { number: n, .. } => n == number,
                 _ => false,
             },
         }
@@ -225,7 +226,8 @@ fn area_of(event: &Event) -> Area {
         Event::ChangeRequestOpened { .. }
         | Event::ChangeRequestUpdated { .. }
         | Event::ChangeRequestCommented { .. }
-        | Event::ChangeRequestReviewed { .. } => Area::ChangeRequests,
+        | Event::ChangeRequestReviewed { .. }
+        | Event::ChangeRequestMergeability { .. } => Area::ChangeRequests,
         Event::Schedule { .. } | Event::Manual { .. } => Area::Runs,
     }
 }

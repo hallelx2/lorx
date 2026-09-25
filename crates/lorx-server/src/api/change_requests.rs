@@ -97,6 +97,15 @@ pub struct CrViewer {
 }
 
 #[derive(Debug, Serialize, ToSchema)]
+pub struct MergeableOut {
+    /// `unknown` (being worked out), `clean`, `conflicts` or `unrelated`.
+    pub state: String,
+    /// The files that conflict; `GET …/conflicts` has their texts.
+    pub conflicts: Vec<String>,
+    pub checked_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
 pub struct CrDetail {
     #[serde(flatten)]
     pub summary: CrSummary,
@@ -108,6 +117,9 @@ pub struct CrDetail {
     pub merge_sha: Option<String>,
     pub revisions: Vec<RevisionOut>,
     pub timeline: Vec<TimelineEntry>,
+    /// Whether it merges cleanly into its base, for the head and base it has now (open
+    /// requests only; a `change_request_mergeability` event follows each new answer).
+    pub mergeable: Option<MergeableOut>,
     pub viewer: CrViewer,
 }
 
@@ -199,7 +211,20 @@ async fn detail(
             at: e.created_at,
         });
     }
+    let mergeable = cr.state.is_open().then(|| {
+        if cr.mergeability.state == "unknown" {
+            // Not worked out for this head and base yet: in the background (once, however
+            // many look), answered live.
+            crate::change_requests::schedule_mergeability(state, repo, cr.number);
+        }
+        MergeableOut {
+            state: cr.mergeability.state.clone(),
+            conflicts: cr.mergeability.conflicts.clone(),
+            checked_at: cr.mergeability.at,
+        }
+    });
     Ok(CrDetail {
+        mergeable,
         summary: summary(state, &mut names, &cr).await?,
         merged_by: names.of(state, cr.merged_by_id.as_deref()).await?,
         merge_base: opt_sha(&cr.merge_base_sha),

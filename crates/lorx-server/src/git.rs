@@ -130,6 +130,277 @@ pub async fn update_refs(dir: &Path, refs: &[(String, String)]) -> Result<(), Gi
     .map(|_| ())
 }
 
+/// The result of merging two commits without a working tree (`git merge-tree --write-tree`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MergeTree {
+    /// The merged tree; with conflict markers in the files that conflict.
+    pub tree: String,
+    /// The files that conflict, in path order.
+    pub conflicts: Vec<Conflict>,
+}
+
+/// One conflicting file: the blob and mode of each side that has it (stages 1, 2, 3).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Conflict {
+    pub path: String,
+    /// The path is not valid UTF-8 (`path` shows it with replacement characters): it cannot
+    /// be resolved through the API, only locally.
+    pub path_mangled: bool,
+    pub base: Option<(String, String)>,
+    pub ours: Option<(String, String)>,
+    pub theirs: Option<(String, String)>,
+}
+
+impl Conflict {
+    /// The mode to keep: the head's, else the base branch's, else the merge base's.
+    pub fn mode(&self) -> &str {
+        self.ours
+            .as_ref()
+            .or(self.theirs.as_ref())
+            .or(self.base.as_ref())
+            .map_or("100644", |(m, _)| m.as_str())
+    }
+}
+
+/// A directory new objects go to instead of the repository's, the repository's own objects
+/// still readable: for work that only needs to look (whether a request merges, what
+/// conflicts), so it leaves nothing behind. Removed when dropped.
+pub struct Quarantine {
+    dir: tempfile::TempDir,
+    alternates: String,
+}
+
+impl Quarantine {
+    pub fn new(repo: &Path, scratch: &Path) -> std::io::Result<Self> {
+        Ok(Self {
+            dir: tempfile::Builder::new()
+                .prefix("objects.")
+                .tempdir_in(scratch)?,
+            alternates: repo.join("objects").to_string_lossy().into_owned(),
+        })
+    }
+
+    fn env(&self) -> [(&'static str, String); 2] {
+        [
+            (
+                "GIT_OBJECT_DIRECTORY",
+                self.dir.path().to_string_lossy().into_owned(),
+            ),
+            ("GIT_ALTERNATE_OBJECT_DIRECTORIES", self.alternates.clone()),
+        ]
+    }
+}
+
+/// Merges `theirs` into `ours` as git would (`git merge-tree --write-tree`), with no working
+/// tree: the merged tree, and which files conflict. With a quarantine, the objects it writes
+/// go there and vanish with it.
+pub async fn merge_tree(
+    dir: &Path,
+    ours: &str,
+    theirs: &str,
+    quarantine: Option<&Quarantine>,
+) -> Result<MergeTree, GitError> {
+    let mut c = command(Some(dir));
+    // diff3 markers: a conflicted file shows the merge base's lines too, for resolving.
+    c.args([
+        "-c",
+        "merge.conflictStyle=diff3",
+        "merge-tree",
+        "--write-tree",
+        "-z",
+        "--no-messages",
+        "--",
+        ours,
+        theirs,
+    ])
+    .stdout(Stdio::piped())
+    .stderr(Stdio::piped());
+    if let Some(q) = quarantine {
+        for (k, v) in q.env() {
+            c.env(k, v);
+        }
+    }
+    let out = c.output().await?;
+    // 0: clean; 1: conflicts; anything else: git could not merge at all.
+    if !matches!(out.status.code(), Some(0) | Some(1)) {
+        return Err(GitError::Failed {
+            args: format!("merge-tree {ours} {theirs}"),
+            status: out.status.to_string(),
+            stderr: String::from_utf8_lossy(&out.stderr).trim().to_owned(),
+        });
+    }
+    // With -z: "<tree>\0", then per conflicted stage "<mode> <oid> <stage>\t<path>\0".
+    let mut parts = out.stdout.split(|b| *b == 0).filter(|p| !p.is_empty());
+    let tree = parts
+        .next()
+        .map(|t| String::from_utf8_lossy(t).trim().to_owned())
+        .unwrap_or_default();
+    let mut by_path: std::collections::BTreeMap<Vec<u8>, Conflict> = Default::default();
+    for p in parts {
+        let Some(tab) = p.iter().position(|b| *b == b'\t') else {
+            continue;
+        };
+        let (meta, raw_path) = (&p[..tab], &p[tab + 1..]);
+        let meta = String::from_utf8_lossy(meta);
+        let mut m = meta.split_whitespace();
+        let (Some(mode), Some(oid), Some(stage)) = (m.next(), m.next(), m.next()) else {
+            continue;
+        };
+        let entry = by_path
+            .entry(raw_path.to_vec())
+            .or_insert_with(|| Conflict {
+                path: String::from_utf8_lossy(raw_path).into_owned(),
+                path_mangled: std::str::from_utf8(raw_path).is_err(),
+                base: None,
+                ours: None,
+                theirs: None,
+            });
+        let side = Some((mode.to_owned(), oid.to_owned()));
+        match stage {
+            "1" => entry.base = side,
+            "2" => entry.ours = side,
+            "3" => entry.theirs = side,
+            _ => {}
+        }
+    }
+    Ok(MergeTree {
+        tree,
+        conflicts: by_path.into_values().collect(),
+    })
+}
+
+/// A blob's bytes, by object name (`<tree>:<path>` too), reading a quarantine's objects as
+/// well when given.
+pub async fn blob_bytes(
+    dir: &Path,
+    spec: &str,
+    quarantine: Option<&Quarantine>,
+) -> Result<Vec<u8>, GitError> {
+    let mut c = command(Some(dir));
+    c.args(["cat-file", "blob", spec])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    if let Some(q) = quarantine {
+        for (k, v) in q.env() {
+            c.env(k, v);
+        }
+    }
+    let out = c.output().await?;
+    if !out.status.success() {
+        return Err(GitError::Failed {
+            args: format!("cat-file blob {spec}"),
+            status: out.status.to_string(),
+            stderr: String::from_utf8_lossy(&out.stderr).trim().to_owned(),
+        });
+    }
+    Ok(out.stdout)
+}
+
+/// Points `name` at `new` only if it points at `old` now (all zeros: only if it does not
+/// exist): git checks and moves it in one step, so a concurrent push wins.
+pub async fn update_ref_if(dir: &Path, name: &str, new: &str, old: &str) -> Result<(), GitError> {
+    run(Some(dir), &["update-ref", name, new, old], &[], None)
+        .await
+        .map(|_| ())
+}
+
+/// Whether `ancestor` is `of` or in its history.
+pub async fn is_ancestor(dir: &Path, ancestor: &str, of: &str) -> Result<bool, GitError> {
+    let mut c = command(Some(dir));
+    c.args(["merge-base", "--is-ancestor", ancestor, of])
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped());
+    let out = c.output().await?;
+    match out.status.code() {
+        Some(0) => Ok(true),
+        Some(1) => Ok(false),
+        _ => Err(GitError::Failed {
+            args: format!("merge-base --is-ancestor {ancestor} {of}"),
+            status: out.status.to_string(),
+            stderr: String::from_utf8_lossy(&out.stderr).trim().to_owned(),
+        }),
+    }
+}
+
+/// Stores `data` as a blob. Its id.
+pub async fn write_blob(dir: &Path, data: &[u8]) -> Result<String, GitError> {
+    run(
+        Some(dir),
+        &["hash-object", "-w", "-t", "blob", "--stdin"],
+        &[],
+        Some(data),
+    )
+    .await
+}
+
+/// `tree` with some files replaced: `(path, mode, blob)` each. Built in a throwaway index, so
+/// nothing but objects is written.
+pub async fn replace_in_tree(
+    dir: &Path,
+    scratch: &Path,
+    tree: &str,
+    files: &[(String, String, String)],
+) -> Result<String, GitError> {
+    let index = scratch.join(format!(
+        "index.{}.{}",
+        std::process::id(),
+        hex::encode(rand::random::<[u8; 8]>())
+    ));
+    let index_s = index.to_string_lossy().into_owned();
+    let env = [("GIT_INDEX_FILE", index_s.as_str())];
+    let result = async {
+        run(Some(dir), &["read-tree", tree], &env, None).await?;
+        let mut input = String::new();
+        for (path, mode, blob) in files {
+            input.push_str(&format!("{mode} {blob}\t{path}\0"));
+        }
+        run(
+            Some(dir),
+            &["update-index", "-z", "--index-info"],
+            &env,
+            Some(input.as_bytes()),
+        )
+        .await?;
+        run(Some(dir), &["write-tree"], &env, None).await
+    }
+    .await;
+    let _ = tokio::fs::remove_file(&index).await;
+    result
+}
+
+/// Who a commit names as its author and committer.
+pub struct Ident<'a> {
+    pub name: &'a str,
+    pub email: &'a str,
+}
+
+/// Writes a commit of `tree` with these parents. Its id.
+pub async fn commit_tree(
+    dir: &Path,
+    tree: &str,
+    parents: &[&str],
+    message: &str,
+    who: &Ident<'_>,
+) -> Result<String, GitError> {
+    let mut args = vec!["commit-tree", tree];
+    for p in parents {
+        args.push("-p");
+        args.push(p);
+    }
+    run(
+        Some(dir),
+        &args,
+        &[
+            ("GIT_AUTHOR_NAME", who.name),
+            ("GIT_AUTHOR_EMAIL", who.email),
+            ("GIT_COMMITTER_NAME", who.name),
+            ("GIT_COMMITTER_EMAIL", who.email),
+        ],
+        Some(message.as_bytes()),
+    )
+    .await
+}
+
 /// Every ref of the repository and what it points at (unpeeled).
 pub async fn list_refs(dir: &Path) -> Result<std::collections::HashMap<String, String>, GitError> {
     let out = run(

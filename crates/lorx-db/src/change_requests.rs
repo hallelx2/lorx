@@ -74,9 +74,26 @@ pub struct ChangeRequest {
     pub merged_at: Option<DateTime<Utc>>,
     pub merged_by_id: Option<String>,
     pub merge_sha: Option<String>,
+    pub mergeability: Mergeability,
+}
+
+/// Whether a request merges cleanly, as last worked out.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Mergeability {
+    /// `unknown` (not worked out for the current head and base yet), `clean`, `conflicts` or
+    /// `unrelated` (no common history).
+    pub state: String,
+    /// The files that conflict.
+    pub conflicts: Vec<String>,
+    pub head_sha: Option<String>,
+    pub base_sha: Option<String>,
+    pub at: Option<DateTime<Utc>>,
 }
 
 fn cr(m: change_requests::Model) -> ChangeRequest {
+    // A result for another head or base is no result.
+    let current = m.mergeable_head.as_deref() == Some(m.head_sha.as_str())
+        && m.mergeable_base.as_deref() == Some(m.base_sha.as_str());
     ChangeRequest {
         state: CrState::parse(&m.state).unwrap_or(CrState::Closed),
         id: m.id,
@@ -97,6 +114,17 @@ fn cr(m: change_requests::Model) -> ChangeRequest {
         merged_at: m.merged_at,
         merged_by_id: m.merged_by_id,
         merge_sha: m.merge_sha,
+        mergeability: Mergeability {
+            state: if current {
+                m.mergeable
+            } else {
+                "unknown".into()
+            },
+            conflicts: serde_json::from_str(&m.conflicts).unwrap_or_default(),
+            head_sha: m.mergeable_head,
+            base_sha: m.mergeable_base,
+            at: m.mergeable_at,
+        },
     }
 }
 
@@ -254,6 +282,11 @@ impl Store {
                 merged_at: Set(None),
                 merged_by_id: Set(None),
                 merge_sha: Set(None),
+                mergeable: Set("unknown".into()),
+                conflicts: Set("[]".into()),
+                mergeable_head: Set(None),
+                mergeable_base: Set(None),
+                mergeable_at: Set(None),
             }
             .insert(&txn)
             .await;
@@ -814,6 +847,65 @@ impl Store {
         }
         txn.commit().await?;
         Ok(res.rows_affected == 1)
+    }
+
+    /// Records whether a request merges cleanly, if its head and base are still the ones it was
+    /// worked out for (a push since then wins), with `events`. Whether it was recorded and
+    /// changed anything.
+    pub async fn set_mergeability(
+        &self,
+        cr_id: &str,
+        head_sha: &str,
+        base_sha: &str,
+        state: &str,
+        conflicts: &[String],
+        events: Vec<NewEvent>,
+    ) -> Result<bool, Error> {
+        let txn = self.db.begin().await?;
+        self.lock_outbox(&txn).await?;
+        let Some(current) = change_requests::Entity::find_by_id(cr_id.to_owned())
+            .one(&txn)
+            .await?
+        else {
+            return Ok(false);
+        };
+        if current.head_sha != head_sha || current.base_sha != base_sha {
+            return Ok(false);
+        }
+        let conflicts_json = serde_json::to_string(conflicts).unwrap_or_else(|_| "[]".into());
+        let unchanged = current.mergeable == state
+            && current.conflicts == conflicts_json
+            && current.mergeable_head.as_deref() == Some(head_sha)
+            && current.mergeable_base.as_deref() == Some(base_sha);
+        if unchanged {
+            return Ok(false);
+        }
+        change_requests::Entity::update_many()
+            .col_expr(change_requests::Column::Mergeable, Expr::value(state))
+            .col_expr(
+                change_requests::Column::Conflicts,
+                Expr::value(conflicts_json),
+            )
+            .col_expr(
+                change_requests::Column::MergeableHead,
+                Expr::value(head_sha),
+            )
+            .col_expr(
+                change_requests::Column::MergeableBase,
+                Expr::value(base_sha),
+            )
+            .col_expr(
+                change_requests::Column::MergeableAt,
+                Expr::value(Utc::now()),
+            )
+            .filter(change_requests::Column::Id.eq(cr_id))
+            .filter(change_requests::Column::HeadSha.eq(head_sha))
+            .filter(change_requests::Column::BaseSha.eq(base_sha))
+            .exec(&txn)
+            .await?;
+        Self::insert_events(&txn, events).await?;
+        txn.commit().await?;
+        Ok(true)
     }
 
     /// A request's revisions, oldest first.

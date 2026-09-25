@@ -657,6 +657,109 @@ async fn post_receive(
     })
 }
 
+/// Why a server-side branch move did not happen.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MoveRefused {
+    /// A branch rule, or what may be pushed at all.
+    Rule(String),
+    /// The branch moved meanwhile: a concurrent push won.
+    Moved(String),
+}
+
+/// Moves a branch on the server (a change request merged, a conflict resolved), as a push
+/// would: checked against the branch rules, recorded as a ref update of `principal`, applied
+/// only if the branch still holds `old` (a push in between wins), and settled with its push
+/// event. `via_change_request` is for merging a change request into its base, and nothing
+/// else: a base that changes only through change requests accepts that merge. `Ok(Err(why))` when refused or overtaken.
+pub async fn server_move_branch(
+    state: &AppState,
+    repo: &Repo,
+    principal: &Principal,
+    branch: &str,
+    old: &str,
+    new: &str,
+    via_change_request: bool,
+) -> Result<Result<(), MoveRefused>, lorx_db::Error> {
+    let ref_name = format!("refs/heads/{branch}");
+    let dir = state.data.repo(&repo.id);
+    let ancestor = match git::is_ancestor(&dir, old, new).await {
+        Ok(a) => Some(a),
+        Err(e) => {
+            tracing::warn!(error = %e, "checking a server-side branch move failed");
+            None
+        }
+    };
+    let update = Update {
+        old: old.to_owned(),
+        new: new.to_owned(),
+        ref_name: ref_name.clone(),
+        ancestor,
+    };
+    let rules = state.store.branch_rules(&repo.id).await?;
+    let rules: Vec<BranchRule> = if via_change_request {
+        rules
+            .into_iter()
+            .map(|mut r| {
+                r.require_change_request = false;
+                r
+            })
+            .collect()
+    } else {
+        rules
+    };
+    if let Some(why) = refusal(&update, repo, &rules) {
+        return Ok(Err(MoveRefused::Rule(why)));
+    }
+    let (pusher, token) = match principal {
+        Principal::Token { user, token } => (Some(user.id.as_str()), Some(token.id.as_str())),
+        Principal::Session { user, .. } | Principal::SshKey { user, .. } => {
+            (Some(user.id.as_str()), None)
+        }
+        Principal::Anonymous => (None, None),
+    };
+    let push_id = lorx_db::new_id();
+    state
+        .store
+        .record_pending_push(
+            &push_id,
+            &repo.id,
+            pusher,
+            token,
+            &[NewRefUpdate {
+                ref_name: &ref_name,
+                before: old,
+                after: new,
+                forced: is_forced(&update),
+            }],
+        )
+        .await?;
+    // Only if the branch still holds `old`: git checks and moves it in one step.
+    let applied = match git::update_ref_if(&dir, &ref_name, new, old).await {
+        Ok(()) => true,
+        Err(e) => {
+            tracing::info!(error = %e, repo = %repo.id, branch, "a server-side branch move lost a race");
+            false
+        }
+    };
+    let pending = state
+        .store
+        .pending_ref_updates(Some(&push_id), None)
+        .await?;
+    settle(
+        state,
+        repo,
+        pending.into_iter().map(|p| (p, applied)).collect(),
+    )
+    .await?;
+    if applied {
+        Ok(Ok(()))
+    } else {
+        Ok(Err(MoveRefused::Moved(format!(
+            "{branch} moved in the meantime. Try again with its new state."
+        ))))
+    }
+}
+
 /// Whether an update leaves an old head behind that only history would keep: a force-push,
 /// a moved tag, or a deletion.
 fn rewrites(u: &RefUpdate) -> bool {

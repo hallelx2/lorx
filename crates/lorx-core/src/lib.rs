@@ -72,6 +72,15 @@ pub enum Event {
         thread: Option<String>,
         author: String,
     },
+    /// Whether a change request merges cleanly was worked out again: `clean`, `conflicts` or
+    /// `unrelated`.
+    ChangeRequestMergeability {
+        repo: RepoSlug,
+        number: u64,
+        state: String,
+        #[serde(default)]
+        conflicts: Vec<String>,
+    },
     /// A review: `approve`, `request_changes` or `comment`.
     ChangeRequestReviewed {
         repo: RepoSlug,
@@ -98,6 +107,7 @@ impl Event {
             Event::ChangeRequestUpdated { .. } => "change_request_updated",
             Event::ChangeRequestCommented { .. } => "change_request_commented",
             Event::ChangeRequestReviewed { .. } => "change_request_reviewed",
+            Event::ChangeRequestMergeability { .. } => "change_request_mergeability",
             Event::Schedule { .. } => "schedule",
             Event::Manual { .. } => "manual",
         }
@@ -110,6 +120,7 @@ impl Event {
             | Event::ChangeRequestUpdated { repo, .. }
             | Event::ChangeRequestCommented { repo, .. }
             | Event::ChangeRequestReviewed { repo, .. }
+            | Event::ChangeRequestMergeability { repo, .. }
             | Event::Schedule { repo, .. }
             | Event::Manual { repo, .. } => repo,
         }

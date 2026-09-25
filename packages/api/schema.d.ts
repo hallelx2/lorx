@@ -703,6 +703,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/repos/{owner}/{repo}/crs/{number}/conflicts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What conflicts merging the request's base into its head: each file with its three texts,
+         *     the merged text with markers, and its hunks.
+         */
+        get: operations["conflicts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/repos/{owner}/{repo}/crs/{number}/files": {
         parameters: {
             query?: never;
@@ -734,6 +754,26 @@ export interface paths {
         put?: never;
         /** Reopens a closed request. */
         post: operations["reopen"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/repos/{owner}/{repo}/crs/{number}/resolve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Resolves the conflicts: a merge commit of the base into the head with the resolved files,
+         *     on the head branch.
+         */
+        post: operations["resolve"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1290,6 +1330,50 @@ export interface components {
             token: string;
             username: string;
         };
+        ConflictFile: {
+            /** @description The merge base's text (absent if the file was added on both sides). */
+            base?: string | null;
+            /** @description Not text (or a submodule): resolve by taking a side (`take`) or deleting it. */
+            binary: boolean;
+            hunks: components["schemas"]["ConflictHunk"][];
+            /** @description The merged text with diff3 markers, as `git merge` leaves it. */
+            merged?: string | null;
+            /** @description The head's text (absent if the head deleted it). */
+            ours?: string | null;
+            path: string;
+            /** @description The base branch's text (absent if the base branch deleted it). */
+            theirs?: string | null;
+            /** @description Too large to send inline: resolve by taking a side (`take`) or deleting it. */
+            too_large: boolean;
+            /**
+             * @description Its name is not valid UTF-8 (shown here with replacement characters): resolve it
+             *     locally, not through the API.
+             */
+            unresolvable_here: boolean;
+        };
+        ConflictHunk: {
+            /** @description The merge base's lines. */
+            base: string[];
+            /**
+             * Format: int32
+             * @description Where the hunk starts in `merged`, 1-based.
+             */
+            line: number;
+            /** @description The head's lines. */
+            ours: string[];
+            /** @description The base branch's lines. */
+            theirs: string[];
+        };
+        Conflicts: {
+            base_sha: string;
+            files: components["schemas"]["ConflictFile"][];
+            /** @description The head and base the conflicts are for: pass them back when resolving. */
+            head_sha: string;
+            /** @description `clean`, `conflicts` or `unrelated` */
+            state: string;
+            /** @description More files conflict than are listed (over 300); resolve locally. */
+            truncated: boolean;
+        };
         CrCommits: {
             /** @description The head's commits that the base does not have, oldest first (the first 250). */
             items: components["schemas"]["CommitOut"][];
@@ -1305,6 +1389,7 @@ export interface components {
             merge_base?: string | null;
             /** @description The base's tip when the request was merged. */
             merge_sha?: string | null;
+            mergeable?: components["schemas"]["MergeableOut"] | null;
             merged_by?: string | null;
             revisions: components["schemas"]["RevisionOut"][];
             timeline: components["schemas"]["TimelineEntry"][];
@@ -1646,6 +1731,14 @@ export interface components {
             primary: boolean;
             verified: boolean;
         };
+        MergeableOut: {
+            /** Format: date-time */
+            checked_at?: string | null;
+            /** @description The files that conflict; `GET …/conflicts` has their texts. */
+            conflicts: string[];
+            /** @description `unknown` (being worked out), `clean`, `conflicts` or `unrelated`. */
+            state: string;
+        };
         NewCommentRequest: {
             anchor?: components["schemas"]["AnchorIn"] | null;
             body: string;
@@ -1820,6 +1913,31 @@ export interface components {
         ResetRequest: {
             password: string;
             token: string;
+        };
+        Resolved: {
+            /** @description The merge commit, now the head. */
+            commit: string;
+        };
+        ResolvedFile: {
+            /** @description The resolved text. */
+            content?: string | null;
+            /** @description Or resolve by removing the file. */
+            delete?: boolean;
+            path: string;
+            /**
+             * @description Or keep one side as it is: `ours` (the head's), `theirs` (the base branch's) or
+             *     `base` (the merge base's). For binary, large and submodule files.
+             */
+            take?: string | null;
+        };
+        ResolveRequest: {
+            base_sha: string;
+            /** @description Every conflicting file, resolved. */
+            files: components["schemas"]["ResolvedFile"][];
+            /** @description The head and base the resolution was made against (from `GET …/conflicts`). */
+            head_sha: string;
+            /** @description The merge commit's message; one naming the resolved files by default. */
+            message?: string | null;
         };
         ReviewComment: {
             anchor: components["schemas"]["AnchorIn"];
@@ -3814,6 +3932,46 @@ export interface operations {
             };
         };
     };
+    conflicts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                number: number;
+                owner: string;
+                repo: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Conflicts"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description `branch_missing` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     files: {
         parameters: {
             query?: {
@@ -3882,6 +4040,67 @@ export interface operations {
                 };
             };
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    resolve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                number: number;
+                owner: string;
+                repo: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResolveRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resolved"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description `moved` (a branch moved since: resolve again), `change_request_closed`, `branch_missing`, `refused` (a branch rule) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description A conflicting file is left unresolved, a file is named that does not conflict, or conflict markers remain */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

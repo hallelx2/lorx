@@ -20,7 +20,7 @@
 use lorx_core::{Event, Repo};
 use lorx_db::{ChangeRequest, NewEvent, NewRevision};
 
-use crate::{code, state::AppState};
+use crate::{code, git, state::AppState};
 
 /// The consumer's durable name in `event_consumers`.
 pub const CONSUMER: &str = "change_requests";
@@ -308,6 +308,120 @@ pub async fn sync(
         }
     }
     if changed {
+        state.events.notify();
+    }
+    // Whatever moved, whether it still merges cleanly is worked out for the branches as they
+    // are now, in the background: a push touching many requests does not wait on them.
+    schedule_mergeability(state, repo, cr.number);
+    Ok(())
+}
+
+/// Mergeability work in progress, and pairs that failed lately, by `<request>:<head>:<base>`.
+#[derive(Default)]
+struct Flights {
+    running: std::collections::HashSet<String>,
+    failed: std::collections::HashMap<String, std::time::Instant>,
+}
+
+static FLIGHTS: std::sync::LazyLock<std::sync::Mutex<Flights>> =
+    std::sync::LazyLock::new(Default::default);
+/// `git merge-tree` runs at once, server-wide.
+static MERGE_SLOTS: std::sync::LazyLock<tokio::sync::Semaphore> =
+    std::sync::LazyLock::new(|| tokio::sync::Semaphore::new(4));
+/// How long a pair that failed is left before it is tried again.
+const RETRY_AFTER: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// Works out whether a request merges cleanly, in the background: once per head and base
+/// however many ask, a few at a time server-wide, and a pair that failed not again for a
+/// minute.
+pub fn schedule_mergeability(state: &AppState, repo: &Repo, number: i64) {
+    let (state, repo) = (state.clone(), repo.clone());
+    tokio::spawn(async move {
+        if let Err(e) = refresh_mergeability(&state, &repo, number).await {
+            tracing::warn!(error = %e, repo = %repo.id, number, "working out mergeability failed");
+        }
+    });
+}
+
+/// Works out whether an open request merges cleanly into its base (as `git merge` would, with
+/// no working tree) for its head and base as they stand, and records it with its live event.
+/// A result already recorded for this head and base is kept.
+pub async fn refresh_mergeability(
+    state: &AppState,
+    repo: &Repo,
+    number: i64,
+) -> Result<(), anyhow::Error> {
+    let Some(cr) = state.store.change_request(&repo.id, number).await? else {
+        return Ok(());
+    };
+    if !cr.state.is_open() || cr.mergeability.state != "unknown" {
+        return Ok(());
+    }
+    let key = format!("{}:{}:{}", cr.id, cr.head_sha, cr.base_sha);
+    {
+        let mut f = FLIGHTS.lock().expect("mergeability flights");
+        if f.running.contains(&key)
+            || f.failed
+                .get(&key)
+                .is_some_and(|at| at.elapsed() < RETRY_AFTER)
+        {
+            return Ok(());
+        }
+        f.failed.retain(|_, at| at.elapsed() < RETRY_AFTER);
+        f.running.insert(key.clone());
+    }
+    let result = merge_and_record(state, repo, &cr).await;
+    let mut f = FLIGHTS.lock().expect("mergeability flights");
+    f.running.remove(&key);
+    if result.is_err() {
+        f.failed.insert(key, std::time::Instant::now());
+    }
+    result
+}
+
+async fn merge_and_record(
+    state: &AppState,
+    repo: &Repo,
+    cr: &lorx_db::ChangeRequest,
+) -> Result<(), anyhow::Error> {
+    let _slot = MERGE_SLOTS.acquire().await?;
+    let dir = state.data.repo(&repo.id);
+    // Only looking: whatever git writes to work it out goes, with the quarantine.
+    let quarantine = git::Quarantine::new(&dir, &state.data.tmp())?;
+    let merged = git::merge_tree(&dir, &cr.base_sha, &cr.head_sha, Some(&quarantine)).await;
+    let (outcome, conflicts) = match merged {
+        Ok(m) if m.conflicts.is_empty() => ("clean", Vec::new()),
+        Ok(m) => (
+            "conflicts",
+            m.conflicts.into_iter().map(|c| c.path).collect(),
+        ),
+        Err(git::GitError::Failed { stderr, .. }) if stderr.contains("unrelated histories") => {
+            ("unrelated", Vec::new())
+        }
+        Err(e) => return Err(e.into()),
+    };
+    let event = Event::ChangeRequestMergeability {
+        repo: repo.slug(),
+        number: cr.number as u64,
+        state: outcome.to_owned(),
+        conflicts: conflicts.clone(),
+    };
+    let recorded = state
+        .store
+        .set_mergeability(
+            &cr.id,
+            &cr.head_sha,
+            &cr.base_sha,
+            outcome,
+            &conflicts,
+            vec![NewEvent {
+                kind: event.kind().to_owned(),
+                repo_id: Some(repo.id.clone()),
+                payload: serde_json::to_string(&event).expect("event serialises"),
+            }],
+        )
+        .await?;
+    if recorded {
         state.events.notify();
     }
     Ok(())
