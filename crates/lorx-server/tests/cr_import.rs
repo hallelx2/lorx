@@ -326,3 +326,58 @@ async fn imported_heads_can_be_created_by_the_owner_and_never_moved_or_deleted()
     assert!(push(&["main:refs/imported/pull/8/head"]).status.success());
     let _ = &f.url;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_owners_token_imports_as_bit_does() {
+    let f = fixture().await;
+    // A token with write access to code and change requests, as `bit auth login` gives.
+    let res = f
+        .anna
+        .post(
+            "/api/v1/user/tokens",
+            json!({ "name": "bit", "expires_in_days": 7, "repo_scope": "all_mine",
+            "permissions": { "code": "write", "change_requests": "write" } }),
+        )
+        .await;
+    let secret = res.json::<Value>().await.unwrap()["secret"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let res = reqwest::Client::new()
+        .post(
+            f.server
+                .url("/api/v1/repos/anna/app/import/change-requests"),
+        )
+        .bearer_auth(&secret)
+        .json(&json!({ "provider": "github", "items": [pull(&f)] }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200, "{}", res.text().await.unwrap());
+    let r: Value = res.json().await.unwrap();
+    assert_eq!(r["items"][0]["status"], "created");
+    // A token without change request access cannot.
+    let res = f
+        .anna
+        .post(
+            "/api/v1/user/tokens",
+            json!({ "name": "code", "expires_in_days": 7, "repo_scope": "all_mine",
+            "permissions": { "code": "write" } }),
+        )
+        .await;
+    let code_only = res.json::<Value>().await.unwrap()["secret"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let res = reqwest::Client::new()
+        .post(
+            f.server
+                .url("/api/v1/repos/anna/app/import/change-requests"),
+        )
+        .bearer_auth(&code_only)
+        .json(&json!({ "provider": "github", "items": [pull(&f)] }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 403);
+}

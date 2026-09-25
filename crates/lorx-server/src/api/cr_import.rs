@@ -20,7 +20,7 @@ use super::repos::load;
 use crate::{
     audit,
     auth::context::RequestContext,
-    authz::{Action, Principal},
+    authz::{Action, Area, Principal, Resource, permit},
     error::{ApiError, ApiResult, ErrorBody},
     git,
     state::AppState,
@@ -198,11 +198,33 @@ pub async fn import(
     Path((owner, name)): Path<(String, String)>,
     Json(req): Json<ImportRequest>,
 ) -> ApiResult<Json<ImportResult>> {
-    let repo = load(&state, &principal, &owner, &name, Action::Admin).await?;
+    // The owner, with write access to both code and change requests: a browser session, or a
+    // token allowed both (the one `bit auth login` gives; tokens never hold Admin).
+    let repo = load(
+        &state,
+        &principal,
+        &owner,
+        &name,
+        Action::Write(Area::ChangeRequests),
+    )
+    .await?;
+    permit(
+        &principal,
+        Action::Write(Area::Code),
+        &Resource::Repo(&repo),
+    )
+    .map_err(|d| d.into_error("this repository's code"))?;
     let user = principal
         .user()
         .cloned()
         .ok_or_else(ApiError::unauthenticated)?;
+    if user.id != repo.owner_id {
+        return Err(ApiError::new(
+            axum::http::StatusCode::FORBIDDEN,
+            "forbidden",
+            "Only the repository's owner can import into it.",
+        ));
+    }
     if req.provider != "github" {
         return Err(ApiError::field("provider", "Only github is supported."));
     }
