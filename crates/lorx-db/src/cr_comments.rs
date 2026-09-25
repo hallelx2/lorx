@@ -278,30 +278,73 @@ impl Store {
             .collect())
     }
 
-    /// Replaces a live comment's text. Whether it changed.
-    pub async fn edit_comment(&self, id: &str, body: &str) -> Result<bool, Error> {
-        Ok(cr_comments::Entity::update_many()
-            .col_expr(cr_comments::Column::Body, Expr::value(body))
-            .col_expr(cr_comments::Column::EditedAt, Expr::value(Utc::now()))
-            .filter(cr_comments::Column::Id.eq(id))
-            .filter(cr_comments::Column::DeletedAt.is_null())
-            .exec(&self.db)
-            .await?
-            .rows_affected
-            == 1)
+    /// Replaces a live comment's text, with a timeline entry and `events`. Whether it changed.
+    pub async fn edit_comment(
+        &self,
+        cr_id: &str,
+        id: &str,
+        actor_id: &str,
+        body: &str,
+        events: Vec<NewEvent>,
+    ) -> Result<bool, Error> {
+        self.change_comment(cr_id, id, actor_id, Some(body), events)
+            .await
     }
 
-    /// Deletes a comment: its text goes, its place in the thread stays.
-    pub async fn delete_comment(&self, id: &str) -> Result<bool, Error> {
-        Ok(cr_comments::Entity::update_many()
-            .col_expr(cr_comments::Column::Body, Expr::value(""))
-            .col_expr(cr_comments::Column::DeletedAt, Expr::value(Utc::now()))
+    /// Deletes a comment (its text goes, its place in the thread stays), with a timeline entry
+    /// and `events`. Whether it changed.
+    pub async fn delete_comment(
+        &self,
+        cr_id: &str,
+        id: &str,
+        actor_id: &str,
+        events: Vec<NewEvent>,
+    ) -> Result<bool, Error> {
+        self.change_comment(cr_id, id, actor_id, None, events).await
+    }
+
+    async fn change_comment(
+        &self,
+        cr_id: &str,
+        id: &str,
+        actor_id: &str,
+        body: Option<&str>,
+        events: Vec<NewEvent>,
+    ) -> Result<bool, Error> {
+        let txn = self.db.begin().await?;
+        self.lock_outbox(&txn).await?;
+        let now = Utc::now();
+        let mut q = cr_comments::Entity::update_many()
             .filter(cr_comments::Column::Id.eq(id))
-            .filter(cr_comments::Column::DeletedAt.is_null())
-            .exec(&self.db)
-            .await?
-            .rows_affected
-            == 1)
+            .filter(cr_comments::Column::CrId.eq(cr_id))
+            .filter(cr_comments::Column::DeletedAt.is_null());
+        q = match body {
+            Some(b) => q
+                .col_expr(cr_comments::Column::Body, Expr::value(b))
+                .col_expr(cr_comments::Column::EditedAt, Expr::value(now)),
+            None => q
+                .col_expr(cr_comments::Column::Body, Expr::value(""))
+                .col_expr(cr_comments::Column::DeletedAt, Expr::value(now)),
+        };
+        let changed = q.exec(&txn).await?.rows_affected == 1;
+        if changed {
+            timeline(
+                &txn,
+                cr_id,
+                if body.is_some() {
+                    "comment_edited"
+                } else {
+                    "comment_deleted"
+                },
+                actor_id,
+                serde_json::json!({ "comment": id }),
+                now,
+            )
+            .await?;
+            Self::insert_events(&txn, events).await?;
+        }
+        txn.commit().await?;
+        Ok(changed)
     }
 
     /// Resolves or reopens a thread (by its first comment), with a timeline entry and

@@ -314,11 +314,39 @@ async fn replies_edits_deletes_and_resolving() {
         .iter()
         .map(|e| e["kind"].as_str().unwrap())
         .collect();
-    for k in ["commented", "replied", "resolved", "unresolved"] {
+    for k in [
+        "commented",
+        "replied",
+        "resolved",
+        "unresolved",
+        "comment_edited",
+        "comment_deleted",
+    ] {
         assert!(kinds.contains(&k), "{k} in {kinds:?}");
     }
     let events = f.server.state.store.events_after(0, 1000).await.unwrap();
-    assert!(events.iter().any(|e| e.kind == "change_request_commented"));
+    let actions: Vec<String> = events
+        .iter()
+        .filter(|e| e.kind == "change_request_commented")
+        .map(|e| {
+            serde_json::from_str::<Value>(&e.payload).unwrap()["action"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        })
+        .collect();
+    for a in ["created", "edited", "deleted", "resolved", "unresolved"] {
+        assert!(actions.iter().any(|x| x == a), "{a} in {actions:?}");
+    }
+    // Resolving is a conversation, not a change to the request: no update event from it.
+    assert_eq!(
+        events
+            .iter()
+            .filter(|e| e.kind == "change_request_updated")
+            .count(),
+        0,
+        "nothing but comments happened"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -480,4 +508,133 @@ async fn comments_are_checked() {
         .await
         .unwrap();
     assert_eq!(res.status(), StatusCode::FORBIDDEN);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn old_side_comments_use_the_current_merge_base() {
+    let f = fixture().await;
+    // feature: the line-8 change, then keep.txt grows to 11 lines, then one more change.
+    write(&f.work, "keep.txt", &format!("unchanged\n{}", lines(10)));
+    f.work.run(&["add", "-A"]);
+    f.work.run(&["commit", "-qm", "keep grows"]);
+    let grown = f.work.run(&["rev-parse", "HEAD"]);
+    write(&f.work, "later.txt", "later\n");
+    commit_push(&f.work, "later");
+    wait_revision(&f.anna, 2).await;
+    // main takes the first two commits: the merge base moves, with no new revision.
+    f.work
+        .run(&["push", "-q", "origin", &format!("{grown}:refs/heads/main")]);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    loop {
+        let c: Value = f
+            .anna
+            .get("/api/v1/repos/anna/app/crs/1")
+            .await
+            .json()
+            .await
+            .unwrap();
+        if c["merge_base"] == grown.as_str() {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the base never moved: {c}"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    // keep.txt has 11 lines at the current merge base (1 at the old one).
+    let res = comment(
+        &f.anna,
+        json!({ "body": "old five", "anchor": { "path": "keep.txt", "line": 5, "side": "old" } }),
+    )
+    .await;
+    assert_eq!(res.status(), 201, "{}", res.text().await.unwrap());
+    let t = threads(&f.anna).await;
+    assert_eq!(
+        thread(&t, "old five")["position"],
+        json!({ "path": "keep.txt", "line": 5, "end_line": 5 })
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn anchors_need_read_access_to_the_code() {
+    require_git();
+    let server = TestServer::start().await;
+    let anna = server.sign_up("anna").await;
+    let res = anna
+        .post(
+            "/api/v1/repos",
+            json!({ "name": "app", "visibility": "private", "init_readme": true }),
+        )
+        .await;
+    assert_eq!(res.status(), 201);
+    let token = |perms: Value| {
+        let anna = anna.clone();
+        async move {
+            let res = anna
+                .post("/api/v1/user/tokens", json!({ "name": "t", "expires_in_days": 7, "repo_scope": "all_mine", "permissions": perms }))
+                .await;
+            res.json::<Value>().await.unwrap()["secret"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        }
+    };
+    let writer = token(json!({ "code": "write" })).await;
+    let crs_only = token(json!({ "change_requests": "write" })).await;
+    let url = server
+        .base_url()
+        .replacen("http://", &format!("http://x-token:{writer}@"), 1)
+        + "/anna/app.git";
+    Git::new(server.scratch()).run(&["clone", "-q", &url, "work"]);
+    let work = Git::new(server.scratch().join("work"));
+    work.run(&["switch", "-qc", "feature"]);
+    write(&work, "f.txt", &lines(5));
+    commit_push(&work, "f");
+    assert_eq!(
+        anna.post(
+            "/api/v1/repos/anna/app/crs",
+            json!({ "head": "feature", "title": "t" })
+        )
+        .await
+        .status(),
+        201
+    );
+    let res = comment(
+        &anna,
+        json!({ "body": "on one", "anchor": { "path": "f.txt", "line": 1 } }),
+    )
+    .await;
+    assert_eq!(res.status(), 201);
+    let client = reqwest::Client::new();
+    // A token for change requests alone: general comments yes, lines of files no.
+    let res = client
+        .post(server.url("/api/v1/repos/anna/app/crs/1/comments"))
+        .bearer_auth(&crs_only)
+        .json(&json!({ "body": "probe", "anchor": { "path": "f.txt", "line": 99 } }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::FORBIDDEN);
+    let res = client
+        .post(server.url("/api/v1/repos/anna/app/crs/1/comments"))
+        .bearer_auth(&crs_only)
+        .json(&json!({ "body": "general" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 201);
+    // And its listing says where nothing is now.
+    let t: Value = client
+        .get(server.url("/api/v1/repos/anna/app/crs/1/comments"))
+        .bearer_auth(&crs_only)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(t["positions_computed"], false);
+    assert!(thread(&t, "on one")["position"].is_null());
+    assert_eq!(thread(&t, "on one")["outdated"], false);
 }

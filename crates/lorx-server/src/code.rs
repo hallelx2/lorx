@@ -1326,16 +1326,28 @@ pub fn text_at(repo: &Repository, commit: ObjectId, path: &str) -> Result<Option
     }
 }
 
-/// Where `path` in `from` is in `to`: the same path if it is still there, the new path if it
-/// was renamed, `None` if it is gone.
-pub fn follow_path(
-    repo: &Repository,
-    from: ObjectId,
-    to: ObjectId,
-    path: &str,
-) -> Result<Option<String>> {
+/// How files moved between two commits: renames (old path to new) and deletions. Worked out
+/// once per pair of commits, however many comments ask.
+#[derive(Debug, Clone, Default)]
+pub struct PathMoves {
+    renamed: HashMap<String, String>,
+    deleted: HashSet<String>,
+}
+
+impl PathMoves {
+    /// Where `path` in the first commit is in the second: the same path, a new one, or gone.
+    pub fn follow(&self, path: &str) -> Option<String> {
+        if let Some(to) = self.renamed.get(path) {
+            return Some(to.clone());
+        }
+        (!self.deleted.contains(path)).then(|| path.to_owned())
+    }
+}
+
+pub fn path_moves(repo: &Repository, from: ObjectId, to: ObjectId) -> Result<PathMoves> {
+    let mut moves = PathMoves::default();
     if from == to {
-        return Ok(Some(path.to_owned()));
+        return Ok(moves);
     }
     let old_tree = repo.find_tree(tree_of(repo, from)?).map_err(git_err)?;
     let new_tree = repo.find_tree(tree_of(repo, to)?).map_err(git_err)?;
@@ -1354,16 +1366,18 @@ pub fn follow_path(
                 location,
                 copy: false,
                 ..
-            } if source_location == path => return Ok(Some(location.to_string())),
-            C::Deletion { location, .. } if location == path => return Ok(None),
+            } => {
+                moves
+                    .renamed
+                    .insert(source_location.to_string(), location.to_string());
+            }
+            C::Deletion { location, .. } => {
+                moves.deleted.insert(location.to_string());
+            }
             _ => {}
         }
     }
-    // Unchanged or modified in place: still there.
-    Ok(root_tree(repo, to)?
-        .lookup_entry_by_path(path)
-        .map_err(git_err)?
-        .map(|_| path.to_owned()))
+    Ok(moves)
 }
 
 /// Where lines `start..=end` (1-based) of `old` are in `new`: moved by the changes above them,
@@ -1373,6 +1387,17 @@ pub fn map_lines(old: &[u8], new: &[u8], start: u32, end: u32) -> Option<(u32, u
     if start == 0 || end < start {
         return None;
     }
+    // Lines compare without their terminators: a last line gaining its newline (as lines are
+    // appended after it) is the same line.
+    let terminated = |t: &[u8]| {
+        let mut v = t.to_vec();
+        if !v.is_empty() && !v.ends_with(b"\n") {
+            v.push(b'\n');
+        }
+        v
+    };
+    let (old_t, new_t) = (terminated(old), terminated(new));
+    let (old, new) = (old_t.as_slice(), new_t.as_slice());
     let input = InternedInput::new(old, new);
     let mut diff = Diff::compute(Algorithm::Myers, &input);
     diff.postprocess_lines(&input);
@@ -1542,6 +1567,9 @@ mod tests {
         assert_eq!(map_lines(old, b"a\nb\nx\nc\nd\ne\n", 2, 3), None);
         // An insertion right after the range is below it.
         assert_eq!(map_lines(old, b"a\nb\nx\nc\nd\ne\n", 1, 2), Some((1, 2)));
+        // A last line without its newline, with lines appended after it: unchanged.
+        assert_eq!(map_lines(b"a\nb\nc", b"a\nb\nc\nd\n", 3, 3), Some((3, 3)));
+        assert_eq!(map_lines(b"a\nb\nc", b"a\nb\nc\n", 3, 3), Some((3, 3)));
         // Nonsense ranges.
         assert_eq!(map_lines(old, old, 0, 1), None);
         assert_eq!(map_lines(old, old, 3, 2), None);

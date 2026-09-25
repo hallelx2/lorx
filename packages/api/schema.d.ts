@@ -1954,6 +1954,11 @@ export interface components {
         };
         ThreadList: {
             /**
+             * @description Whether `position` and `outdated` were worked out: not for callers without read access
+             *     to the code, nor when that takes too long on a vast change.
+             */
+            positions_computed: boolean;
+            /**
              * Format: int32
              * @description The revision positions are given in.
              */

@@ -99,6 +99,9 @@ pub struct ThreadList {
     pub threads: Vec<ThreadOut>,
     /// The revision positions are given in.
     pub revision: i32,
+    /// Whether `position` and `outdated` were worked out: not for callers without read access
+    /// to the code, nor when that takes too long on a vast change.
+    pub positions_computed: bool,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -176,6 +179,7 @@ fn check_body(body: &str) -> ApiResult<()> {
 fn commented_event(
     repo: &Repo,
     cr: &ChangeRequest,
+    action: &str,
     comment: &str,
     thread: Option<&str>,
     author: &str,
@@ -183,6 +187,7 @@ fn commented_event(
     let event = Event::ChangeRequestCommented {
         repo: repo.slug(),
         number: cr.number as u64,
+        action: action.to_owned(),
         comment: comment.to_owned(),
         thread: thread.map(str::to_owned),
         author: author.to_owned(),
@@ -192,6 +197,29 @@ fn commented_event(
         repo_id: Some(repo.id.clone()),
         payload: serde_json::to_string(&event).expect("event serialises"),
     }
+}
+
+/// A request's revisions, the latest with the request's current merge base (the base may have
+/// moved since it was made), as its files show it.
+async fn revisions_of(state: &AppState, cr: &ChangeRequest) -> ApiResult<Vec<Revision>> {
+    let mut revisions = state.store.cr_revisions(&cr.id).await?;
+    if let Some(last) = revisions.last_mut() {
+        last.merge_base_sha = cr.merge_base_sha.clone();
+    }
+    Ok(revisions)
+}
+
+/// Anchors read the code: they need read access to it, as the files do.
+fn reads_code(principal: &Principal, repo: &Repo) -> bool {
+    permit(principal, Action::Read(Area::Code), &Resource::Repo(repo)).is_ok()
+}
+
+fn no_code_access() -> ApiError {
+    ApiError::new(
+        StatusCode::FORBIDDEN,
+        "forbidden",
+        "Commenting on lines of a file needs read access to this repository's code.",
+    )
 }
 
 /// The commit a side of a revision reads: the head, or the merge base.
@@ -278,12 +306,10 @@ async fn positions(
     cr: &ChangeRequest,
     anchored: Vec<(String, Anchor)>,
 ) -> ApiResult<HashMap<String, Option<Position>>> {
+    let _ = cr;
     let Some(latest) = revisions.last().cloned() else {
         return Ok(HashMap::new());
     };
-    // The latest revision's merge base is the request's current one.
-    let mut latest = latest;
-    latest.merge_base_sha = cr.merge_base_sha.clone();
     let by_number: HashMap<i32, Revision> =
         revisions.iter().map(|r| (r.number, r.clone())).collect();
     let jobs: Vec<(String, Anchor, Option<String>, Option<String>)> = anchored
@@ -308,6 +334,7 @@ async fn positions(
                 texts.insert(key, t.clone());
                 Ok(t)
             };
+        let mut moves: HashMap<(String, String), code::PathMoves> = HashMap::new();
         let mut out = HashMap::new();
         for (id, a, from, to) in jobs {
             code::budget::check()?;
@@ -318,7 +345,11 @@ async fn positions(
                 if !r.has_object(oid(&from)?) || !r.has_object(oid(&to)?) {
                     return Ok(None);
                 }
-                let Some(path) = code::follow_path(r, oid(&from)?, oid(&to)?, &a.path)? else {
+                let key = (from.clone(), to.clone());
+                if !moves.contains_key(&key) {
+                    moves.insert(key.clone(), code::path_moves(r, oid(&from)?, oid(&to)?)?);
+                }
+                let Some(path) = moves[&key].follow(&a.path) else {
                     return Ok(None);
                 };
                 let (Some(old), Some(new)) = (text(r, &from, &a.path)?, text(r, &to, &path)?)
@@ -342,15 +373,34 @@ async fn positions(
     .await
 }
 
-async fn threads_of(state: &AppState, repo: &Repo, cr: &ChangeRequest) -> ApiResult<ThreadList> {
-    let revisions = state.store.cr_revisions(&cr.id).await?;
+async fn threads_of(
+    state: &AppState,
+    principal: &Principal,
+    repo: &Repo,
+    cr: &ChangeRequest,
+) -> ApiResult<ThreadList> {
+    let revisions = revisions_of(state, cr).await?;
     let comments = state.store.cr_comments(&cr.id).await?;
     let roots: Vec<&Comment> = comments.iter().filter(|c| c.thread_id.is_none()).collect();
     let anchored: Vec<(String, Anchor)> = roots
         .iter()
         .filter_map(|c| c.anchor.clone().map(|a| (c.id.clone(), a)))
         .collect();
-    let places = positions(state, repo, &revisions, cr, anchored).await?;
+    // Where threads are now reads the code: only for callers who may. Working it out may run
+    // out of time on a vast change; the threads are still listed, without positions.
+    let places = if reads_code(principal, repo) {
+        match positions(state, repo, &revisions, cr, anchored).await {
+            Ok(p) => Some(p),
+            Err(e) => {
+                tracing::warn!(error = ?e, "working out comment positions failed");
+                None
+            }
+        }
+    } else {
+        None
+    };
+    let positions_computed = places.is_some();
+    let places = places.unwrap_or_default();
     let mut names = Names::new();
     let mut threads = Vec::new();
     for root in roots {
@@ -372,7 +422,7 @@ async fn threads_of(state: &AppState, repo: &Repo, cr: &ChangeRequest) -> ApiRes
         let position = places.get(&root.id).cloned().flatten();
         threads.push(ThreadOut {
             id: root.id.clone(),
-            outdated: root.anchor.is_some() && position.is_none(),
+            outdated: positions_computed && root.anchor.is_some() && position.is_none(),
             anchor: root.anchor.as_ref().map(|a| AnchorOut {
                 revision: a.revision,
                 path: a.path.clone(),
@@ -389,6 +439,7 @@ async fn threads_of(state: &AppState, repo: &Repo, cr: &ChangeRequest) -> ApiRes
     Ok(ThreadList {
         threads,
         revision: revisions.last().map_or(0, |r| r.number),
+        positions_computed,
     })
 }
 
@@ -414,7 +465,7 @@ pub async fn list(
     )
     .await?;
     let cr = find(&state, &repo, number).await?;
-    Ok(Json(threads_of(&state, &repo, &cr).await?))
+    Ok(Json(threads_of(&state, &principal, &repo, &cr).await?))
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -452,7 +503,10 @@ pub async fn create(
     check_body(&req.body)?;
     let anchor = match &req.anchor {
         Some(a) => {
-            let revisions = state.store.cr_revisions(&cr.id).await?;
+            if !reads_code(&principal, &repo) {
+                return Err(no_code_access());
+            }
+            let revisions = revisions_of(&state, &cr).await?;
             Some(anchor_for(&state, &repo, &revisions, a).await?)
         }
         None => None,
@@ -467,13 +521,22 @@ pub async fn create(
                 thread_id: None,
                 anchor,
             },
-            |c| vec![commented_event(&repo, &cr, &c.id, None, &user.username)],
+            |c| {
+                vec![commented_event(
+                    &repo,
+                    &cr,
+                    "created",
+                    &c.id,
+                    None,
+                    &user.username,
+                )]
+            },
         )
         .await?;
     state.events.notify();
     Ok((
         StatusCode::CREATED,
-        Json(threads_of(&state, &repo, &cr).await?),
+        Json(threads_of(&state, &principal, &repo, &cr).await?),
     ))
 }
 
@@ -539,6 +602,7 @@ pub async fn reply(
                 vec![commented_event(
                     &repo,
                     &cr,
+                    "created",
                     &c.id,
                     Some(&root.id),
                     &user.username,
@@ -549,7 +613,7 @@ pub async fn reply(
     state.events.notify();
     Ok((
         StatusCode::CREATED,
-        Json(threads_of(&state, &repo, &cr).await?),
+        Json(threads_of(&state, &principal, &repo, &cr).await?),
     ))
 }
 
@@ -596,14 +660,32 @@ pub async fn edit(
             "Only its author can edit a comment.",
         ));
     }
-    if !state.store.edit_comment(&c.id, &req.body).await? {
+    let thread = c.thread_id.clone();
+    if !state
+        .store
+        .edit_comment(
+            &cr.id,
+            &c.id,
+            &user.id,
+            &req.body,
+            vec![commented_event(
+                &repo,
+                &cr,
+                "edited",
+                &c.id,
+                thread.as_deref(),
+                &user.username,
+            )],
+        )
+        .await?
+    {
         return Err(ApiError::new(
             StatusCode::CONFLICT,
             "comment_deleted",
             "That comment was deleted.",
         ));
     }
-    Ok(Json(threads_of(&state, &repo, &cr).await?))
+    Ok(Json(threads_of(&state, &principal, &repo, &cr).await?))
 }
 
 /// Deletes a comment (its author, or the repository's admins). Its place in the thread stays.
@@ -642,7 +724,25 @@ pub async fn delete(
             "Only its author or the repository's admins can delete a comment.",
         ));
     }
-    state.store.delete_comment(&c.id).await?;
+    if state
+        .store
+        .delete_comment(
+            &cr.id,
+            &c.id,
+            &user.id,
+            vec![commented_event(
+                &repo,
+                &cr,
+                "deleted",
+                &c.id,
+                c.thread_id.as_deref(),
+                &user.username,
+            )],
+        )
+        .await?
+    {
+        state.events.notify();
+    }
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -688,13 +788,20 @@ async fn set_resolved(
             &root.id,
             &user.id,
             resolved,
-            vec![crate::change_requests::updated_event(&repo, &cr)],
+            vec![commented_event(
+                &repo,
+                &cr,
+                if resolved { "resolved" } else { "unresolved" },
+                &root.id,
+                None,
+                &user.username,
+            )],
         )
         .await?
     {
         state.events.notify();
     }
-    Ok(Json(threads_of(&state, &repo, &cr).await?))
+    Ok(Json(threads_of(&state, &principal, &repo, &cr).await?))
 }
 
 /// Resolves a thread.
@@ -834,7 +941,10 @@ pub async fn review(
             "Up to 200 comments in one review.",
         ));
     }
-    let revisions = state.store.cr_revisions(&cr.id).await?;
+    if !req.comments.is_empty() && !reads_code(&principal, &repo) {
+        return Err(no_code_access());
+    }
+    let revisions = revisions_of(&state, &cr).await?;
     let latest = revisions
         .last()
         .cloned()

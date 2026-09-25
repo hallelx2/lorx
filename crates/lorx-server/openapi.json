@@ -6833,9 +6833,14 @@
         "type": "object",
         "required": [
           "threads",
-          "revision"
+          "revision",
+          "positions_computed"
         ],
         "properties": {
+          "positions_computed": {
+            "type": "boolean",
+            "description": "Whether `position` and `outdated` were worked out: not for callers without read access\nto the code, nor when that takes too long on a vast change."
+          },
           "revision": {
             "type": "integer",
             "format": "int32",

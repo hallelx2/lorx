@@ -57,10 +57,15 @@ pub enum Event {
         head: String,
         base: String,
     },
-    /// A comment or reply on a change request.
+    /// A comment on a change request written, edited, deleted, or its thread resolved or
+    /// reopened (`action`). Not a change to the request itself: nothing that runs on pushes
+    /// and new revisions runs on this.
     ChangeRequestCommented {
         repo: RepoSlug,
         number: u64,
+        /// `created` (a new thread or a reply), `edited`, `deleted`, `resolved`, `unresolved`.
+        #[serde(default = "created")]
+        action: String,
         comment: String,
         /// The thread's first comment, for a reply.
         #[serde(default)]
@@ -109,6 +114,10 @@ impl Event {
             | Event::Manual { repo, .. } => repo,
         }
     }
+}
+
+fn created() -> String {
+    "created".into()
 }
 
 /// The object id git uses for "no object": the `before` of a created ref, the `after` of a
