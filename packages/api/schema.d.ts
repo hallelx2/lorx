@@ -598,7 +598,7 @@ export interface paths {
          */
         put: operations["arm"];
         post?: never;
-        /** Disarms auto-merge. Anyone who could arm it can. */
+        /** Disarms auto-merge. Anyone who could arm it can. A merge it started already finishes. */
         delete: operations["disarm"];
         options?: never;
         head?: never;
