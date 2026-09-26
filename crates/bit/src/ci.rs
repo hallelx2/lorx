@@ -1,6 +1,6 @@
-//! `bit run` and `bit ci check` (HAL-1505): `.lorx/ci.yml` planned and run on this machine by
-//! the same engine the server uses (`lorx-actions`), each step skipped when its inputs have
-//! passed before.
+//! `bit run` and `bit ci check` (HAL-1505, HAL-1621): the workflows in `.lorx/actions/` planned
+//! together and run on this machine by the same engine the server uses (`lorx-actions`), each
+//! step skipped when its inputs have passed before, and a step shared by several jobs run once.
 
 use std::{
     path::{Path, PathBuf},
@@ -10,11 +10,12 @@ use std::{
 
 use anyhow::{Context, Result, anyhow, bail};
 use lorx_actions::{
-    Parsed, Plan, Severity, Trigger,
+    Plan, Severity, Trigger, Workflow,
     cache::{Store, files_digest},
     local::{
         Event, JobOutcome, LocalRunner, Report, StepOutcome, container_tool, is_cached, step_keys,
     },
+    workflows::{self, Set},
 };
 
 use crate::ui::{self, Style};
@@ -38,46 +39,98 @@ fn root() -> Result<PathBuf> {
         .ok_or_else(|| anyhow!("not in a git checkout: run this inside one"))
 }
 
-fn workflow_file(root: &Path, file: Option<&Path>) -> PathBuf {
+/// The workflows: every `.lorx/actions/*.yml` (and the old `.lorx/ci.yml`), or just `file`;
+/// only `workflow` when one is named.
+fn load(root: &Path, file: Option<&Path>, workflow: Option<&str>) -> Result<Set> {
+    let mut files: Vec<(String, String)> = Vec::new();
+    let read = |path: &Path| {
+        std::fs::read_to_string(path).map_err(|e| anyhow!("reading {}: {e}", path.display()))
+    };
     match file {
-        Some(f) if f.is_absolute() => f.to_owned(),
-        Some(f) => std::env::current_dir()
-            .map(|d| d.join(f))
-            .unwrap_or_else(|_| f.to_owned()),
-        None => root.join(".lorx").join("ci.yml"),
-    }
-}
-
-fn read(path: &Path) -> Result<(String, Parsed)> {
-    let text = std::fs::read_to_string(path).map_err(|e| {
-        if e.kind() == std::io::ErrorKind::NotFound {
-            anyhow!(
-                "there is no {}: write your jobs there (top-level keys are jobs; a bare string is a run)",
-                path.display()
-            )
-        } else {
-            anyhow!("reading {}: {e}", path.display())
+        Some(f) => {
+            let full = if f.is_absolute() {
+                f.to_owned()
+            } else {
+                std::env::current_dir()?.join(f)
+            };
+            let name = full
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .ok_or_else(|| anyhow!("{} is not a file", full.display()))?;
+            // Named after itself, and reported against the file given, wherever it is.
+            return Ok(Set::single(
+                name,
+                &full.display().to_string(),
+                &read(&full)?,
+            ));
         }
-    })?;
-    let parsed = lorx_actions::parse(&text);
-    Ok((text, parsed))
+        None => {
+            let dir = root.join(workflows::DIR);
+            if let Ok(entries) = std::fs::read_dir(&dir) {
+                for e in entries.flatten() {
+                    let rel = format!("{}/{}", workflows::DIR, e.file_name().to_string_lossy());
+                    if workflows::workflow_name(&rel).is_some() && e.path().is_file() {
+                        files.push((rel, read(&e.path())?));
+                    }
+                }
+            }
+            let legacy = root.join(workflows::LEGACY);
+            if legacy.is_file() {
+                files.push((workflows::LEGACY.to_owned(), read(&legacy)?));
+            }
+        }
+    }
+    let mut set = Set::read(files);
+    if set.is_empty() {
+        bail!(
+            "there are no workflows here: write one in {}/ci.yml (top-level keys are jobs; a bare string is a run)",
+            workflows::DIR
+        );
+    }
+    if let Some(name) = workflow {
+        let known: Vec<String> = set.workflows.iter().map(|w| w.name.clone()).collect();
+        set.workflows.retain(|w| w.name == name);
+        if set.is_empty() {
+            bail!(
+                "there is no workflow “{name}” (there are: {})",
+                known.join(", ")
+            );
+        }
+    }
+    Ok(set)
 }
 
-/// The file's problems, as compilers print them (`file:line:column: error: ...`), so editors
-/// and terminals can jump to them.
-fn print_problems(path: &Path, parsed: &Parsed, plan: Option<&Plan>, style: Style) {
-    let shown = display_path(path);
-    let all = parsed
-        .problems
-        .iter()
-        .chain(plan.map(|p| p.problems.as_slice()).unwrap_or_default());
-    for p in all {
-        let kind = match p.severity {
-            Severity::Error => style.red("error"),
-            Severity::Warning => style.yellow("warning"),
-        };
-        eprintln!("{shown}:{}:{}: {kind}: {}", p.line, p.column, p.message);
+/// Each workflow's problems, as compilers print them (`file:line:column: error: ...`), so
+/// editors and terminals can jump to them: what is wrong in the file, and (with `plans`) what
+/// its plan finds (a cycle), each against its own file.
+fn print_problems(root: &Path, set: &Set, plans: bool, style: Style) {
+    for w in &set.workflows {
+        let shown = display_path(&root.join(&w.path));
+        for p in workflow_problems(w, plans) {
+            let kind = match p.severity {
+                Severity::Error => style.red("error"),
+                Severity::Warning => style.yellow("warning"),
+            };
+            eprintln!("{shown}:{}:{}: {kind}: {}", p.line, p.column, p.message);
+        }
     }
+}
+
+/// A workflow's problems, and with `plans` the ones planning it finds (a cycle), which are
+/// the same on every trigger.
+fn workflow_problems(w: &workflows::Named, plans: bool) -> Vec<lorx_actions::Problem> {
+    let mut out = w.parsed.problems.clone();
+    if plans {
+        let p = lorx_actions::plan(
+            &w.parsed.workflow,
+            &Trigger::Push {
+                branch: String::new(),
+                changed: None,
+            },
+        );
+        out.extend(p.problems);
+    }
+    out
 }
 
 fn display_path(path: &Path) -> String {
@@ -126,32 +179,41 @@ pub struct CheckOptions {
     pub json: bool,
 }
 
-/// `bit ci check`: the file's problems and plan, without running anything.
+/// `bit ci check`: every workflow's problems, and the plan a push would make, without running
+/// anything.
 pub fn check(opts: CheckOptions) -> Result<()> {
     let root = root()?;
-    let path = workflow_file(&root, opts.file.as_deref());
-    let (_, parsed) = read(&path)?;
-    let facts = lorx_actions::facts(&parsed.workflow);
+    let set = load(&root, opts.file.as_deref(), None)?;
+    let combined = set.combined();
+    let facts = lorx_actions::facts(&combined);
     let plan = lorx_actions::plan(
-        &parsed.workflow,
+        &combined,
         &Trigger::Push {
             branch: branch(&root),
             changed: None,
         },
     );
-    let errors = parsed.errors().count()
-        + plan
-            .problems
-            .iter()
-            .filter(|p| p.severity == Severity::Error)
-            .count();
+    let file_problems: Vec<(String, lorx_actions::Problem)> = set
+        .workflows
+        .iter()
+        .flat_map(|w| {
+            workflow_problems(w, true)
+                .into_iter()
+                .map(move |p| (w.path.clone(), p))
+        })
+        .collect();
+    let errors = file_problems
+        .iter()
+        .filter(|(_, p)| p.severity == Severity::Error)
+        .count();
+    let warnings = file_problems.len() - errors;
     if opts.json {
         println!(
             "{}",
             serde_json::to_string_pretty(&serde_json::json!({
-                "file": display_path(&path),
+                "workflows": set.workflows.iter().map(|w| serde_json::json!({ "name": w.name, "file": w.path, "jobs": w.parsed.workflow.jobs.len() })).collect::<Vec<_>>(),
                 "valid": errors == 0,
-                "problems": parsed.problems.iter().chain(&plan.problems).collect::<Vec<_>>(),
+                "problems": file_problems.iter().map(|(f, p)| serde_json::json!({ "file": f, "severity": p.severity, "line": p.line, "column": p.column, "message": p.message })).collect::<Vec<_>>(),
                 "facts": facts,
                 "levels": plan.levels.iter().map(|l| l.iter().map(|i| &i.id).collect::<Vec<_>>()).collect::<Vec<_>>(),
                 "scheduled": plan.scheduled,
@@ -161,8 +223,7 @@ pub fn check(opts: CheckOptions) -> Result<()> {
         let style = Style {
             on: ui::use_color("auto"),
         };
-        print_problems(&path, &parsed, Some(&plan), style);
-        let warnings = parsed.problems.len() + plan.problems.len() - errors;
+        print_problems(&root, &set, true, style);
         let extra = if warnings > 0 {
             format!(
                 " · {warnings} warning{}",
@@ -180,10 +241,17 @@ pub fn check(opts: CheckOptions) -> Result<()> {
                 ))
             );
         } else {
+            let names: Vec<&str> = set.workflows.iter().map(|w| w.name.as_str()).collect();
             println!(
-                "{}{extra} · {} jobs in {} levels · {} per push · {} path-filtered · {} scheduled",
+                "{}{extra} · {} ({}) · {} jobs in {} levels · {} per push · {} path-filtered · {} scheduled",
                 style.green("Valid"),
-                parsed.workflow.jobs.len(),
+                if names.len() == 1 {
+                    "1 workflow".to_owned()
+                } else {
+                    format!("{} workflows", names.len())
+                },
+                names.join(", "),
+                combined.jobs.len(),
                 facts.longest_chain,
                 facts.jobs_per_push,
                 facts.path_filtered,
@@ -204,38 +272,33 @@ pub struct RunOptions {
     pub list: bool,
     pub json: bool,
     pub file: Option<PathBuf>,
+    /// Only this workflow.
+    pub workflow: Option<String>,
 }
 
-/// `bit run`: plans `.lorx/ci.yml` as a push from here would (or the jobs named, with what they
-/// need) and runs it, skipping steps that already passed.
+/// `bit run`: plans every workflow as a push from here would (or the jobs named, with what they
+/// need) and runs them together, skipping steps that already passed and running a step shared
+/// by several jobs once.
 pub fn run(opts: RunOptions) -> Result<()> {
     let root = root()?;
-    let path = workflow_file(&root, opts.file.as_deref());
-    let (_, parsed) = read(&path)?;
+    let set = load(&root, opts.file.as_deref(), opts.workflow.as_deref())?;
     let style = Style {
         on: !opts.json && ui::use_color("auto"),
     };
     let branch = branch(&root);
-    if !parsed.is_valid() {
-        print_problems(&path, &parsed, None, style);
-        bail!(
-            "{} has errors: fix them first (bit ci check lists them)",
-            display_path(&path)
-        );
+    if !set.is_valid() {
+        print_problems(&root, &set, false, style);
+        bail!("the workflows have errors: fix them first (bit ci check lists them)");
     }
-    for name in &opts.jobs {
-        if !parsed.workflow.jobs.contains_key(name) {
-            let known: Vec<&str> = parsed.workflow.jobs.keys().map(String::as_str).collect();
-            bail!(
-                "there is no job “{name}” in {} (it has: {})",
-                display_path(&path),
-                known.join(", ")
-            );
-        }
-    }
-    let trigger = if !opts.jobs.is_empty() {
+    let combined = set.combined();
+    let jobs: Vec<String> = opts
+        .jobs
+        .iter()
+        .map(|j| set.resolve(j).map_err(|e| anyhow!("{e}")))
+        .collect::<Result<_>>()?;
+    let trigger = if !jobs.is_empty() {
         Trigger::Manual {
-            jobs: opts.jobs.clone(),
+            jobs,
             branch: branch.clone(),
         }
     } else {
@@ -244,17 +307,17 @@ pub fn run(opts: RunOptions) -> Result<()> {
             changed: if opts.all { None } else { changed_files(&root) },
         }
     };
-    let plan = lorx_actions::plan(&parsed.workflow, &trigger);
+    let plan = lorx_actions::plan(&combined, &trigger);
     if plan.problems.iter().any(|p| p.severity == Severity::Error) {
-        print_problems(&path, &parsed, Some(&plan), style);
+        print_problems(&root, &set, true, style);
         bail!("the jobs cannot be planned");
     }
     // Warnings are worth seeing, never worth stopping for.
-    print_problems(&path, &parsed, None, style);
+    print_problems(&root, &set, false, style);
     let store = store();
 
     if opts.list {
-        return list(&root, &parsed, &plan, store.as_ref(), opts.json, style);
+        return list(&root, &combined, &plan, store.as_ref(), opts.json, style);
     }
     if plan.levels.is_empty() {
         if opts.json {
@@ -279,7 +342,7 @@ pub fn run(opts: RunOptions) -> Result<()> {
     let (tx, rx) = mpsc::channel();
     let report = std::thread::scope(|s| {
         let handle = s.spawn(|| {
-            let r = runner.run(&parsed.workflow, &plan, &tx);
+            let r = runner.run(&combined, &plan, &tx);
             drop(tx);
             r
         });
@@ -410,7 +473,7 @@ fn summary(plan: &Plan, report: &Report, style: Style) {
 /// `bit run --list`: the plan, with what the cache would skip.
 fn list(
     root: &Path,
-    parsed: &Parsed,
+    workflow: &Workflow,
     plan: &Plan,
     store: Option<&Store>,
     json: bool,
@@ -424,7 +487,7 @@ fn list(
     };
     for (n, level) in plan.levels.iter().enumerate() {
         for inst in level {
-            let job = &parsed.workflow.jobs[&inst.job];
+            let job = &workflow.jobs[&inst.job];
             let keys = step_keys(job, inst, &digest);
             let cached: Vec<bool> = keys
                 .iter()
@@ -480,6 +543,78 @@ fn list(
     }
     for (job, cron) in &plan.scheduled {
         println!("{} {job} ({cron})", style.dim("scheduled"));
+    }
+    Ok(())
+}
+
+pub struct GraphOptions {
+    pub jobs: Vec<String>,
+    pub all: bool,
+    pub format: String,
+    pub workflow: Option<String>,
+}
+
+/// `bit ci graph`: the plan a push from here (or the jobs named) would run, as a graph.
+pub fn graph(opts: GraphOptions) -> Result<()> {
+    use lorx_actions::graph::{self, NodeState};
+    let root = root()?;
+    let set = load(&root, None, opts.workflow.as_deref())?;
+    let combined = set.combined();
+    let jobs: Vec<String> = opts
+        .jobs
+        .iter()
+        .map(|j| set.resolve(j).map_err(|e| anyhow!("{e}")))
+        .collect::<Result<_>>()?;
+    let branch = branch(&root);
+    let trigger = if !jobs.is_empty() {
+        Trigger::Manual { jobs, branch }
+    } else {
+        Trigger::Push {
+            branch,
+            changed: if opts.all { None } else { changed_files(&root) },
+        }
+    };
+    let plan = lorx_actions::plan(&combined, &trigger);
+    // What the cache would do with each instance's steps.
+    let store = store();
+    let digest = match &store {
+        Some(_) => files_digest(&root, None).ok(),
+        None => None,
+    };
+    let state = |key: &str| -> NodeState {
+        let (Some(store), Some(digest)) = (&store, &digest) else {
+            return NodeState::Runs;
+        };
+        let Some(inst) = plan.instances().find(|i| i.id == key) else {
+            return NodeState::Runs;
+        };
+        let keys = step_keys(&combined.jobs[&inst.job], inst, digest);
+        let cached = keys.iter().filter(|k| is_cached(store, k)).count();
+        match cached {
+            0 => NodeState::Runs,
+            n if n == keys.len() => NodeState::Cached,
+            _ => NodeState::PartlyCached,
+        }
+    };
+    match opts.format.as_str() {
+        "dot" => print!("{}", graph::dot(&plan, state)),
+        "json" => println!(
+            "{}",
+            serde_json::to_string_pretty(&serde_json::json!({
+                "nodes": plan.instances().map(|i| serde_json::json!({
+                    "id": i.id,
+                    "job": i.job,
+                    "matrix": i.matrix,
+                    "level": plan.levels.iter().position(|l| l.iter().any(|x| x.id == i.id)).map(|n| n + 1),
+                    "cache": match state(&i.id) { NodeState::Cached => "cached", NodeState::PartlyCached => "partly_cached", NodeState::Runs => "runs" },
+                })).collect::<Vec<_>>(),
+                "edges": plan.instances().flat_map(|i| i.needs.iter().map(move |n| serde_json::json!({ "from": n, "to": i.id }))).collect::<Vec<_>>(),
+                "skipped": plan.skipped,
+                "scheduled": plan.scheduled,
+                "problems": plan.problems,
+            }))?
+        ),
+        _ => print!("{}", graph::mermaid(&plan, state)),
     }
     Ok(())
 }

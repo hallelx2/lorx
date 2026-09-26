@@ -17,17 +17,24 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 /// Bump when what goes into a key changes, so old entries stop matching.
-const KEY_VERSION: &str = "lorx-step-key/1";
+const KEY_VERSION: &str = "lorx-step-key/2";
 
-/// Everything that decides a step's outcome.
+/// Environment variables Lorx sets that describe where a step runs, not what it does: left out
+/// of keys, so the same step in two jobs or workflows is the same step.
+pub const METADATA_ENV: &[&str] = &["LORX_JOB", "LORX_WORKFLOW"];
+
+/// Everything that decides a step's outcome. Not the job's name or the step's place: the same
+/// commands on the same inputs are the same work wherever they are written, and share results.
 #[derive(Debug, Clone)]
 pub struct StepInputs<'a> {
-    pub job: &'a str,
-    pub step: usize,
+    /// The key of the step before it in its job (empty for a job's first step): a step often
+    /// depends on what the ones before it left in the workspace (`cargo test` after `cargo
+    /// build`), so a step is only the same step after the same steps.
+    pub previous: &'a str,
     pub command: &'a str,
+    /// The matrix values reach a step as `MATRIX_*` variables, so they are here too.
     pub env: &'a BTreeMap<String, String>,
     pub image: Option<&'a str>,
-    pub matrix: &'a BTreeMap<String, String>,
     /// [`files_digest`] of the files it reads.
     pub files: &'a str,
 }
@@ -42,16 +49,14 @@ pub fn step_key(i: &StepInputs<'_>) -> String {
         h.update(value.as_bytes());
     };
     field("v", KEY_VERSION);
-    field("job", i.job);
-    field("step", &i.step.to_string());
+    field("previous", i.previous);
     field("command", i.command);
     for (k, v) in i.env {
-        field("env", &format!("{k}={v}"));
+        if !METADATA_ENV.contains(&k.as_str()) {
+            field("env", &format!("{k}={v}"));
+        }
     }
     field("image", i.image.unwrap_or(""));
-    for (k, v) in i.matrix {
-        field("matrix", &format!("{k}={v}"));
-    }
     field("files", i.files);
     hex::encode(h.finalize())
 }
@@ -187,44 +192,44 @@ impl Store {
 mod tests {
     use super::*;
 
-    fn inputs<'a>(
-        command: &'a str,
-        env: &'a BTreeMap<String, String>,
-        m: &'a BTreeMap<String, String>,
-        files: &'a str,
-    ) -> StepInputs<'a> {
-        StepInputs {
-            job: "test",
-            step: 0,
+    fn key(previous: &str, command: &str, env: &BTreeMap<String, String>, files: &str) -> String {
+        step_key(&StepInputs {
+            previous,
             command,
             env,
             image: None,
-            matrix: m,
             files,
-        }
+        })
     }
 
     #[test]
     fn a_key_changes_with_anything_that_decides_the_outcome() {
         let e = BTreeMap::new();
-        let m = BTreeMap::new();
-        let base = step_key(&inputs("cargo test", &e, &m, "abc"));
-        assert_eq!(
-            base,
-            step_key(&inputs("cargo test", &e, &m, "abc")),
-            "stable"
-        );
-        assert_ne!(base, step_key(&inputs("cargo test -q", &e, &m, "abc")));
-        assert_ne!(base, step_key(&inputs("cargo test", &e, &m, "abd")));
-        let e2 = BTreeMap::from([("RUST_LOG".to_owned(), "debug".to_owned())]);
-        assert_ne!(base, step_key(&inputs("cargo test", &e2, &m, "abc")));
-        let m2 = BTreeMap::from([("os".to_owned(), "linux".to_owned())]);
-        assert_ne!(base, step_key(&inputs("cargo test", &e, &m2, "abc")));
-        // Fields cannot run together: "ab"+"c" is not "a"+"bc".
+        let base = key("", "cargo test", &e, "abc");
+        assert_eq!(base, key("", "cargo test", &e, "abc"), "stable");
+        assert_ne!(base, key("", "cargo test -q", &e, "abc"));
+        assert_ne!(base, key("", "cargo test", &e, "abd"));
         assert_ne!(
-            step_key(&inputs("ab", &e, &m, "c")),
-            step_key(&inputs("a", &e, &m, "bc"))
+            base,
+            key("k1", "cargo test", &e, "abc"),
+            "after different steps"
         );
+        let e2 = BTreeMap::from([("RUST_LOG".to_owned(), "debug".to_owned())]);
+        assert_ne!(base, key("", "cargo test", &e2, "abc"));
+        let m = BTreeMap::from([("MATRIX_OS".to_owned(), "linux".to_owned())]);
+        assert_ne!(base, key("", "cargo test", &m, "abc"));
+        // Fields cannot run together: "ab"+"c" is not "a"+"bc".
+        assert_ne!(key("", "ab", &e, "c"), key("", "a", &e, "bc"));
+    }
+
+    #[test]
+    fn the_same_step_in_another_job_is_the_same_step() {
+        let a = BTreeMap::from([("LORX_JOB".to_owned(), "lint".to_owned())]);
+        let b = BTreeMap::from([
+            ("LORX_JOB".to_owned(), "test".to_owned()),
+            ("LORX_WORKFLOW".to_owned(), "nightly".to_owned()),
+        ]);
+        assert_eq!(key("", "npm ci", &a, "f"), key("", "npm ci", &b, "f"));
     }
 
     #[test]

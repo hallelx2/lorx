@@ -434,14 +434,17 @@ impl Store {
             .map(run))
     }
 
-    /// The run an event already started, if any (events are delivered at least once).
-    pub async fn run_for_event(&self, repo_id: &str, event_id: &str) -> Result<Option<Run>, Error> {
+    /// The runs an event already started, one per workflow (events are delivered at least
+    /// once).
+    pub async fn runs_for_event(&self, repo_id: &str, event_id: &str) -> Result<Vec<Run>, Error> {
         Ok(runs::Entity::find()
             .filter(runs::Column::RepoId.eq(repo_id))
             .filter(runs::Column::TriggerDetail.contains(format!("\"event\":\"{event_id}\"")))
-            .one(&self.db)
+            .all(&self.db)
             .await?
-            .map(run))
+            .into_iter()
+            .map(run)
+            .collect())
     }
 
     pub async fn run_by_id(&self, id: &str) -> Result<Option<Run>, Error> {

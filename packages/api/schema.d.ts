@@ -1698,8 +1698,8 @@ export interface paths {
         };
         put?: never;
         /**
-         * Runs `.lorx/ci.yml` as it is at a ref, now: every job a push runs, or the jobs named and
-         *     what they need.
+         * Runs the workflows as they are at a ref, now: every job a push runs, in every workflow (or
+         *     the one named), or the jobs named and what they need. One run per workflow.
          */
         post: {
             parameters: {
@@ -1722,7 +1722,7 @@ export interface paths {
                         [name: string]: unknown;
                     };
                     content: {
-                        "application/json": components["schemas"]["RunDetail"];
+                        "application/json": components["schemas"]["StartedRuns"];
                     };
                 };
                 404: {
@@ -1733,7 +1733,7 @@ export interface paths {
                         "application/json": components["schemas"]["ErrorBody"];
                     };
                 };
-                /** @description `no_workflow`, or a job that is not in it */
+                /** @description `no_workflow`, `nothing_to_run`, or a job or workflow that is not there */
                 422: {
                     headers: {
                         [name: string]: unknown;
@@ -3354,10 +3354,15 @@ export interface components {
             verdict: string;
         };
         NewRunRequest: {
-            /** @description Jobs to run, with what they need (default: every job a push runs). */
+            /**
+             * @description Jobs to run, with what they need: `job`, or `workflow:job` (default: every job a push
+             *     runs).
+             */
             jobs?: string[];
             /** @description A branch, tag or commit (default: the default branch). */
             ref?: string | null;
+            /** @description Only this workflow (`.lorx/actions/<name>.yml`). */
+            workflow?: string | null;
         };
         NewTokenRequest: {
             /**
@@ -3694,6 +3699,10 @@ export interface components {
             /** @description Required for a team account. */
             team_name?: string | null;
             username: string;
+        };
+        StartedRuns: {
+            /** @description One run per workflow started. */
+            items: components["schemas"]["RunDetail"][];
         };
         StepOut: {
             name: string;

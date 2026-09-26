@@ -30,21 +30,97 @@ pub fn is_cached(store: &Store, key: &str) -> bool {
 /// [`cache::files_digest`]).
 pub fn step_keys(job: &Job, inst: &Instance, digest: &str) -> Vec<String> {
     let env = job_env(job, inst);
+    let mut previous = String::new();
     job.steps
         .iter()
-        .enumerate()
-        .map(|(n, step)| {
-            cache::step_key(&cache::StepInputs {
-                job: &job.name,
-                step: n,
+        .map(|step| {
+            previous = cache::step_key(&cache::StepInputs {
+                previous: &previous,
                 command: &step.run,
                 env: &env,
                 image: job.image.as_deref(),
-                matrix: &inst.matrix,
                 files: digest,
-            })
+            });
+            previous.clone()
         })
         .collect()
+}
+
+/// Steps running now, by key: a job reaching a step another job is already running waits for
+/// it and takes its result, instead of doing the same work twice at once.
+#[derive(Default)]
+struct Flights {
+    running: std::sync::Mutex<BTreeMap<String, std::sync::Arc<Flight>>>,
+}
+
+#[derive(Default)]
+struct Flight {
+    done: std::sync::Mutex<bool>,
+    wake: std::sync::Condvar,
+}
+
+/// Lands a flight when dropped.
+struct Landing<'a> {
+    flights: &'a Flights,
+    key: Option<String>,
+}
+
+impl Drop for Landing<'_> {
+    fn drop(&mut self) {
+        if let Some(k) = &self.key {
+            self.flights.land(k);
+        }
+    }
+}
+
+enum Turn {
+    /// Nobody else is running it: run it, then call [`Flights::land`].
+    Mine,
+    /// Another job ran it while this one waited.
+    Waited,
+    /// The job's own deadline came while it waited.
+    OutOfTime,
+}
+
+impl Flights {
+    /// Claims `key`, or waits (until `deadline`, if any) for the job running it.
+    fn take_off(&self, key: &str, deadline: Option<Instant>) -> Turn {
+        let flight = {
+            let mut running = self.running.lock().expect("never poisoned");
+            match running.get(key) {
+                Some(f) => f.clone(),
+                None => {
+                    running.insert(key.to_owned(), std::sync::Arc::new(Flight::default()));
+                    return Turn::Mine;
+                }
+            }
+        };
+        let mut done = flight.done.lock().expect("never poisoned");
+        while !*done {
+            match deadline {
+                Some(d) => {
+                    let left = d.saturating_duration_since(Instant::now());
+                    if left.is_zero() {
+                        return Turn::OutOfTime;
+                    }
+                    done = flight
+                        .wake
+                        .wait_timeout(done, left)
+                        .expect("never poisoned")
+                        .0;
+                }
+                None => done = flight.wake.wait(done).expect("never poisoned"),
+            }
+        }
+        Turn::Waited
+    }
+
+    fn land(&self, key: &str) {
+        if let Some(f) = self.running.lock().expect("never poisoned").remove(key) {
+            *f.done.lock().expect("never poisoned") = true;
+            f.wake.notify_all();
+        }
+    }
 }
 
 /// How a step went.
@@ -166,6 +242,7 @@ impl LocalRunner {
     /// Runs `plan` (made from `workflow`), telling `events` as it goes.
     pub fn run(&self, workflow: &Workflow, plan: &Plan, events: &mpsc::Sender<Event>) -> Report {
         let started = Instant::now();
+        let flights = &Flights::default();
         let mut results: Vec<JobResult> = Vec::new();
         let mut failed = false;
         // What every step reads, for its cache key: the whole checkout (a job's `paths` say when
@@ -175,29 +252,33 @@ impl LocalRunner {
             .cache
             .as_ref()
             .map(|_| cache::files_digest(&self.root, None).map_err(|e| e.to_string()));
+        // Jobs that did not pass: what needs them does not run. Only what needs them: jobs of
+        // another workflow (or with no link to a failure) run on, as they would on the server.
+        let mut not_passed: std::collections::BTreeSet<String> = Default::default();
         for level in &plan.levels {
-            if failed {
-                for inst in level {
-                    let r = JobResult {
-                        id: inst.id.clone(),
-                        outcome: JobOutcome::NotRun,
-                        steps: Vec::new(),
-                        seconds: 0.0,
-                        error: None,
-                    };
-                    let _ = events.send(Event::JobFinished { result: r.clone() });
-                    results.push(r);
-                }
-                continue;
+            let (blocked, ready): (Vec<&Instance>, Vec<&Instance>) = level
+                .iter()
+                .partition(|inst| inst.needs.iter().any(|n| not_passed.contains(n)));
+            for inst in blocked {
+                let r = JobResult {
+                    id: inst.id.clone(),
+                    outcome: JobOutcome::NotRun,
+                    steps: Vec::new(),
+                    seconds: 0.0,
+                    error: Some("a job it needs did not pass".to_owned()),
+                };
+                not_passed.insert(inst.id.clone());
+                let _ = events.send(Event::JobFinished { result: r.clone() });
+                results.push(r);
             }
             let level_results: Vec<JobResult> = std::thread::scope(|s| {
-                let handles: Vec<_> = level
+                let handles: Vec<_> = ready
                     .iter()
                     .map(|inst| {
                         let job = &workflow.jobs[&inst.job];
                         let digest = digest.clone();
                         let tx = events.clone();
-                        s.spawn(move || self.run_job(job, inst, digest, &tx))
+                        s.spawn(move || self.run_job(job, inst, digest, &tx, flights))
                     })
                     .collect();
                 handles
@@ -213,6 +294,7 @@ impl LocalRunner {
             results.extend(level_results);
             if !failures.is_empty() {
                 failed = true;
+                not_passed.extend(failures.iter().cloned());
                 let _ = events.send(Event::Stopping { failed: failures });
             }
         }
@@ -229,6 +311,7 @@ impl LocalRunner {
         inst: &Instance,
         digest: Option<Result<String, String>>,
         events: &mpsc::Sender<Event>,
+        flights: &Flights,
     ) -> JobResult {
         let started = Instant::now();
         let _ = events.send(Event::JobStarted {
@@ -272,27 +355,80 @@ impl LocalRunner {
         let mut steps = Vec::new();
         let mut broken = false;
         let mut all_cached = true;
-        for (n, step) in job.steps.iter().enumerate() {
+        let mut previous = String::new();
+        for step in &job.steps {
             // No key without a cache: nothing is looked up or remembered.
             let key = digest
                 .as_deref()
                 .map(|files| {
                     cache::step_key(&cache::StepInputs {
-                        job: &job.name,
-                        step: n,
+                        previous: &previous,
                         command: &step.run,
                         env: &env,
                         image: job.image.as_deref(),
-                        matrix: &inst.matrix,
                         files,
                     })
                 })
                 .unwrap_or_default();
+            previous = key.clone();
+            // The same step running in another job right now: wait for it, then take its
+            // result from the cache below.
             if broken {
                 steps.push(StepResult {
                     name: step.name.clone(),
                     key,
                     outcome: StepOutcome::NotRun,
+                });
+                continue;
+            }
+            // The same step running in another job right now: wait for it, and take its result
+            // if it passed; if it did not, claim it and run it here. Only the job that claimed a
+            // step lands it.
+            let shareable = !key.is_empty() && self.reuse && self.cache.is_some();
+            let mut claimed = false;
+            let mut out_of_time = false;
+            while shareable {
+                match flights.take_off(&key, deadline) {
+                    Turn::Mine => {
+                        claimed = true;
+                        break;
+                    }
+                    Turn::OutOfTime => {
+                        out_of_time = true;
+                        break;
+                    }
+                    Turn::Waited => {
+                        let _ = events.send(Event::Line {
+                            id: inst.id.clone(),
+                            line: format!(
+                                "(waited for the same step running in another job: {})",
+                                step.name
+                            ),
+                        });
+                        if self
+                            .cache
+                            .as_ref()
+                            .is_some_and(|c| c.passed(&key).is_some())
+                        {
+                            break;
+                        }
+                    }
+                }
+            }
+            // Lands when this step is done with, waking any job waiting on it.
+            let _landing = Landing {
+                flights,
+                key: claimed.then(|| key.clone()),
+            };
+            if out_of_time {
+                all_cached = false;
+                broken = true;
+                steps.push(StepResult {
+                    name: step.name.clone(),
+                    key,
+                    outcome: StepOutcome::TimedOut {
+                        seconds: started.elapsed().as_secs_f64(),
+                    },
                 });
                 continue;
             }
@@ -523,6 +659,10 @@ fn job_env(job: &Job, inst: &Instance) -> BTreeMap<String, String> {
     env.insert("CI".to_owned(), "true".to_owned());
     env.insert("LORX".to_owned(), "true".to_owned());
     env.insert("LORX_JOB".to_owned(), inst.id.clone());
+    // In a plan of several workflows a job is `workflow:job`.
+    if let Some((workflow, _)) = inst.job.split_once(crate::workflows::SEP) {
+        env.insert("LORX_WORKFLOW".to_owned(), workflow.to_owned());
+    }
     for (axis, value) in &inst.matrix {
         let name: String = axis
             .chars()

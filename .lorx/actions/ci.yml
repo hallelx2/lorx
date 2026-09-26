@@ -1,4 +1,5 @@
 # Lorx's own CI, run by Lorx's engine: `bit run` here, the runners on pushes (HAL-1506).
+# Every .lorx/actions/*.yml is a workflow; this one is `ci`.
 # Top-level keys are jobs; a bare string is a run.
 
 fmt: cargo fmt --all --check

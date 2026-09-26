@@ -247,13 +247,22 @@ pub struct NewRunRequest {
     /// A branch, tag or commit (default: the default branch).
     #[serde(rename = "ref")]
     pub r#ref: Option<String>,
-    /// Jobs to run, with what they need (default: every job a push runs).
+    /// Only this workflow (`.lorx/actions/<name>.yml`).
+    pub workflow: Option<String>,
+    /// Jobs to run, with what they need: `job`, or `workflow:job` (default: every job a push
+    /// runs).
     #[serde(default)]
     pub jobs: Vec<String>,
 }
 
-/// Runs `.lorx/ci.yml` as it is at a ref, now: every job a push runs, or the jobs named and
-/// what they need.
+#[derive(Serialize, ToSchema)]
+pub struct StartedRuns {
+    /// One run per workflow started.
+    pub items: Vec<RunDetail>,
+}
+
+/// Runs the workflows as they are at a ref, now: every job a push runs, in every workflow (or
+/// the one named), or the jobs named and what they need. One run per workflow.
 #[utoipa::path(
     post,
     path = "/repos/{owner}/{repo}/runs",
@@ -261,9 +270,9 @@ pub struct NewRunRequest {
     params(("owner" = String, Path), ("repo" = String, Path)),
     request_body = NewRunRequest,
     responses(
-        (status = 201, body = RunDetail),
+        (status = 201, body = StartedRuns),
         (status = 404, body = ErrorBody),
-        (status = 422, description = "`no_workflow`, or a job that is not in it", body = ErrorBody)
+        (status = 422, description = "`no_workflow`, `nothing_to_run`, or a job or workflow that is not there", body = ErrorBody)
     )
 )]
 pub async fn create(
@@ -271,7 +280,7 @@ pub async fn create(
     principal: Principal,
     Path((owner, name)): Path<(String, String)>,
     Json(req): Json<NewRunRequest>,
-) -> ApiResult<(StatusCode, Json<RunDetail>)> {
+) -> ApiResult<(StatusCode, Json<StartedRuns>)> {
     let repo = load(&state, &principal, &owner, &name, Action::Write(Area::Runs)).await?;
     let actor = principal.user().map(|u| u.id.clone());
     let dir = state.data.repo(&repo.id);
@@ -287,40 +296,91 @@ pub async fn create(
         .await
         .ok()
         .map(|_| at.clone());
-    let trigger = if req.jobs.is_empty() {
-        Trigger::Push {
-            branch: branch.clone().unwrap_or_default(),
-            changed: None,
-        }
-    } else {
-        Trigger::Manual {
-            jobs: req.jobs.clone(),
-            branch: branch.clone().unwrap_or_default(),
-        }
-    };
-    // Named jobs must exist.
-    if !req.jobs.is_empty()
-        && let Some(text) = crate::git::file_at(&dir, &commit, actions::WORKFLOW_FILE)
-            .await
-            .map_err(ApiError::internal)?
+    let set = actions::workflows_at(&dir, &commit)
+        .await
+        .map_err(ApiError::internal)?;
+    if set.is_empty() {
+        return Err(ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "no_workflow",
+            format!(
+                "There are no workflows in {}/ at {at}.",
+                lorx_actions::workflows::DIR
+            ),
+        ));
+    }
+    if let Some(w) = &req.workflow
+        && set.get(w).is_none()
     {
-        let parsed = lorx_actions::parse(&text);
-        if let Some(missing) = req
-            .jobs
-            .iter()
-            .find(|j| !parsed.workflow.jobs.contains_key(*j))
-        {
-            return Err(ApiError::field(
-                "jobs",
-                &format!(
-                    "There is no job “{missing}” in {} at {at}.",
-                    actions::WORKFLOW_FILE
-                ),
-            ));
+        return Err(ApiError::field(
+            "workflow",
+            &format!("There is no workflow “{w}” at {at}."),
+        ));
+    }
+    // Each named job, as (workflow, job): `workflow:job`, or a job only one workflow has.
+    let mut wanted: std::collections::BTreeMap<String, Vec<String>> = Default::default();
+    for asked in &req.jobs {
+        let (wf, job) = match (
+            asked.split_once(lorx_actions::workflows::SEP),
+            &req.workflow,
+        ) {
+            (Some((wf, _)), Some(only)) if wf != only => {
+                return Err(ApiError::field(
+                    "jobs",
+                    &format!("“{asked}” is not in the workflow “{only}” that was asked for."),
+                ));
+            }
+            (Some((wf, job)), _) => (wf.to_owned(), job.to_owned()),
+            (None, Some(wf)) => (wf.clone(), asked.clone()),
+            (None, None) => {
+                let having: Vec<&str> = set
+                    .workflows
+                    .iter()
+                    .filter(|w| w.parsed.workflow.jobs.contains_key(asked))
+                    .map(|w| w.name.as_str())
+                    .collect();
+                match having.as_slice() {
+                    [one] => ((*one).to_owned(), asked.clone()),
+                    [] => {
+                        return Err(ApiError::field(
+                            "jobs",
+                            &format!("There is no job “{asked}” in any workflow at {at}."),
+                        ));
+                    }
+                    many => {
+                        return Err(ApiError::field(
+                            "jobs",
+                            &format!(
+                                "“{asked}” is a job in {}: say which, like {}:{asked}.",
+                                many.join(" and "),
+                                many[0]
+                            ),
+                        ));
+                    }
+                }
+            }
+        };
+        match set.get(&wf) {
+            Some(w) if w.parsed.workflow.jobs.contains_key(&job) => {
+                wanted.entry(wf).or_default().push(job)
+            }
+            Some(w) => {
+                return Err(ApiError::field(
+                    "jobs",
+                    &format!("There is no job “{job}” in {}.", w.path),
+                ));
+            }
+            None => {
+                return Err(ApiError::field(
+                    "jobs",
+                    &format!("There is no workflow “{wf}” at {at}."),
+                ));
+            }
         }
     }
-    let detail_json = serde_json::json!({ "ref": at, "jobs": req.jobs });
-    match actions::start(
+    let branch_name = branch.clone().unwrap_or_default();
+    let detail_json = serde_json::json!({ "ref": at, "workflow": req.workflow, "jobs": req.jobs });
+    let started = actions::start(
         &state,
         &repo,
         &commit,
@@ -328,21 +388,52 @@ pub async fn create(
         "manual",
         detail_json,
         actor,
-        trigger,
+        |w| {
+            if req.jobs.is_empty() {
+                match &req.workflow {
+                    // A workflow asked for by name runs whole, scheduled jobs included.
+                    Some(name) if name == &w.name => Some(Trigger::Manual {
+                        jobs: w.parsed.workflow.jobs.keys().cloned().collect(),
+                        branch: branch_name.clone(),
+                    }),
+                    Some(_) => None,
+                    // Everything: what a push that changed everything would run.
+                    None => Some(Trigger::Push {
+                        branch: branch_name.clone(),
+                        changed: None,
+                    }),
+                }
+            } else {
+                wanted.get(&w.name).map(|jobs| Trigger::Manual {
+                    jobs: jobs.clone(),
+                    branch: branch_name.clone(),
+                })
+            }
+        },
+        &[],
     )
     .await
-    .map_err(ApiError::internal)?
-    {
-        Started::Run(r) => Ok((StatusCode::CREATED, Json(detail(&state, *r).await?))),
+    .map_err(ApiError::internal)?;
+    match started {
+        Started::Runs(runs) => {
+            let mut items = Vec::new();
+            for r in runs {
+                items.push(detail(&state, r).await?);
+            }
+            Ok((StatusCode::CREATED, Json(StartedRuns { items })))
+        }
         Started::NoWorkflow => Err(ApiError::new(
             StatusCode::UNPROCESSABLE_ENTITY,
             "no_workflow",
-            format!("There is no {} at {at}.", actions::WORKFLOW_FILE),
+            format!(
+                "There are no workflows in {}/ at {at}.",
+                lorx_actions::workflows::DIR
+            ),
         )),
         Started::NothingToRun => Err(ApiError::new(
             StatusCode::UNPROCESSABLE_ENTITY,
             "nothing_to_run",
-            "Nothing in the workflow runs for that: every job was left out.",
+            "Nothing in the workflows runs for that: every job was left out.",
         )),
     }
 }
