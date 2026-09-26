@@ -1,0 +1,19 @@
+# One file. Top-level keys are jobs; a bare string is a run.
+fmt: cargo fmt --all --check
+clippy: cargo clippy --workspace -- -D warnings
+
+test:
+  needs: [fmt]
+  matrix:
+    os: [linux, macos]
+  run: cargo test --workspace
+
+build-bit:
+  needs: [clippy, test]
+  paths: [crates/bit/**, crates/lorx-core/**]
+  run: cargo build -p bit --release
+  artifacts: [target/release/bit]
+
+nightly:
+  on: schedule 0 3 * * *
+  run: cargo test --workspace --all-features && cargo audit
