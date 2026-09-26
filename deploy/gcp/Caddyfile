@@ -27,6 +27,28 @@ api.lorx.space, git.lorx.space, git.lorx.hallelx2.com, api.lorx.hallelx2.com {
 		not header_regexp X-Forwarded-For ^[0-9A-Fa-f.:]+$
 	}
 
+	# bit's release archives (HAL-1585), put there by deploy/gcp/publish-bit.sh and fetched by
+	# https://lorx.space/install.sh and install.ps1. Plain public files: no listing, and a
+	# missing one is a 404 here rather than a question for lorx serve. `latest` changes with each
+	# release; a versioned archive never does.
+	handle_path /dl/* {
+		root * /var/lib/lorx-dl
+		# Caching only what exists: a version asked for before it is published must not be
+		# remembered as missing.
+		@latest {
+			path /bit/latest
+			file
+		}
+		@archive {
+			path /bit/v*
+			file
+		}
+		header @latest Cache-Control "public, max-age=60"
+		header @archive Cache-Control "public, max-age=31536000, immutable"
+		header Access-Control-Allow-Origin *
+		file_server
+	}
+
 	handle @web {
 		reverse_proxy 127.0.0.1:4040 {
 			header_up X-Forwarded-For {http.request.header.X-Forwarded-For}

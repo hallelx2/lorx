@@ -243,7 +243,12 @@
   "t": "Install the bit CLI",
   "b": [
    "bit is a single static binary written in Rust. It needs git 2.x on your machine.",
-   "cargo install --git https://github.com/hallelx2/lorx bit",
+   [
+    "Linux and macOS: curl -fsSL https://lorx.space/install.sh | sh",
+    "Windows, in PowerShell: irm https://lorx.space/install.ps1 | iex",
+    "From source, in a checkout of Lorx: cargo install --locked --path crates/bit"
+   ],
+   "Each installer checks the download against the release's SHA256SUMS. Then sign in with bit auth login.",
    "Anything bit does not recognise is passed to git, so bit status runs git status."
   ]
  },

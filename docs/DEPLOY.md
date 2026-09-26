@@ -140,3 +140,16 @@ git, bit ──> lorx-relay.halleluyaholudele.workers.dev (Worker, deploy/relay)
 ## Later
 
 When the credits run out, or the load needs it: one small VPS (Hetzner CX22-class, 2 vCPU / 4 GB, SSD) is the cheapest home. The same scripts carry over, with `infra.sh` replaced. Postgres goes on the same box once one machine's SQLite is the limit, and nightly dumps and repository snapshots go to Cloudflare R2.
+
+## Releasing bit (HAL-1585)
+
+The one-line installers (`https://lorx.space/install.sh` and `install.ps1`, served by Vercel from `apps/site/public`) download from `https://git.lorx.space/dl/bit`. Caddy serves that path from `/var/lib/lorx-dl` on the VM (see the `handle_path /dl/*` block in `deploy/gcp/Caddyfile`), so the files are public even while the GitHub repository is private.
+
+1. Bump `version` in `crates/bit/Cargo.toml`, merge the change, then tag the merge commit `bit-v<version>` and push the tag.
+2. `.github/workflows/release-bit.yml` builds Linux (static musl) and macOS on x86_64 and arm64, and Windows on x64 and arm64. It runs both installers against those archives on Linux, macOS and Windows, then attaches the archives and `SHA256SUMS` to a GitHub release.
+3. `deploy/gcp/publish-bit.sh bit-v<version>` downloads that release with `gh` and checks it against `SHA256SUMS`. It then copies the files over IAP, checks them again on the VM, and moves `bit/latest` to the new version. It refuses to overwrite a version that's already published, because anyone who fetched an archive keeps it cached as immutable.
+
+`publish-bit.sh --dir <dir> <version>` publishes archives built elsewhere, provided the directory holds a `SHA256SUMS`. `deploy/build-bit.sh` produces exactly that on your own machine, in Docker, for when Actions can't run (HAL-1595).
+- **Linux and macOS** come from `cargo-zigbuild`. Its image carries the macOS SDK, and the arm64 macOS binary is ad-hoc signed, as Apple Silicon requires.
+- **Windows (MSVC)** comes from `cargo-xwin`.
+- **Checks:** the script runs the Linux build on Alpine and on Debian before writing `SHA256SUMS`.

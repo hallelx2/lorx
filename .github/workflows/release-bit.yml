@@ -1,0 +1,198 @@
+# Builds bit for every platform the installers serve, on a tag `bit-v<version>` (the version in
+# crates/bit/Cargo.toml), and attaches the archives and SHA256SUMS to a GitHub release.
+# deploy/gcp/publish-bit.sh then copies that release to https://git.lorx.space/dl/bit, where
+# https://lorx.space/install.sh and install.ps1 download from.
+name: release-bit
+
+on:
+  push:
+    tags: ["bit-v*"]
+  # A change to the installers or to this workflow builds and tests everything, without releasing.
+  pull_request:
+    paths:
+      - apps/site/public/install.sh
+      - apps/site/public/install.ps1
+      - .github/workflows/release-bit.yml
+      - crates/bit/Cargo.toml
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "An existing bit-v<version> tag to (re)build"
+        required: true
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.v.outputs.tag }}
+      version: ${{ steps.v.outputs.version }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+      - id: v
+        name: the tag names the version bit reports
+        env:
+          EVENT: ${{ github.event_name }}
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          crate="$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "bit") | .version')"
+          if [ "$EVENT" = pull_request ]; then
+            # A trial run: build what the PR has, at its own commit.
+            echo "tag=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+            echo "version=$crate" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          tag="$TAG"
+          version="${tag#bit-v}"
+          if [ "$version" != "$crate" ]; then
+            echo "::error::tag $tag says $version, crates/bit/Cargo.toml says $crate"
+            exit 1
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: version
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: x86_64-unknown-linux-musl, os: ubuntu-24.04, archive: tar.gz }
+          - { target: aarch64-unknown-linux-musl, os: ubuntu-24.04-arm, archive: tar.gz }
+          - { target: x86_64-apple-darwin, os: macos-15-intel, archive: tar.gz }
+          - { target: aarch64-apple-darwin, os: macos-15, archive: tar.gz }
+          - { target: x86_64-pc-windows-msvc, os: windows-2025, archive: zip }
+          - { target: aarch64-pc-windows-msvc, os: windows-11-arm, archive: zip }
+    runs-on: ${{ matrix.os }}
+    env:
+      NAME: bit-${{ needs.version.outputs.version }}-${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.version.outputs.tag }}
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release-${{ matrix.target }}
+      - name: musl toolchain
+        if: contains(matrix.target, 'musl')
+        run: sudo apt-get update && sudo apt-get install -y musl-tools cmake
+      - name: build
+        shell: bash
+        run: cargo build --release --locked -p bit --target ${{ matrix.target }}
+      - name: the binary runs
+        shell: bash
+        run: |
+          bin="target/${{ matrix.target }}/release/bit"
+          [ -f "$bin.exe" ] && bin="$bin.exe"
+          "$bin" --version | grep -F "${{ needs.version.outputs.version }}"
+      - name: package
+        shell: bash
+        run: |
+          mkdir -p dist
+          cd "target/${{ matrix.target }}/release"
+          if [ "${{ matrix.archive }}" = zip ]; then
+            7z a -tzip "$GITHUB_WORKSPACE/dist/$NAME.zip" bit.exe
+          else
+            tar -czf "$GITHUB_WORKSPACE/dist/$NAME.tar.gz" bit
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.NAME }}
+          path: dist/*
+          if-no-files-found: error
+
+  # The installers as users run them, on each platform, against these very archives served
+  # from a local mirror laid out like https://git.lorx.space/dl/bit. Nothing is released unless
+  # every one installs a bit that runs.
+  installers:
+    needs: [version, build]
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15, windows-2025]
+    runs-on: ${{ matrix.os }}
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.version.outputs.tag }}
+          sparse-checkout: apps/site/public
+      - uses: actions/download-artifact@v4
+        with:
+          path: mirror/bit/v${{ needs.version.outputs.version }}
+          merge-multiple: true
+      - name: a mirror of the release
+        shell: bash
+        run: |
+          cd "mirror/bit/v$VERSION"
+          if command -v sha256sum >/dev/null; then sha256sum * > SHA256SUMS; else shasum -a 256 * > SHA256SUMS; fi
+          echo "$VERSION" > ../latest
+          cd "$GITHUB_WORKSPACE/mirror"
+          nohup python3 -m http.server 4080 >/dev/null 2>&1 &
+          for i in $(seq 1 20); do curl -fsS -o /dev/null http://127.0.0.1:4080/bit/latest && exit 0; sleep 1; done
+          exit 1
+      - name: install.sh
+        if: runner.os != 'Windows'
+        env:
+          BIT_DOWNLOAD_URL: http://127.0.0.1:4080/bit
+          BIT_INSTALL_DIR: ${{ runner.temp }}/bin
+        run: |
+          sh apps/site/public/install.sh
+          "$BIT_INSTALL_DIR/bit" --version | grep -F "$VERSION"
+          "$BIT_INSTALL_DIR/bit" --help >/dev/null
+          # A second run replaces it in place.
+          sh apps/site/public/install.sh
+          "$BIT_INSTALL_DIR/bit" --version | grep -F "$VERSION"
+      - name: install.ps1
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          BIT_DOWNLOAD_URL: http://127.0.0.1:4080/bit
+        run: |
+          # A user PATH entry written with a variable must stay a variable.
+          $key = Get-Item 'HKCU:\Environment'
+          $before = [string]$key.GetValue('Path', '', 'DoNotExpandEnvironmentNames')
+          Set-ItemProperty 'HKCU:\Environment' -Name Path -Value (@($before, '%USERPROFILE%\bit-path-probe') -join ';').Trim(';') -Type ExpandString
+          Get-Content -Raw apps/site/public/install.ps1 | Invoke-Expression
+          $after = [string](Get-Item 'HKCU:\Environment').GetValue('Path', '', 'DoNotExpandEnvironmentNames')
+          if ($after -notlike '*%USERPROFILE%\bit-path-probe*') { throw "the installer expanded the user PATH: $after" }
+          $bit = Join-Path $env:LOCALAPPDATA 'Programs\bit\bit.exe'
+          $v = & $bit --version
+          if ($v -notmatch [regex]::Escape($env:VERSION)) { throw "installed bit says $v" }
+          $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
+          if (($userPath -split ';') -notcontains (Split-Path $bit)) { throw 'not added to the user PATH' }
+          Get-Content -Raw apps/site/public/install.ps1 | Invoke-Expression
+
+  release:
+    needs: [version, build, installers]
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: checksums
+        run: cd dist && sha256sum * > SHA256SUMS && cat SHA256SUMS
+      - name: GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.version.outputs.tag }}
+        run: |
+          if gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber -R "$GITHUB_REPOSITORY"
+          else
+            gh release create "$TAG" dist/* -R "$GITHUB_REPOSITORY" --title "bit ${{ needs.version.outputs.version }}" \
+              --notes "Install: \`curl -fsSL https://lorx.space/install.sh | sh\` (Linux, macOS) or \`irm https://lorx.space/install.ps1 | iex\` (Windows)."
+          fi

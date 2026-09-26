@@ -208,8 +208,8 @@ export function LiveDashboardView({
             <b>{"Work from the terminal"}</b>
             <p>{"bit is git with Lorx built in. Run CI and review before you push."}</p>
             <div className="cmdline">
-              <span>{"cargo install --git https://github.com/hallelx2/lorx bit"}</span>
-              <button data-copy="cargo install --git https://github.com/hallelx2/lorx bit" aria-label="Copy install command">
+              <span>{"curl -fsSL https://lorx.space/install.sh | sh"}</span>
+              <button data-copy="curl -fsSL https://lorx.space/install.sh | sh" aria-label="Copy install command">
                 <svg>
                   <use href="#d-copy"></use>
                 </svg>
