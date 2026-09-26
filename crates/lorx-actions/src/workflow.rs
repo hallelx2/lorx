@@ -160,30 +160,17 @@ pub fn parse(text: &str) -> Parsed {
     let mut cx = Ctx {
         problems: Vec::new(),
     };
-    // Tabs first: YAML refuses them, and the editor says so plainly.
-    for (i, line) in text.lines().enumerate() {
-        if let Some(col) = line.find('\t') {
-            let indent = line[..col].trim().is_empty();
-            if indent {
-                cx.err(
-                    Pos {
-                        line: i + 1,
-                        column: col + 1,
-                    },
-                    "Tabs are not allowed. Indent with two spaces.",
-                );
-            }
-        }
-    }
     let mut workflow = Workflow::default();
-    if !cx.problems.is_empty() {
-        return finish(workflow, cx);
-    }
     let root = match yaml::parse(text) {
         Ok(Some(root)) => root,
         Ok(None) => return finish(workflow, cx),
         Err(e) => {
-            cx.err(e.pos, e.message);
+            // YAML's own verdict decides (a tab inside a block of text is fine); when it is a
+            // tab in the indentation it trips on, the editor's plain words say so.
+            match tab_indented(text, e.pos.line) {
+                Some(pos) => cx.err(pos, "Tabs are not allowed. Indent with two spaces."),
+                None => cx.err(e.pos, e.message),
+            }
             return finish(workflow, cx);
         }
     };
@@ -227,6 +214,22 @@ pub fn parse(text: &str) -> Parsed {
         }
     }
     finish(workflow, cx)
+}
+
+/// A tab in the indentation of `line` (or the line before, where the scanner may stop).
+fn tab_indented(text: &str, line: usize) -> Option<Pos> {
+    let lines: Vec<&str> = text.lines().collect();
+    [line, line.saturating_sub(1)]
+        .into_iter()
+        .filter(|l| *l >= 1)
+        .find_map(|l| {
+            let s = lines.get(l - 1)?;
+            let indent = &s[..s.len() - s.trim_start().len()];
+            indent.find('\t').map(|c| Pos {
+                line: l,
+                column: c + 1,
+            })
+        })
 }
 
 fn finish(workflow: Workflow, mut cx: Ctx) -> Parsed {
@@ -501,7 +504,16 @@ fn job_key(cx: &mut Ctx, j: &mut Job, k: &Key, v: Node) {
             j.artifacts = names(cx, &v, "artifacts").into_iter().map(|(n, _)| n).collect()
         }
         "cache" => j.cache = names(cx, &v, "cache").into_iter().map(|(n, _)| n).collect(),
-        "if" => j.condition = text(cx, &v, "if"),
+        "if" => {
+            if let Some(c) = text(cx, &v, "if") {
+                // Its syntax is checked now, whatever the trigger: a scheduled job's condition,
+                // or one on a branch not checked out here, must not wait to be found wrong.
+                if let Err(e) = crate::condition::eval(&c, "push", Some("")) {
+                    cx.err(v.pos(), format!("{}'s condition “{c}”: {e}", j.name));
+                }
+                j.condition = Some(c);
+            }
+        }
         other => cx.warn(
             k.pos,
             format!("Unknown key “{other}” in {}. It will be ignored.", j.name),
@@ -658,6 +670,20 @@ nightly:
         assert_eq!(a.timeout_secs, Some(7200));
         assert_eq!(a.env["RUST_LOG"], "debug");
         assert_eq!(a.image.as_deref(), Some("rust:1"));
+    }
+
+    #[test]
+    fn tabs_inside_a_script_are_fine_and_conditions_are_checked_up_front() {
+        let p = parse("a:\n  run: |\n    cat <<EOF\n    \tindented with a tab\n    EOF\n");
+        assert!(p.problems.is_empty(), "{:?}", p.problems);
+        let p = parse("nightly:\n  on: schedule 0 3 * * *\n  if: branch = 'main'\n  run: echo\n");
+        assert_eq!(p.problems.len(), 1, "{:?}", p.problems);
+        assert_eq!(p.problems[0].line, 3);
+        assert!(
+            p.problems[0].message.contains("nightly's condition"),
+            "{:?}",
+            p.problems
+        );
     }
 
     #[test]

@@ -168,8 +168,13 @@ impl LocalRunner {
         let started = Instant::now();
         let mut results: Vec<JobResult> = Vec::new();
         let mut failed = false;
-        // A job's files digest is worked out once, whatever its matrix.
-        let mut digests: BTreeMap<String, Result<String, String>> = BTreeMap::new();
+        // What every step reads, for its cache key: the whole checkout (a job's `paths` say when
+        // it runs, not what its commands read: `cargo test -p x` reads x's dependencies too).
+        // Worked out once, and only when there is a cache to use.
+        let digest: Option<Result<String, String>> = self
+            .cache
+            .as_ref()
+            .map(|_| cache::files_digest(&self.root, None).map_err(|e| e.to_string()));
         for level in &plan.levels {
             if failed {
                 for inst in level {
@@ -185,18 +190,12 @@ impl LocalRunner {
                 }
                 continue;
             }
-            for inst in level {
-                let job = &workflow.jobs[&inst.job];
-                digests.entry(job.name.clone()).or_insert_with(|| {
-                    cache::files_digest(&self.root, job.paths.as_deref()).map_err(|e| e.to_string())
-                });
-            }
             let level_results: Vec<JobResult> = std::thread::scope(|s| {
                 let handles: Vec<_> = level
                     .iter()
                     .map(|inst| {
                         let job = &workflow.jobs[&inst.job];
-                        let digest = digests[&job.name].clone();
+                        let digest = digest.clone();
                         let tx = events.clone();
                         s.spawn(move || self.run_job(job, inst, digest, &tx))
                     })
@@ -228,7 +227,7 @@ impl LocalRunner {
         &self,
         job: &Job,
         inst: &Instance,
-        digest: Result<String, String>,
+        digest: Option<Result<String, String>>,
         events: &mpsc::Sender<Event>,
     ) -> JobResult {
         let started = Instant::now();
@@ -247,12 +246,13 @@ impl LocalRunner {
             r
         };
         let digest = match digest {
-            Ok(d) => d,
-            Err(e) => {
+            Some(Ok(d)) => Some(d),
+            None => None,
+            Some(Err(e)) => {
                 return finish(
                     JobOutcome::Failed,
                     Vec::new(),
-                    Some(format!("reading the checkout: {e}")),
+                    Some(format!("reading the checkout for the step cache: {e}")),
                 );
             }
         };
@@ -273,15 +273,21 @@ impl LocalRunner {
         let mut broken = false;
         let mut all_cached = true;
         for (n, step) in job.steps.iter().enumerate() {
-            let key = cache::step_key(&cache::StepInputs {
-                job: &job.name,
-                step: n,
-                command: &step.run,
-                env: &env,
-                image: job.image.as_deref(),
-                matrix: &inst.matrix,
-                files: &digest,
-            });
+            // No key without a cache: nothing is looked up or remembered.
+            let key = digest
+                .as_deref()
+                .map(|files| {
+                    cache::step_key(&cache::StepInputs {
+                        job: &job.name,
+                        step: n,
+                        command: &step.run,
+                        env: &env,
+                        image: job.image.as_deref(),
+                        matrix: &inst.matrix,
+                        files,
+                    })
+                })
+                .unwrap_or_default();
             if broken {
                 steps.push(StepResult {
                     name: step.name.clone(),
@@ -291,6 +297,7 @@ impl LocalRunner {
                 continue;
             }
             if self.reuse
+                && !key.is_empty()
                 && let Some(store) = &self.cache
                 && store.passed(&key).is_some()
             {
@@ -312,6 +319,7 @@ impl LocalRunner {
             });
             let outcome = self.run_step(job, inst, &step.run, &env, deadline, events);
             if let StepOutcome::Passed { seconds } = outcome
+                && !key.is_empty()
                 && let Some(store) = &self.cache
                 && let Err(e) = store.record(
                     &key,
@@ -357,10 +365,22 @@ impl LocalRunner {
         events: &mpsc::Sender<Event>,
     ) -> StepOutcome {
         let started = Instant::now();
+        // A container gets a name, so a timeout can stop the container itself (killing the
+        // docker client leaves it running), and an init, so signals reach its processes.
+        let container_name = format!("lorx-step-{}-{}", std::process::id(), unique());
         let mut cmd = match (&job.image, &self.container) {
             (Some(image), Some(tool)) => {
                 let mut c = Command::new(tool);
-                c.args(["run", "--rm", "-i", "--workdir", "/work"]);
+                c.args([
+                    "run",
+                    "--rm",
+                    "-i",
+                    "--init",
+                    "--workdir",
+                    "/work",
+                    "--name",
+                ]);
+                c.arg(&container_name);
                 c.arg("--volume")
                     .arg(format!("{}:/work", self.root.display()));
                 for dir in &job.cache {
@@ -385,6 +405,13 @@ impl LocalRunner {
         cmd.stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+        // Its own process group: a timeout stops everything the step started, not just the
+        // shell (a forked `bun` or `cargo` would otherwise hold the output open and run on).
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt;
+            cmd.process_group(0);
+        }
         let mut child = match cmd.spawn() {
             Ok(c) => c,
             Err(e) => {
@@ -424,7 +451,14 @@ impl LocalRunner {
                 Err(_) => break None,
             }
             if deadline.is_some_and(|d| Instant::now() >= d) {
-                let _ = child.kill();
+                if let (Some(_), Some(tool)) = (&job.image, &self.container) {
+                    let _ = Command::new(tool)
+                        .args(["kill", &container_name])
+                        .stdout(Stdio::null())
+                        .stderr(Stdio::null())
+                        .status();
+                }
+                kill_tree(&mut child);
                 let _ = child.wait();
                 for r in readers {
                     let _ = r.join();
@@ -451,6 +485,23 @@ impl LocalRunner {
             },
         }
     }
+}
+
+/// Stops a step and everything it started: its whole process group on Unix.
+fn kill_tree(child: &mut std::process::Child) {
+    #[cfg(unix)]
+    {
+        if let Some(pid) = rustix::process::Pid::from_raw(child.id() as i32) {
+            let _ = rustix::process::kill_process_group(pid, rustix::process::Signal::KILL);
+        }
+    }
+    let _ = child.kill();
+}
+
+/// A number no other step of this process has had.
+fn unique() -> u64 {
+    static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
 
 /// A script in the host's shell: `sh -ec` (stop at the first failing command), or `cmd /C`.

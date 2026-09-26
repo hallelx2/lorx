@@ -417,11 +417,14 @@ fn list(
     style: Style,
 ) -> Result<()> {
     let mut rows = Vec::new();
+    // As a run keys its steps: on the whole checkout, and only when there is a cache.
+    let digest = match store {
+        Some(_) => files_digest(root, None).context("reading the checkout")?,
+        None => String::new(),
+    };
     for (n, level) in plan.levels.iter().enumerate() {
         for inst in level {
             let job = &parsed.workflow.jobs[&inst.job];
-            let digest =
-                files_digest(root, job.paths.as_deref()).context("reading the checkout")?;
             let keys = step_keys(job, inst, &digest);
             let cached: Vec<bool> = keys
                 .iter()

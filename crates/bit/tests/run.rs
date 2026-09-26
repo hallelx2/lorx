@@ -181,13 +181,19 @@ fn a_run_follows_the_plan_and_a_second_is_served_from_the_cache() {
     );
     assert!(log_lines(&log).is_empty());
 
-    // A change under docs/: the jobs reading everything, and docs, run; code is still cached.
+    // Any change is an input to every step (a job's paths say when a push runs it, not what
+    // its commands read), so after an edit nothing is a stale cache hit.
     r.write("docs/guide.md", "# Guide, longer\n");
     let (_, report) = r.run_json(&["--all"]);
-    let o = outcomes(&report);
-    assert!(o.contains(&("docs".into(), "passed".into())), "{o:?}");
-    assert!(o.contains(&("code".into(), "cached".into())), "{o:?}");
-    assert!(o.contains(&("lint".into(), "passed".into())), "{o:?}");
+    assert!(
+        outcomes(&report).iter().all(|(_, o)| o == "passed"),
+        "{report}"
+    );
+    let (_, report) = r.run_json(&["--all"]);
+    assert!(
+        outcomes(&report).iter().all(|(_, o)| o == "cached"),
+        "{report}"
+    );
 
     // --no-cache runs everything again.
     let (_, report) = r.run_json(&["--all", "--no-cache"]);
@@ -253,6 +259,42 @@ fn a_job_past_its_timeout_is_stopped() {
     assert_eq!(
         report["report"]["jobs"][0]["steps"][0]["outcome"],
         "timed_out"
+    );
+}
+
+#[test]
+fn a_timeout_stops_what_the_step_started_too() {
+    // The shell starts a sleep in the background, which holds the output open: stopping only
+    // the shell would leave the run waiting for it.
+    let r = Repo::new("slow:\n  timeout: 1s\n  run: sleep 30 & sleep 30; wait\n");
+    let started = std::time::Instant::now();
+    let (code, report) = r.run_json(&[]);
+    assert_eq!(code, 1);
+    assert!(
+        started.elapsed().as_secs() < 15,
+        "took {:?}",
+        started.elapsed()
+    );
+    assert_eq!(
+        report["report"]["jobs"][0]["steps"][0]["outcome"],
+        "timed_out"
+    );
+}
+
+#[test]
+fn a_path_filtered_job_reruns_when_anything_it_could_read_changes() {
+    // paths decide when a job runs, not what it reads: this one reads src/ too.
+    let r = Repo::new("docs:\n  paths: [docs/**]\n  run: cat src/main.rs docs/guide.md\n");
+    let (_, report) = r.run_json(&["docs"]);
+    assert_eq!(outcomes(&report), pairs(&[("docs", "passed")]));
+    let (_, report) = r.run_json(&["docs"]);
+    assert_eq!(outcomes(&report), pairs(&[("docs", "cached")]));
+    r.write("src/main.rs", "fn main() { println!(); }\n");
+    let (_, report) = r.run_json(&["docs"]);
+    assert_eq!(
+        outcomes(&report),
+        pairs(&[("docs", "passed")]),
+        "not a stale cache hit"
     );
 }
 
