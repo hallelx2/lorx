@@ -13,6 +13,7 @@ mod repo;
 mod secrets;
 mod target;
 mod ui;
+mod upgrade;
 
 /// bit: the Lorx CLI. Plain git underneath, forge features on top.
 #[derive(Parser)]
@@ -48,6 +49,17 @@ enum Cmd {
     Run { workflow: String },
     /// Ask the review engine to review the working diff before you push.
     Review,
+    /// Upgrade bit to the latest version (or --version), checked against the release's
+    /// SHA256SUMS. At most once a day bit also says, after a command, when a newer one is out
+    /// (BIT_NO_UPDATE_CHECK=1 turns that off).
+    Upgrade {
+        /// A version to install instead of the latest (can go back to an older one).
+        #[arg(long)]
+        version: Option<String>,
+        /// Only say whether a newer version is out.
+        #[arg(long)]
+        check: bool,
+    },
     /// Anything else is passed straight to git.
     #[command(external_subcommand)]
     Git(Vec<String>),
@@ -371,7 +383,20 @@ fn git(args: &[String]) -> Result<()> {
 }
 
 fn main() -> Result<()> {
-    match Cli::parse().cmd {
+    let cmd = Cli::parse().cmd;
+    // Commands whose output another program reads, and upgrading itself, never get the notice.
+    let quiet = matches!(
+        cmd,
+        Cmd::Upgrade { .. } | Cmd::Auth(AuthCmd::GitCredential { .. })
+    );
+    let notice = upgrade::Notice::start(upgrade::notice_wanted(quiet));
+    let result = run(cmd);
+    notice.finish();
+    result
+}
+
+fn run(cmd: Cmd) -> Result<()> {
+    match cmd {
         Cmd::Auth(AuthCmd::Login {
             host,
             with_token,
@@ -433,6 +458,7 @@ fn main() -> Result<()> {
             target: to.as_deref(),
         }),
         Cmd::Git(args) => git(&args),
+        Cmd::Upgrade { version, check } => upgrade::run(upgrade::UpgradeOptions { version, check }),
         Cmd::Cr(args) => run_cr(args),
         Cmd::Run { .. } | Cmd::Review => {
             bail!("not implemented yet: needs lorx-server API (see docs/ARCHITECTURE.md)")
