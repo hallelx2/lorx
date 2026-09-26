@@ -39,10 +39,36 @@ struct Summary {
     base: Side,
     head: Side,
     author: Option<String>,
+    /// Imported from another forge: who opened it there (`author` is then null).
+    #[serde(default)]
+    imported: Option<Imported>,
     created_at: DateTime<Utc>,
     updated_at: DateTime<Utc>,
     merged_at: Option<DateTime<Utc>>,
     closed_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Deserialize)]
+struct Imported {
+    provider: String,
+    login: String,
+    #[serde(default)]
+    from: Option<String>,
+}
+
+impl Summary {
+    /// Who opened it: the account here, or `login (GitHub)` for one imported from GitHub.
+    fn who(&self) -> Option<String> {
+        self.author.clone().or_else(|| {
+            self.imported.as_ref().map(|i| {
+                let forge = match i.provider.as_str() {
+                    "github" => "GitHub",
+                    other => other,
+                };
+                format!("{} ({forge})", i.login)
+            })
+        })
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -532,7 +558,7 @@ pub fn list(ctx: &Ctx, opts: ListOptions) -> Result<()> {
                 clean_line(&c.title),
                 clean_line(&c.head.name),
                 clean_line(&c.base.name),
-                clean_line(c.author.as_deref().unwrap_or("")),
+                clean_line(c.who().as_deref().unwrap_or("")),
                 c.state,
                 c.updated_at.to_rfc3339()
             );
@@ -566,7 +592,7 @@ pub fn list(ctx: &Ctx, opts: ListOptions) -> Result<()> {
                     clean_line(&c.head.name),
                     clean_line(&c.base.name)
                 ),
-                clean_line(c.author.as_deref().unwrap_or("(deleted)")),
+                clean_line(c.who().as_deref().unwrap_or("(deleted)")),
                 c.state.clone(),
                 ui::ago(c.updated_at),
             ]
@@ -704,12 +730,15 @@ pub fn view(ctx: &Ctx, n: u64, json_out: bool) -> Result<()> {
     out.push_str(&format!(
         "{} · {} wants to merge {} into {} · opened {} · updated {}\n",
         state_word(style, &s.state),
-        clean_line(s.author.as_deref().unwrap_or("(deleted account)")),
+        clean_line(s.who().as_deref().unwrap_or("(deleted account)")),
         style.cyan(&clean_line(&s.head.name)),
         style.cyan(&clean_line(&s.base.name)),
         ui::ago(s.created_at),
         ui::ago(s.updated_at)
     ));
+    if let Some(from) = s.imported.as_ref().and_then(|i| i.from.as_deref()) {
+        out.push_str(&style.dim(&format!("Imported from {}\n", clean_line(from))));
+    }
     out.push_str(&format!(
         "Head {}{} · base {}\n",
         short(&s.head.sha),
@@ -1299,6 +1328,28 @@ pub fn revert(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_imported_change_request_is_credited_to_its_github_author() {
+        let summary = |author: Option<&str>, imported: Option<serde_json::Value>| -> Summary {
+            serde_json::from_value(serde_json::json!({
+                "number": 1, "title": "t", "state": "merged",
+                "base": { "ref": "main", "sha": "a" }, "head": { "ref": "x", "sha": "b" },
+                "author": author, "imported": imported,
+                "created_at": "2026-09-01T00:00:00Z", "updated_at": "2026-09-01T00:00:00Z",
+                "merged_at": null, "closed_at": null
+            }))
+            .unwrap()
+        };
+        assert_eq!(summary(Some("anna"), None).who().as_deref(), Some("anna"));
+        let imported = serde_json::json!({ "provider": "github", "login": "octo", "profile_url": "https://github.com/octo", "from": "https://github.com/o/r/pull/1" });
+        assert_eq!(
+            summary(None, Some(imported)).who().as_deref(),
+            Some("octo (GitHub)")
+        );
+        // An account removed since: nobody to credit.
+        assert_eq!(summary(None, None).who(), None);
+    }
 
     #[test]
     fn every_documented_merge_conflict_code_is_explained() {
