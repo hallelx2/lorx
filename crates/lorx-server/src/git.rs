@@ -546,6 +546,32 @@ pub async fn changed_paths(dir: &Path, from: &str, to: &str) -> Result<Vec<Strin
         .collect())
 }
 
+/// The names of the files directly in `path` at a commit (none when it is not there).
+pub async fn list_dir(dir: &Path, commit: &str, path: &str) -> Result<Vec<String>, GitError> {
+    let spec = format!("{commit}:{path}");
+    match run(
+        Some(dir),
+        &["ls-tree", "--name-only", "-z", &spec],
+        &[],
+        None,
+    )
+    .await
+    {
+        Ok(out) => Ok(out
+            .split('\0')
+            .filter(|n| !n.is_empty())
+            .map(str::to_owned)
+            .collect()),
+        Err(GitError::Failed { stderr, .. })
+            if stderr.contains("Not a valid object name")
+                || stderr.contains("not a tree object") =>
+        {
+            Ok(Vec::new())
+        }
+        Err(e) => Err(e),
+    }
+}
+
 /// A file's contents at a commit, exactly as stored (not trimmed: a workflow's problems carry
 /// line numbers), if it is there.
 pub async fn file_at(dir: &Path, commit: &str, path: &str) -> Result<Option<String>, GitError> {

@@ -30,21 +30,81 @@ pub fn is_cached(store: &Store, key: &str) -> bool {
 /// [`cache::files_digest`]).
 pub fn step_keys(job: &Job, inst: &Instance, digest: &str) -> Vec<String> {
     let env = job_env(job, inst);
+    let mut previous = String::new();
     job.steps
         .iter()
-        .enumerate()
-        .map(|(n, step)| {
-            cache::step_key(&cache::StepInputs {
-                job: &job.name,
-                step: n,
+        .map(|step| {
+            previous = cache::step_key(&cache::StepInputs {
+                previous: &previous,
                 command: &step.run,
                 env: &env,
                 image: job.image.as_deref(),
-                matrix: &inst.matrix,
                 files: digest,
-            })
+            });
+            previous.clone()
         })
         .collect()
+}
+
+/// Steps running now, by key: a job reaching a step another job is already running waits for
+/// it and takes its result, instead of doing the same work twice at once.
+#[derive(Default)]
+struct Flights {
+    running: std::sync::Mutex<BTreeMap<String, std::sync::Arc<Flight>>>,
+}
+
+#[derive(Default)]
+struct Flight {
+    done: std::sync::Mutex<bool>,
+    wake: std::sync::Condvar,
+}
+
+/// Lands a flight when dropped.
+struct Landing<'a> {
+    flights: &'a Flights,
+    key: Option<String>,
+}
+
+impl Drop for Landing<'_> {
+    fn drop(&mut self) {
+        if let Some(k) = &self.key {
+            self.flights.land(k);
+        }
+    }
+}
+
+enum Turn {
+    /// Nobody else is running it: run it, then call [`Flights::land`].
+    Mine,
+    /// Another job ran it while this one waited.
+    Waited,
+}
+
+impl Flights {
+    fn take_off(&self, key: &str) -> Turn {
+        let flight = {
+            let mut running = self.running.lock().expect("never poisoned");
+            match running.get(key) {
+                Some(f) => f.clone(),
+                None => {
+                    running.insert(key.to_owned(), std::sync::Arc::new(Flight::default()));
+                    return Turn::Mine;
+                }
+            }
+        };
+        let mut done = flight.done.lock().expect("never poisoned");
+        while !*done {
+            done = flight.wake.wait(done).expect("never poisoned");
+        }
+        Turn::Waited
+    }
+
+    fn land(&self, key: &str) {
+        if let Some(f) = self.running.lock().expect("never poisoned").remove(key) {
+            *f.done.lock().expect("never poisoned") = true;
+            f.wake.notify_all();
+        }
+    }
 }
 
 /// How a step went.
@@ -166,6 +226,7 @@ impl LocalRunner {
     /// Runs `plan` (made from `workflow`), telling `events` as it goes.
     pub fn run(&self, workflow: &Workflow, plan: &Plan, events: &mpsc::Sender<Event>) -> Report {
         let started = Instant::now();
+        let flights = &Flights::default();
         let mut results: Vec<JobResult> = Vec::new();
         let mut failed = false;
         // What every step reads, for its cache key: the whole checkout (a job's `paths` say when
@@ -197,7 +258,7 @@ impl LocalRunner {
                         let job = &workflow.jobs[&inst.job];
                         let digest = digest.clone();
                         let tx = events.clone();
-                        s.spawn(move || self.run_job(job, inst, digest, &tx))
+                        s.spawn(move || self.run_job(job, inst, digest, &tx, flights))
                     })
                     .collect();
                 handles
@@ -229,6 +290,7 @@ impl LocalRunner {
         inst: &Instance,
         digest: Option<Result<String, String>>,
         events: &mpsc::Sender<Event>,
+        flights: &Flights,
     ) -> JobResult {
         let started = Instant::now();
         let _ = events.send(Event::JobStarted {
@@ -272,22 +334,39 @@ impl LocalRunner {
         let mut steps = Vec::new();
         let mut broken = false;
         let mut all_cached = true;
-        for (n, step) in job.steps.iter().enumerate() {
+        let mut previous = String::new();
+        for step in &job.steps {
             // No key without a cache: nothing is looked up or remembered.
             let key = digest
                 .as_deref()
                 .map(|files| {
                     cache::step_key(&cache::StepInputs {
-                        job: &job.name,
-                        step: n,
+                        previous: &previous,
                         command: &step.run,
                         env: &env,
                         image: job.image.as_deref(),
-                        matrix: &inst.matrix,
                         files,
                     })
                 })
                 .unwrap_or_default();
+            previous = key.clone();
+            // The same step running in another job right now: wait for it, then take its
+            // result from the cache below.
+            let mine = !key.is_empty() && self.reuse && self.cache.is_some();
+            if mine && matches!(flights.take_off(&key), Turn::Waited) {
+                let _ = events.send(Event::Line {
+                    id: inst.id.clone(),
+                    line: format!(
+                        "(waited for the same step running in another job: {})",
+                        step.name
+                    ),
+                });
+            }
+            // Lands when this step is done with (run, cached or not), waking any job waiting.
+            let _landing = Landing {
+                flights,
+                key: if mine { Some(key.clone()) } else { None },
+            };
             if broken {
                 steps.push(StepResult {
                     name: step.name.clone(),
@@ -523,6 +602,10 @@ fn job_env(job: &Job, inst: &Instance) -> BTreeMap<String, String> {
     env.insert("CI".to_owned(), "true".to_owned());
     env.insert("LORX".to_owned(), "true".to_owned());
     env.insert("LORX_JOB".to_owned(), inst.id.clone());
+    // In a plan of several workflows a job is `workflow:job`.
+    if let Some((workflow, _)) = inst.job.split_once(crate::workflows::SEP) {
+        env.insert("LORX_WORKFLOW".to_owned(), workflow.to_owned());
+    }
     for (axis, value) in &inst.matrix {
         let name: String = axis
             .chars()

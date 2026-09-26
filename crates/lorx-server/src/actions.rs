@@ -5,7 +5,11 @@
 
 use std::{path::Path, time::Duration};
 
-use lorx_actions::{Severity, Trigger, spec::JobSpec};
+use lorx_actions::{
+    Severity, Trigger,
+    spec::JobSpec,
+    workflows::{self, Set},
+};
 use lorx_core::{Event, Repo};
 use lorx_db::{NewRun, NewRunJob, Run};
 use serde_json::json;
@@ -13,9 +17,6 @@ use serde_json::json;
 use crate::{git, state::AppState};
 
 const CONSUMER: &str = "actions";
-
-/// Where the workflow lives in a repository.
-pub const WORKFLOW_FILE: &str = ".lorx/ci.yml";
 
 /// How many times an event is handled before it is skipped.
 const ATTEMPTS: u32 = 5;
@@ -125,15 +126,14 @@ async fn handle(state: &AppState, delivered: &crate::events::Delivered) -> anyho
     if repo.deleted_at.is_some() {
         return Ok(());
     }
-    // Delivered at least once: a push already turned into a run is not run twice.
-    if state
+    // Delivered at least once: the workflows this push already started are not run twice.
+    let already: Vec<String> = state
         .store
-        .run_for_event(&repo.id, &delivered.id)
+        .runs_for_event(&repo.id, &delivered.id)
         .await?
-        .is_some()
-    {
-        return Ok(());
-    }
+        .into_iter()
+        .map(|r| r.workflow)
+        .collect();
     let dir = state.data.repo(&repo.id);
     let changed = if is_zero(before) {
         // A new branch: everything it holds counts as changed.
@@ -156,26 +156,48 @@ async fn handle(state: &AppState, delivered: &crate::events::Delivered) -> anyho
         "push",
         detail,
         pusher.clone(),
-        Trigger::Push {
-            branch: branch.to_owned(),
-            changed,
+        |_| {
+            Some(Trigger::Push {
+                branch: branch.to_owned(),
+                changed: changed.clone(),
+            })
         },
+        &already,
     )
     .await?;
     Ok(())
 }
 
-/// What starting a run came to.
+/// What starting runs came to.
 pub enum Started {
-    Run(Box<Run>),
-    /// The commit has no workflow file.
+    /// One run per workflow that had something to run (or could not be planned).
+    Runs(Vec<Run>),
+    /// The commit has no workflow.
     NoWorkflow,
-    /// Nothing in the workflow runs for this trigger (every job left out).
+    /// Nothing in the workflows runs for this trigger (every job left out).
     NothingToRun,
 }
 
-/// Plans `.lorx/ci.yml` at `commit` for `trigger` and records the run. A workflow with errors
-/// is recorded as a run that could not start, carrying its problems.
+/// The workflows at `commit`: every `.lorx/actions/*.yml`, and the old `.lorx/ci.yml`.
+pub async fn workflows_at(dir: &Path, commit: &str) -> anyhow::Result<Set> {
+    let mut files = Vec::new();
+    for name in git::list_dir(dir, commit, workflows::DIR).await? {
+        let path = format!("{}/{name}", workflows::DIR);
+        if workflows::workflow_name(&path).is_some()
+            && let Some(text) = git::file_at(dir, commit, &path).await?
+        {
+            files.push((path, text));
+        }
+    }
+    if let Some(text) = git::file_at(dir, commit, workflows::LEGACY).await? {
+        files.push((workflows::LEGACY.to_owned(), text));
+    }
+    Ok(Set::read(files))
+}
+
+/// Plans the workflows at `commit` for `trigger` and records a run for each that has jobs to
+/// run (or errors to show). `trigger_for` makes each workflow's own trigger (`None`: leave that
+/// workflow out); `skip` says a workflow already has its run for this trigger.
 #[allow(clippy::too_many_arguments)]
 pub async fn start(
     state: &AppState,
@@ -185,53 +207,70 @@ pub async fn start(
     trigger_kind: &str,
     detail: serde_json::Value,
     actor: Option<String>,
-    trigger: Trigger,
+    trigger_for: impl Fn(&workflows::Named) -> Option<Trigger>,
+    skip: &[String],
 ) -> anyhow::Result<Started> {
     let dir = state.data.repo(&repo.id);
-    let Some(text) = git::file_at(&dir, commit, WORKFLOW_FILE).await? else {
+    let set = workflows_at(&dir, commit).await?;
+    if set.is_empty() {
         return Ok(Started::NoWorkflow);
-    };
-    let parsed = lorx_actions::parse(&text);
-    let plan = lorx_actions::plan(&parsed.workflow, &trigger);
-    let problems: Vec<_> = parsed
-        .problems
-        .iter()
-        .chain(&plan.problems)
-        .filter(|p| p.severity == Severity::Error)
-        .collect();
-    let mut new = NewRun {
-        repo_id: repo.id.clone(),
-        workflow: WORKFLOW_FILE.to_owned(),
-        trigger: trigger_kind.to_owned(),
-        trigger_detail: detail.to_string(),
-        actor_id: actor,
-        commit_sha: commit.to_owned(),
-        branch: branch.map(str::to_owned),
-        problems: "[]".to_owned(),
-        jobs: Vec::new(),
-    };
-    if !problems.is_empty() {
-        new.problems = serde_json::to_string(&problems)?;
-        return Ok(Started::Run(Box::new(state.store.create_run(new).await?)));
     }
-    for (level, instances) in plan.levels.iter().enumerate() {
-        for inst in instances {
-            let job = &parsed.workflow.jobs[&inst.job];
-            let spec = JobSpec::new(job, inst);
-            new.jobs.push(NewRunJob {
-                key: inst.id.clone(),
-                job: inst.job.clone(),
-                level: level as i32 + 1,
-                needs: inst.needs.clone(),
-                labels: spec.labels(),
-                spec: serde_json::to_string(&spec)?,
-            });
+    let mut runs = Vec::new();
+    for w in &set.workflows {
+        if skip.contains(&w.name) {
+            continue;
+        }
+        let Some(trigger) = trigger_for(w) else {
+            continue;
+        };
+        let plan = lorx_actions::plan(&w.parsed.workflow, &trigger);
+        let problems: Vec<_> = w
+            .parsed
+            .problems
+            .iter()
+            .chain(&plan.problems)
+            .filter(|p| p.severity == Severity::Error)
+            .map(|p| json!({ "file": w.path, "line": p.line, "column": p.column, "message": p.message, "severity": p.severity }))
+            .collect();
+        let mut new = NewRun {
+            repo_id: repo.id.clone(),
+            workflow: w.name.clone(),
+            trigger: trigger_kind.to_owned(),
+            trigger_detail: detail.to_string(),
+            actor_id: actor.clone(),
+            commit_sha: commit.to_owned(),
+            branch: branch.map(str::to_owned),
+            problems: "[]".to_owned(),
+            jobs: Vec::new(),
+        };
+        if !problems.is_empty() {
+            new.problems = serde_json::to_string(&problems)?;
+            runs.push(state.store.create_run(new).await?);
+            continue;
+        }
+        for (level, instances) in plan.levels.iter().enumerate() {
+            for inst in instances {
+                let job = &w.parsed.workflow.jobs[&inst.job];
+                let spec = JobSpec::new(job, inst);
+                new.jobs.push(NewRunJob {
+                    key: inst.id.clone(),
+                    job: inst.job.clone(),
+                    level: level as i32 + 1,
+                    needs: inst.needs.clone(),
+                    labels: spec.labels(),
+                    spec: serde_json::to_string(&spec)?,
+                });
+            }
+        }
+        if !new.jobs.is_empty() {
+            runs.push(state.store.create_run(new).await?);
         }
     }
-    if new.jobs.is_empty() {
-        return Ok(Started::NothingToRun);
-    }
-    Ok(Started::Run(Box::new(state.store.create_run(new).await?)))
+    Ok(if runs.is_empty() {
+        Started::NothingToRun
+    } else {
+        Started::Runs(runs)
+    })
 }
 
 /// The commit a branch, tag or sha names in `dir`.

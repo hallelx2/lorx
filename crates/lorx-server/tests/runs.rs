@@ -291,6 +291,7 @@ async fn no_workflow_no_run_and_a_broken_one_says_where() {
     assert_eq!(run["status"], "error");
     assert_eq!(run["jobs"].as_array().unwrap().len(), 0);
     assert_eq!(run["problems"][0]["line"], 5);
+    assert_eq!(run["problems"][0]["file"], ".lorx/ci.yml");
     assert_eq!(
         run["problems"][0]["message"],
         "a needs “nope”, which isn't a job in this file."
@@ -377,7 +378,9 @@ async fn by_hand_cancel_and_logs() {
         .post("/api/v1/repos/anna/app/runs", json!({ "jobs": ["test"] }))
         .await;
     assert_eq!(res.status(), 201);
-    let run: Value = res.json().await.unwrap();
+    let started: Value = res.json().await.unwrap();
+    assert_eq!(started["items"].as_array().unwrap().len(), 1);
+    let run = started["items"][0].clone();
     assert_eq!(run["number"], 2);
     assert_eq!(run["trigger"], "manual");
     assert_eq!(run["actor"], "anna");
@@ -626,4 +629,99 @@ async fn jobs_for_a_missing_label_never_starve_the_rest() {
         .await
         .unwrap();
     assert_eq!(leased.map(|l| l.job.key).as_deref(), Some("plain"));
+}
+
+/// Every file in .lorx/actions/ is a workflow: a push runs each, as its own run.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn every_workflow_in_lorx_actions_runs_on_its_own() {
+    require_git();
+    let f = fixture("private").await;
+    f.commit(
+        &[
+            (
+                ".lorx/actions/ci.yml",
+                "lint: echo lint\ntest:\n  needs: [lint]\n  run: echo test\n",
+            ),
+            (
+                ".lorx/actions/docs.yml",
+                "build:\n  paths: [docs/**]\n  run: echo docs\n",
+            ),
+            (
+                ".lorx/actions/nightly.yml",
+                "audit:\n  on: schedule 0 3 * * *\n  run: cargo audit\n",
+            ),
+            // Not a workflow: other configuration under .lorx/ is left alone.
+            (".lorx/review.yml", "anything: here\n"),
+            ("docs/a.md", "a\n"),
+        ],
+        "workflows",
+    );
+    f.push();
+    let first = f.run(1).await;
+    let second = f.run(2).await;
+    let mut by_workflow: Vec<(String, Vec<String>)> = [first, second]
+        .iter()
+        .map(|r| {
+            (
+                r["workflow"].as_str().unwrap().to_owned(),
+                statuses(r).into_iter().map(|(k, _)| k).collect(),
+            )
+        })
+        .collect();
+    by_workflow.sort();
+    assert_eq!(
+        by_workflow,
+        vec![
+            ("ci".to_owned(), vec!["lint".to_owned(), "test".to_owned()]),
+            ("docs".to_owned(), vec!["build".to_owned()]),
+        ]
+    );
+    // nightly is scheduled: no run on a push, and no third run.
+    tokio::time::sleep(Duration::from_millis(800)).await;
+    assert_eq!(f.runs().await["items"].as_array().unwrap().len(), 2);
+
+    // A later push that does not touch docs/ runs ci only.
+    f.commit(&[("src.txt", "x\n")], "code");
+    f.push();
+    let third = f.run(3).await;
+    assert_eq!(third["workflow"], "ci");
+    tokio::time::sleep(Duration::from_millis(800)).await;
+    assert_eq!(f.runs().await["items"].as_array().unwrap().len(), 3);
+
+    // By hand: one workflow, or a job anywhere by name, or workflow:job.
+    let started: Value = f
+        .anna
+        .post(
+            "/api/v1/repos/anna/app/runs",
+            json!({ "workflow": "nightly" }),
+        )
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(started["items"][0]["workflow"], "nightly");
+    assert_eq!(started["items"][0]["jobs"][0]["key"], "audit");
+    let started: Value = f
+        .anna
+        .post(
+            "/api/v1/repos/anna/app/runs",
+            json!({ "jobs": ["docs:build", "test"] }),
+        )
+        .await
+        .json()
+        .await
+        .unwrap();
+    let mut made: Vec<String> = started["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["workflow"].as_str().unwrap().to_owned())
+        .collect();
+    made.sort();
+    assert_eq!(made, ["ci", "docs"]);
+    let res = f
+        .anna
+        .post("/api/v1/repos/anna/app/runs", json!({ "workflow": "nope" }))
+        .await;
+    assert_eq!(res.status(), 422);
 }

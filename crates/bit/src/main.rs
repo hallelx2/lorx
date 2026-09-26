@@ -46,9 +46,10 @@ enum Cmd {
     /// Change requests (Lorx's pull requests): open, list, view, check out, diff, merge,
     /// close, reopen and revert them.
     Cr(CrArgs),
-    /// Run .lorx/ci.yml here, with the engine the server uses: what a push from here would
-    /// run (only jobs whose paths changed), or the jobs named and what they need. Steps whose
-    /// inputs passed before are skipped.
+    /// Run the workflows in .lorx/actions/ here, with the engine the server uses: what a push
+    /// from here would run (only jobs whose paths changed), or the jobs named (`job`, or
+    /// `workflow:job`) and what they need. Steps whose inputs passed before are skipped, and a
+    /// step several jobs share runs once.
     Run {
         /// Jobs to run (with what they need). Default: what a push would run.
         jobs: Vec<String>,
@@ -64,11 +65,14 @@ enum Cmd {
         /// Print the plan and the results as JSON (output still goes to stderr as it runs).
         #[arg(long)]
         json: bool,
-        /// The workflow file (default: .lorx/ci.yml at the top of the checkout).
+        /// One workflow file instead of every one in .lorx/actions/.
         #[arg(long, value_name = "FILE")]
         file: Option<std::path::PathBuf>,
+        /// Only this workflow (.lorx/actions/<name>.yml).
+        #[arg(long, short = 'w', value_name = "NAME")]
+        workflow: Option<String>,
     },
-    /// .lorx/ci.yml without running it.
+    /// The workflows in .lorx/actions/, without running them.
     #[command(subcommand)]
     Ci(CiCmd),
     /// Ask the review engine to review the working diff before you push.
@@ -91,10 +95,26 @@ enum Cmd {
 
 #[derive(Subcommand)]
 enum CiCmd {
-    /// Check .lorx/ci.yml: its problems with line and column (as compilers print them), and its
-    /// plan. Exits 1 when it has errors.
+    /// Draw the plan as a graph: jobs as nodes, needs as edges, levels as ranks, and what the
+    /// step cache would skip. Paste Mermaid into Markdown (or a mermaid.live page) to see it.
+    Graph {
+        /// Jobs to draw, with what they need (`job` or `workflow:job`). Default: what a push
+        /// from here would run.
+        jobs: Vec<String>,
+        /// Every push job, whatever changed.
+        #[arg(long, conflicts_with = "jobs")]
+        all: bool,
+        /// mermaid (default), dot or json.
+        #[arg(long, default_value = "mermaid", value_parser = ["mermaid", "dot", "json"])]
+        format: String,
+        /// Only this workflow.
+        #[arg(long, short = 'w', value_name = "NAME")]
+        workflow: Option<String>,
+    },
+    /// Check the workflows in .lorx/actions/: their problems with line and column (as compilers
+    /// print them), and the plan a push makes. Exits 1 when any has errors.
     Check {
-        /// The workflow file (default: .lorx/ci.yml at the top of the checkout).
+        /// One workflow file instead of every one in .lorx/actions/.
         #[arg(long, value_name = "FILE")]
         file: Option<std::path::PathBuf>,
         #[arg(long)]
@@ -504,6 +524,7 @@ fn run(cmd: Cmd) -> Result<()> {
             list,
             json,
             file,
+            workflow,
         } => ci::run(ci::RunOptions {
             jobs,
             all,
@@ -511,8 +532,20 @@ fn run(cmd: Cmd) -> Result<()> {
             list,
             json,
             file,
+            workflow,
         }),
         Cmd::Ci(CiCmd::Check { file, json }) => ci::check(ci::CheckOptions { file, json }),
+        Cmd::Ci(CiCmd::Graph {
+            jobs,
+            all,
+            format,
+            workflow,
+        }) => ci::graph(ci::GraphOptions {
+            jobs,
+            all,
+            format,
+            workflow,
+        }),
         Cmd::Review => {
             bail!("not implemented yet: needs lorx-server API (see docs/ARCHITECTURE.md)")
         }

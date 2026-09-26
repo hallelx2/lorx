@@ -4,10 +4,12 @@
 
 pub mod cache;
 pub mod condition;
+pub mod graph;
 pub mod local;
 pub mod plan;
 pub mod spec;
 pub mod workflow;
+pub mod workflows;
 pub mod yaml;
 
 pub use plan::{Facts, Instance, Plan, Skipped, Trigger, facts, plan};

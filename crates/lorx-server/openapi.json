@@ -4201,7 +4201,7 @@
         "tags": [
           "runs"
         ],
-        "summary": "Runs `.lorx/ci.yml` as it is at a ref, now: every job a push runs, or the jobs named and\nwhat they need.",
+        "summary": "Runs the workflows as they are at a ref, now: every job a push runs, in every workflow (or\nthe one named), or the jobs named and what they need. One run per workflow.",
         "operationId": "create",
         "parameters": [
           {
@@ -4236,7 +4236,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/RunDetail"
+                  "$ref": "#/components/schemas/StartedRuns"
                 }
               }
             }
@@ -4251,7 +4251,7 @@
             }
           },
           "422": {
-            "description": "`no_workflow`, or a job that is not in it",
+            "description": "`no_workflow`, `nothing_to_run`, or a job or workflow that is not there",
             "content": {
               "application/json": {
                 "schema": {
@@ -8443,7 +8443,7 @@
             "items": {
               "type": "string"
             },
-            "description": "Jobs to run, with what they need (default: every job a push runs)."
+            "description": "Jobs to run, with what they need: `job`, or `workflow:job` (default: every job a push\nruns)."
           },
           "ref": {
             "type": [
@@ -8451,6 +8451,13 @@
               "null"
             ],
             "description": "A branch, tag or commit (default: the default branch)."
+          },
+          "workflow": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Only this workflow (`.lorx/actions/<name>.yml`)."
           }
         }
       },
@@ -9457,6 +9464,21 @@
           },
           "username": {
             "type": "string"
+          }
+        }
+      },
+      "StartedRuns": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RunDetail"
+            },
+            "description": "One run per workflow started."
           }
         }
       },

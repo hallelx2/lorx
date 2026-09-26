@@ -352,13 +352,18 @@ fn ci_check_places_problems_on_their_lines() {
     // And bit run refuses to start on it.
     let (code, _, err) = r.bit(&["run"]);
     assert_ne!(code, 0);
-    assert!(err.contains("has errors"), "{err}");
+    assert!(err.contains("have errors"), "{err}");
 
-    r.write(".lorx/ci.yml", "a: echo\nb:\n  needs: [a]\n  run: echo\n");
+    // In its new place, a valid workflow checks clean.
+    std::fs::remove_file(r.path().join(".lorx/ci.yml")).unwrap();
+    r.write(
+        ".lorx/actions/ci.yml",
+        "a: echo\nb:\n  needs: [a]\n  run: echo\n",
+    );
     let (code, out, _) = r.bit(&["ci", "check"]);
     assert_eq!(code, 0);
     assert!(
-        out.starts_with("Valid · 2 jobs in 2 levels · 2 per push"),
+        out.starts_with("Valid · 1 workflow (ci) · 2 jobs in 2 levels · 2 per push"),
         "{out}"
     );
     let (_, out, _) = r.bit(&["ci", "check", "--json"]);
@@ -392,4 +397,76 @@ fn a_job_with_an_image_runs_in_a_container() {
         err.contains("in-one"),
         "the checkout and the matrix are there: {err}"
     );
+}
+
+/// HAL-1621: every .lorx/actions/*.yml is a workflow, all planned together; a step several jobs
+/// share runs once (the others wait for it and take its result).
+#[test]
+fn workflows_in_lorx_actions_run_together_and_share_steps() {
+    let logdir = tempfile::tempdir().unwrap();
+    let log = logdir.path().join("log");
+    let shared = |wf: &str| {
+        format!(
+            "build:\n  steps:\n    - name: setup\n      run: sleep 1 && echo setup >> {l}\n    - name: deps\n      run: echo deps >> {l}\n    - name: {wf}-only\n      run: echo {wf} >> {l}\n",
+            l = log.display()
+        )
+    };
+    let r = Repo::new("legacy: echo old\n");
+    std::fs::remove_file(r.path().join(".lorx/ci.yml")).unwrap();
+    r.write(".lorx/actions/ci.yml", &shared("ci"));
+    r.write(".lorx/actions/release.yml", &shared("release"));
+    r.write(".lorx/actions/docs.yml", &shared("docs"));
+    r.git(&["add", "-A"]);
+    r.git(&["commit", "-qm", "workflows"]);
+
+    let (code, out, _) = r.bit(&["ci", "check"]);
+    assert_eq!(code, 0);
+    assert!(out.contains("3 workflows (ci, docs, release)"), "{out}");
+
+    let (code, report) = r.run_json(&["--all"]);
+    assert_eq!(code, 0, "{report}");
+    let ids: Vec<String> = outcomes(&report).into_iter().map(|(id, _)| id).collect();
+    assert_eq!(ids, ["ci:build", "docs:build", "release:build"]);
+    let mut lines = log_lines(&log);
+    lines.sort();
+    // Shared steps once each; each workflow's own step once.
+    assert_eq!(
+        lines,
+        ["ci", "deps", "docs", "release", "setup"],
+        "{lines:?}"
+    );
+
+    // Names: plain when one workflow has the job, workflow:job always, and --workflow.
+    let (_, report) = r.run_json(&["release:build", "--no-cache"]);
+    assert_eq!(outcomes(&report), pairs(&[("release:build", "passed")]));
+    let (code, _, err) = r.bit(&["run", "build"]);
+    assert_ne!(code, 0);
+    assert!(err.contains("say which, like ci:build"), "{err}");
+    let (_, report) = r.run_json(&["--workflow", "docs", "--all"]);
+    assert_eq!(outcomes(&report).len(), 1);
+
+    // The graph.
+    let (code, out, _) = r.bit(&["ci", "graph", "--all"]);
+    assert_eq!(code, 0);
+    assert!(out.starts_with("flowchart LR"), "{out}");
+    assert!(
+        out.contains("[\"ci:build\"]") && out.contains("class n0 cached"),
+        "{out}"
+    );
+    let (_, out, _) = r.bit(&["ci", "graph", "--all", "--format", "json"]);
+    let v: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(v["nodes"].as_array().unwrap().len(), 3);
+}
+
+#[test]
+fn the_old_place_still_runs_with_a_warning() {
+    let r = Repo::new("a: echo old place\n");
+    let (code, out, err) = r.bit(&["ci", "check"]);
+    assert_eq!(code, 0, "{out}{err}");
+    assert!(
+        err.contains(".lorx/ci.yml:1:1: warning: Workflows live in .lorx/actions/ now"),
+        "{err}"
+    );
+    let (code, report) = r.run_json(&[]);
+    assert_eq!((code, outcomes(&report)), (0, pairs(&[("a", "passed")])));
 }
