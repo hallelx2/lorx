@@ -11,12 +11,12 @@ export const calendarCss = String.raw`
   .cal-h { font-size: 14px; color: var(--fg); }
   .cal-h b { font-weight: 650; }
   .cal-scroll { overflow-x: auto; direction: rtl; scrollbar-width: thin; }
-  .cal-in { direction: ltr; display: inline-grid; grid-template-columns: 28px auto; column-gap: 4px; row-gap: 4px; }
-  .cal-months { grid-column: 2; display: grid; grid-auto-flow: column; grid-auto-columns: 11px; column-gap: 3px; font-size: 11px; color: var(--muted); height: 14px; }
-  .cal-months span { white-space: nowrap; }
-  .cal-days { display: grid; grid-template-rows: repeat(7, 11px); row-gap: 3px; font-size: 10.5px; color: var(--muted); line-height: 11px; }
-  .cal-grid { display: grid; grid-auto-flow: column; grid-template-rows: repeat(7, 11px); grid-auto-columns: 11px; gap: 3px; }
-  .cd { width: 11px; height: 11px; border-radius: 2.5px; background: var(--tint-2); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--line) 60%, transparent); }
+  /* One grid for labels and days: the weeks share the card's width (at least 10px a day, so a
+     phone scrolls, opening on the latest weeks), and every day is square. */
+  .cal-in { direction: ltr; display: grid; column-gap: 3px; row-gap: 3px; align-items: center; min-width: 0; }
+  .cal-in .mo { font-size: 11px; color: var(--muted); white-space: nowrap; line-height: 14px; }
+  .cal-in .dl { font-size: 10.5px; color: var(--muted); line-height: 1; }
+  .cd { aspect-ratio: 1; width: 100%; border-radius: 2.5px; background: var(--tint-2); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--line) 60%, transparent); }
   .cd.out { visibility: hidden; }
   .cd.l1 { background: color-mix(in oklch, var(--accent) 30%, var(--tint-2)); }
   .cd.l2 { background: color-mix(in oklch, var(--accent) 55%, var(--tint-2)); }
@@ -24,7 +24,7 @@ export const calendarCss = String.raw`
   .cd.l4 { background: var(--accent); }
   .cal-f { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; font-size: 12px; color: var(--muted); }
   .cal-key { display: inline-flex; align-items: center; gap: 3px; }
-  .cal-key .cd { display: inline-block; }
+  .cal-key .cd { display: inline-block; width: 11px; }
   .cal-key span:first-child { margin-right: 4px; }
   .cal-key span:last-child { margin-left: 4px; }
 `;
@@ -85,7 +85,8 @@ export function ContributionCalendar({ data, subject }: { data: Contributions; s
   for (let w = 0; w < weeks; w++) {
     const m = parse(cells[w * 7].date).getUTCMonth();
     if (m !== last) {
-      if (!months.length || w - months[months.length - 1].week >= 3) months.push({ week: w, label: MONTHS[m] });
+      // Room for three weeks after it (a label spans three), and apart from the one before.
+      if (w + 3 <= weeks && (!months.length || w - months[months.length - 1].week >= 3)) months.push({ week: w, label: MONTHS[m] });
       last = m;
     }
   }
@@ -99,34 +100,37 @@ export function ContributionCalendar({ data, subject }: { data: Contributions; s
         {` contribution${total === 1 ? "" : "s"} in the last year`}
       </div>
       <div className="cal-scroll">
-        <div className="cal-in" role="img" aria-label={summary}>
-          <div className="cal-months" style={{ gridTemplateColumns: `repeat(${weeks}, 11px)` }} aria-hidden="true">
-            {months.map((m) => (
-              <span key={`${m.week}`} style={{ gridColumn: `${m.week + 1} / span 3` }}>
-                {m.label}
-              </span>
-            ))}
-          </div>
-          <div className="cal-days" aria-hidden="true">
-            <span />
-            <span>Mon</span>
-            <span />
-            <span>Wed</span>
-            <span />
-            <span>Fri</span>
-            <span />
-          </div>
-          <div className="cal-grid" aria-hidden="true">
-            {cells.map((c) => (
-              <span
-                key={c.date}
-                className={`cd ${c.inRange ? `l${level(c.count, cut)}` : "out"}`}
-                title={c.inRange ? describe(c.count, c.date) : undefined}
-                data-date={c.date}
-                data-count={c.count}
-              />
-            ))}
-          </div>
+        <div
+          className="cal-in"
+          role="img"
+          aria-label={summary}
+          style={{ gridTemplateColumns: `28px repeat(${weeks}, minmax(10px, 1fr))`, minWidth: `${28 + weeks * 13}px` }}
+        >
+          {months.map((m) => (
+            <span key={`m${m.week}`} className="mo" aria-hidden="true" style={{ gridRow: 1, gridColumn: `${m.week + 2} / span ${Math.min(3, weeks - m.week)}` }}>
+              {m.label}
+            </span>
+          ))}
+          {[
+            [1, "Mon"],
+            [3, "Wed"],
+            [5, "Fri"],
+          ].map(([d, label]) => (
+            <span key={label} className="dl" aria-hidden="true" style={{ gridRow: Number(d) + 2, gridColumn: 1 }}>
+              {label}
+            </span>
+          ))}
+          {cells.map((c, i) => (
+            <span
+              key={c.date}
+              aria-hidden="true"
+              className={`cd ${c.inRange ? `l${level(c.count, cut)}` : "out"}`}
+              style={{ gridRow: (i % 7) + 2, gridColumn: Math.floor(i / 7) + 2 }}
+              title={c.inRange ? describe(c.count, c.date) : undefined}
+              data-date={c.date}
+              data-count={c.count}
+            />
+          ))}
         </div>
       </div>
       <div className="cal-f">
