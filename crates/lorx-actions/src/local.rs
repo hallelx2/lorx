@@ -371,8 +371,6 @@ impl LocalRunner {
                 })
                 .unwrap_or_default();
             previous = key.clone();
-            // The same step running in another job right now: wait for it, then take its
-            // result from the cache below.
             if broken {
                 steps.push(StepResult {
                     name: step.name.clone(),
@@ -387,30 +385,32 @@ impl LocalRunner {
             let shareable = !key.is_empty() && self.reuse && self.cache.is_some();
             let mut claimed = false;
             let mut out_of_time = false;
-            while shareable {
-                match flights.take_off(&key, deadline) {
-                    Turn::Mine => {
-                        claimed = true;
-                        break;
-                    }
-                    Turn::OutOfTime => {
-                        out_of_time = true;
-                        break;
-                    }
-                    Turn::Waited => {
-                        let _ = events.send(Event::Line {
-                            id: inst.id.clone(),
-                            line: format!(
-                                "(waited for the same step running in another job: {})",
-                                step.name
-                            ),
-                        });
-                        if self
-                            .cache
-                            .as_ref()
-                            .is_some_and(|c| c.passed(&key).is_some())
-                        {
+            if shareable {
+                loop {
+                    match flights.take_off(&key, deadline) {
+                        Turn::Mine => {
+                            claimed = true;
                             break;
+                        }
+                        Turn::OutOfTime => {
+                            out_of_time = true;
+                            break;
+                        }
+                        Turn::Waited => {
+                            let _ = events.send(Event::Line {
+                                id: inst.id.clone(),
+                                line: format!(
+                                    "(waited for the same step running in another job: {})",
+                                    step.name
+                                ),
+                            });
+                            if self
+                                .cache
+                                .as_ref()
+                                .is_some_and(|c| c.passed(&key).is_some())
+                            {
+                                break;
+                            }
                         }
                     }
                 }
