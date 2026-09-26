@@ -6,6 +6,7 @@ use lorx_core::RepoSlug;
 
 mod api;
 mod auth;
+mod ci;
 mod cr;
 mod hosts;
 mod import;
@@ -45,8 +46,31 @@ enum Cmd {
     /// Change requests (Lorx's pull requests): open, list, view, check out, diff, merge,
     /// close, reopen and revert them.
     Cr(CrArgs),
-    /// Run a workflow from .lorx/workflows locally, same engine as the server.
-    Run { workflow: String },
+    /// Run .lorx/ci.yml here, with the engine the server uses: what a push from here would
+    /// run (only jobs whose paths changed), or the jobs named and what they need. Steps whose
+    /// inputs passed before are skipped.
+    Run {
+        /// Jobs to run (with what they need). Default: what a push would run.
+        jobs: Vec<String>,
+        /// Every push job, whatever changed.
+        #[arg(long, conflicts_with = "jobs")]
+        all: bool,
+        /// Run every step, even ones that passed with the same inputs (still remembered).
+        #[arg(long)]
+        no_cache: bool,
+        /// Show the plan (and what the cache would skip) without running anything.
+        #[arg(long)]
+        list: bool,
+        /// Print the plan and the results as JSON (output still goes to stderr as it runs).
+        #[arg(long)]
+        json: bool,
+        /// The workflow file (default: .lorx/ci.yml at the top of the checkout).
+        #[arg(long, value_name = "FILE")]
+        file: Option<std::path::PathBuf>,
+    },
+    /// .lorx/ci.yml without running it.
+    #[command(subcommand)]
+    Ci(CiCmd),
     /// Ask the review engine to review the working diff before you push.
     Review,
     /// Upgrade bit to the latest version (or --version), checked against the release's
@@ -63,6 +87,19 @@ enum Cmd {
     /// Anything else is passed straight to git.
     #[command(external_subcommand)]
     Git(Vec<String>),
+}
+
+#[derive(Subcommand)]
+enum CiCmd {
+    /// Check .lorx/ci.yml: its problems with line and column (as compilers print them), and its
+    /// plan. Exits 1 when it has errors.
+    Check {
+        /// The workflow file (default: .lorx/ci.yml at the top of the checkout).
+        #[arg(long, value_name = "FILE")]
+        file: Option<std::path::PathBuf>,
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -460,7 +497,23 @@ fn run(cmd: Cmd) -> Result<()> {
         Cmd::Git(args) => git(&args),
         Cmd::Upgrade { version, check } => upgrade::run(upgrade::UpgradeOptions { version, check }),
         Cmd::Cr(args) => run_cr(args),
-        Cmd::Run { .. } | Cmd::Review => {
+        Cmd::Run {
+            jobs,
+            all,
+            no_cache,
+            list,
+            json,
+            file,
+        } => ci::run(ci::RunOptions {
+            jobs,
+            all,
+            no_cache,
+            list,
+            json,
+            file,
+        }),
+        Cmd::Ci(CiCmd::Check { file, json }) => ci::check(ci::CheckOptions { file, json }),
+        Cmd::Review => {
             bail!("not implemented yet: needs lorx-server API (see docs/ARCHITECTURE.md)")
         }
     }

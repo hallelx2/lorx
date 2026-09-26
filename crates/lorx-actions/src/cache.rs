@@ -1,0 +1,244 @@
+//! The content-addressed step cache (HAL-1505): a step is keyed by everything that decides its
+//! outcome (its command, environment, image, the job's matrix values, and the files it reads),
+//! and a step whose key has passed before is not run again.
+//!
+//! The files a step reads are, for now, the job's `paths` when it has them, and the whole
+//! checkout otherwise: tracked files by git's own content ids, and anything modified or not yet
+//! committed by hashing it as it is on disk. (Tracing exactly which files a step opens comes
+//! with the managed runners, HAL-1509.)
+
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+    process::Command,
+};
+
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+
+/// Bump when what goes into a key changes, so old entries stop matching.
+const KEY_VERSION: &str = "lorx-step-key/1";
+
+/// Everything that decides a step's outcome.
+#[derive(Debug, Clone)]
+pub struct StepInputs<'a> {
+    pub job: &'a str,
+    pub step: usize,
+    pub command: &'a str,
+    pub env: &'a BTreeMap<String, String>,
+    pub image: Option<&'a str>,
+    pub matrix: &'a BTreeMap<String, String>,
+    /// [`files_digest`] of the files it reads.
+    pub files: &'a str,
+}
+
+/// The step's key: a SHA-256, hex.
+pub fn step_key(i: &StepInputs<'_>) -> String {
+    let mut h = Sha256::new();
+    let mut field = |name: &str, value: &str| {
+        // Length-prefixed, so no two different inputs can run together into the same bytes.
+        h.update(name.as_bytes());
+        h.update((value.len() as u64).to_le_bytes());
+        h.update(value.as_bytes());
+    };
+    field("v", KEY_VERSION);
+    field("job", i.job);
+    field("step", &i.step.to_string());
+    field("command", i.command);
+    for (k, v) in i.env {
+        field("env", &format!("{k}={v}"));
+    }
+    field("image", i.image.unwrap_or(""));
+    for (k, v) in i.matrix {
+        field("matrix", &format!("{k}={v}"));
+    }
+    field("files", i.files);
+    hex::encode(h.finalize())
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum CacheError {
+    #[error("git: {0}")]
+    Git(String),
+    #[error("{0}")]
+    Io(#[from] std::io::Error),
+}
+
+fn git(root: &Path, args: &[&str]) -> Result<Vec<u8>, CacheError> {
+    let out = Command::new("git")
+        .args(args)
+        .current_dir(root)
+        .output()
+        .map_err(|e| CacheError::Git(format!("could not run git: {e}")))?;
+    if !out.status.success() {
+        return Err(CacheError::Git(
+            String::from_utf8_lossy(&out.stderr).trim().to_owned(),
+        ));
+    }
+    Ok(out.stdout)
+}
+
+fn nul_separated(bytes: &[u8]) -> impl Iterator<Item = String> + '_ {
+    bytes
+        .split(|b| *b == 0)
+        .filter(|s| !s.is_empty())
+        .map(|s| String::from_utf8_lossy(s).into_owned())
+}
+
+/// A digest of the checkout's files under `paths` (globs; every file when `None`): each file's
+/// path and content, as git knows it or as it is on disk when it differs from git's.
+pub fn files_digest(root: &Path, paths: Option<&[String]>) -> Result<String, CacheError> {
+    let matcher = match paths {
+        Some(globs) => {
+            let mut b = globset::GlobSetBuilder::new();
+            for g in globs {
+                if let Ok(glob) = globset::GlobBuilder::new(g).literal_separator(true).build() {
+                    b.add(glob);
+                }
+            }
+            Some(b.build().map_err(|e| CacheError::Git(e.to_string()))?)
+        }
+        None => None,
+    };
+    let wanted = |p: &str| matcher.as_ref().is_none_or(|m| m.is_match(p));
+
+    // Tracked files: `<mode> <blob> <stage>\t<path>`.
+    let mut ids: BTreeMap<String, String> = BTreeMap::new();
+    for entry in nul_separated(&git(root, &["ls-files", "-s", "-z"])?) {
+        let Some((meta, path)) = entry.split_once('\t') else {
+            continue;
+        };
+        if !wanted(path) {
+            continue;
+        }
+        let blob = meta.split(' ').nth(1).unwrap_or_default();
+        ids.insert(path.to_owned(), format!("git:{blob}"));
+    }
+    // Changed since the index, and not yet tracked: as they are on disk.
+    let changed = git(root, &["ls-files", "-m", "-z"])?;
+    let untracked = git(root, &["ls-files", "--others", "--exclude-standard", "-z"])?;
+    for path in nul_separated(&changed).chain(nul_separated(&untracked)) {
+        if !wanted(&path) {
+            continue;
+        }
+        let full = root.join(&path);
+        let id = match std::fs::read(&full) {
+            Ok(bytes) => format!("sha256:{}", hex::encode(Sha256::digest(&bytes))),
+            // Deleted since: gone is a state too.
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => "deleted".to_owned(),
+            Err(e) => return Err(e.into()),
+        };
+        ids.insert(path, id);
+    }
+    let mut h = Sha256::new();
+    for (path, id) in &ids {
+        h.update(path.as_bytes());
+        h.update([0]);
+        h.update(id.as_bytes());
+        h.update([0]);
+    }
+    Ok(hex::encode(h.finalize()))
+}
+
+/// What is remembered about a step that passed.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Passed {
+    pub job: String,
+    pub step: String,
+    pub seconds: f64,
+    pub at: String,
+}
+
+/// Steps that passed, one small file each, by key.
+#[derive(Debug, Clone)]
+pub struct Store {
+    dir: PathBuf,
+}
+
+impl Store {
+    pub fn new(dir: impl Into<PathBuf>) -> Store {
+        Store { dir: dir.into() }
+    }
+
+    fn path(&self, key: &str) -> PathBuf {
+        self.dir
+            .join(&key[..2.min(key.len())])
+            .join(format!("{key}.json"))
+    }
+
+    pub fn passed(&self, key: &str) -> Option<Passed> {
+        serde_json::from_slice(&std::fs::read(self.path(key)).ok()?).ok()
+    }
+
+    /// Remembers that the step with `key` passed. Written aside and renamed, so a reader never
+    /// sees half a record.
+    pub fn record(&self, key: &str, passed: &Passed) -> Result<(), CacheError> {
+        let path = self.path(key);
+        let dir = path.parent().expect("a record has a directory");
+        std::fs::create_dir_all(dir)?;
+        let tmp = dir.join(format!(".{key}.{}", std::process::id()));
+        std::fs::write(&tmp, serde_json::to_vec(passed).expect("serialises"))?;
+        std::fs::rename(tmp, path)?;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn inputs<'a>(
+        command: &'a str,
+        env: &'a BTreeMap<String, String>,
+        m: &'a BTreeMap<String, String>,
+        files: &'a str,
+    ) -> StepInputs<'a> {
+        StepInputs {
+            job: "test",
+            step: 0,
+            command,
+            env,
+            image: None,
+            matrix: m,
+            files,
+        }
+    }
+
+    #[test]
+    fn a_key_changes_with_anything_that_decides_the_outcome() {
+        let e = BTreeMap::new();
+        let m = BTreeMap::new();
+        let base = step_key(&inputs("cargo test", &e, &m, "abc"));
+        assert_eq!(
+            base,
+            step_key(&inputs("cargo test", &e, &m, "abc")),
+            "stable"
+        );
+        assert_ne!(base, step_key(&inputs("cargo test -q", &e, &m, "abc")));
+        assert_ne!(base, step_key(&inputs("cargo test", &e, &m, "abd")));
+        let e2 = BTreeMap::from([("RUST_LOG".to_owned(), "debug".to_owned())]);
+        assert_ne!(base, step_key(&inputs("cargo test", &e2, &m, "abc")));
+        let m2 = BTreeMap::from([("os".to_owned(), "linux".to_owned())]);
+        assert_ne!(base, step_key(&inputs("cargo test", &e, &m2, "abc")));
+        // Fields cannot run together: "ab"+"c" is not "a"+"bc".
+        assert_ne!(
+            step_key(&inputs("ab", &e, &m, "c")),
+            step_key(&inputs("a", &e, &m, "bc"))
+        );
+    }
+
+    #[test]
+    fn the_store_remembers_passes() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = Store::new(dir.path());
+        assert_eq!(s.passed("ab12"), None);
+        let p = Passed {
+            job: "t".into(),
+            step: "run".into(),
+            seconds: 1.5,
+            at: "now".into(),
+        };
+        s.record("ab12", &p).unwrap();
+        assert_eq!(s.passed("ab12"), Some(p));
+    }
+}

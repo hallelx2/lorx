@@ -1,0 +1,504 @@
+//! From a workflow to what runs (HAL-1505): each job's matrix expanded into instances, the jobs a
+//! trigger leaves out (paths, branches, `if`, schedules) set aside with the reason, and the rest
+//! ordered into levels, each level's jobs able to run together once the levels before it pass.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use indexmap::IndexMap;
+use serde::Serialize;
+
+use crate::workflow::{Job, Problem, Severity, Workflow};
+
+/// What set the run off.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "event", rename_all = "snake_case")]
+pub enum Trigger {
+    /// A push to `branch`. `changed`: the files it changed (`None`: treat everything as changed).
+    Push {
+        branch: String,
+        changed: Option<Vec<String>>,
+    },
+    /// A schedule firing: only the scheduled job runs (with what it needs).
+    Schedule { job: String },
+    /// Asked for by name (`bit run a b`), with what they need; filters do not apply.
+    Manual { jobs: Vec<String>, branch: String },
+}
+
+impl Trigger {
+    fn event(&self) -> &'static str {
+        match self {
+            Trigger::Push { .. } => "push",
+            Trigger::Schedule { .. } => "schedule",
+            Trigger::Manual { .. } => "manual",
+        }
+    }
+
+    fn branch(&self) -> Option<&str> {
+        match self {
+            Trigger::Push { branch, .. } | Trigger::Manual { branch, .. } => Some(branch),
+            Trigger::Schedule { .. } => None,
+        }
+    }
+}
+
+/// One run of a job: the job with one combination of its matrix.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Instance {
+    /// `test`, or `test (os=linux)`.
+    pub id: String,
+    pub job: String,
+    pub matrix: BTreeMap<String, String>,
+    /// Instances that must pass first.
+    pub needs: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Skipped {
+    pub job: String,
+    /// Why it does not run for this trigger.
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Facts {
+    /// Instances a push to the default branch that changes everything would run.
+    pub jobs_per_push: usize,
+    /// Levels in that plan.
+    pub longest_chain: usize,
+    pub path_filtered: usize,
+    pub scheduled: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Plan {
+    pub levels: Vec<Vec<Instance>>,
+    pub skipped: Vec<Skipped>,
+    /// Scheduled jobs and their schedules (they run on their schedule, not on pushes).
+    pub scheduled: Vec<(String, String)>,
+    pub problems: Vec<Problem>,
+}
+
+impl Plan {
+    pub fn instances(&self) -> impl Iterator<Item = &Instance> {
+        self.levels.iter().flatten()
+    }
+}
+
+/// Every combination of a job's matrix, in the order written (the first axis varies slowest).
+pub fn expand(job: &Job) -> Vec<BTreeMap<String, String>> {
+    let mut combos = vec![BTreeMap::new()];
+    for (axis, values) in &job.matrix {
+        let mut next = Vec::new();
+        for c in &combos {
+            for v in values {
+                let mut c = c.clone();
+                c.insert(axis.clone(), v.clone());
+                next.push(c);
+            }
+        }
+        if !next.is_empty() {
+            combos = next;
+        }
+    }
+    combos
+}
+
+fn instance_id(
+    job: &str,
+    combo: &BTreeMap<String, String>,
+    axes: &IndexMap<String, Vec<String>>,
+) -> String {
+    if combo.is_empty() {
+        return job.to_owned();
+    }
+    // Axes in the order written, not alphabetical.
+    let parts: Vec<String> = axes
+        .keys()
+        .filter_map(|a| combo.get(a).map(|v| format!("{a}={v}")))
+        .collect();
+    format!("{job} ({})", parts.join(", "))
+}
+
+fn matches_any(globs: &[String], candidates: &[String]) -> bool {
+    let mut b = globset::GlobSetBuilder::new();
+    for g in globs {
+        if let Ok(glob) = globset::GlobBuilder::new(g).literal_separator(true).build() {
+            b.add(glob);
+        }
+    }
+    let Ok(set) = b.build() else { return false };
+    candidates.iter().any(|c| set.is_match(c))
+}
+
+/// Plans `workflow` for `trigger`.
+pub fn plan(workflow: &Workflow, trigger: &Trigger) -> Plan {
+    let mut problems = Vec::new();
+    let mut skipped = Vec::new();
+    let scheduled: Vec<(String, String)> = workflow
+        .jobs
+        .values()
+        .filter_map(|j| j.schedule.clone().map(|s| (j.name.clone(), s)))
+        .collect();
+
+    // Which jobs take part: named ones and all they need, transitively (manual, schedule), or
+    // every job a push runs.
+    let wanted: BTreeSet<String> = match trigger {
+        Trigger::Manual { jobs, .. } => closure(workflow, jobs),
+        Trigger::Schedule { job } => closure(workflow, std::slice::from_ref(job)),
+        Trigger::Push { .. } => workflow
+            .jobs
+            .values()
+            .filter(|j| j.schedule.is_none())
+            .map(|j| j.name.clone())
+            .collect(),
+    };
+
+    let mut runs: Vec<&Job> = Vec::new();
+    for j in workflow.jobs.values().filter(|j| wanted.contains(&j.name)) {
+        if let Trigger::Push { branch, changed } = trigger {
+            if let Some(branches) = &j.branches
+                && !matches_any(branches, std::slice::from_ref(branch))
+            {
+                skipped.push(Skipped {
+                    job: j.name.clone(),
+                    reason: format!(
+                        "{branch} is not one of its branches ({})",
+                        branches.join(", ")
+                    ),
+                });
+                continue;
+            }
+            if let (Some(paths), Some(changed)) = (&j.paths, changed)
+                && !matches_any(paths, changed)
+            {
+                skipped.push(Skipped {
+                    job: j.name.clone(),
+                    reason: format!("nothing changed under {}", paths.join(", ")),
+                });
+                continue;
+            }
+        }
+        if let Some(cond) = &j.condition {
+            match crate::condition::eval(cond, trigger.event(), trigger.branch()) {
+                Ok(true) => {}
+                Ok(false) => {
+                    skipped.push(Skipped {
+                        job: j.name.clone(),
+                        reason: format!("its condition is false: {cond}"),
+                    });
+                    continue;
+                }
+                Err(e) => {
+                    problems.push(Problem {
+                        severity: Severity::Error,
+                        line: j.line,
+                        column: 1,
+                        message: format!("{}'s condition “{cond}”: {e}", j.name),
+                    });
+                    continue;
+                }
+            }
+        }
+        runs.push(j);
+    }
+
+    // Levels over jobs (a job's instances share its level). A need that is not running (left
+    // out by a filter, scheduled, or not in the file) is not waited for.
+    let running: BTreeSet<&str> = runs.iter().map(|j| j.name.as_str()).collect();
+    let mut done: BTreeSet<&str> = BTreeSet::new();
+    let mut job_levels: Vec<Vec<&Job>> = Vec::new();
+    while done.len() < runs.len() {
+        let ready: Vec<&Job> = runs
+            .iter()
+            .copied()
+            .filter(|j| !done.contains(j.name.as_str()))
+            .filter(|j| {
+                j.needs
+                    .iter()
+                    .all(|(n, _)| done.contains(n.as_str()) || !running.contains(n.as_str()))
+            })
+            .collect();
+        if ready.is_empty() {
+            let left: Vec<&Job> = runs
+                .iter()
+                .copied()
+                .filter(|j| !done.contains(j.name.as_str()))
+                .collect();
+            problems.push(Problem {
+                severity: Severity::Error,
+                line: left[0].line,
+                column: 1,
+                message: format!(
+                    "These jobs need each other, so none can start: {}.",
+                    left.iter()
+                        .map(|j| j.name.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ),
+            });
+            break;
+        }
+        for j in &ready {
+            done.insert(&j.name);
+        }
+        job_levels.push(ready);
+    }
+
+    let ids = |j: &Job| -> Vec<String> {
+        expand(j)
+            .iter()
+            .map(|c| instance_id(&j.name, c, &j.matrix))
+            .collect()
+    };
+    let levels = job_levels
+        .into_iter()
+        .map(|level| {
+            level
+                .into_iter()
+                .flat_map(|j| {
+                    let needs: Vec<String> = j
+                        .needs
+                        .iter()
+                        .filter(|(n, _)| running.contains(n.as_str()))
+                        .filter_map(|(n, _)| workflow.jobs.get(n))
+                        .flat_map(ids)
+                        .collect();
+                    expand(j).into_iter().map(move |combo| Instance {
+                        id: instance_id(&j.name, &combo, &j.matrix),
+                        job: j.name.clone(),
+                        matrix: combo,
+                        needs: needs.clone(),
+                    })
+                })
+                .collect()
+        })
+        .collect();
+    Plan {
+        levels,
+        skipped,
+        scheduled,
+        problems,
+    }
+}
+
+/// `jobs` and everything they need, transitively.
+fn closure(workflow: &Workflow, jobs: &[String]) -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
+    let mut todo: Vec<String> = jobs.to_vec();
+    while let Some(n) = todo.pop() {
+        if !out.insert(n.clone()) {
+            continue;
+        }
+        if let Some(j) = workflow.jobs.get(&n) {
+            todo.extend(j.needs.iter().map(|(n, _)| n.clone()));
+        }
+    }
+    out
+}
+
+/// The editor's facts: what a push that changes everything runs.
+pub fn facts(workflow: &Workflow) -> Facts {
+    let p = plan(
+        workflow,
+        &Trigger::Push {
+            branch: String::new(),
+            changed: None,
+        },
+    );
+    Facts {
+        jobs_per_push: p.instances().count(),
+        longest_chain: p.levels.len(),
+        path_filtered: workflow.jobs.values().filter(|j| j.paths.is_some()).count(),
+        scheduled: p.scheduled.len(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::workflow::parse;
+
+    const SAMPLE: &str = include_str!("../tests/fixtures/design-sample.yml");
+
+    fn level_ids(p: &Plan) -> Vec<Vec<&str>> {
+        p.levels
+            .iter()
+            .map(|l| l.iter().map(|i| i.id.as_str()).collect())
+            .collect()
+    }
+
+    #[test]
+    fn the_sample_plans_into_the_editors_levels() {
+        let w = parse(SAMPLE).workflow;
+        let p = plan(
+            &w,
+            &Trigger::Push {
+                branch: "main".into(),
+                changed: None,
+            },
+        );
+        assert!(p.problems.is_empty(), "{:?}", p.problems);
+        assert_eq!(
+            level_ids(&p),
+            vec![
+                vec!["fmt", "clippy"],
+                vec!["test (os=linux)", "test (os=macos)"],
+                vec!["build-bit"],
+            ]
+        );
+        assert_eq!(
+            p.scheduled,
+            vec![("nightly".to_owned(), "0 3 * * *".to_owned())]
+        );
+        assert_eq!(
+            p.levels[2][0].needs,
+            ["clippy", "test (os=linux)", "test (os=macos)"]
+        );
+        assert_eq!(
+            facts(&w),
+            Facts {
+                jobs_per_push: 5,
+                longest_chain: 3,
+                path_filtered: 1,
+                scheduled: 1
+            }
+        );
+    }
+
+    #[test]
+    fn paths_and_branches_leave_jobs_out() {
+        let w = parse(SAMPLE).workflow;
+        let p = plan(
+            &w,
+            &Trigger::Push {
+                branch: "main".into(),
+                changed: Some(vec!["README.md".into()]),
+            },
+        );
+        assert_eq!(
+            level_ids(&p),
+            vec![
+                vec!["fmt", "clippy"],
+                vec!["test (os=linux)", "test (os=macos)"]
+            ]
+        );
+        assert_eq!(p.skipped[0].job, "build-bit");
+        assert!(p.skipped[0].reason.contains("crates/bit/**"));
+        let p = plan(
+            &w,
+            &Trigger::Push {
+                branch: "main".into(),
+                changed: Some(vec!["crates/bit/src/main.rs".into()]),
+            },
+        );
+        assert_eq!(p.levels.len(), 3);
+
+        let w = parse("a: echo\nb:\n  branches: [main, release/*]\n  run: echo\n").workflow;
+        let on = |branch: &str| {
+            plan(
+                &w,
+                &Trigger::Push {
+                    branch: branch.into(),
+                    changed: None,
+                },
+            )
+            .instances()
+            .map(|i| i.id.clone())
+            .collect::<Vec<_>>()
+        };
+        assert_eq!(on("main"), ["a", "b"]);
+        assert_eq!(on("release/2"), ["a", "b"]);
+        assert_eq!(on("feature"), ["a"]);
+    }
+
+    #[test]
+    fn a_cycle_is_reported_on_the_first_job_in_it() {
+        let w = parse("a: echo\nb:\n  needs: [c]\n  run: echo\nc:\n  needs: [b]\n  run: echo\n")
+            .workflow;
+        let p = plan(
+            &w,
+            &Trigger::Push {
+                branch: "main".into(),
+                changed: None,
+            },
+        );
+        assert_eq!(level_ids(&p), vec![vec!["a"]]);
+        assert_eq!(p.problems.len(), 1);
+        assert_eq!(p.problems[0].line, 2);
+        assert_eq!(
+            p.problems[0].message,
+            "These jobs need each other, so none can start: b, c."
+        );
+    }
+
+    #[test]
+    fn running_named_jobs_brings_what_they_need() {
+        let w = parse(SAMPLE).workflow;
+        let p = plan(
+            &w,
+            &Trigger::Manual {
+                jobs: vec!["test".into()],
+                branch: "x".into(),
+            },
+        );
+        assert_eq!(
+            level_ids(&p),
+            vec![vec!["fmt"], vec!["test (os=linux)", "test (os=macos)"]]
+        );
+        let p = plan(
+            &w,
+            &Trigger::Schedule {
+                job: "nightly".into(),
+            },
+        );
+        assert_eq!(level_ids(&p), vec![vec!["nightly"]]);
+    }
+
+    #[test]
+    fn matrices_multiply_in_the_order_written() {
+        let w = parse(
+            "t:\n  matrix:\n    os: [linux, macos]\n    rust: [stable, nightly]\n  run: echo\n",
+        )
+        .workflow;
+        let p = plan(
+            &w,
+            &Trigger::Push {
+                branch: "main".into(),
+                changed: None,
+            },
+        );
+        assert_eq!(
+            level_ids(&p),
+            vec![vec![
+                "t (os=linux, rust=stable)",
+                "t (os=linux, rust=nightly)",
+                "t (os=macos, rust=stable)",
+                "t (os=macos, rust=nightly)"
+            ]]
+        );
+    }
+
+    #[test]
+    fn conditions_decide() {
+        let w = parse("a:\n  if: branch == 'main' && event == 'push'\n  run: echo\nb:\n  if: branch == \n  run: echo\n").workflow;
+        let p = plan(
+            &w,
+            &Trigger::Push {
+                branch: "dev".into(),
+                changed: None,
+            },
+        );
+        assert!(p.instances().next().is_none());
+        assert!(p.skipped.iter().any(|s| s.job == "a"));
+        assert_eq!(p.problems.len(), 1);
+        assert_eq!(p.problems[0].line, 4);
+        let p = plan(
+            &w,
+            &Trigger::Push {
+                branch: "main".into(),
+                changed: None,
+            },
+        );
+        assert_eq!(level_ids(&p), vec![vec!["a"]]);
+    }
+}

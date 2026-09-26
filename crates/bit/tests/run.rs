@@ -1,0 +1,395 @@
+//! HAL-1505: `bit run` and `bit ci check` on real checkouts: the plan's order, the step cache,
+//! path filters, failures, timeouts, named jobs, containers, and problems placed on their lines.
+
+#![cfg(unix)]
+
+use std::{
+    path::{Path, PathBuf},
+    process::Command,
+};
+
+use serde_json::Value;
+
+struct Repo {
+    dir: tempfile::TempDir,
+    cache: tempfile::TempDir,
+}
+
+impl Repo {
+    fn new(ci: &str) -> Repo {
+        let r = Repo {
+            dir: tempfile::tempdir().unwrap(),
+            cache: tempfile::tempdir().unwrap(),
+        };
+        r.git(&["init", "-qb", "main"]);
+        r.write(".lorx/ci.yml", ci);
+        r.write("src/main.rs", "fn main() {}\n");
+        r.write("docs/guide.md", "# Guide\n");
+        r.git(&["add", "-A"]);
+        r.git(&["commit", "-qm", "start"]);
+        r
+    }
+
+    fn path(&self) -> &Path {
+        self.dir.path()
+    }
+
+    fn write(&self, file: &str, text: &str) {
+        let p = self.path().join(file);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, text).unwrap();
+    }
+
+    fn git(&self, args: &[&str]) {
+        let out = Command::new("git")
+            .args(args)
+            .current_dir(self.path())
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_AUTHOR_NAME", "t")
+            .env("GIT_AUTHOR_EMAIL", "t@t")
+            .env("GIT_COMMITTER_NAME", "t")
+            .env("GIT_COMMITTER_EMAIL", "t@t")
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    /// Runs bit here: (exit code, stdout, stderr).
+    fn bit(&self, args: &[&str]) -> (i32, String, String) {
+        let out = Command::new(env!("CARGO_BIN_EXE_bit"))
+            .args(args)
+            .current_dir(self.path())
+            .env("XDG_CACHE_HOME", self.cache.path())
+            .env("HOME", self.cache.path())
+            .env("BIT_NO_UPDATE_CHECK", "1")
+            .env("NO_COLOR", "1")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .output()
+            .unwrap();
+        (
+            out.status.code().unwrap_or(-1),
+            String::from_utf8_lossy(&out.stdout).into_owned(),
+            String::from_utf8_lossy(&out.stderr).into_owned(),
+        )
+    }
+
+    fn run_json(&self, args: &[&str]) -> (i32, Value) {
+        let mut all = vec!["run", "--json"];
+        all.extend_from_slice(args);
+        let (code, out, err) = self.bit(&all);
+        (
+            code,
+            serde_json::from_str(&out).unwrap_or_else(|e| panic!("{e}: {out}\n{err}")),
+        )
+    }
+}
+
+/// Each job's outcome in a `--json` report, in order.
+fn outcomes(report: &Value) -> Vec<(String, String)> {
+    report["report"]["jobs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|j| {
+            (
+                j["id"].as_str().unwrap().to_owned(),
+                j["outcome"].as_str().unwrap().to_owned(),
+            )
+        })
+        .collect()
+}
+
+fn pairs(v: &[(&str, &str)]) -> Vec<(String, String)> {
+    v.iter()
+        .map(|(a, b)| (a.to_string(), b.to_string()))
+        .collect()
+}
+
+const CI: &str = "\
+lint: echo linting >> $LOG
+test:
+  needs: [lint]
+  matrix:
+    os: [linux, macos]
+  run: echo \"test on $MATRIX_OS\" >> $LOG
+docs:
+  needs: [lint]
+  paths: [docs/**]
+  run: echo docs >> $LOG
+code:
+  needs: [lint]
+  paths: [src/**]
+  run: echo code >> $LOG
+nightly:
+  on: schedule 0 3 * * *
+  run: echo nightly >> $LOG
+";
+
+fn ci_with_log(log: &Path) -> String {
+    CI.replace("$LOG", &log.display().to_string())
+}
+
+fn log_lines(log: &Path) -> Vec<String> {
+    let lines: Vec<String> = std::fs::read_to_string(log)
+        .unwrap_or_default()
+        .lines()
+        .map(str::to_owned)
+        .collect();
+    let _ = std::fs::remove_file(log);
+    lines
+}
+
+#[test]
+fn a_run_follows_the_plan_and_a_second_is_served_from_the_cache() {
+    let logdir = tempfile::tempdir().unwrap();
+    let log = logdir.path().join("log");
+    let r = Repo::new(&ci_with_log(&log));
+
+    let (code, report) = r.run_json(&["--all"]);
+    assert_eq!(code, 0, "{report}");
+    assert_eq!(
+        outcomes(&report),
+        pairs(&[
+            ("lint", "passed"),
+            ("test (os=linux)", "passed"),
+            ("test (os=macos)", "passed"),
+            ("docs", "passed"),
+            ("code", "passed"),
+        ])
+    );
+    let lines = log_lines(&log);
+    assert_eq!(lines[0], "linting", "lint runs first: {lines:?}");
+    assert!(
+        lines.contains(&"test on linux".to_owned()) && lines.contains(&"test on macos".to_owned())
+    );
+    assert!(
+        !lines.contains(&"nightly".to_owned()),
+        "scheduled jobs do not run on a push"
+    );
+
+    // Nothing changed: nothing runs.
+    let (code, report) = r.run_json(&["--all"]);
+    assert_eq!(code, 0);
+    assert!(
+        outcomes(&report).iter().all(|(_, o)| o == "cached"),
+        "{report}"
+    );
+    assert!(log_lines(&log).is_empty());
+
+    // Any change is an input to every step (a job's paths say when a push runs it, not what
+    // its commands read), so after an edit nothing is a stale cache hit.
+    r.write("docs/guide.md", "# Guide, longer\n");
+    let (_, report) = r.run_json(&["--all"]);
+    assert!(
+        outcomes(&report).iter().all(|(_, o)| o == "passed"),
+        "{report}"
+    );
+    let (_, report) = r.run_json(&["--all"]);
+    assert!(
+        outcomes(&report).iter().all(|(_, o)| o == "cached"),
+        "{report}"
+    );
+
+    // --no-cache runs everything again.
+    let (_, report) = r.run_json(&["--all", "--no-cache"]);
+    assert!(
+        outcomes(&report).iter().all(|(_, o)| o == "passed"),
+        "{report}"
+    );
+}
+
+#[test]
+fn what_a_push_would_run_follows_its_changes() {
+    let logdir = tempfile::tempdir().unwrap();
+    let log = logdir.path().join("log");
+    let r = Repo::new(&ci_with_log(&log));
+    // A remote default branch to compare with: this commit.
+    r.git(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    r.git(&[
+        "symbolic-ref",
+        "refs/remotes/origin/HEAD",
+        "refs/remotes/origin/main",
+    ]);
+    r.write("src/lib.rs", "pub fn f() {}\n");
+    let (code, report) = r.run_json(&[]);
+    assert_eq!(code, 0, "{report}");
+    let ran: Vec<String> = outcomes(&report).into_iter().map(|(id, _)| id).collect();
+    assert!(
+        ran.contains(&"code".to_owned()) && !ran.contains(&"docs".to_owned()),
+        "{ran:?}"
+    );
+    let skipped = report["plan"]["skipped"].to_string();
+    assert!(
+        skipped.contains("docs") && skipped.contains("nothing changed under docs/**"),
+        "{skipped}"
+    );
+}
+
+#[test]
+fn a_failure_stops_the_levels_after_it() {
+    let r = Repo::new("a: exit 3\nb: echo alongside\nc:\n  needs: [a]\n  run: echo never\n");
+    let (code, report) = r.run_json(&[]);
+    assert_eq!(code, 1);
+    assert_eq!(
+        outcomes(&report),
+        pairs(&[("a", "failed"), ("b", "passed"), ("c", "not_run")])
+    );
+    let step = &report["report"]["jobs"][0]["steps"][0];
+    assert_eq!(
+        (step["outcome"].as_str(), step["code"].as_i64()),
+        (Some("failed"), Some(3))
+    );
+    // A failed step is not remembered: it runs again.
+    let (_, report) = r.run_json(&[]);
+    assert_eq!(outcomes(&report)[0], ("a".into(), "failed".into()));
+}
+
+#[test]
+fn a_job_past_its_timeout_is_stopped() {
+    let r = Repo::new("slow:\n  timeout: 1s\n  run: sleep 30\n");
+    let started = std::time::Instant::now();
+    let (code, report) = r.run_json(&[]);
+    assert_eq!(code, 1);
+    assert!(started.elapsed().as_secs() < 15, "stopped at its timeout");
+    assert_eq!(
+        report["report"]["jobs"][0]["steps"][0]["outcome"],
+        "timed_out"
+    );
+}
+
+#[test]
+fn a_timeout_stops_what_the_step_started_too() {
+    // The shell starts a sleep in the background, which holds the output open: stopping only
+    // the shell would leave the run waiting for it.
+    let r = Repo::new("slow:\n  timeout: 1s\n  run: sleep 30 & sleep 30; wait\n");
+    let started = std::time::Instant::now();
+    let (code, report) = r.run_json(&[]);
+    assert_eq!(code, 1);
+    assert!(
+        started.elapsed().as_secs() < 15,
+        "took {:?}",
+        started.elapsed()
+    );
+    assert_eq!(
+        report["report"]["jobs"][0]["steps"][0]["outcome"],
+        "timed_out"
+    );
+}
+
+#[test]
+fn a_path_filtered_job_reruns_when_anything_it_could_read_changes() {
+    // paths decide when a job runs, not what it reads: this one reads src/ too.
+    let r = Repo::new("docs:\n  paths: [docs/**]\n  run: cat src/main.rs docs/guide.md\n");
+    let (_, report) = r.run_json(&["docs"]);
+    assert_eq!(outcomes(&report), pairs(&[("docs", "passed")]));
+    let (_, report) = r.run_json(&["docs"]);
+    assert_eq!(outcomes(&report), pairs(&[("docs", "cached")]));
+    r.write("src/main.rs", "fn main() { println!(); }\n");
+    let (_, report) = r.run_json(&["docs"]);
+    assert_eq!(
+        outcomes(&report),
+        pairs(&[("docs", "passed")]),
+        "not a stale cache hit"
+    );
+}
+
+#[test]
+fn named_jobs_run_with_what_they_need_and_the_list_shows_the_cache() {
+    let logdir = tempfile::tempdir().unwrap();
+    let log = logdir.path().join("log");
+    let r = Repo::new(&ci_with_log(&log));
+    let (code, report) = r.run_json(&["docs"]);
+    assert_eq!(code, 0);
+    assert_eq!(
+        outcomes(&report),
+        pairs(&[("lint", "passed"), ("docs", "passed")])
+    );
+    // Scheduled jobs can be run by name.
+    let (code, report) = r.run_json(&["nightly"]);
+    assert_eq!(
+        (code, outcomes(&report)),
+        (0, pairs(&[("nightly", "passed")]))
+    );
+
+    let (code, out, _) = r.bit(&["run", "--list", "--all"]);
+    assert_eq!(code, 0);
+    assert!(out.contains("Level 1") && out.contains("Level 2"), "{out}");
+    assert!(out.contains("docs (cached: would be skipped)"), "{out}");
+    assert!(!out.contains("code (cached"), "code never ran: {out}");
+    assert!(out.contains("scheduled nightly (0 3 * * *)"), "{out}");
+
+    let (code, _, err) = r.bit(&["run", "nope"]);
+    assert_ne!(code, 0);
+    assert!(err.contains("there is no job “nope”"), "{err}");
+}
+
+#[test]
+fn ci_check_places_problems_on_their_lines() {
+    let r = Repo::new(
+        "a:\n  needs: [nope]\n  run: echo\n  colour: red\nb:\n  needs: [c]\n  run: echo\nc:\n  needs: [b]\n  run: echo\n",
+    );
+    let (code, out, err) = r.bit(&["ci", "check"]);
+    assert_eq!(code, 1, "{out}{err}");
+    assert!(
+        err.contains(".lorx/ci.yml:2:11: error: a needs “nope”, which isn't a job in this file."),
+        "{err}"
+    );
+    assert!(
+        err.contains(".lorx/ci.yml:4:3: warning: Unknown key “colour” in a. It will be ignored."),
+        "{err}"
+    );
+    assert!(
+        err.contains(
+            ".lorx/ci.yml:5:1: error: These jobs need each other, so none can start: b, c."
+        ),
+        "{err}"
+    );
+    // And bit run refuses to start on it.
+    let (code, _, err) = r.bit(&["run"]);
+    assert_ne!(code, 0);
+    assert!(err.contains("has errors"), "{err}");
+
+    r.write(".lorx/ci.yml", "a: echo\nb:\n  needs: [a]\n  run: echo\n");
+    let (code, out, _) = r.bit(&["ci", "check"]);
+    assert_eq!(code, 0);
+    assert!(
+        out.starts_with("Valid · 2 jobs in 2 levels · 2 per push"),
+        "{out}"
+    );
+    let (_, out, _) = r.bit(&["ci", "check", "--json"]);
+    let v: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(v["valid"], true);
+    assert_eq!(v["levels"], serde_json::json!([["a"], ["b"]]));
+}
+
+fn container_tool() -> Option<PathBuf> {
+    ["docker", "podman"].into_iter().find_map(|t| {
+        let ok = Command::new(t)
+            .args(["info"])
+            .output()
+            .is_ok_and(|o| o.status.success());
+        ok.then(|| PathBuf::from(t))
+    })
+}
+
+#[test]
+fn a_job_with_an_image_runs_in_a_container() {
+    if container_tool().is_none() {
+        eprintln!("skipped: neither docker nor podman is available");
+        return;
+    }
+    let r = Repo::new(
+        "alpine:\n  image: alpine:3\n  run: cat /etc/alpine-release && test -f src/main.rs && echo in-$MATRIX_X\n  matrix:\n    x: [one]\n",
+    );
+    let (code, out, err) = r.bit(&["run", "--all"]);
+    assert_eq!(code, 0, "{out}{err}");
+    assert!(
+        err.contains("in-one"),
+        "the checkout and the matrix are there: {err}"
+    );
+}

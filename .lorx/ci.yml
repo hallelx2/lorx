@@ -1,0 +1,34 @@
+# Lorx's own CI, run by Lorx's engine: `bit run` here, the runners on pushes (HAL-1506).
+# Top-level keys are jobs; a bare string is a run.
+
+fmt: cargo fmt --all --check
+
+clippy:
+  run: cargo clippy --workspace --all-targets -- -D warnings
+  timeout: 30m
+
+test:
+  needs: [fmt]
+  run: cargo nextest run --workspace --no-fail-fast
+  timeout: 60m
+
+# The committed OpenAPI document matches the handlers, and the TypeScript types match it.
+openapi:
+  needs: [fmt]
+  paths: [crates/lorx-server/**, crates/lorx-db/**, packages/api/**]
+  run: cargo nextest run -p lorx-server -E 'binary(openapi)'
+
+site:
+  paths: [apps/site/**, packages/api/**]
+  steps:
+    - name: install
+      run: cd apps/site && bun install --frozen-lockfile
+    - name: typecheck
+      run: cd apps/site && npx tsc --noEmit -p .
+    - name: build
+      run: cd apps/site && bun run build
+  timeout: 20m
+
+installers:
+  paths: [apps/site/public/install.sh, apps/site/public/install.ps1, deploy/**]
+  run: sh -n apps/site/public/install.sh && bash -n deploy/gcp/publish-bit.sh && bash -n deploy/build-bit.sh
