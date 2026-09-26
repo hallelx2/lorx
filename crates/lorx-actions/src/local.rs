@@ -78,10 +78,13 @@ enum Turn {
     Mine,
     /// Another job ran it while this one waited.
     Waited,
+    /// The job's own deadline came while it waited.
+    OutOfTime,
 }
 
 impl Flights {
-    fn take_off(&self, key: &str) -> Turn {
+    /// Claims `key`, or waits (until `deadline`, if any) for the job running it.
+    fn take_off(&self, key: &str, deadline: Option<Instant>) -> Turn {
         let flight = {
             let mut running = self.running.lock().expect("never poisoned");
             match running.get(key) {
@@ -94,7 +97,20 @@ impl Flights {
         };
         let mut done = flight.done.lock().expect("never poisoned");
         while !*done {
-            done = flight.wake.wait(done).expect("never poisoned");
+            match deadline {
+                Some(d) => {
+                    let left = d.saturating_duration_since(Instant::now());
+                    if left.is_zero() {
+                        return Turn::OutOfTime;
+                    }
+                    done = flight
+                        .wake
+                        .wait_timeout(done, left)
+                        .expect("never poisoned")
+                        .0;
+                }
+                None => done = flight.wake.wait(done).expect("never poisoned"),
+            }
         }
         Turn::Waited
     }
@@ -236,23 +252,27 @@ impl LocalRunner {
             .cache
             .as_ref()
             .map(|_| cache::files_digest(&self.root, None).map_err(|e| e.to_string()));
+        // Jobs that did not pass: what needs them does not run. Only what needs them: jobs of
+        // another workflow (or with no link to a failure) run on, as they would on the server.
+        let mut not_passed: std::collections::BTreeSet<String> = Default::default();
         for level in &plan.levels {
-            if failed {
-                for inst in level {
-                    let r = JobResult {
-                        id: inst.id.clone(),
-                        outcome: JobOutcome::NotRun,
-                        steps: Vec::new(),
-                        seconds: 0.0,
-                        error: None,
-                    };
-                    let _ = events.send(Event::JobFinished { result: r.clone() });
-                    results.push(r);
-                }
-                continue;
+            let (blocked, ready): (Vec<&Instance>, Vec<&Instance>) = level
+                .iter()
+                .partition(|inst| inst.needs.iter().any(|n| not_passed.contains(n)));
+            for inst in blocked {
+                let r = JobResult {
+                    id: inst.id.clone(),
+                    outcome: JobOutcome::NotRun,
+                    steps: Vec::new(),
+                    seconds: 0.0,
+                    error: Some("a job it needs did not pass".to_owned()),
+                };
+                not_passed.insert(inst.id.clone());
+                let _ = events.send(Event::JobFinished { result: r.clone() });
+                results.push(r);
             }
             let level_results: Vec<JobResult> = std::thread::scope(|s| {
-                let handles: Vec<_> = level
+                let handles: Vec<_> = ready
                     .iter()
                     .map(|inst| {
                         let job = &workflow.jobs[&inst.job];
@@ -274,6 +294,7 @@ impl LocalRunner {
             results.extend(level_results);
             if !failures.is_empty() {
                 failed = true;
+                not_passed.extend(failures.iter().cloned());
                 let _ = events.send(Event::Stopping { failed: failures });
             }
         }
@@ -352,26 +373,62 @@ impl LocalRunner {
             previous = key.clone();
             // The same step running in another job right now: wait for it, then take its
             // result from the cache below.
-            let mine = !key.is_empty() && self.reuse && self.cache.is_some();
-            if mine && matches!(flights.take_off(&key), Turn::Waited) {
-                let _ = events.send(Event::Line {
-                    id: inst.id.clone(),
-                    line: format!(
-                        "(waited for the same step running in another job: {})",
-                        step.name
-                    ),
-                });
-            }
-            // Lands when this step is done with (run, cached or not), waking any job waiting.
-            let _landing = Landing {
-                flights,
-                key: if mine { Some(key.clone()) } else { None },
-            };
             if broken {
                 steps.push(StepResult {
                     name: step.name.clone(),
                     key,
                     outcome: StepOutcome::NotRun,
+                });
+                continue;
+            }
+            // The same step running in another job right now: wait for it, and take its result
+            // if it passed; if it did not, claim it and run it here. Only the job that claimed a
+            // step lands it.
+            let shareable = !key.is_empty() && self.reuse && self.cache.is_some();
+            let mut claimed = false;
+            let mut out_of_time = false;
+            while shareable {
+                match flights.take_off(&key, deadline) {
+                    Turn::Mine => {
+                        claimed = true;
+                        break;
+                    }
+                    Turn::OutOfTime => {
+                        out_of_time = true;
+                        break;
+                    }
+                    Turn::Waited => {
+                        let _ = events.send(Event::Line {
+                            id: inst.id.clone(),
+                            line: format!(
+                                "(waited for the same step running in another job: {})",
+                                step.name
+                            ),
+                        });
+                        if self
+                            .cache
+                            .as_ref()
+                            .is_some_and(|c| c.passed(&key).is_some())
+                        {
+                            break;
+                        }
+                    }
+                }
+            }
+            // Lands when this step is done with, waking any job waiting on it.
+            let _landing = Landing {
+                flights,
+                key: claimed.then(|| key.clone()),
+            };
+            if out_of_time {
+                all_cached = false;
+                broken = true;
+                steps.push(StepResult {
+                    name: step.name.clone(),
+                    key,
+                    outcome: StepOutcome::TimedOut {
+                        seconds: started.elapsed().as_secs_f64(),
+                    },
                 });
                 continue;
             }

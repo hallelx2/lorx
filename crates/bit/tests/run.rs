@@ -470,3 +470,87 @@ fn the_old_place_still_runs_with_a_warning() {
     let (code, report) = r.run_json(&[]);
     assert_eq!((code, outcomes(&report)), (0, pairs(&[("a", "passed")])));
 }
+
+/// A failure stops what needs it, not jobs of other workflows (as on the server, where each
+/// workflow is its own run).
+#[test]
+fn a_failure_in_one_workflow_leaves_the_others_alone() {
+    let r = Repo::new("x: echo\n");
+    std::fs::remove_file(r.path().join(".lorx/ci.yml")).unwrap();
+    r.write(
+        ".lorx/actions/ci.yml",
+        "lint: exit 1\ntest:\n  needs: [lint]\n  run: echo test\n",
+    );
+    r.write(
+        ".lorx/actions/docs.yml",
+        "prep: echo prep\nbuild:\n  needs: [prep]\n  run: echo docs\n",
+    );
+    r.git(&["add", "-A"]);
+    r.git(&["commit", "-qm", "two"]);
+    let (code, report) = r.run_json(&["--all"]);
+    assert_eq!(code, 1);
+    let mut o = outcomes(&report);
+    o.sort();
+    assert_eq!(
+        o,
+        pairs(&[
+            ("ci:lint", "failed"),
+            ("ci:test", "not_run"),
+            ("docs:build", "passed"),
+            ("docs:prep", "passed"),
+        ])
+    );
+}
+
+/// A shared step that fails fails for every job that shares it, with no job left waiting; and a
+/// job whose own timeout runs out while it waits stops at its timeout.
+#[test]
+fn a_shared_step_that_fails_or_outlasts_a_timeout_never_hangs() {
+    let r = Repo::new("x: echo\n");
+    std::fs::remove_file(r.path().join(".lorx/ci.yml")).unwrap();
+    let job = "j:\n  steps:\n    - name: shared\n      run: sleep 1 && exit 7\n";
+    r.write(".lorx/actions/a.yml", job);
+    r.write(".lorx/actions/b.yml", job);
+    r.git(&["add", "-A"]);
+    r.git(&["commit", "-qm", "shared failing"]);
+    let started = std::time::Instant::now();
+    let (code, report) = r.run_json(&["--all"]);
+    assert_eq!(code, 1);
+    assert!(started.elapsed().as_secs() < 10);
+    assert!(
+        outcomes(&report).iter().all(|(_, o)| o == "failed"),
+        "{report}"
+    );
+
+    r.write(
+        ".lorx/actions/a.yml",
+        "j:\n  steps:\n    - name: shared\n      run: sleep 4\n",
+    );
+    r.write(
+        ".lorx/actions/b.yml",
+        "j:\n  timeout: 1s\n  steps:\n    - name: shared\n      run: sleep 4\n",
+    );
+    r.git(&["add", "-A"]);
+    r.git(&["commit", "-qm", "slow shared"]);
+    let (_, report) = r.run_json(&["--all"]);
+    let jobs = report["report"]["jobs"].as_array().unwrap();
+    let b = jobs.iter().find(|j| j["id"] == "b:j").unwrap();
+    assert_eq!(b["outcome"], "failed", "{report}");
+    assert!(
+        b["seconds"].as_f64().unwrap() < 3.0,
+        "b stopped at its own timeout: {b}"
+    );
+    assert_eq!(b["steps"][0]["outcome"], "timed_out");
+}
+
+#[test]
+fn a_file_given_by_name_keeps_its_name_and_its_place() {
+    let r = Repo::new("x: echo\n");
+    r.write("ci.local.yml", "a:\n  needs: [nope]\n  run: echo\n");
+    let (code, _, err) = r.bit(&["ci", "check", "--file", "ci.local.yml"]);
+    assert_eq!(code, 1);
+    assert!(
+        err.contains("ci.local.yml:2:11: error: a needs “nope”"),
+        "{err}"
+    );
+}

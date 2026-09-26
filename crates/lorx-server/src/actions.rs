@@ -132,7 +132,8 @@ async fn handle(state: &AppState, delivered: &crate::events::Delivered) -> anyho
         .runs_for_event(&repo.id, &delivered.id)
         .await?
         .into_iter()
-        .map(|r| r.workflow)
+        // Runs recorded before workflows had names stored the old file's path.
+        .map(|r| workflows::workflow_name(&r.workflow).unwrap_or(r.workflow))
         .collect();
     let dir = state.data.repo(&repo.id);
     let changed = if is_zero(before) {

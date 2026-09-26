@@ -324,6 +324,12 @@ pub async fn create(
             asked.split_once(lorx_actions::workflows::SEP),
             &req.workflow,
         ) {
+            (Some((wf, _)), Some(only)) if wf != only => {
+                return Err(ApiError::field(
+                    "jobs",
+                    &format!("“{asked}” is not in the workflow “{only}” that was asked for."),
+                ));
+            }
             (Some((wf, job)), _) => (wf.to_owned(), job.to_owned()),
             (None, Some(wf)) => (wf.clone(), asked.clone()),
             (None, None) => {

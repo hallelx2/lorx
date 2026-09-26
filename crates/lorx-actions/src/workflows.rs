@@ -71,6 +71,28 @@ impl Set {
             };
             if path == LEGACY {
                 legacy = Some(named);
+            } else if let Some(other) = by_name.get(&name) {
+                // `ci.yml` and `ci.yaml` both: keep the .yml one, and say so rather than let a
+                // listing's order decide.
+                let (keep, drop) = if other.path.ends_with(".yml") {
+                    (other.clone(), named)
+                } else {
+                    (named, other.clone())
+                };
+                let mut keep = keep;
+                keep.parsed.problems.insert(
+                    0,
+                    Problem {
+                        severity: Severity::Error,
+                        line: 1,
+                        column: 1,
+                        message: format!(
+                            "{} and {} are both the workflow “{name}”: remove one.",
+                            keep.path, drop.path
+                        ),
+                    },
+                );
+                by_name.insert(name, keep);
             } else {
                 by_name.insert(name, named);
             }
@@ -102,6 +124,17 @@ impl Set {
 
     pub fn get(&self, name: &str) -> Option<&Named> {
         self.workflows.iter().find(|w| w.name == name)
+    }
+
+    /// One file, as a workflow named `name` whatever its place (`bit run --file`).
+    pub fn single(name: &str, path: &str, text: &str) -> Set {
+        Set {
+            workflows: vec![Named {
+                name: name.to_owned(),
+                path: path.to_owned(),
+                parsed: parse(text),
+            }],
+        }
     }
 
     /// Whether any file has an error.
@@ -265,6 +298,28 @@ mod tests {
         assert!(s.resolve("test").unwrap_err().contains("ci and nightly"));
         assert!(s.resolve("nope").is_err());
         assert!(s.resolve("other:lint").is_err());
+    }
+
+    #[test]
+    fn yml_and_yaml_of_one_name_are_an_error_not_a_coin_toss() {
+        for order in [
+            [".lorx/actions/ci.yml", ".lorx/actions/ci.yaml"],
+            [".lorx/actions/ci.yaml", ".lorx/actions/ci.yml"],
+        ] {
+            let s = Set::read(
+                order
+                    .iter()
+                    .map(|p| (p.to_string(), "a: echo\n".to_string())),
+            );
+            assert_eq!(s.workflows.len(), 1);
+            assert_eq!(s.workflows[0].path, ".lorx/actions/ci.yml");
+            assert!(!s.is_valid());
+            assert!(
+                s.workflows[0].parsed.problems[0]
+                    .message
+                    .contains("are both the workflow “ci”")
+            );
+        }
     }
 
     #[test]

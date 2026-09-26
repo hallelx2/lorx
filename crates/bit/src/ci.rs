@@ -53,12 +53,16 @@ fn load(root: &Path, file: Option<&Path>, workflow: Option<&str>) -> Result<Set>
             } else {
                 std::env::current_dir()?.join(f)
             };
-            let stem = full
+            let name = full
                 .file_stem()
                 .and_then(|s| s.to_str())
-                .ok_or_else(|| anyhow!("{} is not a workflow file", full.display()))?;
-            // Named like a file in .lorx/actions/, whatever its place.
-            files.push((format!("{}/{stem}.yml", workflows::DIR), read(&full)?));
+                .ok_or_else(|| anyhow!("{} is not a file", full.display()))?;
+            // Named after itself, and reported against the file given, wherever it is.
+            return Ok(Set::single(
+                name,
+                &full.display().to_string(),
+                &read(&full)?,
+            ));
         }
         None => {
             let dir = root.join(workflows::DIR);

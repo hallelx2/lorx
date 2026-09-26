@@ -724,4 +724,13 @@ async fn every_workflow_in_lorx_actions_runs_on_its_own() {
         .post("/api/v1/repos/anna/app/runs", json!({ "workflow": "nope" }))
         .await;
     assert_eq!(res.status(), 422);
+    // A job of another workflow than the one asked for is refused.
+    let res = f
+        .anna
+        .post(
+            "/api/v1/repos/anna/app/runs",
+            json!({ "workflow": "ci", "jobs": ["docs:build"] }),
+        )
+        .await;
+    assert_eq!(res.status(), 422);
 }
