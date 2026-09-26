@@ -4,7 +4,6 @@ import { ROUTES } from "./src/module/app/routes";
 const nextConfig: NextConfig = {
   // Two root layouts (marketing and app) need the global 404 to render unmatched URLs.
   experimental: { globalNotFound: true },
-  // The handoff used page.html URLs; keep old links working for every page.
   // The installers as text, whatever the extension's default type: Windows PowerShell 5.1's
   // `irm | iex` wants a string, and a browser should show the script rather than download it.
   async headers() {
@@ -17,6 +16,7 @@ const nextConfig: NextConfig = {
       ],
     }));
   },
+  // The handoff used page.html URLs; keep old links working for every page.
   async redirects() {
     return Object.entries(ROUTES).map(([page, route]) => ({ source: `/${page}.html`, destination: route, permanent: true }));
   },
