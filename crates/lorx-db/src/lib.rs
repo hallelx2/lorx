@@ -13,6 +13,7 @@ mod accounts;
 pub mod admin;
 mod change_requests;
 mod code_cache;
+mod contributions;
 mod cr_comments;
 mod cr_import;
 mod devices;
@@ -32,6 +33,7 @@ pub use change_requests::{
     AutoMerge, ChangeRequest, CrEdit, CrEvent, CrFilter, CrState, CrTotals, Mergeability,
     NewChangeRequest, NewRevision, Revision,
 };
+pub use contributions::{AuthoredCommit, CrActivity, IndexedCommit, RepoScan, ReviewActivity};
 pub use cr_comments::{Anchor, Comment, NewComment, NewReview, Review};
 pub use cr_import::{ImportReport, ImportedComment, ImportedCr, ImportedReview};
 pub use devices::{

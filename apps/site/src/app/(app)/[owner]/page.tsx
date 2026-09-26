@@ -5,6 +5,7 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { currentUser } from "@/lib/session.server";
 import { listAccountRepos, withPushes } from "@/module/app/server/repos";
+import { getActivity, getContributions } from "@/module/app/server/activity";
 import { LiveProfileView } from "@/module/app/views/LiveProfileView";
 
 type Params = { params: Promise<{ owner: string }> };
@@ -27,9 +28,19 @@ export default async function Page({ params }: Params) {
   const owner = decode((await params).owner);
   const [me, listed] = await Promise.all([currentUser(), listAccountRepos(owner)]);
   if (!listed) notFound();
-  const { repos } = await withPushes(listed);
+  const [{ repos }, contributions, activity] = await Promise.all([withPushes(listed), getContributions(owner), getActivity(owner, 20)]);
   const isMe = !!me && me.username.toLowerCase() === owner.toLowerCase();
   // Account names are case-insensitive; show the account's own spelling where a repository has it.
   const username = listed[0]?.owner.username ?? (isMe ? me!.username : owner);
-  return <LiveProfileView username={username} name={isMe ? me!.name : null} isMe={isMe} repos={repos} now={Date.now()} />;
+  return (
+    <LiveProfileView
+      username={username}
+      name={isMe ? me!.name : null}
+      isMe={isMe}
+      repos={repos}
+      contributions={contributions}
+      activity={activity}
+      now={Date.now()}
+    />
+  );
 }

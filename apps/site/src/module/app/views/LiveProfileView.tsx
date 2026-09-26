@@ -1,13 +1,17 @@
 // An account's page, /{owner}, on lorx-server's data (design: design-source/site/profile.html,
 // same markup and classes). It lists the account's repositories as the viewer may see them:
-// public ones, plus private ones when the account is the viewer's own. Parts the API has no data
-// for yet (bio, followers, stars, the contribution calendar) say so instead of showing the
-// design's sample. The tabs are the shell's [data-utabs] behaviour.
+// public ones, plus private ones when the account is the viewer's own; the repositories most
+// recently committed to, a year's contribution calendar and the activity feed (HAL-1597). Parts
+// the API has no data for yet (bio, followers, stars) say so instead of showing the design's
+// sample. The tabs are the shell's [data-utabs] behaviour.
 import Link from "next/link";
 import css from "../styles/profile";
 import { AppPageBehaviors } from "../behaviors/AppPageBehaviors";
 import { agoPhrase, exact, plural } from "../format";
 import type { RepoWithPush } from "../server/repos";
+import type { Activity, Contributions } from "../server/activity";
+import { ContributionCalendar, calendarCss } from "../components/ContributionCalendar";
+import { ActivityFeed, activityCss } from "../components/ActivityFeed";
 import { newRepoPath, repoPath } from "@/lib/paths";
 
 const liveCss = String.raw`
@@ -19,7 +23,10 @@ const liveCss = String.raw`
   @media (max-width: 980px) { .me-card .pf-av { max-width: 120px; font-size: 44px; } }
 `;
 
-function RepoCard({ r, now }: { r: RepoWithPush; now: number }) {
+/** Where a repository stands in the account's contributions: commits this year, and the last. */
+type Committed = { commits: number; last: string };
+
+function RepoCard({ r, now, committed }: { r: RepoWithPush; now: number; committed?: Committed }) {
   const priv = r.visibility === "private";
   return (
     <Link className="pin" href={repoPath(r.owner.username, r.name)}>
@@ -38,7 +45,9 @@ function RepoCard({ r, now }: { r: RepoWithPush; now: number }) {
           </svg>
           {r.default_branch}
         </span>
-        {r.lastPush ? (
+        {committed ? (
+          <span title={`Last commit ${exact(committed.last)}`}>{`${plural(committed.commits, "commit", "commits")} this year, last ${agoPhrase(committed.last, now)}`}</span>
+        ) : r.lastPush ? (
           <span title={exact(r.lastPush.at)}>{`Pushed ${agoPhrase(r.lastPush.at, now)}`}</span>
         ) : (
           <span title={exact(r.created_at)}>{r.empty ? "No pushes yet" : `Created ${agoPhrase(r.created_at, now)}`}</span>
@@ -48,8 +57,31 @@ function RepoCard({ r, now }: { r: RepoWithPush; now: number }) {
   );
 }
 
-export function LiveProfileView({ username, name, isMe, repos, now }: { username: string; name: string | null; isMe: boolean; repos: RepoWithPush[]; now: number }) {
-  const recent = repos.slice(0, 4);
+export function LiveProfileView({
+  username,
+  name,
+  isMe,
+  repos,
+  contributions,
+  activity,
+  now,
+}: {
+  username: string;
+  name: string | null;
+  isMe: boolean;
+  repos: RepoWithPush[];
+  contributions: Contributions | null;
+  activity: Activity | null;
+  now: number;
+}) {
+  // The repositories most recently committed to, as GitHub's profile leads with; the newest
+  // ones when there is no commit history to go by.
+  const byName = new Map(repos.map((r) => [r.full_name.toLowerCase(), r]));
+  const top = (contributions?.repos ?? [])
+    .map((c) => ({ r: byName.get(c.full_name.toLowerCase()), committed: { commits: c.commits, last: c.last_commit_at } }))
+    .filter((x): x is { r: RepoWithPush; committed: Committed } => !!x.r)
+    .slice(0, 4);
+  const recent = top.length ? top : repos.slice(0, 4).map((r) => ({ r, committed: undefined }));
   const empty = isMe ? (
     <p className="na">
       {"You don't have any repositories yet. "}
@@ -63,7 +95,7 @@ export function LiveProfileView({ username, name, isMe, repos, now }: { username
   );
   return (
     <>
-      <style dangerouslySetInnerHTML={{ __html: css + liveCss }} />
+      <style dangerouslySetInnerHTML={{ __html: css + liveCss + calendarCss + activityCss }} />
       <main id="main" className="wrap page">
         <div className="pf">
           <aside className="me-card" data-od-id="profile-card">
@@ -104,11 +136,11 @@ export function LiveProfileView({ username, name, isMe, repos, now }: { username
             </div>
 
             <section id="p-over" data-od-id="profile-overview">
-              <div className="sec-t">{"Recent repositories"}</div>
+              <div className="sec-t">{top.length ? "Top repositories" : "Recent repositories"}</div>
               {recent.length ? (
                 <div className="pins" data-pins="">
-                  {recent.map((r) => (
-                    <RepoCard key={r.id} r={r} now={now} />
+                  {recent.map(({ r, committed }) => (
+                    <RepoCard key={r.id} r={r} now={now} committed={committed} />
                   ))}
                 </div>
               ) : (
@@ -116,8 +148,31 @@ export function LiveProfileView({ username, name, isMe, repos, now }: { username
               )}
 
               <section className="box" style={{ marginTop: "28px" }} data-od-id="contributions">
-                <div className="box-h">{"Contributions"}</div>
-                <p className="na">{"Not available yet. The contribution calendar and activity need the account activity API."}</p>
+                {contributions ? (
+                  <ContributionCalendar data={contributions} subject={isMe ? "you" : username} />
+                ) : (
+                  <>
+                    <div className="box-h">{"Contributions"}</div>
+                    <p className="na">{"Contributions could not be loaded just now. Reload to try again."}</p>
+                  </>
+                )}
+              </section>
+
+              <div className="sec-t" style={{ marginTop: "28px" }}>
+                {"Contribution activity"}
+              </div>
+              <section className="box" data-od-id="activity">
+                {activity?.items.length ? (
+                  <ActivityFeed items={activity.items} now={now} />
+                ) : (
+                  <p className="na">
+                    {activity
+                      ? isMe
+                        ? "Nothing yet. Commits you push to a repository's default branch, change requests and reviews show here. Commits count when their author email is one of your verified emails."
+                        : `${username} has no public activity yet.`
+                      : "Activity could not be loaded just now. Reload to try again."}
+                  </p>
+                )}
               </section>
             </section>
 

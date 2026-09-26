@@ -10,6 +10,7 @@ pub mod change_requests;
 pub mod code;
 pub mod community;
 pub mod config;
+pub mod contributions;
 pub mod data;
 pub mod error;
 pub mod events;
@@ -135,6 +136,7 @@ pub async fn build(config: Config, opts: BuildOptions) -> anyhow::Result<App> {
     audit::spawn_retention(state.clone());
     // Change requests follow pushes to their branches (HAL-1435).
     change_requests::spawn(state.clone());
+    contributions::spawn(state.clone());
     // Armed change requests whose moment came while the server was down (HAL-1499).
     auto_merge::resume(&state);
     // New events, fanned out to live streams (HAL-1495).
