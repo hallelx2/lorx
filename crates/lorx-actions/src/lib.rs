@@ -6,6 +6,7 @@ pub mod cache;
 pub mod condition;
 pub mod local;
 pub mod plan;
+pub mod spec;
 pub mod workflow;
 pub mod yaml;
 

@@ -34,6 +34,12 @@ pub enum Error {
     ChangeRequestExists(i64),
     #[error("the change request is no longer open")]
     ChangeRequestNotOpen,
+    #[error("no such run")]
+    RunNotFound,
+    #[error("the run is still going: cancel it first")]
+    RunStillGoing,
+    #[error("could not give the run a number; try again")]
+    RunNumbering,
 }
 
 /// Which database this server runs on.

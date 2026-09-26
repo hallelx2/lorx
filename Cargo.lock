@@ -3930,6 +3930,7 @@ dependencies = [
  "hex",
  "hmac 0.13.0",
  "lettre",
+ "lorx-actions",
  "lorx-core",
  "lorx-db",
  "lorx-testkit",

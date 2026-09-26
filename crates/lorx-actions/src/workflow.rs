@@ -83,7 +83,7 @@ pub struct Job {
 }
 
 impl Job {
-    fn new(name: String, line: usize) -> Job {
+    pub fn new(name: String, line: usize) -> Job {
         Job {
             name,
             line,

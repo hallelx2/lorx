@@ -522,6 +522,58 @@ pub async fn rev_parse(dir: &Path, spec: &str) -> Result<String, GitError> {
     .to_owned())
 }
 
+/// The paths that differ between two commits (renames count as both paths).
+pub async fn changed_paths(dir: &Path, from: &str, to: &str) -> Result<Vec<String>, GitError> {
+    let out = run(
+        Some(dir),
+        &[
+            "diff",
+            "--name-only",
+            "--no-renames",
+            "-z",
+            "--end-of-options",
+            from,
+            to,
+        ],
+        &[],
+        None,
+    )
+    .await?;
+    Ok(out
+        .split('\0')
+        .filter(|p| !p.is_empty())
+        .map(str::to_owned)
+        .collect())
+}
+
+/// A file's contents at a commit, exactly as stored (not trimmed: a workflow's problems carry
+/// line numbers), if it is there.
+pub async fn file_at(dir: &Path, commit: &str, path: &str) -> Result<Option<String>, GitError> {
+    let spec = format!("{commit}:{path}");
+    let args = ["cat-file", "blob", spec.as_str()];
+    let out = command(Some(dir))
+        .args(args)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output()
+        .await?;
+    if out.status.success() {
+        return Ok(Some(String::from_utf8_lossy(&out.stdout).into_owned()));
+    }
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    if stderr.contains("does not exist")
+        || stderr.contains("Not a valid object name")
+        || stderr.contains("bad file")
+    {
+        return Ok(None);
+    }
+    Err(GitError::Failed {
+        args: args.join(" "),
+        status: out.status.to_string(),
+        stderr: stderr.trim().to_owned(),
+    })
+}
+
 /// Deletes `name` only if it points at `old` now.
 pub async fn delete_ref_if(dir: &Path, name: &str, old: &str) -> Result<(), GitError> {
     run(Some(dir), &["update-ref", "-d", name, old], &[], None)
