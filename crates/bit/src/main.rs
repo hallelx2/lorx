@@ -57,7 +57,7 @@ enum Cmd {
         #[arg(long)]
         version: Option<String>,
         /// Only say whether a newer version is out.
-        #[arg(long)]
+        #[arg(long, conflicts_with = "version")]
         check: bool,
     },
     /// Anything else is passed straight to git.

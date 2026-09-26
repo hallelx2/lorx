@@ -55,12 +55,16 @@ fn archive_name(version: &Version, target: &str) -> String {
     format!("bit-{version}-{target}.{ext}")
 }
 
-fn client(timeout: Duration) -> Result<reqwest::blocking::Client> {
+fn client_for(base: &str, timeout: Duration) -> Result<reqwest::blocking::Client> {
     Ok(reqwest::blocking::Client::builder()
         .user_agent(concat!("bit/", env!("CARGO_PKG_VERSION")))
         .timeout(timeout)
-        .https_only(!base().starts_with("http://"))
+        .https_only(!base.starts_with("http://"))
         .build()?)
+}
+
+fn client(timeout: Duration) -> Result<reqwest::blocking::Client> {
+    client_for(&base(), timeout)
 }
 
 fn get_text(client: &reqwest::blocking::Client, url: &str) -> Result<String> {
@@ -76,7 +80,11 @@ fn get_text(client: &reqwest::blocking::Client, url: &str) -> Result<String> {
 
 /// The newest published version.
 pub fn latest(timeout: Duration) -> Result<Version> {
-    let text = get_text(&client(timeout)?, &format!("{}/latest", base()))?;
+    latest_at(&base(), timeout)
+}
+
+fn latest_at(base: &str, timeout: Duration) -> Result<Version> {
+    let text = get_text(&client_for(base, timeout)?, &format!("{base}/latest"))?;
     parse_version(&text)
 }
 
@@ -163,8 +171,10 @@ pub fn run(opts: UpgradeOptions) -> Result<()> {
         None => latest(Duration::from_secs(20))?,
     };
     // Remember what we learnt, so the daily notice does not ask again today.
-    if opts.version.is_none() {
-        let _ = save_check(&wanted);
+    if opts.version.is_none()
+        && let Some(file) = check_file()
+    {
+        let _ = save_check(&file, Some(&wanted));
     }
     if opts.check {
         if wanted > now {
@@ -249,8 +259,11 @@ fn replace(exe: &Path, binary: &[u8]) -> Result<()> {
 
 #[derive(Serialize, Deserialize)]
 struct Checked {
+    /// When bit last looked (whether or not it got an answer).
     at: chrono::DateTime<chrono::Utc>,
-    latest: String,
+    /// What it found; `None` when it could not tell (offline, or the lookup was cut short).
+    #[serde(default)]
+    latest: Option<String>,
 }
 
 fn check_file() -> Option<PathBuf> {
@@ -259,12 +272,11 @@ fn check_file() -> Option<PathBuf> {
         .map(|d| d.join("update-check.json"))
 }
 
-fn load_check() -> Option<Checked> {
-    serde_json::from_slice(&std::fs::read(check_file()?).ok()?).ok()
+fn load_check(path: &Path) -> Option<Checked> {
+    serde_json::from_slice(&std::fs::read(path).ok()?).ok()
 }
 
-fn save_check(latest: &Version) -> Result<()> {
-    let path = check_file().ok_or_else(|| anyhow!("no configuration directory"))?;
+fn save_check(path: &Path, latest: Option<&Version>) -> Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
@@ -272,7 +284,7 @@ fn save_check(latest: &Version) -> Result<()> {
         path,
         serde_json::to_vec(&Checked {
             at: chrono::Utc::now(),
-            latest: latest.to_string(),
+            latest: latest.map(Version::to_string),
         })?,
     )?;
     Ok(())
@@ -298,25 +310,41 @@ pub struct Notice {
 
 impl Notice {
     pub fn start(wanted: bool) -> Notice {
-        if !wanted {
-            return Notice {
+        match check_file() {
+            Some(file) if wanted => Notice::start_with(file, base()),
+            _ => Notice {
                 known: None,
                 pending: None,
-            };
+            },
         }
-        if let Some(c) = load_check()
+    }
+
+    /// With where the last lookup is recorded and where releases are published.
+    fn start_with(file: PathBuf, base: String) -> Notice {
+        let previous = load_check(&file);
+        if let Some(c) = &previous
             && chrono::Utc::now() - c.at < chrono::Duration::hours(24)
         {
             return Notice {
-                known: Version::parse(&c.latest).ok(),
+                known: c.latest.as_deref().and_then(|v| Version::parse(v).ok()),
                 pending: None,
             };
         }
+        // The attempt is recorded before it is made: a quick command can end before the answer
+        // comes (the lookup dies with it), and an offline one never gets one; either way bit
+        // looks at most once a day. What was known before is kept until something newer is.
+        let _ = save_check(
+            &file,
+            previous
+                .and_then(|c| c.latest)
+                .and_then(|v| Version::parse(&v).ok())
+                .as_ref(),
+        );
         let (tx, rx) = mpsc::channel();
         std::thread::spawn(move || {
-            let found = latest(Duration::from_secs(2)).ok();
+            let found = latest_at(&base, Duration::from_secs(2)).ok();
             if let Some(v) = &found {
-                let _ = save_check(v);
+                let _ = save_check(&file, Some(v));
             }
             let _ = tx.send(found);
         });
@@ -327,10 +355,13 @@ impl Notice {
     }
 
     pub fn finish(self) {
-        // Never waits: an answer not in by the time the command is done is used next time.
-        let found = self
-            .known
-            .or_else(|| self.pending.and_then(|rx| rx.try_recv().ok().flatten()));
+        // Waits a moment for a lookup still under way (a person at a terminal will not notice
+        // a few hundred milliseconds); past that the command's exit ends it, and the next day's
+        // command looks again.
+        let found = self.known.or_else(|| {
+            self.pending
+                .and_then(|rx| rx.recv_timeout(Duration::from_millis(400)).ok().flatten())
+        });
         if let Some(v) = found
             && v > current()
         {
@@ -377,6 +408,38 @@ mod tests {
             "bit-0.2.0-x86_64-pc-windows-msvc.zip"
         );
         assert!(target().is_some(), "this platform has a release build");
+    }
+
+    /// Looking for a new version happens at most once a day, even when the lookup never gets an
+    /// answer (offline here: nothing listens on the mirror's port).
+    #[test]
+    fn a_lookup_is_recorded_before_it_is_made() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("update-check.json");
+        let offline = "http://127.0.0.1:9/bit".to_owned();
+        assert!(load_check(&file).is_none());
+        Notice::start_with(file.clone(), offline.clone()).finish();
+        let c = load_check(&file).expect("the attempt is on record");
+        assert!(chrono::Utc::now() - c.at < chrono::Duration::minutes(1));
+        assert_eq!(c.latest, None, "nothing was found");
+        // Within the day, no second lookup: the notice starts with what is known.
+        let n = Notice::start_with(file.clone(), offline.clone());
+        assert!(n.pending.is_none());
+        // A day later, it looks again.
+        std::fs::write(
+            &file,
+            serde_json::to_vec(&Checked {
+                at: chrono::Utc::now() - chrono::Duration::hours(25),
+                latest: Some("0.0.1".into()),
+            })
+            .unwrap(),
+        )
+        .unwrap();
+        let n = Notice::start_with(file.clone(), offline);
+        assert!(n.pending.is_some());
+        n.finish();
+        // What was known is kept through a failed lookup.
+        assert_eq!(load_check(&file).unwrap().latest.as_deref(), Some("0.0.1"));
     }
 
     #[test]
