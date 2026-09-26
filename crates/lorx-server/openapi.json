@@ -4815,6 +4815,146 @@
         }
       }
     },
+    "/api/v1/users/{username}/activity": {
+      "get": {
+        "tags": [
+          "users"
+        ],
+        "summary": "What an account has been doing, newest first: commits to default branches (grouped by\nrepository and day), change requests opened and merged, and reviews. Only what the viewer can\nread.",
+        "operationId": "activity",
+        "parameters": [
+          {
+            "name": "username",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "description": "Only activity before this instant: the previous page's `next_before`.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Up to 50 items; 20 by default.",
+            "required": false,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int64",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Activity"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/users/{username}/contributions": {
+      "get": {
+        "tags": [
+          "users"
+        ],
+        "summary": "An account's contributions over a range of days (a year by default): commits to default\nbranches (by the account's verified emails, on the author's own day), change requests\nopened and reviews given, with the repositories most recently committed to. Only what the\nviewer can read counts.",
+        "operationId": "contributions",
+        "parameters": [
+          {
+            "name": "username",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "description": "The first day, `YYYY-MM-DD` (default: a year before `to`).",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "date"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "description": "The last day, `YYYY-MM-DD` (default: today, UTC).",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "date"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Contributions"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/users/{username}/repos": {
       "get": {
         "tags": [
@@ -4889,6 +5029,195 @@
           "none",
           "read",
           "write"
+        ]
+      },
+      "Activity": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ActivityItem"
+            }
+          },
+          "next_before": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Pass as `before` for the next page; `null` at the end."
+          }
+        }
+      },
+      "ActivityCommit": {
+        "type": "object",
+        "required": [
+          "sha",
+          "summary"
+        ],
+        "properties": {
+          "sha": {
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
+          }
+        }
+      },
+      "ActivityItem": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "Commits to one repository on one day.",
+            "required": [
+              "repo",
+              "date",
+              "count",
+              "at",
+              "commits",
+              "kind"
+            ],
+            "properties": {
+              "at": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "commits": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ActivityCommit"
+                },
+                "description": "The newest few."
+              },
+              "count": {
+                "type": "integer",
+                "format": "int64",
+                "minimum": 0
+              },
+              "date": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "commits"
+                ]
+              },
+              "repo": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "repo",
+              "number",
+              "title",
+              "state",
+              "at",
+              "kind"
+            ],
+            "properties": {
+              "at": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "change_request_opened"
+                ]
+              },
+              "number": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "repo": {
+                "type": "string"
+              },
+              "state": {
+                "type": "string",
+                "description": "Its state now."
+              },
+              "title": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "repo",
+              "number",
+              "title",
+              "at",
+              "kind"
+            ],
+            "properties": {
+              "at": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "change_request_merged"
+                ]
+              },
+              "number": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "repo": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "repo",
+              "number",
+              "title",
+              "verdict",
+              "at",
+              "kind"
+            ],
+            "properties": {
+              "at": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "review"
+                ]
+              },
+              "number": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "repo": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "verdict": {
+                "type": "string",
+                "description": "`approve`, `request_changes` or `comment`"
+              }
+            }
+          }
         ]
       },
       "AnchorIn": {
@@ -5797,6 +6126,126 @@
           "truncated": {
             "type": "boolean",
             "description": "More files conflict than are listed (over 300); resolve locally."
+          }
+        }
+      },
+      "ContributedRepo": {
+        "type": "object",
+        "required": [
+          "full_name",
+          "owner",
+          "name",
+          "visibility",
+          "description",
+          "commits",
+          "last_commit_at"
+        ],
+        "properties": {
+          "commits": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Commits in the range.",
+            "minimum": 0
+          },
+          "description": {
+            "type": "string"
+          },
+          "full_name": {
+            "type": "string",
+            "description": "`owner/name`"
+          },
+          "last_commit_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "The latest of them."
+          },
+          "name": {
+            "type": "string"
+          },
+          "owner": {
+            "type": "string"
+          },
+          "visibility": {
+            "type": "string",
+            "description": "`public` or `private`"
+          }
+        }
+      },
+      "ContributionDay": {
+        "type": "object",
+        "required": [
+          "date",
+          "count"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "date": {
+            "type": "string",
+            "description": "`YYYY-MM-DD`: the author's own day for commits, UTC for the rest."
+          }
+        }
+      },
+      "Contributions": {
+        "type": "object",
+        "required": [
+          "username",
+          "from",
+          "to",
+          "total",
+          "commits",
+          "change_requests",
+          "reviews",
+          "days",
+          "repos"
+        ],
+        "properties": {
+          "change_requests": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "commits": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "days": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ContributionDay"
+            },
+            "description": "Days with at least one contribution, in order."
+          },
+          "from": {
+            "type": "string"
+          },
+          "repos": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ContributedRepo"
+            },
+            "description": "The repositories committed to in the range, most recently first."
+          },
+          "reviews": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "to": {
+            "type": "string"
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Everything below, added up.",
+            "minimum": 0
+          },
+          "username": {
+            "type": "string"
           }
         }
       },

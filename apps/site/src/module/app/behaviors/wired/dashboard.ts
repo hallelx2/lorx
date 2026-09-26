@@ -48,7 +48,8 @@ export default function init(_timers: PageTimers) {
   });
 
   const tabs = $$<HTMLButtonElement>("[data-feed-tabs] [role='tab']");
-  const events = $$<HTMLElement>("[data-feed] .ev");
+  // Everything in the feed that belongs to a tab: push events, and the activity list.
+  const events = $$<HTMLElement>("[data-feed] > [data-f]");
   const empties = $$<HTMLElement>("[data-feed-empty]");
   tabs.forEach((t) =>
     t.addEventListener("click", () => {

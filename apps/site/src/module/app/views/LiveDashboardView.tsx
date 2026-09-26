@@ -1,6 +1,7 @@
 // The dashboard on lorx-server's data (design: design-source/site/dashboard.html, same markup and
 // classes). Hand-written, not generated: the design's markup is kept and its sample content
-// replaced by the signed-in account's repositories and pushes. Sections the API cannot fill yet
+// replaced by the signed-in account's repositories, pushes, the repositories most recently
+// committed to and the account's activity (HAL-1597). Sections the API cannot fill yet
 // (the inbox, CI and agent activity, cycles, agent sessions, runners, teams) say so plainly.
 // Filtering, "Show all", the greeting and the feed tabs are wired in behaviors/wired/dashboard.ts.
 import Link from "next/link";
@@ -9,6 +10,8 @@ import { AppPageBehaviors } from "../behaviors/AppPageBehaviors";
 import { Monogram } from "../components/Monogram";
 import { ago, agoPhrase, exact, plural } from "../format";
 import { pushVerb, shortRef, type Push, type PushGroup, type RepoWithPush } from "../server/repos";
+import type { Activity, Contributions } from "../server/activity";
+import { ActivityFeed, activityCss } from "../components/ActivityFeed";
 import { commitPath, newRepoPath, profilePath, repoPath, treePath } from "@/lib/paths";
 
 export const liveDashboardMeta = { title: "Dashboard · Lorx", description: "" };
@@ -31,6 +34,9 @@ const liveCss = String.raw`
   .start ol li::marker { color: var(--muted); font-weight: 600; }
   .start .cmdline { margin-top: 8px; }
   .ev .commits code a:hover { text-decoration: underline; }
+  .top-repos { display: grid; gap: 2px; }
+  .top-repos .repo .n { margin-left: auto; font: 500 11.5px var(--mono); color: var(--muted); flex: none; }
+  [data-feed] > [data-f="mine"] { border-radius: var(--r-lg, 14px); box-shadow: 0 0 0 1px var(--line); background: var(--surface); }
 `;
 
 function RepoRow({ r, now }: { r: RepoWithPush; now: number }) {
@@ -71,11 +77,11 @@ function RefLink({ p }: { p: Push }) {
   return /^0+$/.test(p.after) ? <b>{ref}</b> : <Link href={treePath(p.owner, p.name, ref)}>{ref}</Link>;
 }
 
-function PushEvent({ g, now }: { g: PushGroup; now: number }) {
+function PushEvent({ g, now, hidden }: { g: PushGroup; now: number; hidden?: boolean }) {
   const one = g.updates.length === 1 ? g.updates[0] : null;
   const tagsOnly = g.updates.every((u) => u.ref.startsWith("refs/tags/"));
   return (
-    <article className="ev" data-f="pushes">
+    <article className="ev" data-f="pushes" hidden={hidden}>
       <div className="ev-av">
         <span className="sys">
           <svg>
@@ -127,19 +133,25 @@ export function LiveDashboardView({
   username,
   repos,
   pushes,
+  contributions,
+  activity,
   gitOrigin,
   now,
 }: {
   username: string;
   repos: RepoWithPush[];
   pushes: PushGroup[];
+  contributions: Contributions | null;
+  activity: Activity | null;
   gitOrigin: string;
   now: number;
 }) {
+  const top = (contributions?.repos ?? []).slice(0, 5);
+  const mine = activity?.items ?? [];
   const remote = `${gitOrigin}/${username}/<name>.git`;
   return (
     <>
-      <style dangerouslySetInnerHTML={{ __html: css + liveCss }} />
+      <style dangerouslySetInnerHTML={{ __html: css + liveCss + activityCss }} />
       <main className="shell" id="main">
         <aside className="rail" aria-label="Your repositories" data-od-id="left-rail">
           <div className="who">
@@ -151,6 +163,34 @@ export function LiveDashboardView({
               <span>{"Personal account"}</span>
             </div>
           </div>
+
+          {top.length > 0 && (
+            <section data-od-id="top-repos">
+              <div className="sec-t">{"Top repositories"}</div>
+              <div className="top-repos" data-top-repos="">
+                {top.map((r) => (
+                  <Link
+                    key={r.full_name}
+                    href={repoPath(r.owner, r.name)}
+                    className="repo"
+                    title={`${plural(r.commits, "commit", "commits")} this year, the last ${agoPhrase(r.last_commit_at, now)}`}
+                  >
+                    <Monogram name={r.owner} size={20} radius="6px" className="av" />
+                    <span className="nm">
+                      <span>{`${r.owner}/`}</span>
+                      {r.name}
+                    </span>
+                    {r.visibility === "private" && (
+                      <svg className="lock" aria-label="Private">
+                        <use href="#d-lock"></use>
+                      </svg>
+                    )}
+                    <span className="n">{ago(r.last_commit_at, now)}</span>
+                  </Link>
+                ))}
+              </div>
+            </section>
+          )}
 
           <section data-od-id="repo-list">
             <div className="sec-t">
@@ -290,7 +330,10 @@ export function LiveDashboardView({
           <div className="feed-head">
             <h2>{"Activity"}</h2>
             <div className="ftabs" role="tablist" aria-label="Filter activity" data-feed-tabs="">
-              <button role="tab" aria-selected="true" data-f="pushes">
+              <button role="tab" aria-selected="true" data-f="mine">
+                {"Your activity"}
+              </button>
+              <button role="tab" aria-selected="false" data-f="pushes">
                 {"Pushes"}
               </button>
               <button role="tab" aria-selected="false" data-f="ci">
@@ -302,11 +345,21 @@ export function LiveDashboardView({
             </div>
           </div>
           <div className="feed" id="feed" data-feed="" data-od-id="activity-feed">
+            {mine.length > 0 && (
+              <div data-f="mine">
+                <ActivityFeed items={mine} now={now} />
+              </div>
+            )}
             {pushes.map((p) => (
-              <PushEvent key={p.pushId} g={p} now={now} />
+              <PushEvent key={p.pushId} g={p} now={now} hidden />
             ))}
           </div>
-          <p className="feed-empty" data-feed-empty="" data-for="pushes" style={pushes.length ? undefined : { display: "block" }}>
+          <p className="feed-empty" data-feed-empty="" data-for="mine" style={mine.length ? undefined : { display: "block" }}>
+            {activity
+              ? "Nothing yet. Commits you push to a repository's default branch, change requests and reviews show here. Commits count when their author email is one of your verified emails."
+              : "Your activity could not be loaded just now. Reload to try again."}
+          </p>
+          <p className="feed-empty" data-feed-empty="" data-for="pushes">
             {repos.length ? "No pushes yet." : "Pushes to your repositories will show here."}
           </p>
           <p className="feed-empty" data-feed-empty="" data-for="ci">

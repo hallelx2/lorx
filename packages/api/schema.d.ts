@@ -2149,6 +2149,49 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/users/{username}/activity": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What an account has been doing, newest first: commits to default branches (grouped by
+         *     repository and day), change requests opened and merged, and reviews. Only what the viewer can
+         *     read.
+         */
+        get: operations["activity"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/users/{username}/contributions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * An account's contributions over a range of days (a year by default): commits to default
+         *     branches (by the account's verified emails, on the author's own day), change requests
+         *     opened and reviews given, with the repositories most recently committed to. Only what the
+         *     viewer can read counts.
+         */
+        get: operations["contributions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/users/{username}/repos": {
         parameters: {
             query?: never;
@@ -2172,6 +2215,61 @@ export interface components {
     schemas: {
         /** @enum {string} */
         AccessLevel: "none" | "read" | "write";
+        Activity: {
+            items: components["schemas"]["ActivityItem"][];
+            /**
+             * Format: date-time
+             * @description Pass as `before` for the next page; `null` at the end.
+             */
+            next_before?: string | null;
+        };
+        ActivityCommit: {
+            sha: string;
+            summary: string;
+        };
+        ActivityItem: {
+            /** Format: date-time */
+            at: string;
+            /** @description The newest few. */
+            commits: components["schemas"]["ActivityCommit"][];
+            /** Format: int64 */
+            count: number;
+            date: string;
+            /** @enum {string} */
+            kind: "commits";
+            repo: string;
+        } | {
+            /** Format: date-time */
+            at: string;
+            /** @enum {string} */
+            kind: "change_request_opened";
+            /** Format: int64 */
+            number: number;
+            repo: string;
+            /** @description Its state now. */
+            state: string;
+            title: string;
+        } | {
+            /** Format: date-time */
+            at: string;
+            /** @enum {string} */
+            kind: "change_request_merged";
+            /** Format: int64 */
+            number: number;
+            repo: string;
+            title: string;
+        } | {
+            /** Format: date-time */
+            at: string;
+            /** @enum {string} */
+            kind: "review";
+            /** Format: int64 */
+            number: number;
+            repo: string;
+            title: string;
+            /** @description `approve`, `request_changes` or `comment` */
+            verdict: string;
+        };
         AnchorIn: {
             /**
              * Format: int32
@@ -2458,6 +2556,51 @@ export interface components {
             state: string;
             /** @description More files conflict than are listed (over 300); resolve locally. */
             truncated: boolean;
+        };
+        ContributedRepo: {
+            /**
+             * Format: int64
+             * @description Commits in the range.
+             */
+            commits: number;
+            description: string;
+            /** @description `owner/name` */
+            full_name: string;
+            /**
+             * Format: date-time
+             * @description The latest of them.
+             */
+            last_commit_at: string;
+            name: string;
+            owner: string;
+            /** @description `public` or `private` */
+            visibility: string;
+        };
+        ContributionDay: {
+            /** Format: int64 */
+            count: number;
+            /** @description `YYYY-MM-DD`: the author's own day for commits, UTC for the rest. */
+            date: string;
+        };
+        Contributions: {
+            /** Format: int64 */
+            change_requests: number;
+            /** Format: int64 */
+            commits: number;
+            /** @description Days with at least one contribution, in order. */
+            days: components["schemas"]["ContributionDay"][];
+            from: string;
+            /** @description The repositories committed to in the range, most recently first. */
+            repos: components["schemas"]["ContributedRepo"][];
+            /** Format: int64 */
+            reviews: number;
+            to: string;
+            /**
+             * Format: int64
+             * @description Everything below, added up.
+             */
+            total: number;
+            username: string;
         };
         CrCommits: {
             /** @description The head's commits that the base does not have, oldest first (the first 250). */
@@ -5628,6 +5771,82 @@ export interface operations {
             };
             /** @description `token_inactive` (revoked or expired) or `max_lifetime` (a year old) */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    activity: {
+        parameters: {
+            query?: {
+                /** @description Only activity before this instant: the previous page's `next_before`. */
+                before?: string | null;
+                /** @description Up to 50 items; 20 by default. */
+                limit?: number | null;
+            };
+            header?: never;
+            path: {
+                username: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Activity"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    contributions: {
+        parameters: {
+            query?: {
+                /** @description The first day, `YYYY-MM-DD` (default: a year before `to`). */
+                from?: string | null;
+                /** @description The last day, `YYYY-MM-DD` (default: today, UTC). */
+                to?: string | null;
+            };
+            header?: never;
+            path: {
+                username: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Contributions"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };
