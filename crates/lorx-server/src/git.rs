@@ -522,6 +522,44 @@ pub async fn rev_parse(dir: &Path, spec: &str) -> Result<String, GitError> {
     .to_owned())
 }
 
+/// The paths that differ between two commits (renames count as both paths).
+pub async fn changed_paths(dir: &Path, from: &str, to: &str) -> Result<Vec<String>, GitError> {
+    let out = run(
+        Some(dir),
+        &[
+            "diff",
+            "--name-only",
+            "--no-renames",
+            "-z",
+            "--end-of-options",
+            from,
+            to,
+        ],
+        &[],
+        None,
+    )
+    .await?;
+    Ok(out
+        .split('\0')
+        .filter(|p| !p.is_empty())
+        .map(str::to_owned)
+        .collect())
+}
+
+/// A file's contents at a commit, if it is there.
+pub async fn file_at(dir: &Path, commit: &str, path: &str) -> Result<Option<String>, GitError> {
+    match run(Some(dir), &["show", &format!("{commit}:{path}")], &[], None).await {
+        Ok(text) => Ok(Some(text)),
+        Err(GitError::Failed { stderr, .. })
+            if stderr.contains("does not exist")
+                || stderr.contains("exists on disk, but not in") =>
+        {
+            Ok(None)
+        }
+        Err(e) => Err(e),
+    }
+}
+
 /// Deletes `name` only if it points at `old` now.
 pub async fn delete_ref_if(dir: &Path, name: &str, old: &str) -> Result<(), GitError> {
     run(Some(dir), &["update-ref", "-d", name, old], &[], None)

@@ -20,6 +20,7 @@ mod m20260925_000014_merged_change;
 mod m20260925_000015_auto_merge;
 mod m20260925_000016_imported;
 mod m20260926_000017_commit_index;
+mod m20260926_000018_runs;
 
 pub struct Migrator;
 
@@ -44,6 +45,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20260925_000015_auto_merge::Migration),
             Box::new(m20260925_000016_imported::Migration),
             Box::new(m20260926_000017_commit_index::Migration),
+            Box::new(m20260926_000018_runs::Migration),
         ]
     }
 }

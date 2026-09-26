@@ -1,0 +1,816 @@
+//! Runs, their jobs and their logs (HAL-1611): the scheduler's state. A job waits until what it
+//! needs has passed, is queued, is leased to one runner at a time for a while (heartbeats
+//! extend the lease), and goes back to the queue when the lease runs out, up to
+//! [`MAX_ATTEMPTS`] times. Every change of state is one conditional update, so two runners can
+//! never hold the same job and a late heartbeat cannot revive a cancelled one.
+
+use chrono::{DateTime, Duration, Utc};
+use sea_orm::{
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder,
+    QuerySelect, Set, TransactionTrait,
+    sea_query::{Expr, ExprTrait},
+};
+
+use crate::{
+    Error, Store,
+    entity::{run_jobs, run_log_lines, runs},
+    new_id,
+};
+
+/// Leases a job may lose before it fails.
+pub const MAX_ATTEMPTS: i32 = 3;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum JobStatus {
+    Waiting,
+    Queued,
+    Running,
+    Passed,
+    Cached,
+    Failed,
+    Cancelled,
+    NotRun,
+}
+
+impl JobStatus {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            JobStatus::Waiting => "waiting",
+            JobStatus::Queued => "queued",
+            JobStatus::Running => "running",
+            JobStatus::Passed => "passed",
+            JobStatus::Cached => "cached",
+            JobStatus::Failed => "failed",
+            JobStatus::Cancelled => "cancelled",
+            JobStatus::NotRun => "not_run",
+        }
+    }
+
+    pub fn parse(s: &str) -> JobStatus {
+        match s {
+            "queued" => JobStatus::Queued,
+            "running" => JobStatus::Running,
+            "passed" => JobStatus::Passed,
+            "cached" => JobStatus::Cached,
+            "failed" => JobStatus::Failed,
+            "cancelled" => JobStatus::Cancelled,
+            "not_run" => JobStatus::NotRun,
+            _ => JobStatus::Waiting,
+        }
+    }
+
+    pub fn finished(self) -> bool {
+        matches!(
+            self,
+            JobStatus::Passed
+                | JobStatus::Cached
+                | JobStatus::Failed
+                | JobStatus::Cancelled
+                | JobStatus::NotRun
+        )
+    }
+
+    fn succeeded(self) -> bool {
+        matches!(self, JobStatus::Passed | JobStatus::Cached)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Run {
+    pub id: String,
+    pub repo_id: String,
+    pub number: i64,
+    pub workflow: String,
+    pub trigger: String,
+    /// JSON.
+    pub trigger_detail: String,
+    pub actor_id: Option<String>,
+    pub commit_sha: String,
+    pub branch: Option<String>,
+    /// queued | running | passed | failed | cancelled | error
+    pub status: String,
+    pub attempt: i32,
+    /// JSON: the workflow's problems, for a run that could not be planned.
+    pub problems: String,
+    pub created_at: DateTime<Utc>,
+    pub started_at: Option<DateTime<Utc>>,
+    pub finished_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RunJob {
+    pub id: String,
+    pub run_id: String,
+    pub key: String,
+    pub job: String,
+    pub level: i32,
+    pub needs: Vec<String>,
+    /// JSON: what a runner needs to run it.
+    pub spec: String,
+    pub labels: Vec<String>,
+    pub status: JobStatus,
+    pub runner_id: Option<String>,
+    pub lease_until: Option<DateTime<Utc>>,
+    pub attempt: i32,
+    /// JSON: the steps' outcomes, and any error.
+    pub result: String,
+    pub created_at: DateTime<Utc>,
+    pub queued_at: Option<DateTime<Utc>>,
+    pub started_at: Option<DateTime<Utc>>,
+    pub finished_at: Option<DateTime<Utc>>,
+}
+
+pub struct NewRun {
+    pub repo_id: String,
+    pub workflow: String,
+    pub trigger: String,
+    pub trigger_detail: String,
+    pub actor_id: Option<String>,
+    pub commit_sha: String,
+    pub branch: Option<String>,
+    /// JSON array; non-empty (with no jobs) records a run that could not be planned.
+    pub problems: String,
+    pub jobs: Vec<NewRunJob>,
+}
+
+pub struct NewRunJob {
+    pub key: String,
+    pub job: String,
+    pub level: i32,
+    pub needs: Vec<String>,
+    pub spec: String,
+    pub labels: Vec<String>,
+}
+
+/// A job a runner has just been given.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Leased {
+    pub job: RunJob,
+    pub run: Run,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct RunFilter {
+    pub status: Option<String>,
+    pub branch: Option<String>,
+    pub commit: Option<String>,
+    /// Runs numbered below this.
+    pub before: Option<i64>,
+}
+
+fn json_list(s: &str) -> Vec<String> {
+    serde_json::from_str(s).unwrap_or_default()
+}
+
+fn run(m: runs::Model) -> Run {
+    Run {
+        id: m.id,
+        repo_id: m.repo_id,
+        number: m.number,
+        workflow: m.workflow,
+        trigger: m.trigger,
+        trigger_detail: m.trigger_detail,
+        actor_id: m.actor_id,
+        commit_sha: m.commit_sha,
+        branch: m.branch,
+        status: m.status,
+        attempt: m.attempt,
+        problems: m.problems,
+        created_at: m.created_at,
+        started_at: m.started_at,
+        finished_at: m.finished_at,
+    }
+}
+
+fn job(m: run_jobs::Model) -> RunJob {
+    RunJob {
+        needs: json_list(&m.needs),
+        labels: json_list(&m.labels),
+        status: JobStatus::parse(&m.status),
+        id: m.id,
+        run_id: m.run_id,
+        key: m.key,
+        job: m.job,
+        level: m.level,
+        spec: m.spec,
+        runner_id: m.runner_id,
+        lease_until: m.lease_until,
+        attempt: m.attempt,
+        result: m.result,
+        created_at: m.created_at,
+        queued_at: m.queued_at,
+        started_at: m.started_at,
+        finished_at: m.finished_at,
+    }
+}
+
+async fn set_job_status(
+    db: &impl ConnectionTrait,
+    id: &str,
+    from: &[JobStatus],
+    to: JobStatus,
+    extra: impl FnOnce(sea_orm::UpdateMany<run_jobs::Entity>) -> sea_orm::UpdateMany<run_jobs::Entity>,
+) -> Result<bool, Error> {
+    let q = run_jobs::Entity::update_many()
+        .col_expr(run_jobs::Column::Status, Expr::value(to.as_str()))
+        .filter(run_jobs::Column::Id.eq(id))
+        .filter(run_jobs::Column::Status.is_in(from.iter().map(|s| s.as_str())));
+    Ok(extra(q).exec(db).await?.rows_affected == 1)
+}
+
+/// Moves a run's waiting jobs on: queued once all they need succeeded, not run once any of it
+/// did not; then brings the run's own status up to date. Returns the run's status.
+async fn settle(
+    db: &impl ConnectionTrait,
+    run_id: &str,
+    now: DateTime<Utc>,
+) -> Result<String, Error> {
+    loop {
+        let jobs: Vec<RunJob> = run_jobs::Entity::find()
+            .filter(run_jobs::Column::RunId.eq(run_id))
+            .all(db)
+            .await?
+            .into_iter()
+            .map(job)
+            .collect();
+        let status_of = |k: &str| jobs.iter().find(|j| j.key == k).map(|j| j.status);
+        let mut moved = false;
+        for j in jobs.iter().filter(|j| j.status == JobStatus::Waiting) {
+            let needs: Vec<Option<JobStatus>> = j.needs.iter().map(|n| status_of(n)).collect();
+            if needs
+                .iter()
+                .any(|s| matches!(s, Some(s) if s.finished() && !s.succeeded()))
+            {
+                moved |= set_job_status(db, &j.id, &[JobStatus::Waiting], JobStatus::NotRun, |q| {
+                    q.col_expr(run_jobs::Column::FinishedAt, Expr::value(now))
+                        .col_expr(
+                            run_jobs::Column::Result,
+                            Expr::value(r#"{"error":"a job it needs did not pass"}"#),
+                        )
+                })
+                .await?;
+            } else if needs.iter().all(|s| s.is_none_or(|s| s.succeeded())) {
+                moved |= set_job_status(db, &j.id, &[JobStatus::Waiting], JobStatus::Queued, |q| {
+                    q.col_expr(run_jobs::Column::QueuedAt, Expr::value(now))
+                })
+                .await?;
+            }
+        }
+        if !moved {
+            // The run: finished once every job is; then failed, cancelled or passed.
+            let all_done = jobs.iter().all(|j| j.status.finished());
+            let status = if jobs.is_empty() {
+                None
+            } else if all_done {
+                Some(if jobs.iter().any(|j| j.status == JobStatus::Failed) {
+                    "failed"
+                } else if jobs.iter().any(|j| j.status == JobStatus::Cancelled) {
+                    "cancelled"
+                } else if jobs.iter().any(|j| j.status == JobStatus::NotRun) {
+                    "failed"
+                } else {
+                    "passed"
+                })
+            } else if jobs
+                .iter()
+                .any(|j| j.status == JobStatus::Running || j.status.finished())
+            {
+                Some("running")
+            } else {
+                Some("queued")
+            };
+            let current = runs::Entity::find_by_id(run_id.to_owned())
+                .one(db)
+                .await?
+                .ok_or(Error::RunNotFound)?;
+            let Some(status) = status else {
+                return Ok(current.status);
+            };
+            if current.status != status {
+                let mut q = runs::Entity::update_many()
+                    .col_expr(runs::Column::Status, Expr::value(status))
+                    .filter(runs::Column::Id.eq(run_id));
+                if all_done {
+                    q = q.col_expr(runs::Column::FinishedAt, Expr::value(now));
+                } else {
+                    q = q.col_expr(
+                        runs::Column::FinishedAt,
+                        Expr::value(Option::<DateTime<Utc>>::None),
+                    );
+                }
+                q.exec(db).await?;
+            }
+            return Ok(status.to_owned());
+        }
+    }
+}
+
+impl Store {
+    /// Records a run and its jobs, numbered after the repository's last run, and queues what can
+    /// start. A run with problems and no jobs is recorded as `error`.
+    pub async fn create_run(&self, new: NewRun) -> Result<Run, Error> {
+        let now = Utc::now();
+        // Numbers are unique per repository; two runs created at once retry the loser.
+        for _ in 0..5 {
+            let txn = self.db.begin().await?;
+            let last = runs::Entity::find()
+                .filter(runs::Column::RepoId.eq(new.repo_id.as_str()))
+                .order_by_desc(runs::Column::Number)
+                .one(&txn)
+                .await?
+                .map_or(0, |r| r.number);
+            let id = new_id();
+            let status = if new.jobs.is_empty() {
+                "error"
+            } else {
+                "queued"
+            };
+            let inserted = runs::ActiveModel {
+                id: Set(id.clone()),
+                repo_id: Set(new.repo_id.clone()),
+                number: Set(last + 1),
+                workflow: Set(new.workflow.clone()),
+                trigger: Set(new.trigger.clone()),
+                trigger_detail: Set(new.trigger_detail.clone()),
+                actor_id: Set(new.actor_id.clone()),
+                commit_sha: Set(new.commit_sha.clone()),
+                branch: Set(new.branch.clone()),
+                status: Set(status.to_owned()),
+                attempt: Set(1),
+                problems: Set(new.problems.clone()),
+                created_at: Set(now),
+                started_at: Set(None),
+                finished_at: Set(new.jobs.is_empty().then_some(now)),
+            }
+            .insert(&txn)
+            .await;
+            if let Err(e) = inserted {
+                let _ = txn.rollback().await;
+                if e.to_string().to_lowercase().contains("unique") {
+                    continue;
+                }
+                return Err(e.into());
+            }
+            for (position, j) in new.jobs.iter().enumerate() {
+                run_jobs::ActiveModel {
+                    id: Set(new_id()),
+                    run_id: Set(id.clone()),
+                    key: Set(j.key.clone()),
+                    job: Set(j.job.clone()),
+                    level: Set(j.level),
+                    position: Set(position as i32),
+                    needs: Set(serde_json::to_string(&j.needs).expect("serialises")),
+                    spec: Set(j.spec.clone()),
+                    labels: Set(serde_json::to_string(&j.labels).expect("serialises")),
+                    status: Set(JobStatus::Waiting.as_str().to_owned()),
+                    runner_id: Set(None),
+                    lease_until: Set(None),
+                    attempt: Set(0),
+                    result: Set("{}".to_owned()),
+                    created_at: Set(now),
+                    queued_at: Set(None),
+                    started_at: Set(None),
+                    finished_at: Set(None),
+                }
+                .insert(&txn)
+                .await?;
+            }
+            settle(&txn, &id, now).await?;
+            let created = runs::Entity::find_by_id(id)
+                .one(&txn)
+                .await?
+                .ok_or(Error::RunNotFound)?;
+            txn.commit().await?;
+            return Ok(run(created));
+        }
+        Err(Error::RunNumbering)
+    }
+
+    pub async fn run_by_number(&self, repo_id: &str, number: i64) -> Result<Option<Run>, Error> {
+        Ok(runs::Entity::find()
+            .filter(runs::Column::RepoId.eq(repo_id))
+            .filter(runs::Column::Number.eq(number))
+            .one(&self.db)
+            .await?
+            .map(run))
+    }
+
+    /// The run an event already started, if any (events are delivered at least once).
+    pub async fn run_for_event(&self, repo_id: &str, event_id: &str) -> Result<Option<Run>, Error> {
+        Ok(runs::Entity::find()
+            .filter(runs::Column::RepoId.eq(repo_id))
+            .filter(runs::Column::TriggerDetail.contains(format!("\"event\":\"{event_id}\"")))
+            .one(&self.db)
+            .await?
+            .map(run))
+    }
+
+    pub async fn run_by_id(&self, id: &str) -> Result<Option<Run>, Error> {
+        Ok(runs::Entity::find_by_id(id.to_owned())
+            .one(&self.db)
+            .await?
+            .map(run))
+    }
+
+    /// A repository's runs, newest first.
+    pub async fn runs_of_repo(
+        &self,
+        repo_id: &str,
+        filter: &RunFilter,
+        limit: u64,
+    ) -> Result<Vec<Run>, Error> {
+        let mut q = runs::Entity::find().filter(runs::Column::RepoId.eq(repo_id));
+        if let Some(s) = &filter.status {
+            q = q.filter(runs::Column::Status.eq(s.as_str()));
+        }
+        if let Some(b) = &filter.branch {
+            q = q.filter(runs::Column::Branch.eq(b.as_str()));
+        }
+        if let Some(c) = &filter.commit {
+            q = q.filter(runs::Column::CommitSha.eq(c.as_str()));
+        }
+        if let Some(n) = filter.before {
+            q = q.filter(runs::Column::Number.lt(n));
+        }
+        Ok(q.order_by_desc(runs::Column::Number)
+            .limit(limit)
+            .all(&self.db)
+            .await?
+            .into_iter()
+            .map(run)
+            .collect())
+    }
+
+    /// A run's jobs, by level then as planned.
+    pub async fn run_jobs(&self, run_id: &str) -> Result<Vec<RunJob>, Error> {
+        Ok(run_jobs::Entity::find()
+            .filter(run_jobs::Column::RunId.eq(run_id))
+            .order_by_asc(run_jobs::Column::Position)
+            .all(&self.db)
+            .await?
+            .into_iter()
+            .map(job)
+            .collect())
+    }
+
+    pub async fn run_job(&self, id: &str) -> Result<Option<RunJob>, Error> {
+        Ok(run_jobs::Entity::find_by_id(id.to_owned())
+            .one(&self.db)
+            .await?
+            .map(job))
+    }
+
+    /// Gives `runner_id` the oldest queued job it can take (its labels include the job's), for
+    /// `lease_for`. `None` when there is nothing for it.
+    pub async fn lease_job(
+        &self,
+        runner_id: &str,
+        labels: &[String],
+        lease_for: Duration,
+    ) -> Result<Option<Leased>, Error> {
+        let now = Utc::now();
+        let candidates = run_jobs::Entity::find()
+            .filter(run_jobs::Column::Status.eq(JobStatus::Queued.as_str()))
+            .order_by_asc(run_jobs::Column::QueuedAt)
+            .order_by_asc(run_jobs::Column::Id)
+            .limit(200)
+            .all(&self.db)
+            .await?;
+        for c in candidates {
+            let wanted: Vec<String> = json_list(&c.labels);
+            if !wanted.iter().all(|l| labels.contains(l)) {
+                continue;
+            }
+            let txn = self.db.begin().await?;
+            let took = set_job_status(&txn, &c.id, &[JobStatus::Queued], JobStatus::Running, |q| {
+                q.col_expr(run_jobs::Column::RunnerId, Expr::value(runner_id))
+                    .col_expr(run_jobs::Column::LeaseUntil, Expr::value(now + lease_for))
+                    .col_expr(
+                        run_jobs::Column::Attempt,
+                        Expr::col(run_jobs::Column::Attempt).add(1),
+                    )
+                    .col_expr(run_jobs::Column::StartedAt, Expr::value(now))
+            })
+            .await?;
+            if !took {
+                // Another runner got there first.
+                txn.rollback().await?;
+                continue;
+            }
+            runs::Entity::update_many()
+                .col_expr(runs::Column::StartedAt, Expr::value(now))
+                .filter(runs::Column::Id.eq(c.run_id.as_str()))
+                .filter(runs::Column::StartedAt.is_null())
+                .exec(&txn)
+                .await?;
+            settle(&txn, &c.run_id, now).await?;
+            let leased_job = run_jobs::Entity::find_by_id(c.id.clone())
+                .one(&txn)
+                .await?
+                .ok_or(Error::RunNotFound)?;
+            let leased_run = runs::Entity::find_by_id(c.run_id.clone())
+                .one(&txn)
+                .await?
+                .ok_or(Error::RunNotFound)?;
+            txn.commit().await?;
+            return Ok(Some(Leased {
+                job: job(leased_job),
+                run: run(leased_run),
+            }));
+        }
+        Ok(None)
+    }
+
+    /// Extends `runner_id`'s lease on a job. `false` when the job is no longer theirs to run
+    /// (cancelled, or given to another runner after the lease ran out): the runner stops.
+    pub async fn heartbeat_job(
+        &self,
+        job_id: &str,
+        runner_id: &str,
+        lease_for: Duration,
+    ) -> Result<bool, Error> {
+        let r = run_jobs::Entity::update_many()
+            .col_expr(
+                run_jobs::Column::LeaseUntil,
+                Expr::value(Utc::now() + lease_for),
+            )
+            .filter(run_jobs::Column::Id.eq(job_id))
+            .filter(run_jobs::Column::RunnerId.eq(runner_id))
+            .filter(run_jobs::Column::Status.eq(JobStatus::Running.as_str()))
+            .exec(&self.db)
+            .await?;
+        Ok(r.rows_affected == 1)
+    }
+
+    /// Records how a job `runner_id` ran went. `false` when it was no longer theirs.
+    pub async fn finish_job(
+        &self,
+        job_id: &str,
+        runner_id: &str,
+        status: JobStatus,
+        result: &str,
+    ) -> Result<bool, Error> {
+        let now = Utc::now();
+        let txn = self.db.begin().await?;
+        let Some(j) = run_jobs::Entity::find_by_id(job_id.to_owned())
+            .one(&txn)
+            .await?
+        else {
+            return Ok(false);
+        };
+        let done = run_jobs::Entity::update_many()
+            .col_expr(run_jobs::Column::Status, Expr::value(status.as_str()))
+            .col_expr(run_jobs::Column::Result, Expr::value(result))
+            .col_expr(run_jobs::Column::FinishedAt, Expr::value(now))
+            .col_expr(
+                run_jobs::Column::LeaseUntil,
+                Expr::value(Option::<DateTime<Utc>>::None),
+            )
+            .filter(run_jobs::Column::Id.eq(job_id))
+            .filter(run_jobs::Column::RunnerId.eq(runner_id))
+            .filter(run_jobs::Column::Status.eq(JobStatus::Running.as_str()))
+            .exec(&txn)
+            .await?
+            .rows_affected
+            == 1;
+        if done {
+            settle(&txn, &j.run_id, now).await?;
+        }
+        txn.commit().await?;
+        Ok(done)
+    }
+
+    /// Puts jobs whose lease has run out back in the queue (or fails them after
+    /// [`MAX_ATTEMPTS`]). Returns the ids of the runs changed.
+    pub async fn requeue_expired(&self, now: DateTime<Utc>) -> Result<Vec<String>, Error> {
+        let expired = run_jobs::Entity::find()
+            .filter(run_jobs::Column::Status.eq(JobStatus::Running.as_str()))
+            .filter(run_jobs::Column::LeaseUntil.lt(now))
+            .all(&self.db)
+            .await?;
+        let mut touched = Vec::new();
+        for j in expired {
+            let txn = self.db.begin().await?;
+            let lost = |q: sea_orm::UpdateMany<run_jobs::Entity>| {
+                q.filter(run_jobs::Column::LeaseUntil.lt(now))
+                    .col_expr(
+                        run_jobs::Column::RunnerId,
+                        Expr::value(Option::<String>::None),
+                    )
+                    .col_expr(
+                        run_jobs::Column::LeaseUntil,
+                        Expr::value(Option::<DateTime<Utc>>::None),
+                    )
+            };
+            let moved = if j.attempt < MAX_ATTEMPTS {
+                set_job_status(&txn, &j.id, &[JobStatus::Running], JobStatus::Queued, |q| {
+                    lost(q).col_expr(run_jobs::Column::QueuedAt, Expr::value(now))
+                })
+                .await?
+            } else {
+                set_job_status(&txn, &j.id, &[JobStatus::Running], JobStatus::Failed, |q| {
+                    lost(q)
+                        .col_expr(run_jobs::Column::FinishedAt, Expr::value(now))
+                        .col_expr(
+                            run_jobs::Column::Result,
+                            Expr::value(format!(
+                                r#"{{"error":"its runner stopped answering, {MAX_ATTEMPTS} times"}}"#
+                            )),
+                        )
+                })
+                .await?
+            };
+            if moved {
+                append_lines(
+                    &txn,
+                    &j.id,
+                    &[format!(
+                        "(lorx: the runner stopped answering during attempt {}; {})",
+                        j.attempt,
+                        if j.attempt < MAX_ATTEMPTS {
+                            "trying again"
+                        } else {
+                            "giving up"
+                        }
+                    )],
+                    now,
+                )
+                .await?;
+                settle(&txn, &j.run_id, now).await?;
+                touched.push(j.run_id.clone());
+            }
+            txn.commit().await?;
+        }
+        touched.sort();
+        touched.dedup();
+        Ok(touched)
+    }
+
+    /// Cancels what of a run has not finished: waiting and queued jobs at once, running ones
+    /// when their runner next checks in. Returns the run's status.
+    pub async fn cancel_run(&self, run_id: &str) -> Result<String, Error> {
+        let now = Utc::now();
+        let txn = self.db.begin().await?;
+        run_jobs::Entity::update_many()
+            .col_expr(
+                run_jobs::Column::Status,
+                Expr::value(JobStatus::Cancelled.as_str()),
+            )
+            .col_expr(run_jobs::Column::FinishedAt, Expr::value(now))
+            .col_expr(
+                run_jobs::Column::LeaseUntil,
+                Expr::value(Option::<DateTime<Utc>>::None),
+            )
+            .filter(run_jobs::Column::RunId.eq(run_id))
+            .filter(run_jobs::Column::Status.is_in([
+                JobStatus::Waiting.as_str(),
+                JobStatus::Queued.as_str(),
+                JobStatus::Running.as_str(),
+            ]))
+            .exec(&txn)
+            .await?;
+        let status = settle(&txn, run_id, now).await?;
+        txn.commit().await?;
+        Ok(status)
+    }
+
+    /// Runs a finished run again as its next attempt: every job, or (`failed_only`) the ones
+    /// that did not pass and those that depend on them.
+    pub async fn rerun(&self, run_id: &str, failed_only: bool) -> Result<Run, Error> {
+        let now = Utc::now();
+        let txn = self.db.begin().await?;
+        let r = runs::Entity::find_by_id(run_id.to_owned())
+            .one(&txn)
+            .await?
+            .ok_or(Error::RunNotFound)?;
+        let jobs: Vec<RunJob> = run_jobs::Entity::find()
+            .filter(run_jobs::Column::RunId.eq(run_id))
+            .all(&txn)
+            .await?
+            .into_iter()
+            .map(job)
+            .collect();
+        if jobs.iter().any(|j| !j.status.finished()) {
+            return Err(Error::RunStillGoing);
+        }
+        for j in jobs
+            .iter()
+            .filter(|j| !failed_only || !j.status.succeeded())
+        {
+            run_jobs::Entity::update_many()
+                .col_expr(
+                    run_jobs::Column::Status,
+                    Expr::value(JobStatus::Waiting.as_str()),
+                )
+                .col_expr(
+                    run_jobs::Column::RunnerId,
+                    Expr::value(Option::<String>::None),
+                )
+                .col_expr(
+                    run_jobs::Column::LeaseUntil,
+                    Expr::value(Option::<DateTime<Utc>>::None),
+                )
+                .col_expr(run_jobs::Column::Attempt, Expr::value(0))
+                .col_expr(run_jobs::Column::Result, Expr::value("{}"))
+                .col_expr(
+                    run_jobs::Column::QueuedAt,
+                    Expr::value(Option::<DateTime<Utc>>::None),
+                )
+                .col_expr(
+                    run_jobs::Column::StartedAt,
+                    Expr::value(Option::<DateTime<Utc>>::None),
+                )
+                .col_expr(
+                    run_jobs::Column::FinishedAt,
+                    Expr::value(Option::<DateTime<Utc>>::None),
+                )
+                .filter(run_jobs::Column::Id.eq(j.id.as_str()))
+                .exec(&txn)
+                .await?;
+            run_log_lines::Entity::delete_many()
+                .filter(run_log_lines::Column::JobId.eq(j.id.as_str()))
+                .exec(&txn)
+                .await?;
+        }
+        runs::Entity::update_many()
+            .col_expr(runs::Column::Attempt, Expr::value(r.attempt + 1))
+            .col_expr(
+                runs::Column::StartedAt,
+                Expr::value(Option::<DateTime<Utc>>::None),
+            )
+            .col_expr(
+                runs::Column::FinishedAt,
+                Expr::value(Option::<DateTime<Utc>>::None),
+            )
+            .col_expr(runs::Column::Status, Expr::value("queued"))
+            .filter(runs::Column::Id.eq(run_id))
+            .exec(&txn)
+            .await?;
+        settle(&txn, run_id, now).await?;
+        let updated = runs::Entity::find_by_id(run_id.to_owned())
+            .one(&txn)
+            .await?
+            .ok_or(Error::RunNotFound)?;
+        txn.commit().await?;
+        Ok(run(updated))
+    }
+
+    /// Adds lines to a job's log. Returns the sequence number of the last one.
+    pub async fn append_log(&self, job_id: &str, lines: &[String]) -> Result<i64, Error> {
+        let txn = self.db.begin().await?;
+        let seq = append_lines(&txn, job_id, lines, Utc::now()).await?;
+        txn.commit().await?;
+        Ok(seq)
+    }
+
+    /// A job's log lines after `after` (a sequence number; 0 for the start), `limit` at a time.
+    pub async fn log_lines(
+        &self,
+        job_id: &str,
+        after: i64,
+        limit: u64,
+    ) -> Result<Vec<(i64, String, DateTime<Utc>)>, Error> {
+        Ok(run_log_lines::Entity::find()
+            .filter(run_log_lines::Column::JobId.eq(job_id))
+            .filter(run_log_lines::Column::Seq.gt(after))
+            .order_by_asc(run_log_lines::Column::Seq)
+            .limit(limit)
+            .all(&self.db)
+            .await?
+            .into_iter()
+            .map(|l| (l.seq, l.line, l.at))
+            .collect())
+    }
+}
+
+async fn append_lines(
+    db: &impl ConnectionTrait,
+    job_id: &str,
+    lines: &[String],
+    at: DateTime<Utc>,
+) -> Result<i64, Error> {
+    let last = run_log_lines::Entity::find()
+        .filter(run_log_lines::Column::JobId.eq(job_id))
+        .order_by_desc(run_log_lines::Column::Seq)
+        .one(db)
+        .await?
+        .map_or(0, |l| l.seq);
+    if lines.is_empty() {
+        return Ok(last);
+    }
+    let rows = lines
+        .iter()
+        .enumerate()
+        .map(|(i, l)| run_log_lines::ActiveModel {
+            job_id: Set(job_id.to_owned()),
+            seq: Set(last + 1 + i as i64),
+            line: Set(l.clone()),
+            at: Set(at),
+        });
+    for chunk in rows.collect::<Vec<_>>().chunks(200) {
+        run_log_lines::Entity::insert_many(chunk.to_vec())
+            .exec(db)
+            .await?;
+    }
+    Ok(last + lines.len() as i64)
+}

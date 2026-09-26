@@ -1649,6 +1649,205 @@ export interface paths {
         patch: operations["update_rule"];
         trace?: never;
     };
+    "/api/v1/repos/{owner}/{repo}/runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A repository's runs, newest first. */
+        get: {
+            parameters: {
+                query?: {
+                    /** @description Runs numbered below this: the previous page's `next_before`. */
+                    before?: number | null;
+                    branch?: string | null;
+                    /** @description Only runs of this commit (a full sha). */
+                    commit?: string | null;
+                    /** @description Up to 100; 30 by default. */
+                    limit?: number | null;
+                    status?: string | null;
+                };
+                header?: never;
+                path: {
+                    owner: string;
+                    repo: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["RunList"];
+                    };
+                };
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorBody"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        /**
+         * Runs `.lorx/ci.yml` as it is at a ref, now: every job a push runs, or the jobs named and
+         *     what they need.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    owner: string;
+                    repo: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["NewRunRequest"];
+                };
+            };
+            responses: {
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["RunDetail"];
+                    };
+                };
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorBody"];
+                    };
+                };
+                /** @description `no_workflow`, or a job that is not in it */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorBody"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/repos/{owner}/{repo}/runs/{number}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A run, with its jobs and their steps. */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    number: number;
+                    owner: string;
+                    repo: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["RunDetail"];
+                    };
+                };
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorBody"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/repos/{owner}/{repo}/runs/{number}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Cancels what of a run has not finished. */
+        post: operations["cancel"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/repos/{owner}/{repo}/runs/{number}/jobs/{job}/log": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A job's log, from a point on. */
+        get: operations["log"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/repos/{owner}/{repo}/runs/{number}/rerun": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Runs a finished run again, as its next attempt. */
+        post: operations["rerun"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/repos/{owner}/{repo}/stats": {
         parameters: {
             query?: never;
@@ -2960,6 +3159,35 @@ export interface components {
             /** @description `approve`, `request_changes` or `comment` */
             verdict: string;
         };
+        JobLog: {
+            /** @description Whether the job has finished (no more lines will come). */
+            finished: boolean;
+            lines: components["schemas"]["LogLine"][];
+        };
+        JobOut: {
+            /** Format: int32 */
+            attempt: number;
+            /** @description Why it failed or did not run. */
+            error?: string | null;
+            /** Format: date-time */
+            finished_at?: string | null;
+            id: string;
+            image?: string | null;
+            job: string;
+            /** @description The instance: `test (os=linux)`. */
+            key: string;
+            /** Format: int32 */
+            level: number;
+            needs: string[];
+            /** Format: date-time */
+            queued_at?: string | null;
+            runner?: string | null;
+            /** Format: date-time */
+            started_at?: string | null;
+            /** @description `waiting`, `queued`, `running`, `passed`, `cached`, `failed`, `cancelled` or `not_run` */
+            status: string;
+            steps: components["schemas"]["StepOut"][];
+        };
         KeyList: {
             items: components["schemas"]["KeyOut"][];
         };
@@ -3019,6 +3247,13 @@ export interface components {
             kind: string;
             /** @description `owner/name` */
             repo?: string | null;
+            /** Format: int64 */
+            seq: number;
+        };
+        LogLine: {
+            /** Format: date-time */
+            at: string;
+            line: string;
             /** Format: int64 */
             seq: number;
         };
@@ -3117,6 +3352,12 @@ export interface components {
             comments?: components["schemas"]["ReviewComment"][];
             /** @description `approve`, `request_changes` or `comment` */
             verdict: string;
+        };
+        NewRunRequest: {
+            /** @description Jobs to run, with what they need (default: every job a push runs). */
+            jobs?: string[];
+            /** @description A branch, tag or commit (default: the default branch). */
+            ref?: string | null;
         };
         NewTokenRequest: {
             /**
@@ -3250,6 +3491,10 @@ export interface components {
             /** @description What you may do: `read`, `push`, `admin`. */
             can: string[];
         };
+        RerunRequest: {
+            /** @description Only the jobs that did not pass, and those that depend on them. */
+            failed_only?: boolean;
+        };
         ResetRequest: {
             password: string;
             token: string;
@@ -3328,6 +3573,46 @@ export interface components {
         RevokeRequest: {
             /** @description An access or refresh token of this device. */
             token: string;
+        };
+        RunDetail: components["schemas"]["RunOut"] & {
+            jobs: components["schemas"]["JobOut"][];
+        };
+        RunList: {
+            items: components["schemas"]["RunOut"][];
+            /**
+             * Format: int64
+             * @description Pass as `before` for the next page.
+             */
+            next_before?: number | null;
+        };
+        RunOut: {
+            /** @description Who set it off, when anyone did. */
+            actor?: string | null;
+            /**
+             * Format: int32
+             * @description 1, then 2 after a re-run...
+             */
+            attempt: number;
+            branch?: string | null;
+            commit: string;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            finished_at?: string | null;
+            /** Format: int64 */
+            number: number;
+            /** @description For `error`: what is wrong with the workflow, with lines. */
+            problems: unknown[];
+            /** Format: date-time */
+            started_at?: string | null;
+            /**
+             * @description `queued`, `running`, `passed`, `failed`, `cancelled` or `error` (the workflow could not
+             *     be planned: see `problems`).
+             */
+            status: string;
+            /** @description `push`, `manual`, `schedule` or `change_request` */
+            trigger: string;
+            workflow: string;
         };
         /** @enum {string} */
         ScopeWord: "all_mine";
@@ -3409,6 +3694,17 @@ export interface components {
             /** @description Required for a team account. */
             team_name?: string | null;
             username: string;
+        };
+        StepOut: {
+            name: string;
+            /**
+             * @description The step's outcome once the job has run: `passed`, `cached`, `failed`, `timed_out` or
+             *     `not_run`.
+             */
+            outcome?: string | null;
+            run: string;
+            /** Format: double */
+            seconds?: number | null;
         };
         StepUp: {
             /** Format: date-time */
@@ -5532,6 +5828,118 @@ export interface operations {
                 };
             };
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    cancel: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                number: number;
+                owner: string;
+                repo: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunDetail"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    log: {
+        parameters: {
+            query?: {
+                /** @description Lines after this sequence number (the last one you have); from the start by default. */
+                after?: number | null;
+                /** @description Up to 5000; 1000 by default. */
+                limit?: number | null;
+            };
+            header?: never;
+            path: {
+                job: string;
+                number: number;
+                owner: string;
+                repo: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobLog"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    rerun: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                number: number;
+                owner: string;
+                repo: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RerunRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunDetail"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description `run_in_progress` */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

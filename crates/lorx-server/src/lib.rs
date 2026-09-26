@@ -1,6 +1,7 @@
 //! lorx-server: the Lorx API, git hosting (Step 2) and the event bus that feeds the actions
 //! and review engines. `lorx serve` runs all of it in one process.
 
+pub mod actions;
 pub mod api;
 pub mod audit;
 pub mod auth;
@@ -137,6 +138,7 @@ pub async fn build(config: Config, opts: BuildOptions) -> anyhow::Result<App> {
     // Change requests follow pushes to their branches (HAL-1435).
     change_requests::spawn(state.clone());
     contributions::spawn(state.clone());
+    actions::spawn(state.clone());
     // Armed change requests whose moment came while the server was down (HAL-1499).
     auto_merge::resume(&state);
     // New events, fanned out to live streams (HAL-1495).
