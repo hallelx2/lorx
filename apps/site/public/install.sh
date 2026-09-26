@@ -40,6 +40,15 @@ main() {
     *) fail "BIT_DOWNLOAD_URL must be an http(s) URL" ;;
   esac
   dir="${BIT_INSTALL_DIR:-$HOME/.local/bin}"
+  # `--to=~/bin` reaches here unexpanded, and a relative directory would make the PATH advice
+  # wrong: always an absolute path. (The quoted ~ is meant literally.)
+  # shellcheck disable=SC2088
+  case "$dir" in
+    "~") dir="$HOME" ;;
+    "~/"*) dir="$HOME/${dir#"~/"}" ;;
+    /*) ;;
+    *) dir="$(pwd)/$dir" ;;
+  esac
 
   need uname
   need tar

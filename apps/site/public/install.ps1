@@ -82,6 +82,8 @@
 
   # The user PATH is read and written as stored, unexpanded, so entries such as
   # %USERPROFILE%\bin stay variables instead of becoming today's fixed paths.
+  # A profile without the key yet gets it made, rather than silently no PATH entry.
+  if (-not (Test-Path 'HKCU:\Environment') -and $env:OS -eq 'Windows_NT') { New-Item -Path 'HKCU:\Environment' -Force | Out-Null }
   if (Test-Path 'HKCU:\Environment') {
     $key = Get-Item 'HKCU:\Environment'
     $raw = [string]$key.GetValue('Path', '', 'DoNotExpandEnvironmentNames')

@@ -65,7 +65,7 @@ done
 
 # The Linux builds start and report this version, on a musl-only system and a glibc one.
 for image in alpine:3 debian:stable-slim; do
-  got="$(docker run --rm -v "$OUT:/d:ro" "$image" sh -c \
+  got="$(docker run --rm --platform linux/amd64 -v "$OUT:/d:ro" "$image" sh -c \
     "tar -xzf /d/bit-$VERSION-x86_64-unknown-linux-musl.tar.gz -C /tmp && /tmp/bit --version")" \
     || fail "the x86_64 Linux build does not run on $image"
   [[ "$got" == *"$VERSION"* ]] || fail "the build on $image says \"$got\""
