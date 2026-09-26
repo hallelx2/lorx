@@ -76,6 +76,8 @@ cargo run --release -p lorx-server --bin lorx -- serve
 2. `.github/workflows/release-bit.yml` builds every platform and attaches the archives and `SHA256SUMS` to a GitHub release.
 3. `deploy/gcp/publish-bit.sh bit-v<version>` copies that release to `https://git.lorx.space/dl/bit` and moves `latest` to it. The installers download from there.
 
+Without GitHub Actions, `deploy/build-bit.sh` builds the same six archives on your own machine in Docker: `cargo-zigbuild` handles Linux and macOS, and `cargo-xwin` handles Windows. Then `deploy/gcp/publish-bit.sh --dir dist/bit-<version> <version>` publishes them.
+
 ## Licence
 
 Apache-2.0.

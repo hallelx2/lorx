@@ -2,8 +2,9 @@
 # Installs bit, the Lorx command line, on Linux and macOS.
 #
 #   curl -fsSL https://lorx.space/install.sh | sh
+#   curl -fsSL https://lorx.space/install.sh | sh -s -- --version 0.1.0 --to ~/bin
 #
-# Settings (environment variables):
+# Options: --version <version>, --to <directory>. Or environment variables:
 #   BIT_VERSION       a version to install, such as 0.1.0 (default: the latest)
 #   BIT_INSTALL_DIR   where to put the binary (default: $HOME/.local/bin)
 #   BIT_DOWNLOAD_URL  where releases live (default: https://git.lorx.space/dl/bit)
@@ -15,6 +16,19 @@
 set -eu
 
 main() {
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --version) [ $# -ge 2 ] || fail "--version needs a version"; BIT_VERSION="$2"; shift 2 ;;
+      --version=*) BIT_VERSION="${1#*=}"; shift ;;
+      --to) [ $# -ge 2 ] || fail "--to needs a directory"; BIT_INSTALL_DIR="$2"; shift 2 ;;
+      --to=*) BIT_INSTALL_DIR="${1#*=}"; shift ;;
+      -h | --help)
+        say "usage: install.sh [--version <version>] [--to <directory>]"
+        exit 0
+        ;;
+      *) fail "unknown option $1 (try --help)" ;;
+    esac
+  done
   base="${BIT_DOWNLOAD_URL:-https://git.lorx.space/dl/bit}"
   base="${base%/}"
   # https only, redirects included; plain http only for a mirror you name yourself (the
