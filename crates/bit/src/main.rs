@@ -31,7 +31,7 @@ enum Cmd {
     Clone {
         repo: RepoSlug,
         dir: Option<String>,
-        /// The host to clone from (default: LORX_HOST, then the host you signed in to).
+        /// The host to clone from (default: LORX_HOST, then the host you signed in to, then git.lorx.space).
         #[arg(long)]
         host: Option<String>,
     },
@@ -57,7 +57,7 @@ enum Cmd {
 enum AuthCmd {
     /// Sign in: approve this device in the browser, or paste an access token.
     Login {
-        /// e.g. lorx.dev or http://localhost:4040
+        /// e.g. git.lorx.space (the default) or http://localhost:4040
         host: Option<String>,
         /// Read a personal access token from stdin instead of signing in with the browser.
         #[arg(long)]
@@ -88,8 +88,8 @@ struct CrArgs {
     /// The repository, as owner/name (default: this checkout's Lorx remote).
     #[arg(long, global = true, value_name = "OWNER/NAME")]
     repo: Option<RepoSlug>,
-    /// The Lorx host (default: LORX_HOST, else the hosts you signed in to, matched against this
-    /// checkout's remotes).
+    /// The Lorx host (default: LORX_HOST, else the hosts you signed in to and then git.lorx.space,
+    /// matched against this checkout's remotes).
     #[arg(long, global = true)]
     host: Option<String>,
     #[command(subcommand)]
@@ -137,7 +137,7 @@ enum RepoCmd {
         /// Push every branch and tag once created.
         #[arg(long)]
         push: bool,
-        /// The host (default: LORX_HOST, then the host you signed in to).
+        /// The host (default: LORX_HOST, then the host you signed in to, then git.lorx.space).
         #[arg(long)]
         host: Option<String>,
     },

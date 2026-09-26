@@ -204,7 +204,7 @@ impl RemoteUrl {
 }
 
 /// The hosts to look for in remotes: the one asked for (`--host`, `LORX_HOST`), else every host
-/// bit is signed in to (the default first), then the local development server.
+/// bit is signed in to (the default first), then the public Lorx and the local development server.
 fn candidate_hosts(host: Option<&str>) -> Result<Vec<String>> {
     if host.is_some() || std::env::var("LORX_HOST").is_ok_and(|h| !h.is_empty()) {
         return Ok(vec![hosts::resolve(host)?]);
@@ -212,7 +212,7 @@ fn candidate_hosts(host: Option<&str>) -> Result<Vec<String>> {
     Ok(signed_in_then_local(&Hosts::load()?))
 }
 
-/// Every host signed in to, the default first, then the local development server.
+/// Every host signed in to, the default first, then the public Lorx and the local server.
 fn signed_in_then_local(all: &Hosts) -> Vec<String> {
     let mut out = Vec::new();
     out.extend(all.default.clone());
@@ -221,10 +221,12 @@ fn signed_in_then_local(all: &Hosts) -> Vec<String> {
             out.push(h.clone());
         }
     }
-    // The local server itself, not resolve(None): that answers the default host whenever one is
-    // set, and the local server would never be tried.
-    if !out.iter().any(|h| h == hosts::LOCAL) {
-        out.push(hosts::LOCAL.to_owned());
+    // Then the public Lorx (a public repository cloned signed out) and the local server, by
+    // name: resolve(None) answers the default host whenever one is set.
+    for h in [hosts::PUBLIC, hosts::LOCAL] {
+        if !out.iter().any(|o| o == h) {
+            out.push(h.to_owned());
+        }
     }
     out
 }
@@ -290,19 +292,26 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_local_server_is_tried_last_even_with_a_default_host() {
+    fn the_public_and_local_servers_are_tried_after_signed_in_hosts() {
         let none = Hosts {
             default: None,
             hosts: Default::default(),
         };
-        assert_eq!(signed_in_then_local(&none), vec![hosts::LOCAL.to_owned()]);
+        assert_eq!(
+            signed_in_then_local(&none),
+            vec![hosts::PUBLIC.to_owned(), hosts::LOCAL.to_owned()]
+        );
         let with_default = Hosts {
             default: Some("https://lorx.dev".into()),
             hosts: Default::default(),
         };
         assert_eq!(
             signed_in_then_local(&with_default),
-            vec!["https://lorx.dev".to_owned(), hosts::LOCAL.to_owned()]
+            vec![
+                "https://lorx.dev".to_owned(),
+                hosts::PUBLIC.to_owned(),
+                hosts::LOCAL.to_owned()
+            ]
         );
     }
 

@@ -82,7 +82,7 @@ pub fn normalise(host: &str) -> Result<String> {
         || rest.chars().any(|c| c.is_control() || c.is_whitespace())
     {
         bail!(
-            "{host:?} is not a host: give a name like lorx.dev or a URL like http://localhost:4040"
+            "{host:?} is not a host: give a name like git.lorx.space or a URL like http://localhost:4040"
         );
     }
     // The scheme's default port is the same host: `lorx.dev:443` is `lorx.dev`.
@@ -112,29 +112,63 @@ fn is_loopback(authority: &str) -> bool {
             .is_ok_and(|ip| ip.is_loopback())
 }
 
-/// The local development server (`lorx serve` with its defaults).
+/// The public Lorx (lorx.space): where bit goes when nothing says otherwise.
+pub const PUBLIC: &str = "https://git.lorx.space";
+
+/// The local development server (`lorx serve` with its defaults). Reached with `--host` or
+/// `LORX_HOST`, and matched against a checkout's remotes last.
 pub const LOCAL: &str = "http://localhost:4040";
 
-/// The host to use: given, or `LORX_HOST`, or the default from `bit auth login`, or the local
-/// development server.
+/// The host to use: given, or `LORX_HOST`, or the default from `bit auth login`, or the public
+/// Lorx.
 pub fn resolve(given: Option<&str>) -> Result<String> {
+    let env = std::env::var("LORX_HOST").ok();
+    let saved = if given.is_none() && env.as_deref().is_none_or(str::is_empty) {
+        Hosts::load()?.default
+    } else {
+        None
+    };
+    choose(given, env.as_deref(), saved)
+}
+
+/// `resolve`'s order, on what it read.
+fn choose(given: Option<&str>, env: Option<&str>, saved: Option<String>) -> Result<String> {
     if let Some(h) = given {
         return normalise(h);
     }
-    if let Ok(h) = std::env::var("LORX_HOST")
-        && !h.is_empty()
-    {
-        return normalise(&h);
+    if let Some(h) = env.filter(|h| !h.is_empty()) {
+        return normalise(h);
     }
-    if let Some(h) = Hosts::load()?.default {
-        return Ok(h);
-    }
-    Ok(LOCAL.into())
+    Ok(saved.unwrap_or_else(|| PUBLIC.to_owned()))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::normalise;
+    use super::{LOCAL, PUBLIC, choose, normalise};
+
+    #[test]
+    fn with_nothing_configured_bit_goes_to_the_public_lorx() {
+        assert_eq!(choose(None, None, None).unwrap(), PUBLIC);
+        assert_eq!(choose(None, Some(""), None).unwrap(), PUBLIC);
+        // What you signed in to, then LORX_HOST, then --host, each over the one before.
+        assert_eq!(
+            choose(None, None, Some("https://lorx.dev".into())).unwrap(),
+            "https://lorx.dev"
+        );
+        assert_eq!(
+            choose(
+                None,
+                Some("http://localhost:4040"),
+                Some("https://lorx.dev".into())
+            )
+            .unwrap(),
+            LOCAL
+        );
+        assert_eq!(
+            choose(Some("lorx.dev"), Some("http://localhost:4040"), None).unwrap(),
+            "https://lorx.dev"
+        );
+    }
 
     #[test]
     fn hosts_normalise_to_base_urls() {
