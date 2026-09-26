@@ -154,50 +154,64 @@ fn normalise(text: &str) -> String {
     out.trim_end().to_owned()
 }
 
-/// Names a licence from its text: its SPDX identifier and display name. The more specific
-/// licences are tried before the ones whose wording they share (AGPL and LGPL before GPL, ISC
-/// and the BSDs before MIT).
+/// How much of a licence's opening its title and version are looked for in: past a copyright
+/// line or a project name, never as far as the body, where licences name each other (GPL-3.0's
+/// section 13 names the Affero GPL; MPL-2.0 lists the GPLs as secondary licences).
+const TITLE_WINDOW: usize = 400;
+
+/// Names a licence from its text: its SPDX identifier and display name. Licences with a title
+/// (the GPL family, Apache, MPL, EPL, Boost, CC0) are named by the title and version at the
+/// top only; the permissive ones without one (MIT, ISC, the BSDs, the Unlicense) by the
+/// sentences that make them what they are. Anything else, including a title whose version
+/// cannot be told, is not named: better "Other" than a wrong licence.
 pub fn identify(text: &str) -> Option<(&'static str, &'static str)> {
     let t = normalise(text);
+    let head: &str = match t.char_indices().nth(TITLE_WINDOW) {
+        Some((i, _)) => &t[..i],
+        None => &t,
+    };
+    let top = |p: &str| head.contains(p);
     let has = |p: &str| t.contains(p);
-    if has("gnu affero general public license") {
-        return Some(("AGPL-3.0", "GNU Affero General Public License v3.0"));
+
+    // The GPL family, most specific title first; each needs its version stated.
+    if top("gnu affero general public license") {
+        return top("version 3").then_some(("AGPL-3.0", "GNU Affero General Public License v3.0"));
     }
-    if has("gnu lesser general public license") {
-        if has("version 2 1") {
+    if top("gnu lesser general public license") {
+        if top("version 2 1") {
             return Some(("LGPL-2.1", "GNU Lesser General Public License v2.1"));
         }
-        return Some(("LGPL-3.0", "GNU Lesser General Public License v3.0"));
+        return top("version 3").then_some(("LGPL-3.0", "GNU Lesser General Public License v3.0"));
     }
-    if has("gnu library general public license") {
-        return Some(("LGPL-2.0", "GNU Library General Public License v2.0"));
+    if top("gnu library general public license") {
+        return top("version 2").then_some(("LGPL-2.0", "GNU Library General Public License v2.0"));
     }
-    if has("gnu general public license") {
-        if has("version 3 29 june 2007") || has("version 3 of the license") {
+    if top("gnu general public license") {
+        if top("version 3") {
             return Some(("GPL-3.0", "GNU General Public License v3.0"));
         }
-        if has("version 2 june 1991") || has("version 2 of the license") {
+        if top("version 2") {
             return Some(("GPL-2.0", "GNU General Public License v2.0"));
         }
-        return Some(("GPL-3.0", "GNU General Public License v3.0"));
+        return None;
     }
-    if has("apache license") && has("version 2 0") {
+    if top("apache license") && top("version 2 0") {
         return Some(("Apache-2.0", "Apache License 2.0"));
     }
-    if has("mozilla public license version 2 0") || has("mozilla public license v 2 0") {
+    if top("mozilla public license version 2 0") || top("mozilla public license v 2 0") {
         return Some(("MPL-2.0", "Mozilla Public License 2.0"));
     }
-    if has("eclipse public license v 2 0") || has("eclipse public license version 2 0") {
+    if top("eclipse public license v 2 0") || top("eclipse public license version 2 0") {
         return Some(("EPL-2.0", "Eclipse Public License 2.0"));
     }
-    if has("boost software license version 1 0") {
+    if top("boost software license version 1 0") {
         return Some(("BSL-1.0", "Boost Software License 1.0"));
+    }
+    if top("cc0 1 0 universal") {
+        return Some(("CC0-1.0", "Creative Commons Zero v1.0 Universal"));
     }
     if has("this is free and unencumbered software released into the public domain") {
         return Some(("Unlicense", "The Unlicense"));
-    }
-    if has("cc0 1 0 universal") {
-        return Some(("CC0-1.0", "Creative Commons Zero v1.0 Universal"));
     }
     if has(
         "permission to use copy modify and or distribute this software for any purpose with or without fee is hereby granted",
@@ -260,6 +274,79 @@ mod tests {
             assert_eq!(identify(text).map(|(s, _)| s), Some(spdx), "{text}");
         }
         assert_eq!(identify("All rights reserved. Do not copy."), None);
+    }
+
+    /// Every licence we name, as its whole canonical text (the SPDX list's), is named right.
+    #[test]
+    fn the_whole_canonical_texts_are_named_right() {
+        macro_rules! fixture {
+            ($f:literal) => {
+                include_str!(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/tests/fixtures/licenses/",
+                    $f
+                ))
+            };
+        }
+        for (text, spdx) in [
+            (fixture!("MIT.txt"), "MIT"),
+            (fixture!("ISC.txt"), "ISC"),
+            (fixture!("BSD-2-Clause.txt"), "BSD-2-Clause"),
+            (fixture!("BSD-3-Clause.txt"), "BSD-3-Clause"),
+            (fixture!("Apache-2.0.txt"), "Apache-2.0"),
+            (fixture!("GPL-2.0-only.txt"), "GPL-2.0"),
+            (fixture!("GPL-3.0-only.txt"), "GPL-3.0"),
+            (fixture!("LGPL-2.1-only.txt"), "LGPL-2.1"),
+            (fixture!("LGPL-3.0-only.txt"), "LGPL-3.0"),
+            (fixture!("AGPL-3.0-only.txt"), "AGPL-3.0"),
+            (fixture!("MPL-2.0.txt"), "MPL-2.0"),
+            (fixture!("EPL-2.0.txt"), "EPL-2.0"),
+            (fixture!("BSL-1.0.txt"), "BSL-1.0"),
+            (fixture!("CC0-1.0.txt"), "CC0-1.0"),
+            (fixture!("Unlicense.txt"), "Unlicense"),
+        ] {
+            assert_eq!(identify(text).map(|(s, _)| s), Some(spdx), "{spdx}");
+        }
+    }
+
+    /// Whole licences name each other in their bodies; only the title counts.
+    #[test]
+    fn a_licence_naming_another_in_its_body_is_still_itself() {
+        let body = "Lorem ipsum dolor sit amet. ".repeat(40);
+        let gpl3 = format!("{GPL3}\n{body}\n13. Use with the GNU Affero General Public License.\n");
+        let gpl2 = format!(
+            "{GPL2}\n{body}\nIf this is what you want to do, use the GNU Library General Public License instead of this License.\n"
+        );
+        let gpl2_updated = format!(
+            "{GPL2}\n{body}\nuse the GNU Lesser General Public License instead of this License.\n"
+        );
+        let mpl = format!(
+            "{MPL}\n{body}\n1.12. \"Secondary License\" means either the GNU General Public License, Version 2.0, the GNU Lesser General Public License, Version 2.1, the GNU Affero General Public License, Version 3.0, or any later versions of those licenses.\n"
+        );
+        let epl = format!(
+            "Eclipse Public License - v 2.0\n\n{body}\n\"Secondary License\" means either the GNU General Public License, Version 2.0, or any later versions.\n"
+        );
+        for (text, spdx) in [
+            (gpl3.as_str(), "GPL-3.0"),
+            (gpl2.as_str(), "GPL-2.0"),
+            (gpl2_updated.as_str(), "GPL-2.0"),
+            (mpl.as_str(), "MPL-2.0"),
+            (epl.as_str(), "EPL-2.0"),
+        ] {
+            assert_eq!(identify(text).map(|(s, _)| s), Some(spdx), "{spdx}");
+        }
+    }
+
+    #[test]
+    fn a_licence_whose_version_cannot_be_told_is_not_guessed() {
+        assert_eq!(
+            identify("This program is licensed under the GNU General Public License."),
+            None
+        );
+        assert_eq!(
+            identify("Licensed under the GNU Affero General Public License."),
+            None
+        );
     }
 
     #[test]
