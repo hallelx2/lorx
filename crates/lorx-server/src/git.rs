@@ -546,18 +546,32 @@ pub async fn changed_paths(dir: &Path, from: &str, to: &str) -> Result<Vec<Strin
         .collect())
 }
 
-/// A file's contents at a commit, if it is there.
+/// A file's contents at a commit, exactly as stored (not trimmed: a workflow's problems carry
+/// line numbers), if it is there.
 pub async fn file_at(dir: &Path, commit: &str, path: &str) -> Result<Option<String>, GitError> {
-    match run(Some(dir), &["show", &format!("{commit}:{path}")], &[], None).await {
-        Ok(text) => Ok(Some(text)),
-        Err(GitError::Failed { stderr, .. })
-            if stderr.contains("does not exist")
-                || stderr.contains("exists on disk, but not in") =>
-        {
-            Ok(None)
-        }
-        Err(e) => Err(e),
+    let spec = format!("{commit}:{path}");
+    let args = ["cat-file", "blob", spec.as_str()];
+    let out = command(Some(dir))
+        .args(args)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output()
+        .await?;
+    if out.status.success() {
+        return Ok(Some(String::from_utf8_lossy(&out.stdout).into_owned()));
     }
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    if stderr.contains("does not exist")
+        || stderr.contains("Not a valid object name")
+        || stderr.contains("bad file")
+    {
+        return Ok(None);
+    }
+    Err(GitError::Failed {
+        args: args.join(" "),
+        status: out.status.to_string(),
+        stderr: stderr.trim().to_owned(),
+    })
 }
 
 /// Deletes `name` only if it points at `old` now.

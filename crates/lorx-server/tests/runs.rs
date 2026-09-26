@@ -278,15 +278,19 @@ async fn no_workflow_no_run_and_a_broken_one_says_where() {
     tokio::time::sleep(Duration::from_millis(1500)).await;
     assert_eq!(f.runs().await["items"].as_array().unwrap().len(), 0);
 
+    // Leading blank lines and a comment: the problem's line is still the file's own.
     f.commit(
-        &[(".lorx/ci.yml", "a:\n  needs: [nope]\n  run: echo\n")],
+        &[(
+            ".lorx/ci.yml",
+            "\n# CI\n\na:\n  needs: [nope]\n  run: echo\n",
+        )],
         "broken ci",
     );
     f.push();
     let run = f.run(1).await;
     assert_eq!(run["status"], "error");
     assert_eq!(run["jobs"].as_array().unwrap().len(), 0);
-    assert_eq!(run["problems"][0]["line"], 2);
+    assert_eq!(run["problems"][0]["line"], 5);
     assert_eq!(
         run["problems"][0]["message"],
         "a needs “nope”, which isn't a job in this file."
@@ -466,4 +470,160 @@ async fn a_private_repository_s_runs_are_its_readers_only() {
     // Reading is not running.
     let res = tomi.post("/api/v1/repos/anna/app/runs", json!({})).await;
     assert_eq!(res.status(), 404);
+}
+
+fn new_run(repo_id: &str, jobs: Vec<lorx_db::NewRunJob>) -> lorx_db::NewRun {
+    lorx_db::NewRun {
+        repo_id: repo_id.to_owned(),
+        workflow: ".lorx/ci.yml".into(),
+        trigger: "manual".into(),
+        trigger_detail: "{}".into(),
+        actor_id: None,
+        commit_sha: "0".repeat(40),
+        branch: Some("main".into()),
+        problems: "[]".into(),
+        jobs,
+    }
+}
+
+fn job(key: &str, level: i32, needs: &[&str], labels: &[&str]) -> lorx_db::NewRunJob {
+    lorx_db::NewRunJob {
+        key: key.into(),
+        job: key.into(),
+        level,
+        needs: needs.iter().map(|n| n.to_string()).collect(),
+        spec: "{}".into(),
+        labels: labels.iter().map(|l| l.to_string()).collect(),
+    }
+}
+
+async fn repo_id(f: &Fixture) -> String {
+    f.server
+        .state
+        .store
+        .repo_by_slug("anna", "app")
+        .await
+        .unwrap()
+        .unwrap()
+        .id
+}
+
+/// Two jobs of one run finishing at the same moment still let what needs both start, and
+/// runs created at once are numbered apart, and log lines written at once are all kept.
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+async fn what_happens_at_once_is_neither_lost_nor_stuck() {
+    require_git();
+    let f = fixture("private").await;
+    let repo = repo_id(&f).await;
+    let store = f.server.state.store.clone();
+
+    for round in 0..10 {
+        let run = store
+            .create_run(new_run(
+                &repo,
+                vec![
+                    job("a", 1, &[], &[]),
+                    job("b", 1, &[], &[]),
+                    job("c", 2, &["a", "b"], &[]),
+                ],
+            ))
+            .await
+            .unwrap();
+        let x = store
+            .lease_job("r1", &[], chrono::Duration::seconds(60))
+            .await
+            .unwrap()
+            .unwrap();
+        let y = store
+            .lease_job("r2", &[], chrono::Duration::seconds(60))
+            .await
+            .unwrap()
+            .unwrap();
+        let (s1, s2) = (store.clone(), store.clone());
+        let (a, b) = tokio::join!(
+            async move {
+                s1.finish_job(&x.job.id, "r1", JobStatus::Passed, "{}")
+                    .await
+            },
+            async move {
+                s2.finish_job(&y.job.id, "r2", JobStatus::Passed, "{}")
+                    .await
+            },
+        );
+        assert!(a.unwrap() && b.unwrap());
+        let jobs = store.run_jobs(&run.id).await.unwrap();
+        assert_eq!(
+            jobs[2].status,
+            JobStatus::Queued,
+            "round {round}: c must be queued"
+        );
+        let c = store
+            .lease_job("r1", &[], chrono::Duration::seconds(60))
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(
+            store
+                .finish_job(&c.job.id, "r1", JobStatus::Passed, "{}")
+                .await
+                .unwrap()
+        );
+        assert_eq!(
+            store.run_by_id(&run.id).await.unwrap().unwrap().status,
+            "passed"
+        );
+    }
+
+    // Runs created at once: distinct numbers, none refused.
+    let made = futures_util::future::join_all((0..8).map(|_| {
+        let s = store.clone();
+        let r = repo.clone();
+        async move { s.create_run(new_run(&r, vec![job("x", 1, &[], &[])])).await }
+    }))
+    .await;
+    let mut numbers: Vec<i64> = made.into_iter().map(|r| r.unwrap().number).collect();
+    numbers.sort();
+    numbers.dedup();
+    assert_eq!(numbers.len(), 8, "{numbers:?}");
+
+    // Log lines written at once: every one kept, numbered in order.
+    let leased = store
+        .lease_job("r9", &[], chrono::Duration::seconds(60))
+        .await
+        .unwrap()
+        .unwrap();
+    let writes = futures_util::future::join_all((0..8).map(|i| {
+        let s = store.clone();
+        let id = leased.job.id.clone();
+        async move { s.append_log(&id, &[format!("line {i}")]).await }
+    }))
+    .await;
+    assert!(writes.iter().all(Result::is_ok), "{writes:?}");
+    let lines = store.log_lines(&leased.job.id, 0, 100).await.unwrap();
+    assert_eq!(
+        lines.iter().map(|l| l.0).collect::<Vec<_>>(),
+        (1..=8).collect::<Vec<_>>()
+    );
+}
+
+/// Jobs waiting for a label no runner has do not hide the jobs behind them.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn jobs_for_a_missing_label_never_starve_the_rest() {
+    require_git();
+    let f = fixture("private").await;
+    let repo = repo_id(&f).await;
+    let store = &f.server.state.store;
+    let gpu: Vec<lorx_db::NewRunJob> = (0..250)
+        .map(|i| job(&format!("gpu{i}"), 1, &[], &["gpu"]))
+        .collect();
+    store.create_run(new_run(&repo, gpu)).await.unwrap();
+    store
+        .create_run(new_run(&repo, vec![job("plain", 1, &[], &[])]))
+        .await
+        .unwrap();
+    let leased = store
+        .lease_job("r1", &[], chrono::Duration::seconds(60))
+        .await
+        .unwrap();
+    assert_eq!(leased.map(|l| l.job.key).as_deref(), Some("plain"));
 }

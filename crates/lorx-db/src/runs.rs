@@ -6,13 +6,13 @@
 
 use chrono::{DateTime, Duration, Utc};
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder,
-    QuerySelect, Set, TransactionTrait,
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseTransaction, EntityTrait, QueryFilter,
+    QueryOrder, QuerySelect, Set, TransactionTrait,
     sea_query::{Expr, ExprTrait},
 };
 
 use crate::{
-    Error, Store,
+    Backend, Error, Store,
     entity::{run_jobs, run_log_lines, runs},
     new_id,
 };
@@ -218,6 +218,43 @@ async fn set_job_status(
     Ok(extra(q).exec(db).await?.rows_affected == 1)
 }
 
+/// A stable 64-bit key for a named lock (FNV-1a): the same on every server and build.
+fn lock_key(name: &str) -> i64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in name.bytes() {
+        h ^= u64::from(b);
+        h = h.wrapping_mul(0x0100_0000_01b3);
+    }
+    h as i64
+}
+
+impl Store {
+    /// Serialises the transactions that work on one thing (a run, a repository's numbering, a
+    /// job's log) until this transaction ends. It must be the transaction's first statement.
+    ///
+    /// On Postgres, an advisory lock per name: without it, two jobs of a run finishing at once
+    /// would each settle the run without seeing the other's result, and what needs both would
+    /// wait forever. On SQLite, one writer at a time already, but a transaction that reads
+    /// before it writes fails at once (WAL, SQLITE_BUSY_SNAPSHOT) if another commits in
+    /// between: writing first makes it the writer where the busy timeout does wait.
+    async fn lock(&self, txn: &DatabaseTransaction, name: &str) -> Result<(), Error> {
+        match self.backend() {
+            Backend::Postgres => {
+                txn.execute_unprepared(&format!(
+                    "SELECT pg_advisory_xact_lock({})",
+                    lock_key(name)
+                ))
+                .await?;
+            }
+            Backend::Sqlite => {
+                txn.execute_unprepared("DELETE FROM run_log_lines WHERE 0")
+                    .await?;
+            }
+        }
+        Ok(())
+    }
+}
+
 /// Moves a run's waiting jobs on: queued once all they need succeeded, not run once any of it
 /// did not; then brings the run's own status up to date. Returns the run's status.
 async fn settle(
@@ -313,6 +350,8 @@ impl Store {
         // Numbers are unique per repository; two runs created at once retry the loser.
         for _ in 0..5 {
             let txn = self.db.begin().await?;
+            // Numbering is per repository: one run numbered at a time.
+            self.lock(&txn, &format!("runs-of:{}", new.repo_id)).await?;
             let last = runs::Entity::find()
                 .filter(runs::Column::RepoId.eq(new.repo_id.as_str()))
                 .order_by_desc(runs::Column::Number)
@@ -469,19 +508,68 @@ impl Store {
         lease_for: Duration,
     ) -> Result<Option<Leased>, Error> {
         let now = Utc::now();
-        let candidates = run_jobs::Entity::find()
-            .filter(run_jobs::Column::Status.eq(JobStatus::Queued.as_str()))
-            .order_by_asc(run_jobs::Column::QueuedAt)
-            .order_by_asc(run_jobs::Column::Id)
-            .limit(200)
-            .all(&self.db)
-            .await?;
+        // Oldest first, a page at a time: jobs this runner cannot take (a label it lacks) never
+        // hide the ones behind them.
+        // In the order jobs became ready, and within one run as planned; `after` is where the
+        // previous page ended, in that same order.
+        let mut after: Option<(Option<DateTime<Utc>>, String, i32)> = None;
+        loop {
+            let mut q = run_jobs::Entity::find()
+                .filter(run_jobs::Column::Status.eq(JobStatus::Queued.as_str()))
+                .order_by_asc(run_jobs::Column::QueuedAt)
+                .order_by_asc(run_jobs::Column::RunId)
+                .order_by_asc(run_jobs::Column::Position)
+                .limit(200);
+            if let Some((at, run, pos)) = &after {
+                use sea_orm::Condition;
+                q = q.filter(
+                    Condition::any()
+                        .add(run_jobs::Column::QueuedAt.gt(*at))
+                        .add(
+                            Condition::all()
+                                .add(run_jobs::Column::QueuedAt.eq(*at))
+                                .add(run_jobs::Column::RunId.gt(run.as_str())),
+                        )
+                        .add(
+                            Condition::all()
+                                .add(run_jobs::Column::QueuedAt.eq(*at))
+                                .add(run_jobs::Column::RunId.eq(run.as_str()))
+                                .add(run_jobs::Column::Position.gt(*pos)),
+                        ),
+                );
+            }
+            let page = q.all(&self.db).await?;
+            let Some(last) = page.last() else {
+                return Ok(None);
+            };
+            after = Some((last.queued_at, last.run_id.clone(), last.position));
+            if let Some(leased) = self
+                .lease_from(&page, runner_id, labels, lease_for, now)
+                .await?
+            {
+                return Ok(Some(leased));
+            }
+            if page.len() < 200 {
+                return Ok(None);
+            }
+        }
+    }
+
+    async fn lease_from(
+        &self,
+        candidates: &[run_jobs::Model],
+        runner_id: &str,
+        labels: &[String],
+        lease_for: Duration,
+        now: DateTime<Utc>,
+    ) -> Result<Option<Leased>, Error> {
         for c in candidates {
             let wanted: Vec<String> = json_list(&c.labels);
             if !wanted.iter().all(|l| labels.contains(l)) {
                 continue;
             }
             let txn = self.db.begin().await?;
+            self.lock(&txn, &format!("run:{}", c.run_id)).await?;
             let took = set_job_status(&txn, &c.id, &[JobStatus::Queued], JobStatus::Running, |q| {
                 q.col_expr(run_jobs::Column::RunnerId, Expr::value(runner_id))
                     .col_expr(run_jobs::Column::LeaseUntil, Expr::value(now + lease_for))
@@ -551,13 +639,14 @@ impl Store {
         result: &str,
     ) -> Result<bool, Error> {
         let now = Utc::now();
-        let txn = self.db.begin().await?;
         let Some(j) = run_jobs::Entity::find_by_id(job_id.to_owned())
-            .one(&txn)
+            .one(&self.db)
             .await?
         else {
             return Ok(false);
         };
+        let txn = self.db.begin().await?;
+        self.lock(&txn, &format!("run:{}", j.run_id)).await?;
         let done = run_jobs::Entity::update_many()
             .col_expr(run_jobs::Column::Status, Expr::value(status.as_str()))
             .col_expr(run_jobs::Column::Result, Expr::value(result))
@@ -591,6 +680,8 @@ impl Store {
         let mut touched = Vec::new();
         for j in expired {
             let txn = self.db.begin().await?;
+            self.lock(&txn, &format!("run:{}", j.run_id)).await?;
+            self.lock(&txn, &format!("log:{}", j.id)).await?;
             let lost = |q: sea_orm::UpdateMany<run_jobs::Entity>| {
                 q.filter(run_jobs::Column::LeaseUntil.lt(now))
                     .col_expr(
@@ -651,6 +742,7 @@ impl Store {
     pub async fn cancel_run(&self, run_id: &str) -> Result<String, Error> {
         let now = Utc::now();
         let txn = self.db.begin().await?;
+        self.lock(&txn, &format!("run:{run_id}")).await?;
         run_jobs::Entity::update_many()
             .col_expr(
                 run_jobs::Column::Status,
@@ -679,6 +771,7 @@ impl Store {
     pub async fn rerun(&self, run_id: &str, failed_only: bool) -> Result<Run, Error> {
         let now = Utc::now();
         let txn = self.db.begin().await?;
+        self.lock(&txn, &format!("run:{run_id}")).await?;
         let r = runs::Entity::find_by_id(run_id.to_owned())
             .one(&txn)
             .await?
@@ -758,6 +851,9 @@ impl Store {
     /// Adds lines to a job's log. Returns the sequence number of the last one.
     pub async fn append_log(&self, job_id: &str, lines: &[String]) -> Result<i64, Error> {
         let txn = self.db.begin().await?;
+        // A job's lines are numbered one writer at a time (a runner, and the reaper noting it
+        // lost the runner, may write at once).
+        self.lock(&txn, &format!("log:{job_id}")).await?;
         let seq = append_lines(&txn, job_id, lines, Utc::now()).await?;
         txn.commit().await?;
         Ok(seq)
