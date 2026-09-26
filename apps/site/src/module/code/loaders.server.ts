@@ -16,6 +16,7 @@ import {
   getCompare,
   getRefs,
   getRepo,
+  getCommunity,
   getStats,
   getTree,
   safeDecode,
@@ -85,9 +86,10 @@ export async function loadTree(
   const r = await getRepo(owner, repo);
   if (r.empty) return { kind: "empty", repo: r };
   const gitRef = ref ?? r.default_branch;
-  const [tree, stats] = await Promise.all([
+  const [tree, stats, community] = await Promise.all([
     getTree(owner, repo, gitRef, path, !home),
     !path ? getStats(owner, repo, gitRef) : Promise.resolve(null),
+    home ? getCommunity(owner, repo, gitRef) : Promise.resolve(null),
   ]);
   if (tree === "empty") return { kind: "empty", repo: r };
   if (tree === null) {
@@ -119,6 +121,7 @@ export async function loadTree(
       tree,
       lastCommit,
       stats,
+      community,
       menu,
       readmeHtml: tree.readme
         ? readmeHtml(tree.readme.text, owner, repo, gitRef, tree.readme.path)

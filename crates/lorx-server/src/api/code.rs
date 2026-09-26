@@ -777,6 +777,54 @@ pub async fn stats(
     }))
 }
 
+/// The `code_cache` kind for community files; bump the version when `community::find` or
+/// `community::identify` changes what they would answer.
+const COMMUNITY_CACHE: &str = "community.v2";
+
+/// The repository's README, licence (named when it is one we know), contributing guide, code
+/// of conduct and security policy, for its About panel. Each is looked for at the root, then in
+/// `.github/`, then in `docs/`.
+#[utoipa::path(
+    get,
+    path = "/repos/{owner}/{repo}/community",
+    tag = "code",
+    params(("owner" = String, Path), ("repo" = String, Path), AtRef),
+    responses(
+        (status = 200, body = crate::community::Community),
+        (status = 404, body = ErrorBody),
+        (status = 409, body = ErrorBody)
+    )
+)]
+pub async fn community(
+    State(state): State<AppState>,
+    principal: Principal,
+    Path((owner, name)): Path<(String, String)>,
+    Query(q): Query<AtRef>,
+) -> ApiResult<Json<crate::community::Community>> {
+    let repo = readable(&state, &principal, &owner, &name).await?;
+    let default = repo.default_branch.clone();
+    let commit = with_repo(&state, &repo, move |r| {
+        code::resolve(r, &default, q.r#ref.as_deref())
+    })
+    .await?;
+    // A commit's files never change: worked out once per commit. The kind carries the rules'
+    // version, so better rules replace answers cached under older ones.
+    let key = commit.to_string();
+    if let Some(found) = state
+        .store
+        .code_cache_get(&repo.id, COMMUNITY_CACHE, &key)
+        .await?
+        .and_then(|v| serde_json::from_str(&v).ok())
+    {
+        return Ok(Json(found));
+    }
+    let found = with_repo(&state, &repo, move |r| crate::community::find(r, commit)).await?;
+    if let Ok(s) = serde_json::to_string(&found) {
+        cache_put(&state, &repo.id, COMMUNITY_CACHE, &key, &s).await;
+    }
+    Ok(Json(found))
+}
+
 /// Who signed each commit: the key lookups and email checks a blocking read cannot do.
 pub(crate) async fn resolve_commits<'a>(
     state: &AppState,

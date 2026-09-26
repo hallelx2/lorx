@@ -717,6 +717,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/repos/{owner}/{repo}/community": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The repository's README, licence (named when it is one we know), contributing guide, code
+         *     of conduct and security policy, for its About panel. Each is looked for at the root, then in
+         *     `.github/`, then in `docs/`.
+         */
+        get: operations["community"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/repos/{owner}/{repo}/compare": {
         parameters: {
             query?: never;
@@ -2353,6 +2374,19 @@ export interface components {
             /** @description The first line of the message. */
             summary: string;
         };
+        Community: {
+            code_of_conduct?: components["schemas"]["CommunityFile"] | null;
+            /** @description The commit these were read at. */
+            commit: string;
+            contributing?: components["schemas"]["CommunityFile"] | null;
+            license?: components["schemas"]["License"] | null;
+            readme?: components["schemas"]["CommunityFile"] | null;
+            security?: components["schemas"]["CommunityFile"] | null;
+        };
+        CommunityFile: {
+            /** @description Its path in the repository, `/`-separated. */
+            path: string;
+        };
         Comparison: {
             /**
              * Format: int64
@@ -2822,6 +2856,13 @@ export interface components {
             author: string;
             sha: string;
             summary: string;
+        };
+        License: {
+            /** @description For display: `MIT License`, `Apache License 2.0`, or `Other` when it is not one we know. */
+            name: string;
+            path: string;
+            /** @description The SPDX identifier (`MIT`, `Apache-2.0`, ...); `null` for a licence we cannot name. */
+            spdx_id?: string | null;
         };
         /** @description What each event's `data` is. */
         LiveOut: {
@@ -4285,6 +4326,49 @@ export interface operations {
                 };
             };
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    community: {
+        parameters: {
+            query?: {
+                /** @description A path in the tree, `/`-separated. The root when left out. */
+                path?: string | null;
+                /** @description A branch, tag or commit sha. The default branch when left out. */
+                ref?: string | null;
+            };
+            header?: never;
+            path: {
+                owner: string;
+                repo: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Community"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

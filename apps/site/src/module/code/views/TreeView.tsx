@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { Icon } from "@/module/app/components/Icon";
 import { blobPath, branchesPath, commitPath, treePath } from "@/lib/paths";
-import type { Commit, Repo, Stats, Tree, TreeEntry } from "../data.server";
+import type { Commit, Community, Repo, Stats, Tree, TreeEntry } from "../data.server";
 import { ago, plural, stamp } from "../format";
 import { CodePage } from "../components/CodePage";
 import { Crumb, LastCommitBar, Toolbar, countLabel, historyHref, type RefMenu } from "../components/bits";
@@ -15,6 +15,8 @@ export type TreeViewProps = {
   /** The last commit that touched `path` (the tip, at the root). */
   lastCommit: Commit;
   stats: Stats | null;
+  /** The README, licence, contributing guide, code of conduct and security policy (home only). */
+  community?: Community | null;
   menu: RefMenu;
   /** The README, rendered and sanitised on the server. */
   readmeHtml?: string;
@@ -42,7 +44,7 @@ function languageBands(stats: Stats) {
   return top;
 }
 
-export function TreeView({ repo, gitRef, path, tree, lastCommit, stats, menu, readmeHtml, compareHref, home }: TreeViewProps) {
+export function TreeView({ repo, gitRef, path, tree, lastCommit, stats, community, menu, readmeHtml, compareHref, home }: TreeViewProps) {
   const o = repo.owner.username;
   const parent = path.split("/").slice(0, -1).join("/");
   const entries = [...tree.entries].sort((a, b) => Number(b.kind === "dir") - Number(a.kind === "dir") || a.name.localeCompare(b.name));
@@ -148,7 +150,13 @@ export function TreeView({ repo, gitRef, path, tree, lastCommit, stats, menu, re
         <aside className="meta-side sticky" aria-label="About this repository" data-od-id="repo-about">
           <section>
             <h3>About</h3>
-            <p className="about-p">{repo.description || <span className="muted">No description.</span>}</p>
+            {repo.description ? (
+              <p className="about-p">{repo.description}</p>
+            ) : (
+              <p className="about-p muted" data-no-description="">
+                No description, website, or topics provided.
+              </p>
+            )}
             <div className="clone-in">
               <input className="inp mono" readOnly defaultValue={repo.clone_urls.https} aria-label="HTTPS clone URL" id="about-clone" />
               <button className="icon-btn sm" data-copy-from="#about-clone" aria-label="Copy the clone URL" style={{ boxShadow: "inset 0 0 0 1px var(--line)", width: "36px", height: "36px" }}>
@@ -163,6 +171,34 @@ export function TreeView({ repo, gitRef, path, tree, lastCommit, stats, menu, re
                   <Icon id="i-doc" />
                   Readme
                 </a>
+              ) : null}
+              {community?.license ? (
+                <Link
+                  href={blobPath(o, repo.name, gitRef, community.license.path)}
+                  data-license={community.license.spdx_id ?? "other"}
+                  title={community.license.spdx_id ? community.license.name : "A licence Lorx does not recognise"}
+                >
+                  <Icon id="d-scale" />
+                  {community.license.spdx_id ? `${community.license.spdx_id} license` : "View license"}
+                </Link>
+              ) : null}
+              {community?.code_of_conduct ? (
+                <Link href={blobPath(o, repo.name, gitRef, community.code_of_conduct.path)} data-community="code_of_conduct">
+                  <Icon id="d-heart" />
+                  Code of conduct
+                </Link>
+              ) : null}
+              {community?.contributing ? (
+                <Link href={blobPath(o, repo.name, gitRef, community.contributing.path)} data-community="contributing">
+                  <Icon id="d-book-open" />
+                  Contributing
+                </Link>
+              ) : null}
+              {community?.security ? (
+                <Link href={blobPath(o, repo.name, gitRef, community.security.path)} data-community="security">
+                  <Icon id="d-shield" />
+                  Security policy
+                </Link>
               ) : null}
               {stats ? (
                 <>

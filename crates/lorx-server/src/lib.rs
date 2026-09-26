@@ -8,6 +8,7 @@ pub mod authz;
 pub mod auto_merge;
 pub mod change_requests;
 pub mod code;
+pub mod community;
 pub mod config;
 pub mod data;
 pub mod error;

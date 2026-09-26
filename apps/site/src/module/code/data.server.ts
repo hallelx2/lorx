@@ -22,6 +22,7 @@ export type Comparison = S["Comparison"];
 export type DiffFile = S["DiffFile"];
 export type Ref = S["RefOut"];
 export type Stats = S["RepoStats"];
+export type Community = S["Community"];
 
 /** An API answer the page has to treat as something other than data. */
 export class ApiAnswer extends Error {
@@ -236,6 +237,26 @@ export async function getStats(
   });
   if (res.response.status === 409) return null;
   return take("GET stats", res);
+}
+
+/** The README, licence and other community files at a ref, or null when there are no commits. */
+export async function getCommunity(
+  owner: string,
+  repo: string,
+  ref?: string,
+): Promise<Community | null> {
+  const c = await client();
+  const res = await c.GET("/api/v1/repos/{owner}/{repo}/community", {
+    params: { ...pp(owner, repo), query: { ref } },
+  });
+  if (res.response.status === 409) return null;
+  // Secondary to the page: an API without this endpoint (an older server) or a failed read
+  // leaves the About panel without its community links rather than failing the whole page.
+  if (!res.response.ok) {
+    console.warn(`GET community for ${owner}/${repo}: ${res.response.status}`);
+    return null;
+  }
+  return take("GET community", res);
 }
 
 /**

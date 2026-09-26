@@ -1472,6 +1472,86 @@
         }
       }
     },
+    "/api/v1/repos/{owner}/{repo}/community": {
+      "get": {
+        "tags": [
+          "code"
+        ],
+        "summary": "The repository's README, licence (named when it is one we know), contributing guide, code\nof conduct and security policy, for its About panel. Each is looked for at the root, then in\n`.github/`, then in `docs/`.",
+        "operationId": "community",
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "repo",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "ref",
+            "in": "query",
+            "description": "A branch, tag or commit sha. The default branch when left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "path",
+            "in": "query",
+            "description": "A path in the tree, `/`-separated. The root when left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Community"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/repos/{owner}/{repo}/compare": {
       "get": {
         "tags": [
@@ -5435,6 +5515,80 @@
           }
         }
       },
+      "Community": {
+        "type": "object",
+        "required": [
+          "commit"
+        ],
+        "properties": {
+          "code_of_conduct": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CommunityFile"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "commit": {
+            "type": "string",
+            "description": "The commit these were read at."
+          },
+          "contributing": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CommunityFile"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "license": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/License"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "readme": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CommunityFile"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "security": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CommunityFile"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "CommunityFile": {
+        "type": "object",
+        "required": [
+          "path"
+        ],
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "Its path in the repository, `/`-separated."
+          }
+        }
+      },
       "Comparison": {
         "type": "object",
         "required": [
@@ -6880,6 +7034,29 @@
           },
           "summary": {
             "type": "string"
+          }
+        }
+      },
+      "License": {
+        "type": "object",
+        "required": [
+          "path",
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "For display: `MIT License`, `Apache License 2.0`, or `Other` when it is not one we know."
+          },
+          "path": {
+            "type": "string"
+          },
+          "spdx_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The SPDX identifier (`MIT`, `Apache-2.0`, ...); `null` for a licence we cannot name."
           }
         }
       },
