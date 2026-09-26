@@ -292,10 +292,54 @@ async fn change_requests_and_reviews_count_and_the_feed_pages_without_repeats() 
     assert_eq!(all["items"][2]["commits"][0]["summary"], "day 3 evening");
     assert_eq!(all["next_before"], Value::Null);
 
-    // One at a time: the same items, none twice, then the end.
-    let mut paged = Vec::new();
+    // A busier day across two repositories, their commits interleaved (enough that the feed
+    // cannot read them all for one small page).
+    let lib = repo(&server, &anna, "anna", "lib", "public").await;
+    lib.commit("x", ANNA, "2026-08-01T00:00:00+00:00", "lib start");
+    lib.push(&["main"]);
+    app.work.run(&["switch", "-q", "main"]);
+    for n in 0..15 {
+        app.commit(
+            "i",
+            ANNA,
+            &format!("2026-08-02T{:02}:10:00+00:00", n + 1),
+            &format!("app {n}"),
+        );
+        lib.commit(
+            "i",
+            ANNA,
+            &format!("2026-08-02T{:02}:40:00+00:00", n + 1),
+            &format!("lib {n}"),
+        );
+    }
+    app.push(&["main"]);
+    lib.push(&["main"]);
+    let c = contributions_with(&anna, "anna", &format!("?from=2026-01-01&to={today}"), 37).await;
+    assert_eq!(c["commits"], 37);
+
+    // One item at a time, to the end: every commit counted exactly once, every other item
+    // exactly once, newest first throughout.
+    let (_, all) = get(&anna, "/api/v1/users/anna/activity?limit=50").await;
+    assert_eq!(all["next_before"], Value::Null);
+    let others = |items: &[Value]| -> Vec<String> {
+        items
+            .iter()
+            .filter(|i| i["kind"] != "commits")
+            .map(|i| format!("{}#{}", i["kind"], i["number"]))
+            .collect()
+    };
+    let commits_in = |items: &[Value]| -> u64 {
+        items
+            .iter()
+            .filter(|i| i["kind"] == "commits")
+            .map(|i| i["count"].as_u64().unwrap())
+            .sum()
+    };
+    let all_items = all["items"].as_array().unwrap().clone();
+    assert_eq!(commits_in(&all_items), 37);
+    let mut paged: Vec<Value> = Vec::new();
     let mut before: Option<String> = None;
-    for _ in 0..20 {
+    for _ in 0..200 {
         let q = match &before {
             Some(b) => format!("?limit=1&before={}", urlencode(b)),
             None => "?limit=1".to_owned(),
@@ -308,7 +352,13 @@ async fn change_requests_and_reviews_count_and_the_feed_pages_without_repeats() 
             None => break,
         }
     }
-    assert_eq!(Value::Array(paged), all["items"]);
+    assert_eq!(commits_in(&paged), 37, "every commit exactly once");
+    assert_eq!(others(&paged), others(&all_items));
+    let times: Vec<&str> = paged.iter().map(|i| i["at"].as_str().unwrap()).collect();
+    assert!(
+        times.windows(2).all(|w| w[0] >= w[1]),
+        "newest first: {times:?}"
+    );
 }
 
 fn urlencode(s: &str) -> String {

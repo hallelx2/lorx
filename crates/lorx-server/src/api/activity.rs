@@ -118,17 +118,6 @@ pub enum ActivityItem {
     },
 }
 
-impl ActivityItem {
-    fn at(&self) -> DateTime<Utc> {
-        match self {
-            ActivityItem::Commits { at, .. }
-            | ActivityItem::ChangeRequestOpened { at, .. }
-            | ActivityItem::ChangeRequestMerged { at, .. }
-            | ActivityItem::Review { at, .. } => *at,
-        }
-    }
-}
-
 #[derive(Serialize, ToSchema)]
 pub struct Activity {
     pub items: Vec<ActivityItem>,
@@ -360,107 +349,151 @@ pub async fn activity(
     let repos = readable(&state, &principal, ids).await?;
     let name = |id: &str| repos.get(id).map(full_name);
 
-    // Each item with the oldest instant it covers: the next page starts below that, so a
-    // day's commits are never shown twice.
-    let mut items: Vec<(ActivityItem, DateTime<Utc>)> = Vec::new();
-    // Commits grouped by repository and day, in the order their newest commit came.
-    let mut groups: Vec<(String, String, Vec<&lorx_db::AuthoredCommit>)> = Vec::new();
-    let commits_read = commits.len() as u64;
-    for c in &commits {
-        let Some(repo) = name(&c.repo_id) else {
-            continue;
+    // A source read in full (as many rows as were asked for) may have more below its oldest
+    // row: nothing below that is known yet. The highest such "floor" bounds this page; above it,
+    // every source is complete.
+    let floor = [
+        (commits.len() as u64 >= limit * 25).then(|| commits.last().map(|c| c.authored_at)),
+        (opened.len() as u64 >= limit).then(|| opened.last().map(|c| c.at)),
+        (merged.len() as u64 >= limit).then(|| merged.last().map(|c| c.at)),
+        (reviews.len() as u64 >= limit).then(|| reviews.last().map(|r| r.at)),
+    ]
+    .into_iter()
+    .flatten()
+    .flatten()
+    .max();
+
+    enum Ev<'a> {
+        Commit(&'a lorx_db::AuthoredCommit, String),
+        Opened(&'a lorx_db::CrActivity, String),
+        Merged(&'a lorx_db::CrActivity, String),
+        Review(&'a lorx_db::ReviewActivity, String),
+    }
+    let mut events: Vec<(DateTime<Utc>, Ev)> = Vec::new();
+    events.extend(
+        commits
+            .iter()
+            .filter_map(|c| Some((c.authored_at, Ev::Commit(c, name(&c.repo_id)?)))),
+    );
+    events.extend(
+        opened
+            .iter()
+            .filter_map(|c| Some((c.at, Ev::Opened(c, name(&c.repo_id)?)))),
+    );
+    events.extend(
+        merged
+            .iter()
+            .filter_map(|c| Some((c.at, Ev::Merged(c, name(&c.repo_id)?)))),
+    );
+    events.extend(
+        reviews
+            .iter()
+            .filter_map(|r| Some((r.at, Ev::Review(r, name(&r.repo_id)?)))),
+    );
+    events.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
+    // Only what is known completely: strictly above the floor (a source read in full may have
+    // more rows at the floor's very instant). Should that leave nothing (a source's whole page
+    // shares one instant), the floor's instant is shown after all, so the feed moves on.
+    let (above, next_from) = match floor {
+        Some(f) if events.iter().any(|(at, _)| *at > f) => (
+            events.iter().filter(|(at, _)| *at > f).count(),
+            Some(f + Duration::microseconds(1)),
+        ),
+        Some(f) => (events.iter().filter(|(at, _)| *at >= f).count(), Some(f)),
+        None => (events.len(), None),
+    };
+    events.truncate(above);
+
+    // Take events newest first until `limit` items are made (a day's commits to one repository
+    // are one item); then keep any event sharing the instant of the last one taken, so the next
+    // page, which starts strictly below that instant, misses nothing and repeats nothing.
+    let mut seen: std::collections::HashSet<(String, String)> = std::collections::HashSet::new();
+    let mut made = 0u64;
+    let mut take = events.len();
+    for (i, (_, ev)) in events.iter().enumerate() {
+        let new_item = match ev {
+            Ev::Commit(c, repo) => !seen.contains(&(repo.clone(), c.authored_day.clone())),
+            _ => true,
         };
-        match groups
-            .iter_mut()
-            .find(|(r, d, _)| *r == repo && *d == c.authored_day)
-        {
-            Some(g) => g.2.push(c),
-            None => groups.push((repo, c.authored_day.clone(), vec![c])),
+        if new_item && made == limit {
+            take = i;
+            break;
+        }
+        if new_item {
+            made += 1;
+            if let Ev::Commit(c, repo) = ev {
+                seen.insert((repo.clone(), c.authored_day.clone()));
+            }
         }
     }
-    for (repo, date, list) in groups {
-        let oldest = list.last().map_or(before, |c| c.authored_at);
-        items.push((
-            ActivityItem::Commits {
+    if take < events.len() {
+        let boundary = events[take - 1].0;
+        while take < events.len() && events[take].0 == boundary {
+            take += 1;
+        }
+    }
+    let next_before = if take < events.len() {
+        Some(events[take - 1].0)
+    } else {
+        next_from
+    };
+    events.truncate(take);
+
+    // Items, in the order of their newest event: commits grouped by repository and day.
+    let mut items: Vec<ActivityItem> = Vec::new();
+    let mut group_of: HashMap<(String, String), usize> = HashMap::new();
+    for (at, ev) in events {
+        match ev {
+            Ev::Commit(c, repo) => {
+                let key = (repo.clone(), c.authored_day.clone());
+                match group_of.get(&key) {
+                    Some(&i) => {
+                        if let ActivityItem::Commits { count, commits, .. } = &mut items[i] {
+                            *count += 1;
+                            if commits.len() < 5 {
+                                commits.push(ActivityCommit {
+                                    sha: c.sha.clone(),
+                                    summary: c.summary.clone(),
+                                });
+                            }
+                        }
+                    }
+                    None => {
+                        group_of.insert(key, items.len());
+                        items.push(ActivityItem::Commits {
+                            repo,
+                            date: c.authored_day.clone(),
+                            count: 1,
+                            at,
+                            commits: vec![ActivityCommit {
+                                sha: c.sha.clone(),
+                                summary: c.summary.clone(),
+                            }],
+                        });
+                    }
+                }
+            }
+            Ev::Opened(c, repo) => items.push(ActivityItem::ChangeRequestOpened {
                 repo,
-                date,
-                count: list.len() as u64,
-                at: list[0].authored_at,
-                commits: list
-                    .iter()
-                    .take(5)
-                    .map(|c| ActivityCommit {
-                        sha: c.sha.clone(),
-                        summary: c.summary.clone(),
-                    })
-                    .collect(),
-            },
-            oldest,
-        ));
-    }
-    for c in &opened {
-        if let Some(repo) = name(&c.repo_id) {
-            items.push((
-                ActivityItem::ChangeRequestOpened {
-                    repo,
-                    number: c.number,
-                    title: c.title.clone(),
-                    state: c.state.clone(),
-                    at: c.at,
-                },
-                c.at,
-            ));
+                number: c.number,
+                title: c.title.clone(),
+                state: c.state.clone(),
+                at,
+            }),
+            Ev::Merged(c, repo) => items.push(ActivityItem::ChangeRequestMerged {
+                repo,
+                number: c.number,
+                title: c.title.clone(),
+                at,
+            }),
+            Ev::Review(r, repo) => items.push(ActivityItem::Review {
+                repo,
+                number: r.number,
+                title: r.title.clone(),
+                verdict: r.verdict.clone(),
+                at,
+            }),
         }
     }
-    for c in &merged {
-        if let Some(repo) = name(&c.repo_id) {
-            items.push((
-                ActivityItem::ChangeRequestMerged {
-                    repo,
-                    number: c.number,
-                    title: c.title.clone(),
-                    at: c.at,
-                },
-                c.at,
-            ));
-        }
-    }
-    for r in &reviews {
-        if let Some(repo) = name(&r.repo_id) {
-            items.push((
-                ActivityItem::Review {
-                    repo,
-                    number: r.number,
-                    title: r.title.clone(),
-                    verdict: r.verdict.clone(),
-                    at: r.at,
-                },
-                r.at,
-            ));
-        }
-    }
-    items.sort_by_key(|(i, _)| std::cmp::Reverse(i.at()));
-    // More may follow when any source filled what was asked of it or the page overflowed.
-    let more = commits_read >= limit * 25
-        || opened.len() as u64 >= limit
-        || merged.len() as u64 >= limit
-        || reviews.len() as u64 >= limit
-        || items.len() as u64 > limit;
-    // The page: the first `limit` items, then anything else newer than the oldest instant they
-    // cover (else the next page, which starts below that instant, would never show it).
-    let cut = items
-        .iter()
-        .take(limit as usize)
-        .map(|(_, oldest)| *oldest)
-        .min();
-    let page: Vec<ActivityItem> = items
-        .into_iter()
-        .enumerate()
-        .filter(|(n, (i, _))| (*n as u64) < limit || cut.is_some_and(|c| i.at() >= c))
-        .map(|(_, (i, _))| i)
-        .collect();
-    Ok(Json(Activity {
-        items: page,
-        next_before: if more { cut } else { None },
-    }))
+    Ok(Json(Activity { items, next_before }))
 }

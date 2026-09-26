@@ -154,6 +154,29 @@ async fn handle(
     reindex(state, &repo, before, after, *forced).await
 }
 
+/// One lock per repository: the start-up sweep and the push consumer run side by side, and
+/// each reads the index, then the branch, then writes; two at once could write back an older
+/// head over a newer one.
+fn lock_for(repo_id: &str) -> std::sync::Arc<tokio::sync::Mutex<()>> {
+    static LOCKS: std::sync::OnceLock<
+        std::sync::Mutex<
+            std::collections::HashMap<String, std::sync::Weak<tokio::sync::Mutex<()>>>,
+        >,
+    > = std::sync::OnceLock::new();
+    let mut locks = LOCKS
+        .get_or_init(Default::default)
+        .lock()
+        .expect("the lock table is never poisoned");
+    if let Some(l) = locks.get(repo_id).and_then(std::sync::Weak::upgrade) {
+        return l;
+    }
+    // Forget locks nobody holds, so the table stays as small as the work in flight.
+    locks.retain(|_, w| w.strong_count() > 0);
+    let l = std::sync::Arc::new(tokio::sync::Mutex::new(()));
+    locks.insert(repo_id.to_owned(), std::sync::Arc::downgrade(&l));
+    l
+}
+
 /// Brings `repo`'s index up to a push of its default branch from `before` to `after`.
 pub async fn reindex(
     state: &AppState,
@@ -162,6 +185,8 @@ pub async fn reindex(
     after: &str,
     forced: bool,
 ) -> Result<(), anyhow::Error> {
+    let lock = lock_for(&repo.id);
+    let _held = lock.lock().await;
     let branch = repo.default_branch.clone();
     let scan = state.store.repo_scan(&repo.id).await?;
     let path = state.data.repo(&repo.id);
