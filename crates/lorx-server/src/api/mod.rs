@@ -104,6 +104,7 @@ pub fn api_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(code::compare))
         .routes(routes!(code::blame))
         .routes(routes!(code::stats))
+        .routes(routes!(code::community))
 }
 
 /// The whole app. Layer order, outermost first: request id, tracing, panic catcher, routes.
