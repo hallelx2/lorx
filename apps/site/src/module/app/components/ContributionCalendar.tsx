@@ -85,7 +85,8 @@ export function ContributionCalendar({ data, subject }: { data: Contributions; s
   for (let w = 0; w < weeks; w++) {
     const m = parse(cells[w * 7].date).getUTCMonth();
     if (m !== last) {
-      if (!months.length || w - months[months.length - 1].week >= 3) months.push({ week: w, label: MONTHS[m] });
+      // Room for three weeks after it (a label spans three), and apart from the one before.
+      if (w + 3 <= weeks && (!months.length || w - months[months.length - 1].week >= 3)) months.push({ week: w, label: MONTHS[m] });
       last = m;
     }
   }
@@ -106,7 +107,7 @@ export function ContributionCalendar({ data, subject }: { data: Contributions; s
           style={{ gridTemplateColumns: `28px repeat(${weeks}, minmax(10px, 1fr))`, minWidth: `${28 + weeks * 13}px` }}
         >
           {months.map((m) => (
-            <span key={`m${m.week}`} className="mo" aria-hidden="true" style={{ gridRow: 1, gridColumn: `${m.week + 2} / span 3` }}>
+            <span key={`m${m.week}`} className="mo" aria-hidden="true" style={{ gridRow: 1, gridColumn: `${m.week + 2} / span ${Math.min(3, weeks - m.week)}` }}>
               {m.label}
             </span>
           ))}
