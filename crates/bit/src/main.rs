@@ -12,6 +12,7 @@ mod hosts;
 mod import;
 mod repo;
 mod secrets;
+mod setup;
 mod target;
 mod ui;
 mod upgrade;
@@ -87,6 +88,35 @@ enum Cmd {
         /// Only say whether a newer version is out.
         #[arg(long, conflicts_with = "version")]
         check: bool,
+    },
+    /// Get this machine ready: find git (and say how to install it), check the name and email
+    /// your commits use, set the defaults Lorx relies on, and sign in. Shows what is there now
+    /// before changing anything.
+    Setup {
+        /// The host to sign in to (default: LORX_HOST, then the host you signed in to, then
+        /// git.lorx.space).
+        host: Option<String>,
+        /// Accept every proposal without asking (for scripts).
+        #[arg(long, short = 'y')]
+        yes: bool,
+        /// Only report what's set and what isn't; change nothing. Exits 1 if something needs doing.
+        #[arg(long, conflicts_with_all = ["yes", "name", "email", "default_branch"])]
+        check: bool,
+        /// The name your commits show (git's user.name).
+        #[arg(long)]
+        name: Option<String>,
+        /// The email your commits use (git's user.email).
+        #[arg(long)]
+        email: Option<String>,
+        /// The branch new repositories start on (default: main).
+        #[arg(long, value_name = "BRANCH")]
+        default_branch: Option<String>,
+        /// Don't sign in.
+        #[arg(long)]
+        no_login: bool,
+        /// Print the sign-in link instead of opening the browser.
+        #[arg(long)]
+        no_browser: bool,
     },
     /// Anything else is passed straight to git.
     #[command(external_subcommand)]
@@ -452,8 +482,47 @@ fn main() -> Result<()> {
     result
 }
 
+/// Commands that work without git: everything else runs git, and should say plainly when it
+/// isn't there rather than fail with the operating system's "No such file or directory".
+fn needs_git(cmd: &Cmd) -> bool {
+    !matches!(
+        cmd,
+        Cmd::Setup { .. }
+            | Cmd::Upgrade { .. }
+            | Cmd::Auth(AuthCmd::Status | AuthCmd::Logout { .. } | AuthCmd::GitCredential { .. })
+    )
+}
+
 fn run(cmd: Cmd) -> Result<()> {
+    if needs_git(&cmd) {
+        setup::require_git()?;
+    }
     match cmd {
+        Cmd::Setup {
+            host,
+            yes,
+            check,
+            name,
+            email,
+            default_branch,
+            no_login,
+            no_browser,
+        } => {
+            let ok = setup::run(setup::SetupOptions {
+                host: setup::host(host.as_deref())?,
+                yes,
+                check,
+                name,
+                email,
+                default_branch,
+                no_login,
+                no_browser,
+            })?;
+            if !ok {
+                std::process::exit(1);
+            }
+            Ok(())
+        }
         Cmd::Auth(AuthCmd::Login {
             host,
             with_token,

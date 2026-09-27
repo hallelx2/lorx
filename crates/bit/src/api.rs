@@ -147,6 +147,32 @@ pub fn whoami(host: &str, token: &str) -> Result<Option<String>> {
     Ok(me["username"].as_str().map(str::to_owned))
 }
 
+/// The signed-in account's email addresses that are verified, primary first. Empty for a
+/// personal access token, which sees only the public profile.
+pub fn verified_emails(host: &str, token: &str) -> Result<Vec<String>> {
+    let res = client()?
+        .get(format!("{host}/api/v1/me"))
+        .bearer_auth(token)
+        .send()
+        .with_context(|| format!("could not reach {host}"))?;
+    if !res.status().is_success() {
+        bail!("{host} answered {}", res.status());
+    }
+    let me: Value = res.json()?;
+    let mut emails: Vec<(bool, String)> = me["emails"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|e| e["verified"].as_bool() == Some(true))
+        .filter_map(|e| {
+            let primary = e["primary"].as_bool() == Some(true);
+            e["address"].as_str().map(|a| (!primary, a.to_owned()))
+        })
+        .collect();
+    emails.sort();
+    Ok(emails.into_iter().map(|(_, a)| a).collect())
+}
+
 /// The server's own words for a refused request: `message (code)`.
 fn refusal(res: reqwest::blocking::Response) -> anyhow::Error {
     let status = res.status();
