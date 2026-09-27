@@ -1,4 +1,3 @@
-use std::process::Command;
 
 use anyhow::{Result, bail};
 use clap::{Parser, Subcommand};
@@ -12,6 +11,7 @@ mod hosts;
 mod import;
 mod repo;
 mod secrets;
+mod setup;
 mod target;
 mod ui;
 mod upgrade;
@@ -87,6 +87,35 @@ enum Cmd {
         /// Only say whether a newer version is out.
         #[arg(long, conflicts_with = "version")]
         check: bool,
+    },
+    /// Get this machine ready: find git (and say how to install it), check the name and email
+    /// your commits use, set the defaults Lorx relies on, and sign in. Shows what is there now
+    /// before changing anything.
+    Setup {
+        /// The host to sign in to (default: LORX_HOST, then the host you signed in to, then
+        /// git.lorx.space).
+        host: Option<String>,
+        /// Accept every proposal without asking (for scripts).
+        #[arg(long, short = 'y')]
+        yes: bool,
+        /// Only report what's set and what isn't; change nothing. Exits 1 if something needs doing.
+        #[arg(long, conflicts_with_all = ["yes", "name", "email", "default_branch"])]
+        check: bool,
+        /// The name your commits show (git's user.name).
+        #[arg(long)]
+        name: Option<String>,
+        /// The email your commits use (git's user.email).
+        #[arg(long)]
+        email: Option<String>,
+        /// The branch new repositories start on (default: main).
+        #[arg(long, value_name = "BRANCH")]
+        default_branch: Option<String>,
+        /// Don't sign in.
+        #[arg(long)]
+        no_login: bool,
+        /// Print the sign-in link instead of opening the browser.
+        #[arg(long)]
+        no_browser: bool,
     },
     /// Anything else is passed straight to git.
     #[command(external_subcommand)]
@@ -432,9 +461,9 @@ fn run_cr(args: CrArgs) -> Result<()> {
 }
 
 fn git(args: &[String]) -> Result<()> {
-    let status = Command::new("git").args(args).status()?;
+    let status = setup::git()?.args(args).status()?;
     if !status.success() {
-        std::process::exit(status.code().unwrap_or(1));
+        return Err(Exit(status.code().unwrap_or(1)).into());
     }
     Ok(())
 }
@@ -449,11 +478,51 @@ fn main() -> Result<()> {
     let notice = upgrade::Notice::start(upgrade::notice_wanted(quiet));
     let result = run(cmd);
     notice.finish();
+    if let Err(e) = &result
+        && let Some(Exit(code)) = e.downcast_ref::<Exit>()
+    {
+        std::process::exit(*code);
+    }
     result
 }
 
+/// Ends bit with this exit code and no message: whatever went wrong has been said already.
+/// main exits with it once the upgrade notice is done.
+#[derive(Debug)]
+pub(crate) struct Exit(pub(crate) i32);
+
+impl std::fmt::Display for Exit {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "exit {}", self.0)
+    }
+}
+
+impl std::error::Error for Exit {}
+
 fn run(cmd: Cmd) -> Result<()> {
     match cmd {
+        Cmd::Setup {
+            host,
+            yes,
+            check,
+            name,
+            email,
+            default_branch,
+            no_login,
+            no_browser,
+        } => {
+            let ok = setup::run(setup::SetupOptions {
+                host: setup::host(host.as_deref())?,
+                yes,
+                check,
+                name,
+                email,
+                default_branch,
+                no_login,
+                no_browser,
+            })?;
+            if ok { Ok(()) } else { Err(Exit(1).into()) }
+        }
         Cmd::Auth(AuthCmd::Login {
             host,
             with_token,
@@ -468,10 +537,11 @@ fn run(cmd: Cmd) -> Result<()> {
             no_signing_key,
         }),
         Cmd::Auth(AuthCmd::Status) => {
-            if !auth::status()? {
-                std::process::exit(1);
+            if auth::status()? {
+                Ok(())
+            } else {
+                Err(Exit(1).into())
             }
-            Ok(())
         }
         Cmd::Auth(AuthCmd::Logout { host }) => auth::logout(&hosts::resolve(host.as_deref())?),
         Cmd::Auth(AuthCmd::GitCredential { operation }) => auth::git_credential(&operation),

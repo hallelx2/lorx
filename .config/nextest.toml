@@ -22,7 +22,9 @@ threads-required = "num-test-threads"
 # tests get the one cargo built with them; bit's is built once, before the run.
 [scripts.setup.lorx-hook-program]
 command = "scripts/nextest-build-lorx.sh"
-slow-timeout = { period = "60s", terminate-after = 20 }
+# A cold build in a fresh worktree, beside other builds, can take most of an hour. Stopping it
+# early runs none of bit's tests, so give it room.
+slow-timeout = { period = "60s", terminate-after = 60 }
 
 [[profile.default.scripts]]
 filter = "package(bit)"

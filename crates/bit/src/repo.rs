@@ -1,7 +1,6 @@
 //! `bit repo create | list`: repositories on a Lorx host, with the sign-in from `bit auth login`.
 
 use std::path::Path;
-use std::process::Command;
 
 use anyhow::{Context, Result, bail};
 
@@ -30,7 +29,7 @@ pub(crate) fn signed_in(host: &str) -> Result<(String, String)> {
 }
 
 fn git(dir: &Path, args: &[&str]) -> Result<std::process::Output> {
-    let out = Command::new("git")
+    let out = crate::setup::git()?
         .arg("-C")
         .arg(dir)
         .args(args)
@@ -100,7 +99,7 @@ pub fn create(o: CreateOptions<'_>) -> Result<()> {
     }
     // Every branch, then every tag; git's own progress shows.
     for what in ["--all", "--tags"] {
-        let status = Command::new("git")
+        let status = crate::setup::git()?
             .arg("-C")
             .arg(o.source)
             .args(["push", o.remote, what])

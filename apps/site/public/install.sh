@@ -103,7 +103,15 @@ main() {
       ;;
   esac
   say ""
-  say "Next: bit auth login"
+  # bit runs on top of git: say so now, rather than on the first command.
+  if command -v git >/dev/null 2>&1; then
+    say "Next: bit setup   (checks git, your commit name and email, and signs you in)"
+  else
+    say ""
+    say "bit needs git, and git isn't installed. Install it:"
+    say "  $(git_hint)"
+    say "Then: bit setup"
+  fi
 }
 
 detect_target() {
@@ -171,6 +179,22 @@ verify() {
     fail "install needs sha256sum or shasum to check the download"
   fi
   [ "$want" = "$got" ] || fail "$2 does not match its checksum: not installing it"
+}
+
+# How to install git on this system, as one command.
+git_hint() {
+  case "$(uname -s)" in
+    Darwin) echo "xcode-select --install   (or: brew install git)"; return ;;
+  esac
+  ids="$( . /etc/os-release 2>/dev/null; echo "${ID:-} ${ID_LIKE:-}" )"
+  case " $ids " in
+    *" alpine "*) echo "sudo apk add git" ;;
+    *" arch "*) echo "sudo pacman -S git" ;;
+    *" fedora "*|*" rhel "*|*" centos "*) echo "sudo dnf install git" ;;
+    *" opensuse "*|*" suse "*) echo "sudo zypper install git" ;;
+    *" debian "*|*" ubuntu "*) echo "sudo apt install git" ;;
+    *) echo "install git with your system's package manager (https://git-scm.com/downloads)" ;;
+  esac
 }
 
 need() {

@@ -104,5 +104,13 @@
   $installed = try { & $dest --version 2>$null } catch { $null }
   Write-Host "Installed $(if ($installed) { $installed } else { "bit $version" }) to $dest"
   Write-Host ''
-  Write-Host 'Next: bit auth login'
+  # bit runs on top of git: say so now, rather than on the first command.
+  if (Get-Command git -ErrorAction SilentlyContinue) {
+    Write-Host 'Next: bit setup   (checks git, your commit name and email, and signs you in)'
+  } else {
+    Write-Host ''
+    Write-Host "bit needs git, and git isn't installed. Install it:"
+    Write-Host '  winget install --id Git.Git -e'
+    Write-Host 'Then open a new terminal and run: bit setup'
+  }
 }

@@ -192,7 +192,7 @@ fn helper_key(host: &str) -> String {
 }
 
 fn git_config(args: &[&str]) -> Result<std::process::Output> {
-    std::process::Command::new("git")
+    crate::setup::git()?
         .args(["config", "--global"])
         .args(args)
         .output()

@@ -33,6 +33,8 @@ fn git(root: &Path, args: &[&str]) -> Option<String> {
 
 /// The checkout this runs in.
 fn root() -> Result<PathBuf> {
+    // Finding the checkout takes git: say so plainly when there is none.
+    crate::setup::git()?;
     let here = std::env::current_dir()?;
     git(&here, &["rev-parse", "--show-toplevel"])
         .map(PathBuf::from)
@@ -260,7 +262,7 @@ pub fn check(opts: CheckOptions) -> Result<()> {
         }
     }
     if errors > 0 {
-        std::process::exit(1);
+        return Err(crate::Exit(1).into());
     }
     Ok(())
 }
@@ -364,7 +366,7 @@ pub fn run(opts: RunOptions) -> Result<()> {
         summary(&plan, &report, style);
     }
     if !report.passed {
-        std::process::exit(1);
+        return Err(crate::Exit(1).into());
     }
     Ok(())
 }
