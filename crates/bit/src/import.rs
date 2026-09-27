@@ -188,7 +188,7 @@ fn git(
     args: &[&str],
     envs: &[(&str, &str)],
 ) -> Result<std::process::Output> {
-    let mut c = Command::new("git");
+    let mut c = crate::setup::git()?;
     c.arg("-C").arg(dir).args(args);
     for (k, v) in envs {
         c.env(k, v);

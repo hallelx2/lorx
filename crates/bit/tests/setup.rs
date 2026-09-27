@@ -124,6 +124,9 @@ fn a_fresh_machine_is_set_up_with_the_answers_given() {
     assert_eq!(m.config("init.defaultBranch").as_deref(), Some("main"));
     assert_eq!(m.config("push.autoSetupRemote").as_deref(), Some("true"));
     assert!(t.contains("not signed in"), "{t}");
+    // And it doesn't call that done.
+    assert!(t.contains("Almost"), "{t}");
+    assert!(!t.contains("All set"), "{t}");
 
     // Again: nothing to change, and the chosen values are shown as they are.
     let again = m.bit(&["setup", "--yes", "--no-login"]);
@@ -212,8 +215,16 @@ fn without_git_setup_says_how_to_install_it_and_commands_say_so_plainly() {
         );
         assert!(!t.contains("os error"), "{args:?}: {t}");
     }
-    // What doesn't need git still works.
+    // What doesn't need git still works: help, and the API-only commands, which fail here only
+    // because nothing is listening, not for want of git.
     assert!(m.bit(&["--help"]).status.success());
+    for args in [
+        &["repo", "list", "--host", "http://127.0.0.1:9"][..],
+        &["auth", "status"][..],
+    ] {
+        let t = text(&m.bit(args));
+        assert!(!t.contains("git isn't installed"), "{args:?}: {t}");
+    }
 }
 
 #[test]

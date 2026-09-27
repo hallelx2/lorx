@@ -99,6 +99,17 @@ pub fn install_hint() -> String {
     }
 }
 
+/// git, to run. The first call in a process checks that it is installed and stops, in words
+/// rather than an OS error, when it isn't; commands that never run git never ask.
+pub fn git() -> Result<Command> {
+    static CHECKED: std::sync::OnceLock<Result<(), String>> = std::sync::OnceLock::new();
+    CHECKED
+        .get_or_init(|| require_git().map_err(|e| e.to_string()))
+        .clone()
+        .map_err(anyhow::Error::msg)?;
+    Ok(Command::new("git"))
+}
+
 /// Stops a command that needs git when there is none, in words rather than an OS error.
 pub fn require_git() -> Result<()> {
     match find_git() {
@@ -221,15 +232,11 @@ pub fn run(opts: SetupOptions) -> Result<bool> {
     }
 
     // Signed in already? Then its verified emails can be offered for commits.
-    let signed_in = auth::fresh_credential(&opts.host)
-        .ok()
-        .flatten()
-        .and_then(|c| {
-            api::whoami(&opts.host, c.secret())
-                .ok()
-                .flatten()
-                .map(|user| (user, c))
-        });
+    let sign_in = sign_in_state(&opts.host, opts.check);
+    let signed_in = match &sign_in {
+        SignIn::In { user, credential } => user.clone().zip(credential.clone()),
+        _ => None,
+    };
     let lorx_emails = signed_in
         .as_ref()
         .and_then(|(_, c)| api::verified_emails(&opts.host, c.secret()).ok())
@@ -281,20 +288,31 @@ pub fn run(opts: SetupOptions) -> Result<bool> {
     }
 
     let suggested = lorx_emails.first().map(String::as_str);
+    let mut email_reported = false;
     let email = match (&opts.email, &email_now) {
         (Some(e), _) => Some(e.trim().to_owned()),
         (None, Some(now)) => {
             let counts =
                 lorx_emails.is_empty() || lorx_emails.iter().any(|e| e.eq_ignore_ascii_case(now));
-            if !counts {
+            if !counts && !opts.check {
                 println!(
                     "     {now} isn't a verified email on your Lorx account, so those commits won't count on your profile."
                 );
             }
             if opts.check {
-                if !counts {
+                if counts {
+                    note(true, &format!("commits use {now} (user.email)"));
+                } else {
+                    note(
+                        false,
+                        &format!(
+                            "commits use {now}, which won't count on your profile (bit setup --email {})",
+                            suggested.unwrap_or("you@example.com")
+                        ),
+                    );
                     needs_doing = true;
                 }
+                email_reported = true;
                 None
             } else if ask.yes
                 || ask.yes_no(&format!("Commits use {now}. Keep that email?"), counts)?
@@ -323,7 +341,7 @@ pub fn run(opts: SetupOptions) -> Result<bool> {
             true,
             &format!("commits use {} (user.email, changed)", e.trim()),
         );
-    } else if let Some(now) = &email_now {
+    } else if let Some(now) = email_now.as_ref().filter(|_| !email_reported) {
         note(true, &format!("commits use {now} (user.email)"));
     }
 
@@ -385,16 +403,37 @@ pub fn run(opts: SetupOptions) -> Result<bool> {
     }
 
     // 4. Signed in.
-    match &signed_in {
-        Some((user, _)) => note(true, &format!("signed in to {} as {user}", opts.host)),
-        None if opts.check || opts.no_login => {
+    match &sign_in {
+        SignIn::In {
+            user: Some(user), ..
+        } => note(true, &format!("signed in to {} as {user}", opts.host)),
+        SignIn::In { user: None, .. } => note(
+            true,
+            &format!(
+                "signed in to {} (the sign-in renews the next time it's used)",
+                opts.host
+            ),
+        ),
+        // Not knowing is not the same as signed out: signing in again would replace a sign-in
+        // that may be fine, and revoke it.
+        SignIn::Unknown(why) => {
+            note(
+                false,
+                &format!(
+                    "couldn't check the sign-in to {}: {why}. Run bit setup again once it's reachable.",
+                    opts.host
+                ),
+            );
+            needs_doing = true;
+        }
+        SignIn::Out if opts.check || opts.no_login => {
             note(
                 false,
                 &format!("not signed in to {} (bit auth login)", opts.host),
             );
             needs_doing = true;
         }
-        None => {
+        SignIn::Out => {
             println!("Signing in to {}…", opts.host);
             auth::login(auth::LoginOptions {
                 host: opts.host.clone(),
@@ -427,10 +466,54 @@ pub fn run(opts: SetupOptions) -> Result<bool> {
                 "All set."
             }
         );
+    } else if needs_doing {
+        println!("Almost: the todo lines above still need doing.");
     } else {
         println!("All set. Try: bit repo create, or bit clone owner/name");
     }
     Ok(!needs_doing)
+}
+
+enum SignIn {
+    /// A saved sign-in that works. `user` is None when checking found one due to renew: renewing
+    /// would change it, and --check changes nothing.
+    In {
+        user: Option<String>,
+        credential: Option<crate::secrets::Credential>,
+    },
+    Out,
+    /// The host couldn't be asked (offline, or it failed): neither in nor out.
+    Unknown(String),
+}
+
+fn sign_in_state(host: &str, check: bool) -> SignIn {
+    let stored = if check {
+        crate::secrets::get(host)
+    } else {
+        auth::fresh_credential(host)
+    };
+    let credential = match stored {
+        Ok(Some(c)) => c,
+        Ok(None) => return SignIn::Out,
+        Err(e) => return SignIn::Unknown(format!("{e:#}")),
+    };
+    if check
+        && let crate::secrets::Credential::Device { expires_at, .. } = &credential
+        && *expires_at <= chrono::Utc::now()
+    {
+        return SignIn::In {
+            user: None,
+            credential: None,
+        };
+    }
+    match api::whoami(host, credential.secret()) {
+        Ok(Some(user)) => SignIn::In {
+            user: Some(user),
+            credential: Some(credential),
+        },
+        Ok(None) => SignIn::Out,
+        Err(e) => SignIn::Unknown(format!("{e:#}")),
+    }
 }
 
 /// The host setup signs in to: the one given, else the usual resolution.

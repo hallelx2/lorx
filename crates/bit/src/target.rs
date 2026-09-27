@@ -4,7 +4,6 @@
 //! host bit knows: `https://host/owner/repo.git` (any credentials in the URL ignored),
 //! `ssh://git@host[:port]/owner/repo.git` or `git@host:owner/repo.git`.
 
-use std::process::Command;
 
 use anyhow::{Context, Result, bail};
 use lorx_core::RepoSlug;
@@ -43,10 +42,10 @@ impl Target {
 
 /// Runs git and returns its trimmed standard output, or its error output as the error.
 pub fn git_out(args: &[&str]) -> Result<String> {
-    let out = Command::new("git")
+    let out = crate::setup::git()?
         .args(args)
         .output()
-        .context("running git (is it installed?)")?;
+        .context("running git")?;
     if !out.status.success() {
         bail!(
             "git {} failed: {}",
@@ -59,8 +58,10 @@ pub fn git_out(args: &[&str]) -> Result<String> {
 
 /// Runs git, succeeding or not, quietly.
 pub fn git_ok(args: &[&str]) -> bool {
-    Command::new("git")
-        .args(args)
+    let Ok(mut git) = crate::setup::git() else {
+        return false;
+    };
+    git.args(args)
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .status()
@@ -69,10 +70,10 @@ pub fn git_ok(args: &[&str]) -> bool {
 
 /// Runs git with its output shown to the user.
 pub fn git_show(args: &[&str]) -> Result<()> {
-    let status = Command::new("git")
+    let status = crate::setup::git()?
         .args(args)
         .status()
-        .context("running git (is it installed?)")?;
+        .context("running git")?;
     if !status.success() {
         bail!("git {} failed", args.join(" "));
     }
@@ -253,6 +254,8 @@ pub fn resolve(repo: Option<&RepoSlug>, host: Option<&str>) -> Result<Target> {
             remote,
         });
     }
+    // Without --repo the repository comes from this checkout's remotes, which takes git.
+    crate::setup::git()?;
     if !in_checkout() {
         bail!(
             "not in a git checkout: run this inside one, or name the repository with --repo owner/name"

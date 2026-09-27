@@ -1,4 +1,3 @@
-use std::process::Command;
 
 use anyhow::{Result, bail};
 use clap::{Parser, Subcommand};
@@ -462,9 +461,9 @@ fn run_cr(args: CrArgs) -> Result<()> {
 }
 
 fn git(args: &[String]) -> Result<()> {
-    let status = Command::new("git").args(args).status()?;
+    let status = setup::git()?.args(args).status()?;
     if !status.success() {
-        std::process::exit(status.code().unwrap_or(1));
+        return Err(Exit(status.code().unwrap_or(1)).into());
     }
     Ok(())
 }
@@ -479,24 +478,28 @@ fn main() -> Result<()> {
     let notice = upgrade::Notice::start(upgrade::notice_wanted(quiet));
     let result = run(cmd);
     notice.finish();
+    if let Err(e) = &result
+        && let Some(Exit(code)) = e.downcast_ref::<Exit>()
+    {
+        std::process::exit(*code);
+    }
     result
 }
 
-/// Commands that work without git: everything else runs git, and should say plainly when it
-/// isn't there rather than fail with the operating system's "No such file or directory".
-fn needs_git(cmd: &Cmd) -> bool {
-    !matches!(
-        cmd,
-        Cmd::Setup { .. }
-            | Cmd::Upgrade { .. }
-            | Cmd::Auth(AuthCmd::Status | AuthCmd::Logout { .. } | AuthCmd::GitCredential { .. })
-    )
+/// Ends bit with this exit code and no message: whatever went wrong has been said already.
+/// main exits with it once the upgrade notice is done.
+#[derive(Debug)]
+pub(crate) struct Exit(pub(crate) i32);
+
+impl std::fmt::Display for Exit {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "exit {}", self.0)
+    }
 }
 
+impl std::error::Error for Exit {}
+
 fn run(cmd: Cmd) -> Result<()> {
-    if needs_git(&cmd) {
-        setup::require_git()?;
-    }
     match cmd {
         Cmd::Setup {
             host,
@@ -518,10 +521,7 @@ fn run(cmd: Cmd) -> Result<()> {
                 no_login,
                 no_browser,
             })?;
-            if !ok {
-                std::process::exit(1);
-            }
-            Ok(())
+            if ok { Ok(()) } else { Err(Exit(1).into()) }
         }
         Cmd::Auth(AuthCmd::Login {
             host,
@@ -537,10 +537,11 @@ fn run(cmd: Cmd) -> Result<()> {
             no_signing_key,
         }),
         Cmd::Auth(AuthCmd::Status) => {
-            if !auth::status()? {
-                std::process::exit(1);
+            if auth::status()? {
+                Ok(())
+            } else {
+                Err(Exit(1).into())
             }
-            Ok(())
         }
         Cmd::Auth(AuthCmd::Logout { host }) => auth::logout(&hosts::resolve(host.as_deref())?),
         Cmd::Auth(AuthCmd::GitCredential { operation }) => auth::git_credential(&operation),
