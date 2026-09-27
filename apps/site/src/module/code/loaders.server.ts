@@ -123,14 +123,16 @@ export async function loadTree(
       stats,
       community,
       menu,
-      readmeHtml: tree.readme
-        ? readmeHtml(tree.readme.text, owner, repo, gitRef, tree.readme.path)
-        : undefined,
+      readmeHtml:
+        tree.readme?.text != null
+          ? readmeHtml(tree.readme.text, owner, repo, gitRef, tree.readme.path)
+          : undefined,
       compareHref:
         isBranch && !isDefault
           ? comparePath(owner, repo, r.default_branch, gitRef)
           : `${repoPath(owner, repo)}/compare`,
       home,
+      isBranch,
     },
   };
 }

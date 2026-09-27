@@ -4,6 +4,7 @@ mod activity;
 pub(crate) mod auth;
 mod change_requests;
 mod code;
+mod contents;
 mod cr_auto_merge;
 mod cr_comments;
 mod cr_conflicts;
@@ -106,6 +107,7 @@ pub fn api_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(code::compare))
         .routes(routes!(code::blame))
         .routes(routes!(code::stats))
+        .routes(routes!(contents::put, contents::delete))
         .routes(routes!(runs::list, runs::create))
         .routes(routes!(runs::get))
         .routes(routes!(runs::cancel))

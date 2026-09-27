@@ -5,6 +5,7 @@ import type { Commit, Community, Repo, Stats, Tree, TreeEntry } from "../data.se
 import { ago, plural, stamp } from "../format";
 import { CodePage } from "../components/CodePage";
 import { Crumb, LastCommitBar, Toolbar, countLabel, historyHref, type RefMenu } from "../components/bits";
+import { NoReadme } from "../components/NoReadme";
 
 export type TreeViewProps = {
   repo: Repo;
@@ -24,6 +25,8 @@ export type TreeViewProps = {
   compareHref: string;
   /** True on /{owner}/{repo}: the repository's home, with its About panel. */
   home: boolean;
+  /** Whether `gitRef` is a branch: only a branch can take a new commit from the web. */
+  isBranch?: boolean;
 };
 
 const ICON: Record<string, string> = { dir: "d-folder", file: "d-file", symlink: "d-link", submodule: "i-repo" };
@@ -44,7 +47,7 @@ function languageBands(stats: Stats) {
   return top;
 }
 
-export function TreeView({ repo, gitRef, path, tree, lastCommit, stats, community, menu, readmeHtml, compareHref, home }: TreeViewProps) {
+export function TreeView({ repo, gitRef, path, tree, lastCommit, stats, community, menu, readmeHtml, compareHref, home, isBranch }: TreeViewProps) {
   const o = repo.owner.username;
   const parent = path.split("/").slice(0, -1).join("/");
   const entries = [...tree.entries].sort((a, b) => Number(b.kind === "dir") - Number(a.kind === "dir") || a.name.localeCompare(b.name));
@@ -137,6 +140,27 @@ export function TreeView({ repo, gitRef, path, tree, lastCommit, stats, communit
           </div>
           <div className="readme-b prose" dangerouslySetInnerHTML={{ __html: readmeHtml }} />
         </section>
+      ) : tree.readme ? (
+        // There, but not shown (binary, or too large to render): say so rather than vanish.
+        <section className="box" data-od-id="readme" data-readme-unshown="" id="readme" style={{ marginTop: "20px" }}>
+          <div className="readme-h">
+            <Icon id="i-doc" />
+            <Link href={blobPath(o, repo.name, gitRef, tree.readme.path)}>{tree.readme.path.split("/").pop()}</Link>
+          </div>
+          <p style={{ padding: "22px 20px", fontSize: "14px", color: "var(--muted)" }}>
+            {tree.readme.unshown === "too_large" ? "This README is too large to show here. " : "This README can't be shown here. "}
+            <Link href={blobPath(o, repo.name, gitRef, tree.readme.path)}>Open the file</Link>
+            {" to read it."}
+          </p>
+        </section>
+      ) : !path ? (
+        <NoReadme
+          owner={o}
+          repo={repo.name}
+          description={repo.description}
+          branch={isBranch ? gitRef : null}
+          canPush={repo.viewer.can.includes("push")}
+        />
       ) : null}
     </div>
   );
@@ -171,7 +195,12 @@ export function TreeView({ repo, gitRef, path, tree, lastCommit, stats, communit
                   <Icon id="i-doc" />
                   Readme
                 </a>
-              ) : null}
+              ) : (
+                <a href="#readme" className="muted" data-no-readme="">
+                  <Icon id="i-doc" />
+                  No README
+                </a>
+              )}
               {community?.license ? (
                 <Link
                   href={blobPath(o, repo.name, gitRef, community.license.path)}

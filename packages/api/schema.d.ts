@@ -758,6 +758,86 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/repos/{owner}/{repo}/contents": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Creates or updates one file as a commit on a branch. Branch rules apply; a branch that
+         *     requires change requests refuses.
+         */
+        put: operations["put"];
+        post?: never;
+        /** Removes one file as a commit on a branch. Branch rules apply. */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    owner: string;
+                    repo: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["DeleteFileRequest"];
+                };
+            };
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["FileWritten"];
+                    };
+                };
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorBody"];
+                    };
+                };
+                /** @description No such repository, `branch_missing`, or `not_found` (no such file) */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorBody"];
+                    };
+                };
+                /** @description `stale` (it changed since `sha`), `moved`, `refused` (a branch rule) */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorBody"];
+                    };
+                };
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorBody"];
+                    };
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/repos/{owner}/{repo}/crs": {
         parameters: {
             query?: never;
@@ -2883,6 +2963,14 @@ export interface components {
             /** @description Send this in the `x-csrf-token` header on every POST, PUT, PATCH and DELETE. */
             token: string;
         };
+        DeleteFileRequest: {
+            branch?: string | null;
+            /** @description `Delete {path}` by default. */
+            message?: string | null;
+            path: string;
+            /** @description The blob being removed: refused if the file has changed since. */
+            sha: string;
+        };
         DeviceClientOut: {
             arch: string;
             host: string;
@@ -3035,6 +3123,14 @@ export interface components {
              * @description For `rate_limited`: seconds until trying again is worthwhile.
              */
             retry_after?: number | null;
+        };
+        FileWritten: {
+            branch: string;
+            /** @description The new commit, now the branch's tip. */
+            commit: string;
+            path: string;
+            /** @description The file's blob; absent when it was deleted. */
+            sha?: string | null;
         };
         HeadSide: {
             /** @description The branch was deleted; the request keeps its last state. */
@@ -3390,9 +3486,35 @@ export interface components {
             /** @description Whether "Continue with GitHub" should be shown. */
             github: boolean;
         };
+        PutFileRequest: {
+            /**
+             * @description The repository's default branch if left out. It must exist, unless the repository is
+             *     empty and this is its default branch: then this is the first commit.
+             */
+            branch?: string | null;
+            /** @description The file's new contents. */
+            content: string;
+            /** @description `utf-8` (the default) or `base64`. */
+            encoding?: string | null;
+            /** @description The commit message; `Create {path}` or `Update {path}` by default. */
+            message?: string | null;
+            /** @description From the repository's root: `README.md`, `docs/setup.md`. */
+            path: string;
+            /**
+             * @description The blob this edit was made against, from `GET …/blob`. Leave it out to create a file;
+             *     it is refused if the file already exists.
+             */
+            sha?: string | null;
+        };
         Readme: {
             path: string;
-            text: string;
+            /** @description The README's text; absent when it can't be shown (see `unshown`). */
+            text?: string | null;
+            /**
+             * @description Why the text is absent: `too_large` or `binary`. The README is still there, and a page
+             *     links to it rather than saying there is none.
+             */
+            unshown?: string | null;
         };
         RefList: {
             items: components["schemas"]["RefOut"][];
@@ -4862,6 +4984,86 @@ export interface operations {
                 };
             };
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                owner: string;
+                repo: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PutFileRequest"];
+            };
+        };
+        responses: {
+            /** @description Updated */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FileWritten"];
+                };
+            };
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FileWritten"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No such repository, or `branch_missing` */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description `exists` (creating a file that is there), `stale` (it changed since `sha`), `gone` (it was removed since), `unchanged`, `moved` (the branch moved: try again), `refused` (a branch rule) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Larger than 1 MiB: push it with git */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description A bad path, branch, encoding or content */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };
