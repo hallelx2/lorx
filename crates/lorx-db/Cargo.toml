@@ -3,7 +3,6 @@ name = "lorx-db"
 description = "Lorx's schema, migrations and data access, on SQLite or Postgres from one codebase."
 version.workspace = true
 edition.workspace = true
-license.workspace = true
 
 [dependencies]
 lorx-core.workspace = true

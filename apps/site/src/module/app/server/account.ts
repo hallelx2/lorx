@@ -4,7 +4,6 @@
 import "server-only";
 import type { components } from "@lorx/api";
 import { createServerLorxClient } from "@/lib/api.server";
-import { accountApi } from "@/lib/account-api";
 
 type S = components["schemas"];
 export type Token = S["TokenOut"];
@@ -64,10 +63,9 @@ async function adminRepos(username: string): Promise<Loaded<ScopeRepo[]>> {
 /** Everything /settings/account shows beyond the account itself (which comes from /me). */
 export async function loadAccountSettings(username: string): Promise<AccountData> {
   const client = await createServerLorxClient();
-  const account = accountApi(client);
   const [tokens, keys, identities, events, providers, scopeRepos] = await Promise.all([
-    account.tokens().then((r) => settle(r, (d) => d.items), unreachable<Token[]>),
-    account.keys().then((r) => settle(r, (d) => d.items), unreachable<SshKey[]>),
+    client.GET("/api/v1/user/tokens").then((r) => settle(r, (d) => d.items), unreachable<Token[]>),
+    client.GET("/api/v1/user/keys").then((r) => settle(r, (d) => d.items), unreachable<SshKey[]>),
     client.GET("/api/v1/user/identities").then((r) => settle(r, (d) => d.items), unreachable<Identity[]>),
     client
       .GET("/api/v1/user/security-events", { params: { query: { limit: 20 } } })

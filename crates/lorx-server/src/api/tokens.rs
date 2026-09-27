@@ -208,6 +208,7 @@ pub struct TokenList {
 
 /// Your tokens, newest first, with when and where each was last used.
 #[utoipa::path(
+    operation_id = "tokens_list",
     get,
     path = "/user/tokens",
     tag = "account",
@@ -242,6 +243,7 @@ pub struct CreatedToken {
 
 /// Creates a personal access token. Needs step-up. The secret is in this response only.
 #[utoipa::path(
+    operation_id = "tokens_create",
     post,
     path = "/user/tokens",
     tag = "account",
@@ -461,6 +463,7 @@ pub async fn renew(
 /// Revokes an active token (it stops working at once and stays listed as revoked), or removes
 /// a revoked or expired one from the list.
 #[utoipa::path(
+    operation_id = "tokens_delete",
     delete,
     path = "/user/tokens/{id}",
     tag = "account",

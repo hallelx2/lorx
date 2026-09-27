@@ -188,6 +188,7 @@ pub struct NewRepoRequest {
 
 /// Creates a repository. It can be pushed to at once.
 #[utoipa::path(
+    operation_id = "repos_create",
     post,
     path = "/repos",
     tag = "repos",
@@ -307,6 +308,7 @@ pub async fn create(
 /// A repository. Private ones are 404 unless you can see them; deleted ones only to their
 /// owner, with `deleted_at` set.
 #[utoipa::path(
+    operation_id = "repos_get",
     get,
     path = "/repos/{owner}/{repo}",
     tag = "repos",
@@ -390,6 +392,7 @@ pub async fn list_for_user(
 /// Deletes a repository. It can be restored for 30 days, then it and its git data are removed.
 /// Needs step-up.
 #[utoipa::path(
+    operation_id = "repos_delete",
     delete,
     path = "/repos/{owner}/{repo}",
     tag = "repos",

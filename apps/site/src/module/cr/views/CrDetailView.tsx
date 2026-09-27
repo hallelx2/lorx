@@ -193,7 +193,7 @@ export function CrDetailView({ repo, cr, files, commits, threads, reviews, branc
         />
         <MergeBox
           mergeable={cr.mergeable ?? null}
-          autoMerge={(cr as typeof cr & { auto_merge?: AutoMerge | null }).auto_merge ?? null}
+          autoMerge={cr.auto_merge ?? null}
           autoMergeKnown={"auto_merge" in cr}
           approvals={st.approvals}
           changesRequested={st.changes}

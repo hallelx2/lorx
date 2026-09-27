@@ -3,7 +3,6 @@ name = "lorx-testkit"
 description = "Boots a real Lorx server on throwaway storage for integration tests."
 version.workspace = true
 edition.workspace = true
-license.workspace = true
 publish = false
 
 [dependencies]

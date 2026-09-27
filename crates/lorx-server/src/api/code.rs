@@ -524,6 +524,7 @@ pub struct CommitList {
 
 /// History, newest first, like `git log`; only commits that changed `path` when it is given.
 #[utoipa::path(
+    operation_id = "code_commits",
     get,
     path = "/repos/{owner}/{repo}/commits",
     tag = "code",

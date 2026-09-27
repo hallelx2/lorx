@@ -47,17 +47,5 @@ export function messageOf(err: unknown): string {
   return "Lorx isn’t answering. Check your connection and try again.";
 }
 
-/**
- * Auto-merge calls. The paths are not in @lorx/api until the server's PR #35 lands (see
- * AutoMerge in ../types), so the typed client is asked for them through a cast; the request
- * and response shapes are that branch's. TEMPORARY: call api().PUT/DELETE directly once
- * packages/api is regenerated with them.
- */
-type Untyped = (url: string, init: { params: unknown; headers: Headers; body?: unknown }) => Promise<Res<unknown>>;
-const AUTO_MERGE = "/api/v1/repos/{owner}/{repo}/crs/{number}/auto-merge";
-export const autoMerge = {
-  arm: (params: unknown, headers: Headers, body: import("../types").ArmRequest) => (api().PUT as unknown as Untyped)(AUTO_MERGE, { params, headers, body }),
-  disarm: (params: unknown, headers: Headers) => (api().DELETE as unknown as Untyped)(AUTO_MERGE, { params, headers }),
-};
 
 export { api, LorxApiError };

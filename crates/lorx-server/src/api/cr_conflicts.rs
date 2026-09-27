@@ -326,6 +326,7 @@ pub struct Resolved {
 /// Resolves the conflicts: a merge commit of the base into the head with the resolved files,
 /// on the head branch.
 #[utoipa::path(
+    operation_id = "cr_conflicts_resolve",
     post,
     path = "/repos/{owner}/{repo}/crs/{number}/resolve",
     tag = "change_requests",

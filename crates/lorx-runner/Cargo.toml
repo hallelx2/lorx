@@ -2,7 +2,6 @@
 name = "lorx-runner"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
 
 [dependencies]
 lorx-core.workspace = true

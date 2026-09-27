@@ -125,7 +125,9 @@ pub fn router(
     extra_api: Option<Router<AppState>>,
     extra: Option<Router<AppState>>,
 ) -> Router {
-    let (api, doc) = OpenApiRouter::new()
+    use utoipa::OpenApi;
+    // The document's info comes from ApiDoc: an empty outer router would keep utoipa-axum's own.
+    let (api, doc) = OpenApiRouter::with_openapi(ApiDoc::openapi())
         .nest("/api/v1", api_routes())
         .split_for_parts();
     let spec = serde_json::to_value(&doc).expect("openapi serialises");

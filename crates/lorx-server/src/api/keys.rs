@@ -103,6 +103,7 @@ pub struct KeyList {
 
 /// Your SSH keys, newest first.
 #[utoipa::path(
+    operation_id = "keys_list",
     get,
     path = "/user/keys",
     tag = "account",
@@ -139,6 +140,7 @@ fn check_name(name: &str, fields: &mut BTreeMap<String, String>) {
 
 /// Adds an SSH key. Needs step-up. The account's owner is emailed.
 #[utoipa::path(
+    operation_id = "keys_create",
     post,
     path = "/user/keys",
     tag = "account",
@@ -249,6 +251,7 @@ pub struct UpdateKeyRequest {
 /// Renames a key or changes what it is for. Allowing git over SSH on a key that did not have
 /// it needs step-up, as adding a key does.
 #[utoipa::path(
+    operation_id = "keys_update",
     patch,
     path = "/user/keys/{id}",
     tag = "account",
@@ -311,6 +314,7 @@ pub async fn update(
 /// Removes a key. It stops working for git over SSH at once, and commits it signed show as
 /// unverified from then on.
 #[utoipa::path(
+    operation_id = "keys_delete",
     delete,
     path = "/user/keys/{id}",
     tag = "account",

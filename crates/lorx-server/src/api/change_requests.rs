@@ -338,6 +338,7 @@ pub struct ListQuery {
 
 /// A repository's change requests.
 #[utoipa::path(
+    operation_id = "change_requests_list",
     get,
     path = "/repos/{owner}/{repo}/crs",
     tag = "change_requests",
@@ -503,6 +504,7 @@ fn opened_event(repo: &Repo, number: i64, head: &str, base: &str) -> NewEvent {
 
 /// Opens a change request from `head` to `base`.
 #[utoipa::path(
+    operation_id = "change_requests_create",
     post,
     path = "/repos/{owner}/{repo}/crs",
     tag = "change_requests",
@@ -639,6 +641,7 @@ pub(super) async fn open_request(
 
 /// One change request: its revisions and its timeline.
 #[utoipa::path(
+    operation_id = "change_requests_get",
     get,
     path = "/repos/{owner}/{repo}/crs/{number}",
     tag = "change_requests",
@@ -674,6 +677,7 @@ pub struct EditCrRequest {
 
 /// Changes a request's title, body, draft state or base.
 #[utoipa::path(
+    operation_id = "change_requests_update",
     patch,
     path = "/repos/{owner}/{repo}/crs/{number}",
     tag = "change_requests",
@@ -1077,6 +1081,7 @@ pub struct CrCommits {
 
 /// A request's commits: what its head has that its base does not.
 #[utoipa::path(
+    operation_id = "change_requests_commits",
     get,
     path = "/repos/{owner}/{repo}/crs/{number}/commits",
     tag = "change_requests",

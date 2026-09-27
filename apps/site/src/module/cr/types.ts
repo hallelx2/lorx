@@ -36,18 +36,4 @@ export type Sort = keyof typeof SORTS;
 
 export type MergeMethod = "merge" | "squash" | "rebase";
 
-// Auto-merge (PUT/DELETE …/crs/{n}/auto-merge and CrDetail.auto_merge) lands with the server's
-// PR #35 (HAL-1499), which is not on main yet, so @lorx/api does not have these types. They are
-// written here exactly as that branch's openapi.json has them (AutoMergeOut, ArmRequest).
-// TEMPORARY: once #35 merges and packages/api is regenerated, replace them with
-// S["AutoMergeOut"] and S["ArmRequest"] and drop the casts in client/mutate.ts.
-export type AutoMerge = {
-  method: string;
-  delete_branch: boolean;
-  commit_title?: string | null;
-  commit_message?: string | null;
-  enabled_at: string;
-  /** Who armed it: it merges as them. */
-  enabled_by?: string | null;
-};
-export type ArmRequest = { method: string; delete_branch?: boolean; commit_title?: string | null; commit_message?: string | null };
+export type AutoMerge = S["AutoMergeOut"];
