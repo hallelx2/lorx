@@ -1,4 +1,3 @@
-
 use anyhow::{Result, bail};
 use clap::{Parser, Subcommand};
 use lorx_core::RepoSlug;

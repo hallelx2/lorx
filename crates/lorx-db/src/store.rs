@@ -111,6 +111,21 @@ impl Store {
         self.backend
     }
 
+    /// Starts a transaction that will write. On SQLite it becomes the writer at once: in WAL
+    /// mode a transaction that reads first cannot take the write lock once another writer has
+    /// committed since its read, and SQLite fails it at once ("database is locked") without
+    /// waiting out the busy timeout (HAL-1695). A write as the first statement takes the lock
+    /// where the busy timeout does wait: this one matches no rows. Postgres needs nothing.
+    pub(crate) async fn begin_write(&self) -> Result<sea_orm::DatabaseTransaction, Error> {
+        use sea_orm::{ConnectionTrait, TransactionTrait};
+        let txn = self.db.begin().await?;
+        if self.backend == Backend::Sqlite {
+            txn.execute_unprepared("DELETE FROM seaql_migrations WHERE 0")
+                .await?;
+        }
+        Ok(txn)
+    }
+
     /// Applies every pending migration. Running it again is a no-op.
     pub async fn migrate(&self) -> Result<(), Error> {
         Migrator::up(&self.db, None).await?;
@@ -179,5 +194,69 @@ impl Store {
     #[allow(dead_code)]
     pub(crate) fn db_backend(&self) -> DbBackend {
         self.db.get_database_backend()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use sea_orm::{ConnectionTrait, Statement};
+
+    use super::Store;
+
+    /// Transactions that read, then write, at the same time: on SQLite each must wait its turn
+    /// rather than fail with "database is locked" (HAL-1695).
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn concurrent_read_then_write_transactions_all_commit_on_sqlite() {
+        let dir = tempfile::tempdir().unwrap();
+        let url = format!("sqlite://{}?mode=rwc", dir.path().join("t.db").display());
+        let store = Store::connect(&url).await.unwrap();
+        store.migrate().await.unwrap();
+        store
+            .db
+            .execute_unprepared("CREATE TABLE hal1695 (n INTEGER NOT NULL)")
+            .await
+            .unwrap();
+        let tasks: Vec<_> = (0..8)
+            .map(|i| {
+                let store = store.clone();
+                tokio::spawn(async move {
+                    let txn = store.begin_write().await?;
+                    let seen = txn
+                        .query_one_raw(Statement::from_string(
+                            txn.get_database_backend(),
+                            "SELECT COUNT(*) AS c FROM hal1695",
+                        ))
+                        .await?
+                        .and_then(|r| r.try_get::<i64>("", "c").ok())
+                        .unwrap_or(0);
+                    // Let the others read in the meantime.
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                    txn.execute_unprepared(&format!(
+                        "INSERT INTO hal1695 (n) VALUES ({})",
+                        seen + i
+                    ))
+                    .await?;
+                    txn.commit().await?;
+                    Ok::<_, super::Error>(())
+                })
+            })
+            .collect();
+        for t in tasks {
+            t.await.unwrap().expect("a transaction failed");
+        }
+        let n = store
+            .db
+            .query_one_raw(Statement::from_string(
+                store.db.get_database_backend(),
+                "SELECT COUNT(*) AS c FROM hal1695",
+            ))
+            .await
+            .unwrap()
+            .unwrap()
+            .try_get::<i64>("", "c")
+            .unwrap();
+        assert_eq!(n, 8);
     }
 }

@@ -4,7 +4,6 @@
 //! host bit knows: `https://host/owner/repo.git` (any credentials in the URL ignored),
 //! `ssh://git@host[:port]/owner/repo.git` or `git@host:owner/repo.git`.
 
-
 use anyhow::{Context, Result, bail};
 use lorx_core::RepoSlug;
 

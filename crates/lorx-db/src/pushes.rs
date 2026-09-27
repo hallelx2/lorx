@@ -6,7 +6,7 @@ use chrono::{DateTime, Utc};
 use lorx_core::BranchRule;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseTransaction, EntityTrait, QueryFilter,
-    QueryOrder, QuerySelect, Set, SqlErr, TransactionTrait,
+    QueryOrder, QuerySelect, Set, SqlErr,
     sea_query::{Expr, OnConflict},
 };
 
@@ -153,14 +153,9 @@ impl Store {
                 txn.execute_unprepared(&format!("SELECT pg_advisory_xact_lock({EVENTS_LOCK})"))
                     .await?;
             }
-            // SQLite has one writer at a time. A transaction that reads before it writes
-            // cannot become the writer once another has committed since its read (in WAL mode
-            // that fails at once, whatever the busy timeout). Writing first takes the lock up
-            // front, where the busy timeout does wait: this matches no rows, but still makes
-            // the transaction the writer. It must be the transaction's first statement.
-            Backend::Sqlite => {
-                txn.execute_unprepared("DELETE FROM events WHERE 0").await?;
-            }
+            // SQLite has one writer at a time, and `begin_write` made this transaction the
+            // writer with its first statement.
+            Backend::Sqlite => {}
         }
         Ok(())
     }
@@ -304,7 +299,7 @@ impl Store {
             .collect();
         // One statement per chunk (a push may carry up to `git.max_ref_updates` refs; SQLite
         // allows at most 32766 bound values per statement, 13 per row here).
-        let txn = self.db.begin().await?;
+        let txn = self.begin_write().await?;
         for chunk in models.chunks(500) {
             ref_updates::Entity::insert_many(
                 chunk.iter().cloned().map(ref_updates::ActiveModel::from),
@@ -348,7 +343,7 @@ impl Store {
         event_for: impl Fn(&RefUpdate) -> NewEvent,
     ) -> Result<Vec<RefUpdate>, Error> {
         let now = Utc::now();
-        let txn = self.db.begin().await?;
+        let txn = self.begin_write().await?;
         // The rows still pending, locked on Postgres so a concurrent settle of the same rows
         // (post-receive and the reconciler both reporting) waits here and then finds them
         // settled. SQLite has one writer at a time already.
@@ -445,7 +440,7 @@ impl Store {
 
     /// Appends events on their own (events that come with no other change).
     pub async fn append_events(&self, list: Vec<NewEvent>) -> Result<(), Error> {
-        let txn = self.db.begin().await?;
+        let txn = self.begin_write().await?;
         self.lock_outbox(&txn).await?;
         Self::insert_events(&txn, list).await?;
         txn.commit().await?;

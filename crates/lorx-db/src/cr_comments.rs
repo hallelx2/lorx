@@ -6,7 +6,7 @@
 use chrono::{DateTime, Utc};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, DatabaseTransaction, EntityTrait, QueryFilter, QueryOrder, Set,
-    TransactionTrait, sea_query::Expr,
+    sea_query::Expr,
 };
 
 use crate::{
@@ -184,7 +184,7 @@ impl Store {
         c: NewComment<'_>,
         events: impl FnOnce(&Comment) -> Vec<NewEvent>,
     ) -> Result<Comment, Error> {
-        let txn = self.db.begin().await?;
+        let txn = self.begin_write().await?;
         self.lock_outbox(&txn).await?;
         let now = Utc::now();
         let m = insert_comment(&txn, &c, None, now).await?;
@@ -209,7 +209,7 @@ impl Store {
         r: NewReview<'_>,
         events: Vec<NewEvent>,
     ) -> Result<(Review, Vec<Comment>), Error> {
-        let txn = self.db.begin().await?;
+        let txn = self.begin_write().await?;
         self.lock_outbox(&txn).await?;
         let now = Utc::now();
         let rm = cr_reviews::ActiveModel {
@@ -324,7 +324,7 @@ impl Store {
         body: Option<&str>,
         events: Vec<NewEvent>,
     ) -> Result<bool, Error> {
-        let txn = self.db.begin().await?;
+        let txn = self.begin_write().await?;
         self.lock_outbox(&txn).await?;
         let now = Utc::now();
         let mut q = cr_comments::Entity::update_many()
@@ -370,7 +370,7 @@ impl Store {
         resolved: bool,
         events: Vec<NewEvent>,
     ) -> Result<bool, Error> {
-        let txn = self.db.begin().await?;
+        let txn = self.begin_write().await?;
         self.lock_outbox(&txn).await?;
         let now = Utc::now();
         let mut q = cr_comments::Entity::update_many()

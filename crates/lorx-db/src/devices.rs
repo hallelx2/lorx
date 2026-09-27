@@ -8,7 +8,6 @@ use chrono::{DateTime, Duration, Utc};
 use lorx_core::Session;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, Set, SqlErr,
-    TransactionTrait,
     sea_query::{Expr, ExprTrait},
 };
 
@@ -296,7 +295,7 @@ impl Store {
         key_title: &str,
     ) -> Result<Option<bool>, Error> {
         let now = Utc::now();
-        let txn = self.db.begin().await?;
+        let txn = self.begin_write().await?;
         let decided = device_authorizations::Entity::update_many()
             .col_expr(
                 device_authorizations::Column::Status,
@@ -363,7 +362,7 @@ impl Store {
     ) -> Result<Option<Session>, Error> {
         let user_id = d.user_id.clone().ok_or(Error::PendingGone)?;
         let now = Utc::now();
-        let txn = self.db.begin().await?;
+        let txn = self.begin_write().await?;
         let claimed = device_authorizations::Entity::update_many()
             .col_expr(
                 device_authorizations::Column::Status,
@@ -450,7 +449,7 @@ impl Store {
         if !enabled {
             return Ok(Refresh::Invalid);
         }
-        let txn = self.db.begin().await?;
+        let txn = self.begin_write().await?;
         let spent = refresh_tokens::Entity::update_many()
             .col_expr(refresh_tokens::Column::UsedAt, Expr::value(now))
             .filter(refresh_tokens::Column::Id.eq(m.id.clone()))
