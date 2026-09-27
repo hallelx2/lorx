@@ -27,24 +27,12 @@ const APP = [
 const pick = process.env.ROUTES?.split(",");
 const routes = (list) => (pick ? list.filter((r) => pick.includes(r)) : list);
 
-let stub, server;
-if (!live) {
-  stub = startStubApi(Number(process.env.STUB_PORT ?? 4054));
-  server = spawn("bunx", ["next", process.env.DEV ? "dev" : "start", "-p", String(PORT)], {
-    cwd: ROOT,
-    stdio: "ignore",
-    env: { ...process.env, LORX_API_ORIGIN: stub.origin },
-  });
-  for (let i = 0; ; i++) {
-    try {
-      if ((await fetch(BASE)).ok) break;
-    } catch {}
-    if (i > 120) throw new Error("server did not start");
-    await new Promise((r) => setTimeout(r, 500));
-  }
-}
-
-const browser = await chromium.launch();
+let stub, server, browser;
+const stop = async () => {
+  await browser?.close();
+  server?.kill();
+  stub?.close?.();
+};
 let failures = 0;
 
 async function measure(ctx, path, width) {
@@ -94,6 +82,24 @@ async function run(list, ctx, label) {
 }
 
 try {
+  if (!live) {
+    // A server already on the port would answer for a stale build: refuse it.
+    if (await fetch(BASE).then(() => true, () => false)) throw new Error(`something is already listening on ${BASE}; stop it or set SITE_PORT`);
+    stub = startStubApi(Number(process.env.STUB_PORT ?? 4054));
+    server = spawn("bunx", ["next", process.env.DEV ? "dev" : "start", "-p", String(PORT)], {
+      cwd: ROOT,
+      stdio: "ignore",
+      env: { ...process.env, LORX_API_ORIGIN: stub.origin },
+    });
+    for (let i = 0; ; i++) {
+      try {
+        if ((await fetch(BASE)).ok) break;
+      } catch {}
+      if (i > 120) throw new Error("server did not start");
+      await new Promise((r) => setTimeout(r, 500));
+    }
+  }
+  browser = await chromium.launch();
   await run(PUBLIC, await browser.newContext(), "visitor");
   if (!live) {
     const ctx = await browser.newContext();
@@ -101,9 +107,7 @@ try {
     await run(APP, ctx, "signed in");
   }
 } finally {
-  await browser.close();
-  server?.kill();
-  stub?.close?.();
+  await stop();
 }
 console.log(failures ? `\n${failures} page widths overflow` : "\nEvery page fits the phone.");
 process.exit(failures ? 1 : 0);

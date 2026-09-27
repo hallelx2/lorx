@@ -238,8 +238,10 @@ h3.h { font-size: 15px; font-weight: 650; }
 
 /* tables */
 .tbl { width: 100%; border-collapse: collapse; font-size: 14px; }
-/* narrower than its columns: the table scrolls inside its box, not the page */
-@media (max-width: 640px) { .tbl { display: block; overflow-x: auto; scrollbar-width: thin; } .tbl td { white-space: nowrap; } }
+/* a table wider than its box (a phone) scrolls inside the box, not the page, and cells still
+   wrap; not where a row has a menu, which a scrolling box would clip: those tables must fit */
+.box:has(> .tbl):not(:has(.dd)) { overflow-x: auto; scrollbar-width: thin; }
+@media (max-width: 640px) { .tbl th { padding: 0 12px; } .tbl td { padding: 12px; } }
 .tbl th { height: 42px; padding: 0 20px; text-align: left; font-size: 12.5px; font-weight: 600; color: var(--muted); border-bottom: 1px solid var(--line); white-space: nowrap; }
 .tbl td { padding: 14px 20px; border-top: 1px solid var(--line); vertical-align: middle; }
 .tbl tbody tr:first-child td { border-top: 0; }
