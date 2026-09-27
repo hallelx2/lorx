@@ -11,9 +11,10 @@ use crate::error::{ErrorBody, ErrorDetail};
     info(
         title = "Lorx API",
         description = "The API behind the Lorx web app, mobile app and the bit CLI.",
-        license(name = "Apache-2.0", identifier = "Apache-2.0"),
+        contact(name = "Lorx", email = "hello@lorx.space", url = "https://lorx.space"),
     ),
     components(schemas(ErrorBody, ErrorDetail)),
+    modifiers(&NoLicence),
     tags(
         (name = "meta", description = "Server health and metadata"),
         (name = "account", description = "The signed-in account"),
@@ -25,11 +26,24 @@ use crate::error::{ErrorBody, ErrorDetail};
 )]
 pub struct ApiDoc;
 
+/// utoipa fills the licence from Cargo's `license` field when `info` names none. Lorx is not
+/// released under one, so the document says nothing either way.
+struct NoLicence;
+
+impl utoipa::Modify for NoLicence {
+    fn modify(&self, doc: &mut utoipa::openapi::OpenApi) {
+        doc.info.license = None;
+    }
+}
+
 /// The full document, with every route under `/api/v1`, as pretty JSON with a trailing newline.
 pub fn document_json() -> String {
-    let (_, doc) = utoipa_axum::router::OpenApiRouter::<crate::AppState>::new()
-        .nest("/api/v1", crate::api::api_routes())
-        .split_for_parts();
+    use utoipa::OpenApi;
+    // Built like `api::router` builds it: from ApiDoc, so the info is Lorx's, not utoipa-axum's.
+    let (_, doc) =
+        utoipa_axum::router::OpenApiRouter::<crate::AppState>::with_openapi(ApiDoc::openapi())
+            .nest("/api/v1", crate::api::api_routes())
+            .split_for_parts();
     let mut s = doc.to_pretty_json().expect("openapi serialises");
     s.push('\n');
     s

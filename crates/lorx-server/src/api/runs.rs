@@ -180,6 +180,7 @@ pub struct RunQuery {
 
 /// A repository's runs, newest first.
 #[utoipa::path(
+    operation_id = "runs_list",
     get,
     path = "/repos/{owner}/{repo}/runs",
     tag = "runs",
@@ -222,6 +223,7 @@ pub async fn list(
 
 /// A run, with its jobs and their steps.
 #[utoipa::path(
+    operation_id = "runs_get",
     get,
     path = "/repos/{owner}/{repo}/runs/{number}",
     tag = "runs",
@@ -264,6 +266,7 @@ pub struct StartedRuns {
 /// Runs the workflows as they are at a ref, now: every job a push runs, in every workflow (or
 /// the one named), or the jobs named and what they need. One run per workflow.
 #[utoipa::path(
+    operation_id = "runs_create",
     post,
     path = "/repos/{owner}/{repo}/runs",
     tag = "runs",

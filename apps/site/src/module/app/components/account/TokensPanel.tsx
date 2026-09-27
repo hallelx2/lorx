@@ -9,7 +9,6 @@ import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import type { components } from "@lorx/api";
 import { api, LorxApiError, unwrap } from "@/lib/api";
-import { accountApi } from "@/lib/account-api";
 import { toast } from "@/module/site/behaviors/site";
 import { AREAS, day, exact, relative, type Area, type Level, useNow } from "./format";
 import { StepUpCancelled, useStepUp } from "./StepUp";
@@ -104,7 +103,7 @@ export function TokensPanel({ tokens, scopeRepos, gitHttps, now: serverNow }: { 
     try {
       const repo_scope = scope === "all_mine" ? ("all_mine" as const) : { repo: scope.slice("repo:".length) };
       const made = await run(async (headers) =>
-        unwrap(await accountApi(api()).createToken({ name: n, expires_in_days: days, repo_scope, permissions: { ...perms, create_repos: createRepos && canCreateRepos } }, headers)),
+        unwrap(await api().POST("/api/v1/user/tokens", { body: { name: n, expires_in_days: days, repo_scope, permissions: { ...perms, create_repos: createRepos && canCreateRepos } }, headers })),
       );
       setItems((xs) => [made.token, ...xs]);
       setSecret(made.secret);
@@ -122,7 +121,7 @@ export function TokensPanel({ tokens, scopeRepos, gitHttps, now: serverNow }: { 
     setBusy(t.id);
     try {
       const renewed = await run(async (headers) =>
-        unwrap(await accountApi(api()).renewToken(t.id, headers)),
+        unwrap(await api().POST("/api/v1/user/tokens/{id}/renew", { params: { path: { id: t.id } }, headers })),
       );
       setItems((xs) => xs.map((x) => (x.id === t.id ? renewed : x)));
       toast(`Renewed ${t.name} until ${day(renewed.expires_at)}. Same token, same permissions.`);
@@ -144,7 +143,7 @@ export function TokensPanel({ tokens, scopeRepos, gitHttps, now: serverNow }: { 
     if (!yes) return;
     setBusy(t.id);
     try {
-      unwrap(await accountApi(api()).deleteToken(t.id));
+      unwrap(await api().DELETE("/api/v1/user/tokens/{id}", { params: { path: { id: t.id } } }));
       setItems((xs) =>
         live ? xs.map((x) => (x.id === t.id ? { ...x, status: "revoked", revoked_at: new Date().toISOString() } : x)) : xs.filter((x) => x.id !== t.id),
       );

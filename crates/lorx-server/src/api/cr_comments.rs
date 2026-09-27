@@ -453,6 +453,7 @@ async fn threads_of(
 
 /// A request's threads: general and inline, with where each inline one is now.
 #[utoipa::path(
+    operation_id = "cr_comments_list",
     get,
     path = "/repos/{owner}/{repo}/crs/{number}/comments",
     tag = "change_requests",
@@ -485,6 +486,7 @@ pub struct NewCommentRequest {
 
 /// Starts a thread: general, or on lines of a file.
 #[utoipa::path(
+    operation_id = "cr_comments_create",
     post,
     path = "/repos/{owner}/{repo}/crs/{number}/comments",
     tag = "change_requests",
@@ -698,6 +700,7 @@ pub async fn edit(
 
 /// Deletes a comment (its author, or the repository's admins). Its place in the thread stays.
 #[utoipa::path(
+    operation_id = "cr_comments_delete",
     delete,
     path = "/repos/{owner}/{repo}/crs/{number}/comments/{id}",
     tag = "change_requests",
@@ -814,6 +817,7 @@ async fn set_resolved(
 
 /// Resolves a thread.
 #[utoipa::path(
+    operation_id = "cr_comments_resolve",
     post,
     path = "/repos/{owner}/{repo}/crs/{number}/comments/{id}/resolve",
     tag = "change_requests",

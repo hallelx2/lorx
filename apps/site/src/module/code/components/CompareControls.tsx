@@ -94,14 +94,12 @@ export function OpenCrForm({ owner, repo, base, head, defaultTitle, defaultBody 
     setErr("");
     setBusy(true);
     try {
-      // The body is NewCrRequest and the answer CrDetail. The generated types map this path to
-      // POST /repos's (the OpenAPI document reuses the operationId "create"), hence the casts.
       const cr = unwrap(
         await api().POST("/api/v1/repos/{owner}/{repo}/crs", {
           params: { path: { owner, repo } },
           body: { base, head, title: title.trim(), body, draft },
-        } as never),
-      ) as unknown as { number: number };
+        }),
+      );
       window.LorxApp?.toast(`Opened #${cr.number}${draft ? " as a draft" : ""}.`);
       router.push(crPath(owner, repo, cr.number));
     } catch (e) {

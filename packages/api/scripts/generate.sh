@@ -12,22 +12,21 @@ trap 'rm -f "$tmp"' EXIT
 # The generator and its whole dependency tree are locked in packages/api/bun.lock, so every
 # machine and CI generate byte-identical output.
 (cd "$here" && bun install --frozen-lockfile >/dev/null)
-# An operationId used by more than one operation (the server names them after its handler
-# functions: `list`, `get`, `create`, ...) makes openapi-typescript key them all to one entry of
-# `operations`, so every path but one gets another path's types. Such ids are dropped here and
-# those operations are typed inline under their paths. Unique ids are kept as they are.
-unique="$tmp.spec.json"
+# openapi-typescript keys `operations` by operationId, so two operations sharing one would type
+# one with the other's request and answer. The server gives each its own (`{module}_{handler}`,
+# checked by its openapi test); refuse a document that doesn't rather than type it wrong.
 bun -e '
-const fs = require("fs");
-const spec = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+const spec = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
 const seen = {};
-const ops = Object.values(spec.paths).flatMap((item) => Object.values(item).filter((o) => o && typeof o === "object" && "responses" in o));
-for (const o of ops) if (o.operationId) seen[o.operationId] = (seen[o.operationId] ?? 0) + 1;
-for (const o of ops) if (o.operationId && seen[o.operationId] > 1) delete o.operationId;
-fs.writeFileSync(process.argv[2], JSON.stringify(spec));
-' "$spec" "$unique"
-"$here/node_modules/.bin/openapi-typescript" "$unique" --output "$tmp" --alphabetize >/dev/null
-rm -f "$unique"
+for (const [path, item] of Object.entries(spec.paths))
+  for (const [method, o] of Object.entries(item)) {
+    if (!o || typeof o !== "object" || !("responses" in o)) continue;
+    if (!o.operationId) { console.error(`${method} ${path} has no operationId`); process.exit(1); }
+    if (seen[o.operationId]) { console.error(`operationId ${o.operationId} is used by both ${seen[o.operationId]} and ${method} ${path}`); process.exit(1); }
+    seen[o.operationId] = `${method} ${path}`;
+  }
+' "$spec"
+"$here/node_modules/.bin/openapi-typescript" "$spec" --output "$tmp" --alphabetize >/dev/null
 {
   printf '// Generated from crates/lorx-server/openapi.json by packages/api/scripts/generate.sh. Do not edit.\n'
   cat "$tmp"

@@ -11,7 +11,7 @@ import { commitPath, crPath } from "@/lib/paths";
 import { ago, crConflictsPath, exact, METHOD_DONE, METHOD_LABEL, sha7 } from "../format";
 import type { AutoMerge, Mergeable, MergeMethod } from "../types";
 import { crParams, useCr } from "./CrContext";
-import { api, autoMerge, LorxApiError, messageOf, send } from "./mutate";
+import { api, LorxApiError, messageOf, send } from "./mutate";
 
 type Props = {
   mergeable: Mergeable | null;
@@ -167,14 +167,14 @@ export function MergeBox(p: Props) {
       "arm",
       () =>
         send((headers) =>
-          autoMerge.arm(crParams(cr), headers, { method, delete_branch: deleteBranch, commit_title: withMsg && title.trim() ? title.trim() : null, commit_message: withMsg ? message : null }),
+          api().PUT("/api/v1/repos/{owner}/{repo}/crs/{number}/auto-merge", { params: crParams(cr), headers, body: { method, delete_branch: deleteBranch, commit_title: withMsg && title.trim() ? title.trim() : null, commit_message: withMsg ? message : null } }),
         ),
       () => toast("Auto-merge is on. It merges as soon as nothing stands in the way."),
     );
   const disarm = () =>
     run(
       "disarm",
-      () => send((headers) => autoMerge.disarm(crParams(cr), headers)),
+      () => send((headers) => api().DELETE("/api/v1/repos/{owner}/{repo}/crs/{number}/auto-merge", { params: crParams(cr), headers })),
       () => toast("Auto-merge is off."),
     );
   const reopen = () =>

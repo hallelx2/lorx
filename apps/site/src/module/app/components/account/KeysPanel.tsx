@@ -10,7 +10,6 @@ import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import type { components } from "@lorx/api";
 import { api, LorxApiError, unwrap } from "@/lib/api";
-import { accountApi } from "@/lib/account-api";
 import { toast } from "@/module/site/behaviors/site";
 import { day, exact, relative, USAGE_LABEL, useNow } from "./format";
 import { StepUpCancelled, useStepUp } from "./StepUp";
@@ -82,7 +81,7 @@ export function KeysPanel({ keys, now: serverNow }: { keys: Loaded<Key[]>; now: 
     setFields({});
     setAdding(true);
     try {
-      const made = await run(async (headers) => unwrap(await accountApi(api()).addKey({ name: name.trim(), key, usage }, headers)));
+      const made = await run(async (headers) => unwrap(await api().POST("/api/v1/user/keys", { body: { name: name.trim(), key, usage }, headers })));
       setItems((xs) => [made, ...xs]);
       addDialog.current?.close();
       toast(`Added ${made.name}. ${made.usage === "signing" ? "Commits it signs now show as verified." : "It can push over SSH now."}`);
@@ -115,7 +114,7 @@ export function KeysPanel({ keys, now: serverNow }: { keys: Loaded<Key[]>; now: 
     setSaving(true);
     try {
       const updated = await run(async (headers) =>
-        unwrap(await accountApi(api()).updateKey(editing.id, body, headers)),
+        unwrap(await api().PATCH("/api/v1/user/keys/{id}", { params: { path: { id: editing.id } }, body, headers })),
       );
       setItems((xs) => xs.map((x) => (x.id === updated.id ? updated : x)));
       editDialog.current?.close();
@@ -139,7 +138,7 @@ export function KeysPanel({ keys, now: serverNow }: { keys: Loaded<Key[]>; now: 
     if (!yes) return;
     setBusy(k.id);
     try {
-      unwrap(await accountApi(api()).deleteKey(k.id));
+      unwrap(await api().DELETE("/api/v1/user/keys/{id}", { params: { path: { id: k.id } } }));
       setItems((xs) => xs.filter((x) => x.id !== k.id));
       toast(`Removed ${k.name}. It can no longer push or sign.`);
       router.refresh();

@@ -130,9 +130,10 @@ export default function init({ setTimeout }: PageTimers) {
         const addKey = offersKey && ($("[data-add-key]") as HTMLInputElement | null)?.checked !== false;
         unwrap(
           await api().POST("/api/v1/device/{user_code}/approve", {
-            params: { path: { user_code: req.user_code }, header: stepUpId ? { "x-lorx-step-up": stepUpId } : undefined },
+            params: { path: { user_code: req.user_code } },
+            headers: stepUpId ? { "x-lorx-step-up": stepUpId } : undefined,
             body: { add_ssh_key: addKey },
-          } as never),
+          }),
         );
         await meReady;
         done(machine, req, addKey);

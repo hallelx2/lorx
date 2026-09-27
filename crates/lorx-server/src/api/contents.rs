@@ -412,6 +412,7 @@ pub async fn put(
 
 /// Removes one file as a commit on a branch. Branch rules apply.
 #[utoipa::path(
+    operation_id = "contents_delete",
     delete,
     path = "/repos/{owner}/{repo}/contents",
     tag = "code",

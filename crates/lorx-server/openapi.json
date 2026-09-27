@@ -1,17 +1,14 @@
 {
   "openapi": "3.1.0",
   "info": {
-    "title": "utoipa-axum",
-    "description": "Utoipa's axum bindings for seamless integration for the two",
+    "title": "Lorx API",
+    "description": "The API behind the Lorx web app, mobile app and the bit CLI.",
     "contact": {
-      "name": "Juha Kukkonen",
-      "email": "juha7kukkonen@gmail.com"
+      "name": "Lorx",
+      "url": "https://lorx.space",
+      "email": "hello@lorx.space"
     },
-    "license": {
-      "name": "MIT OR Apache-2.0",
-      "identifier": "MIT OR Apache-2.0"
-    },
-    "version": "0.3.0"
+    "version": "0.0.1"
   },
   "paths": {
     "/api/v1/auth/csrf": {
@@ -964,7 +961,7 @@
           "repos"
         ],
         "summary": "Creates a repository. It can be pushed to at once.",
-        "operationId": "create",
+        "operationId": "repos_create",
         "requestBody": {
           "content": {
             "application/json": {
@@ -1041,7 +1038,7 @@
           "repos"
         ],
         "summary": "A repository. Private ones are 404 unless you can see them; deleted ones only to their\nowner, with `deleted_at` set.",
-        "operationId": "get",
+        "operationId": "repos_get",
         "parameters": [
           {
             "name": "owner",
@@ -1095,7 +1092,7 @@
           "repos"
         ],
         "summary": "Deletes a repository. It can be restored for 30 days, then it and its git data are removed.\nNeeds step-up.",
-        "operationId": "delete",
+        "operationId": "repos_delete",
         "parameters": [
           {
             "name": "owner",
@@ -1307,7 +1304,7 @@
           "code"
         ],
         "summary": "History, newest first, like `git log`; only commits that changed `path` when it is given.",
-        "operationId": "commits",
+        "operationId": "code_commits",
         "parameters": [
           {
             "name": "owner",
@@ -1741,7 +1738,7 @@
           "code"
         ],
         "summary": "Removes one file as a commit on a branch. Branch rules apply.",
-        "operationId": "delete",
+        "operationId": "contents_delete",
         "parameters": [
           {
             "name": "owner",
@@ -1827,7 +1824,7 @@
           "change_requests"
         ],
         "summary": "A repository's change requests.",
-        "operationId": "list",
+        "operationId": "change_requests_list",
         "parameters": [
           {
             "name": "owner",
@@ -1954,7 +1951,7 @@
           "change_requests"
         ],
         "summary": "Opens a change request from `head` to `base`.",
-        "operationId": "create",
+        "operationId": "change_requests_create",
         "parameters": [
           {
             "name": "owner",
@@ -2040,7 +2037,7 @@
           "change_requests"
         ],
         "summary": "One change request: its revisions and its timeline.",
-        "operationId": "get",
+        "operationId": "change_requests_get",
         "parameters": [
           {
             "name": "owner",
@@ -2094,7 +2091,7 @@
           "change_requests"
         ],
         "summary": "Changes a request's title, body, draft state or base.",
-        "operationId": "update",
+        "operationId": "change_requests_update",
         "parameters": [
           {
             "name": "owner",
@@ -2420,7 +2417,7 @@
           "change_requests"
         ],
         "summary": "A request's threads: general and inline, with where each inline one is now.",
-        "operationId": "list",
+        "operationId": "cr_comments_list",
         "parameters": [
           {
             "name": "owner",
@@ -2474,7 +2471,7 @@
           "change_requests"
         ],
         "summary": "Starts a thread: general, or on lines of a file.",
-        "operationId": "create",
+        "operationId": "cr_comments_create",
         "parameters": [
           {
             "name": "owner",
@@ -2567,7 +2564,7 @@
           "change_requests"
         ],
         "summary": "Deletes a comment (its author, or the repository's admins). Its place in the thread stays.",
-        "operationId": "delete",
+        "operationId": "cr_comments_delete",
         "parameters": [
           {
             "name": "owner",
@@ -2805,7 +2802,7 @@
           "change_requests"
         ],
         "summary": "Resolves a thread.",
-        "operationId": "resolve",
+        "operationId": "cr_comments_resolve",
         "parameters": [
           {
             "name": "owner",
@@ -2951,7 +2948,7 @@
           "change_requests"
         ],
         "summary": "A request's commits: what its head has that its base does not.",
-        "operationId": "commits",
+        "operationId": "change_requests_commits",
         "parameters": [
           {
             "name": "owner",
@@ -3326,7 +3323,7 @@
           "change_requests"
         ],
         "summary": "Resolves the conflicts: a merge commit of the base into the head with the resolved files,\non the head branch.",
-        "operationId": "resolve",
+        "operationId": "cr_conflicts_resolve",
         "parameters": [
           {
             "name": "owner",
@@ -4288,7 +4285,7 @@
           "runs"
         ],
         "summary": "A repository's runs, newest first.",
-        "operationId": "list",
+        "operationId": "runs_list",
         "parameters": [
           {
             "name": "owner",
@@ -4394,7 +4391,7 @@
           "runs"
         ],
         "summary": "Runs the workflows as they are at a ref, now: every job a push runs, in every workflow (or\nthe one named), or the jobs named and what they need. One run per workflow.",
-        "operationId": "create",
+        "operationId": "runs_create",
         "parameters": [
           {
             "name": "owner",
@@ -4461,7 +4458,7 @@
           "runs"
         ],
         "summary": "A run, with its jobs and their steps.",
-        "operationId": "get",
+        "operationId": "runs_get",
         "parameters": [
           {
             "name": "owner",
@@ -4982,7 +4979,7 @@
           "account"
         ],
         "summary": "Your SSH keys, newest first.",
-        "operationId": "list",
+        "operationId": "keys_list",
         "responses": {
           "200": {
             "content": {
@@ -5019,7 +5016,7 @@
           "account"
         ],
         "summary": "Adds an SSH key. Needs step-up. The account's owner is emailed.",
-        "operationId": "create",
+        "operationId": "keys_create",
         "requestBody": {
           "content": {
             "application/json": {
@@ -5097,7 +5094,7 @@
           "account"
         ],
         "summary": "Removes a key. It stops working for git over SSH at once, and commits it signed show as\nunverified from then on.",
-        "operationId": "delete",
+        "operationId": "keys_delete",
         "parameters": [
           {
             "name": "id",
@@ -5136,7 +5133,7 @@
           "account"
         ],
         "summary": "Renames a key or changes what it is for. Allowing git over SSH on a key that did not have\nit needs step-up, as adding a key does.",
-        "operationId": "update",
+        "operationId": "keys_update",
         "parameters": [
           {
             "name": "id",
@@ -5261,7 +5258,7 @@
           "account"
         ],
         "summary": "Your tokens, newest first, with when and where each was last used.",
-        "operationId": "list",
+        "operationId": "tokens_list",
         "responses": {
           "200": {
             "content": {
@@ -5298,7 +5295,7 @@
           "account"
         ],
         "summary": "Creates a personal access token. Needs step-up. The secret is in this response only.",
-        "operationId": "create",
+        "operationId": "tokens_create",
         "requestBody": {
           "content": {
             "application/json": {
@@ -5365,7 +5362,7 @@
           "account"
         ],
         "summary": "Revokes an active token (it stops working at once and stays listed as revoked), or removes\na revoked or expired one from the list.",
-        "operationId": "delete",
+        "operationId": "tokens_delete",
         "parameters": [
           {
             "name": "id",
