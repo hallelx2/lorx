@@ -3278,6 +3278,11 @@ export interface components {
             limited: boolean;
             /** @example Halleluyah Oludele */
             name: string;
+            /**
+             * @description `free` or `pro`. Absent for a personal access token.
+             * @example free
+             */
+            plan?: string | null;
             /** @description Second factors turned on: `totp`, `passkey` (Step 1b). Empty until then. */
             second_factors: string[];
             /** @example hallelx2 */
@@ -3694,7 +3699,10 @@ export interface components {
             kind: string;
             name: string;
             password: string;
-            /** @description `self` (self-hosted, free) or `cloud` (joins the waitlist once verified). */
+            /**
+             * @description `free`, or `pro`: Pro hasn't opened, so a `pro` sign-up gets a Free account and joins the
+             *     Pro waitlist once verified. (`self` and `cloud`, from before, mean `free` and `pro`.)
+             */
             plan: string;
             /** @description Required for a team account. */
             team_name?: string | null;
