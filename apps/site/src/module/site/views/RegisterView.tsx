@@ -202,7 +202,7 @@ export function RegisterView() {
                         {"Free"}
                       </span>
                       <span>
-                        {"Unlimited repositories, change requests and bit"}
+                        {"Fast CI with bit, your repositories and change requests"}
                       </span>
                     </label>
                     {"\n              "}
@@ -449,11 +449,11 @@ export function RegisterView() {
           </svg>
           {"\n    "}
           <h2>
-            {"From push to merge, in one place"}
+            {"Fast CI that only runs what changed"}
           </h2>
           {"\n    "}
           <p className="body">
-            {"Host your code, review every change and run your CI before you push."}
+            {"Every step that already passed is skipped, and your code and reviews live right next to it."}
           </p>
           {"\n    "}
           <ul className="bp-list">
@@ -461,7 +461,7 @@ export function RegisterView() {
               <svg>
                 <use href="#i-check"></use>
               </svg>
-              {"Unlimited repositories, free"}
+              {"Free to start, no card"}
             </li>
             <li>
               <svg>

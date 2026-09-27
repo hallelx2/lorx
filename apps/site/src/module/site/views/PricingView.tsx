@@ -3,7 +3,7 @@ import Link from "next/link";
 import css from "../styles/pricing";
 import { PageBehaviors } from "../behaviors/PageBehaviors";
 
-export const pricingMeta = { title: "Pricing · Lorx", description: "Lorx is free for unlimited repositories. Pro, for teams that ship every day, is coming soon." };
+export const pricingMeta = { title: "Pricing · Lorx", description: "Start on Lorx free. When hosted CI opens, every plan gets CI minutes each month, and Pro gets more." };
 
 export function PricingView() {
   return (
@@ -34,11 +34,11 @@ export function PricingView() {
           </nav>
           {"\n    "}
           <h1 className="display">
-            {"Start free. Grow when you're ready."}
+            {"Start free. Go faster with Pro."}
           </h1>
           {"\n    "}
           <p className="lead">
-            {"Everything you need to host your code and ship it is free. Pro adds more for teams that ship every day."}
+            {"Start with fast CI on your own machine and your code on Lorx, free. When hosted runs open, every plan gets CI minutes each month, and Pro gets more."}
           </p>
           {"\n  "}
         </header>
@@ -56,13 +56,13 @@ export function PricingView() {
                 {"Free"}
               </h3>
               <p className="for">
-                {"For you and your side projects"}
+                {"To start, and for side projects"}
               </p>
               {"\n        "}
               <p className="price">
                 {"Free"}
                 <small>
-                  {" · forever"}
+                  {" · to start"}
                 </small>
               </p>
               {"\n        "}
@@ -71,7 +71,19 @@ export function PricingView() {
                   <svg>
                     <use href="#i-check"></use>
                   </svg>
-                  {"Unlimited public and private repositories"}
+                  {"Fast CI on your own machine: only what changed, never what passed"}
+                </li>
+                <li>
+                  <svg>
+                    <use href="#i-check"></use>
+                  </svg>
+                  {"A monthly allowance of CI minutes on Lorx, once hosted runs open"}
+                </li>
+                <li>
+                  <svg>
+                    <use href="#i-check"></use>
+                  </svg>
+                  {"Public and private repositories"}
                 </li>
                 <li>
                   <svg>
@@ -95,7 +107,7 @@ export function PricingView() {
                   <svg>
                     <use href="#i-check"></use>
                   </svg>
-                  {"The bit command line, with CI on your own machine"}
+                  {"The bit command line, which keeps itself up to date"}
                 </li>
               </ul>
               {"\n        "}
@@ -135,7 +147,7 @@ export function PricingView() {
                   <svg>
                     <use href="#i-check"></use>
                   </svg>
-                  {"CI that runs on Lorx for every push"}
+                  {"More CI minutes on Lorx, for every push"}
                 </li>
                 <li>
                   <svg>
@@ -166,7 +178,7 @@ export function PricingView() {
           </div>
           {"\n    "}
           <p className="note">
-            {"Pro is on its way. Start on Free today and move up the moment it opens."}
+            {"How many minutes each plan gets is published before hosted runs open and before anyone pays."}
           </p>
           {"\n  "}
         </section>
@@ -279,25 +291,25 @@ export function PricingView() {
               {"\n        "}
               <div className="qa-item open">
                 <button aria-expanded="true">
-                  {"Is the Free plan really free?"}
+                  {"What does Free include?"}
                   <svg>
                     <use href="#i-chev"></use>
                   </svg>
                 </button>
                 <p className="a">
-                  {"Yes. No card, no trial that runs out. Host as many repositories as you like, public or private."}
+                  {"Your repositories, change requests, and fast CI on your own machine with bit, with no card. When hosted runs open, Free includes CI minutes on Lorx each month, and we publish how many before then."}
                 </p>
               </div>
               {"\n        "}
               <div className="qa-item">
                 <button aria-expanded="false">
-                  {"When does Pro open?"}
+                  {"When do hosted runs and Pro open?"}
                   <svg>
                     <use href="#i-chev"></use>
                   </svg>
                 </button>
                 <p className="a">
-                  {"Soon. Sign up on Free now and you can move to Pro the day it opens, without moving anything."}
+                  {"Soon, together. How many CI minutes each plan gets is published first, then hosted runs open for every plan. Sign up on Free now and your repositories and workflows are ready the day they do; move to Pro whenever you like, without moving anything."}
                 </p>
               </div>
               {"\n        "}

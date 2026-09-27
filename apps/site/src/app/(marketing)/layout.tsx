@@ -5,8 +5,8 @@ import { Nav } from "@/module/site/components/Nav";
 
 export const metadata: Metadata = {
   metadataBase: new URL("https://lorx.space"),
-  title: "Lorx · Your code, your reviews and your CI, together",
-  description: "Host your code on Lorx, review every change in one place, and run your CI before you push. Free for every repository.",
+  title: "Lorx · Fast CI that only runs what changed",
+  description: "Fast CI that runs only the jobs your change touches and skips every step that already passed, with your code and reviews alongside. Free to start.",
   icons: { icon: "/press/lorx-mark.svg" },
 };
 

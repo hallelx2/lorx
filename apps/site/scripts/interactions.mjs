@@ -80,6 +80,28 @@ await check("home: bit command tabs play the terminal", async (page) => {
   await page.locator("#try-term .tb-cmd", { hasText: "bit run" }).waitFor({ timeout: 5000 });
 });
 
+await check("home: feature cards in a row are the same height, with no gaps", async (page) => {
+  for (const width of [1440, 1280, 1100, 800]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto(BASE);
+    await ready(page);
+    const rows = await page.evaluate(() => {
+      const by = {};
+      for (const e of document.querySelectorAll(".bento > .feature")) {
+        const r = e.getBoundingClientRect();
+        (by[Math.round(r.top)] ??= []).push({ h: Math.round(r.height), w: Math.round(r.width) });
+      }
+      return Object.values(by);
+    });
+    const grid = await page.evaluate(() => document.querySelector(".bento").getBoundingClientRect().width);
+    for (const row of rows) {
+      if (new Set(row.map((c) => c.h)).size !== 1) throw new Error(`@${width}: heights ${row.map((c) => c.h)}`);
+      const used = row.reduce((a, c) => a + c.w, 0);
+      if (used < grid * 0.85) throw new Error(`@${width}: a row fills ${used} of ${Math.round(grid)}px`);
+    }
+  }
+});
+
 await check("home: copy install command shows a toast", async (page) => {
   await page.goto(BASE);
   await ready(page);
