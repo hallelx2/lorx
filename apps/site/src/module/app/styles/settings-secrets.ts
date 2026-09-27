@@ -22,6 +22,6 @@ const css = String.raw`
   .audit .bad-t svg { color: var(--bad); }
   .agent-flag { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: var(--muted); }
   .agent-flag svg { width: 13px; height: 13px; }
-  @media (max-width: 980px) { .hide-m { display: none; } .scope-jobs { grid-template-columns: 1fr 1fr; } }
+  @media (max-width: 980px) { .hide-m { display: none; } .scope-jobs { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 `;
 export default css;

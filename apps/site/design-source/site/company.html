@@ -30,7 +30,7 @@
   .logo-tile { display: grid; place-items: center; min-height: 260px; border-radius: 28px; background: var(--on-fill); box-shadow: var(--shadow-sm); }
   .logo-tile.dark { background: var(--ink); }
   .logo-tile img { width: 260px; height: auto; }
-  .logo-tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  .logo-tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
   .dl { margin-top: 22px; display: flex; gap: 12px; flex-wrap: wrap; }
   .swatches { display: grid; gap: 12px; }
   .swatch { display: flex; align-items: center; gap: 16px; width: 100%; padding: 14px; border-radius: 20px; background: var(--surface); box-shadow: var(--shadow-sm); text-align: left; transition: transform .18s; }
@@ -50,8 +50,8 @@
   .sent { display: none; text-align: center; padding: 40px 10px; }
   .sent .ico { margin: 0 auto 20px; width: 64px; height: 64px; }
   .form-card.done .form { display: none; } .form-card.done .sent { display: block; }
-  @media (max-width: 1180px) { .press-grid, .contact-grid { grid-template-columns: 1fr; } }
-  @media (max-width: 920px) { .role > button { grid-template-columns: 1fr 24px; } .role .pill, .role .meta { display: none; } .role.open .detail { grid-template-columns: 1fr; } .logo-tiles { grid-template-columns: 1fr; } .form-card { padding: 28px; } }
+  @media (max-width: 1180px) { .press-grid, .contact-grid { grid-template-columns: minmax(0, 1fr); } }
+  @media (max-width: 920px) { .role > button { grid-template-columns: 1fr 24px; } .role .pill, .role .meta { display: none; } .role.open .detail { grid-template-columns: minmax(0, 1fr); } .logo-tiles { grid-template-columns: minmax(0, 1fr); } .form-card { padding: 28px; } }
 </style>
 <style>
   :root { --mono: 'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, monospace; --t-ok: oklch(0.82 0.14 158); --t-high: oklch(0.76 0.15 32); --t-low: oklch(0.8 0.1 235); --term: oklch(0.2 0.012 205); }

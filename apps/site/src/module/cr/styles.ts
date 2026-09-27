@@ -105,6 +105,6 @@ const css = String.raw`
   .cf-bar .r { margin-left: auto; display: flex; gap: 8px; align-items: center; }
   .cf-seg { display: inline-flex; gap: 4px; }
   .cf-seg button[aria-pressed="true"] { box-shadow: inset 0 0 0 1.5px var(--fg); }
-  @media (max-width: 900px) { .cf-sides { grid-template-columns: 1fr; } .cf-side { border-left: 0; border-top: 1px solid var(--line); } }
+  @media (max-width: 900px) { .cf-sides { grid-template-columns: minmax(0, 1fr); } .cf-side { border-left: 0; border-top: 1px solid var(--line); } }
 `;
 export default css;

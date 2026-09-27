@@ -22,7 +22,7 @@ const css = String.raw`
   .base-row b { font-size: 14.5px; font-weight: 600; } .base-row span { display: block; font-size: 13px; color: var(--muted); margin-top: 2px; }
   .token-once { display: grid; gap: 8px; padding: 14px; border-radius: 14px; background: var(--sub); }
   .token-once code { font-size: 12.5px; word-break: break-all; }
-  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
-  @media (max-width: 980px) { .hide-m { display: none; } .base-row { grid-template-columns: 1fr; } }
+  .grid2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  @media (max-width: 980px) { .hide-m { display: none; } .base-row { grid-template-columns: minmax(0, 1fr); } }
 `;
 export default css;

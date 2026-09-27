@@ -78,6 +78,18 @@ export function Nav() {
                 {label}
               </Link>
             ))}
+            {/* The bar has no room for these on a phone: they live in the menu there. */}
+            <Link href="/register#signin" className="menu-only">
+              Sign in
+            </Link>
+            <button
+              type="button"
+              className="menu-only menu-theme"
+              data-theme-toggle-menu=""
+              onClick={() => apply(currentTheme() === "dark" ? "light" : "dark", true)}
+            >
+              {theme === "dark" ? "Light mode" : "Dark mode"}
+            </button>
           </nav>
           <div className="nav-cta">
             <button

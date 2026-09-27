@@ -12,6 +12,7 @@ const css = String.raw`
   .visual .rings { width: 700px; left: -200px; top: -220px; }
   .ticks { margin-top: 28px; display: grid; gap: 14px; }
   .ticks li { display: flex; gap: 12px; font-size: 17px; }
+  .ticks li > span { min-width: 0; overflow-wrap: anywhere; }
   .ticks svg { width: 22px; height: 22px; color: var(--accent-text); flex: none; margin-top: 2px; }
   .detail h2 { margin-top: 20px; }
   .detail .body { margin-top: 20px; max-width: 48ch; }

@@ -57,7 +57,7 @@
   .tips h3 { font-size: 24px; }
   .tips ul { margin-top: 20px; display: grid; grid-template-columns: repeat(3, 1fr); gap: 24px; font-size: 16px; line-height: 1.6; color: color-mix(in oklch, var(--on-fill) 88%, var(--accent)); }
   .tips li { display: flex; gap: 10px; } .tips svg { width: 20px; height: 20px; flex: none; margin-top: 3px; color: var(--on-fill); }
-  @media (max-width: 920px) { .proof-band { grid-template-columns: 1fr; gap: 20px; padding: 30px; } .sec-list, .tips ul { grid-template-columns: 1fr; } .innov-visual { zoom: .8; } }
+  @media (max-width: 920px) { .proof-band { grid-template-columns: minmax(0, 1fr); gap: 20px; padding: 30px; } .sec-list, .tips ul { grid-template-columns: minmax(0, 1fr); } .innov-visual { zoom: .8; } }
 </style>
 <style>
   :root { --mono: 'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, monospace; --t-ok: oklch(0.82 0.14 158); --t-high: oklch(0.76 0.15 32); --t-low: oklch(0.8 0.1 235); --term: oklch(0.2 0.012 205); }

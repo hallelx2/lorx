@@ -10,7 +10,7 @@ const css = String.raw`
   .pform .fields { display: grid; gap: 16px; }
   .avatar-edit { display: grid; justify-items: center; gap: 10px; align-content: start; }
   .avatar-edit img { width: 150px; height: 150px; border-radius: 50%; object-fit: cover; box-shadow: 0 0 0 1px var(--line); }
-  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  .two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
   .choice { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
   .choice label { display: grid; gap: 8px; padding: 12px; border-radius: 14px; box-shadow: inset 0 0 0 1px var(--line); cursor: pointer; font-size: 13.5px; font-weight: 550; }
   .choice label:has(input:checked) { box-shadow: inset 0 0 0 1.5px var(--fg); }
@@ -43,6 +43,6 @@ const css = String.raw`
   .perm .sel { height: 34px; font-size: 13px; }
   .tok-once { display: grid; gap: 8px; padding: 14px; border-radius: 14px; background: var(--sub); }
   .tok-once code { font-size: 12.5px; word-break: break-all; }
-  @media (max-width: 980px) { .pform { grid-template-columns: 1fr; } .avatar-edit { justify-items: start; } .choice, .two { grid-template-columns: 1fr; } .ntbl td:not(:first-child), .ntbl th:not(:first-child) { width: 56px; } }
+  @media (max-width: 980px) { .pform { grid-template-columns: minmax(0, 1fr); } .avatar-edit { justify-items: start; } .choice, .two { grid-template-columns: minmax(0, 1fr); } .ntbl td:not(:first-child), .ntbl th:not(:first-child) { width: 56px; } }
 `;
 export default css;

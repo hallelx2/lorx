@@ -123,6 +123,7 @@ main { position: relative; z-index: 1; }
 .nav-cta { display: flex; align-items: center; gap: 22px; }
 .nav-cta .signin { font-weight: 600; color: var(--ink-2); }
 .nav-cta .signin:hover { color: var(--fg); text-decoration: underline; text-underline-offset: 4px; }
+.nav-links .menu-only { display: none; }
 .menu-btn { display: none; width: 46px; height: 46px; border-radius: 50%; background: var(--surface); box-shadow: var(--shadow-sm); align-items: center; justify-content: center; }
 
 /* ─── page header (inner pages) ─── */
@@ -136,16 +137,16 @@ main { position: relative; z-index: 1; }
 /* ─── sections ─── */
 .section { position: relative; padding-block: 120px; }
 .section.tint { background: var(--tint); }
-.section.dark { background: var(--ink); color: var(--on-fill); }
+.section.dark { background: var(--ink); color: var(--on-fill); overflow-x: clip; }
 .section.dark .body, .section.dark .lead { color: var(--on-dark-2); }
 .sec-head { display: grid; grid-template-columns: 1fr 400px; gap: 48px; align-items: end; margin-bottom: 56px; }
 .sec-head .tag { margin-bottom: 20px; }
-.sec-head.center { grid-template-columns: 1fr; text-align: center; justify-items: center; }
+.sec-head.center { grid-template-columns: minmax(0, 1fr); text-align: center; justify-items: center; }
 .sec-head.center .lead { margin-top: 20px; }
 .grid-2 { display: grid; grid-template-columns: repeat(2, 1fr); gap: 28px; }
 .grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 26px; }
 .grid-4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 22px; }
-.split { display: grid; grid-template-columns: 1fr 1fr; gap: 80px; align-items: center; }
+.split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 80px; align-items: center; }
 
 /* ─── cards ─── */
 .card { position: relative; border-radius: var(--r-lg); background: var(--tint); padding: 38px; overflow: hidden; }
@@ -189,7 +190,7 @@ main { position: relative; z-index: 1; }
 
 /* ─── forms ─── */
 .form { display: grid; gap: 18px; }
-.form-row { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+.form-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
 .label { display: block; font-size: 14px; font-weight: 600; color: var(--ink-2); margin-bottom: 8px; }
 .input, .select, .textarea { width: 100%; height: 58px; padding: 0 22px; border-radius: 999px; border: 1.5px solid var(--border); background: var(--surface); font-size: 16px; font-weight: 500; transition: border-color .18s, box-shadow .18s; }
 .textarea { height: 150px; padding: 18px 22px; border-radius: var(--r-md); resize: vertical; line-height: 1.6; }
@@ -358,11 +359,11 @@ html.theme-switching, html.theme-switching * { transition: background-color .3s,
 @media (max-width: 1180px) {
   :root { --gutter: 40px; }
   .nav-links { gap: 26px; }
-  .sec-head, .split { grid-template-columns: 1fr; gap: 32px; }
+  .sec-head, .split { grid-template-columns: minmax(0, 1fr); gap: 32px; }
   .grid-4 { grid-template-columns: repeat(2, 1fr); }
-  .foot-top { grid-template-columns: 1fr 1fr; }
+  .foot-top { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .foot-about { grid-column: 1 / -1; }
-  .cta-panel { grid-template-columns: 1fr; padding: 70px 48px; }
+  .cta-panel { grid-template-columns: minmax(0, 1fr); padding: 70px 48px; }
 }
 @media (max-width: 920px) {
   :root { --gutter: 20px; }
@@ -370,17 +371,32 @@ html.theme-switching, html.theme-switching * { transition: background-color .3s,
   .nav.menu-open .nav-links { display: flex; }
   .nav-links a { padding-block: 12px; }
   .menu-btn { display: inline-flex; }
+  .nav-links .menu-only:not(.menu-theme) { display: block; }
+  .nav-links .menu-theme { padding-block: 12px; text-align: left; font: inherit; color: inherit; border-top: 1px solid var(--border); margin-top: 6px; }
   .nav-cta .signin { display: none; }
   .nav-row { height: 80px; }
   .section { padding-block: 80px; }
-  .grid-2, .grid-3, .grid-4, .form-row { grid-template-columns: 1fr; }
+  .grid-2, .grid-3, .grid-4, .form-row { grid-template-columns: minmax(0, 1fr); }
   .page-head { padding: 50px 0 70px; }
   .card { padding: 30px; }
   .plan { padding: 34px; } .plan-badge { top: 34px; right: 34px; }
   .qa-item button { padding-left: 24px; font-size: 18px; } .qa-item .a { padding-inline: 24px; }
   .cta-panel { padding: 56px 28px; border-radius: 28px; }
   .footer { border-radius: 28px 28px 0 0; padding-top: 64px; }
-  .foot-top { grid-template-columns: 1fr; }
+  .foot-top { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 480px) {
+  /* logo, theme, Get started and the menu have to share 320px+ */
+  .nav-row { gap: 10px; }
+  .nav-cta { gap: 8px; }
+  .brand { font-size: 23px; gap: 9px; } .brand svg { width: 36px; height: 36px; }
+  .nav-cta .btn { height: 44px; padding-inline: 16px; font-size: 15px; }
+  .theme-btn { width: 40px; height: 40px; flex: none; }
+  .menu-btn { width: 42px; height: 42px; flex: none; }
+}
+@media (max-width: 380px) {
+  .nav-cta .theme-btn { display: none; }
+  .nav-links .menu-theme { display: block; }
 }
 
 /* ═══════════════ terminal component ═══════════════

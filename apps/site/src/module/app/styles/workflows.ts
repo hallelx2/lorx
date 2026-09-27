@@ -28,6 +28,6 @@ const css = String.raw`
   .imp .ta { min-height: 380px; font: 400 12.5px/1.65 var(--mono); white-space: pre; }
   .map { margin-top: 20px; }
   .map td:first-child code, .map td:nth-child(2) code { font-size: 12.5px; }
-  @media (max-width: 1100px) { .wf-grid, .imp { grid-template-columns: 1fr; } }
+  @media (max-width: 1100px) { .wf-grid, .imp { grid-template-columns: minmax(0, 1fr); } }
 `;
 export default css;

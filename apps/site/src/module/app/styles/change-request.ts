@@ -77,6 +77,6 @@ const css = String.raw`
   .commit-row .r { display: flex; gap: 10px; align-items: center; }
   .commit-row code { font-size: 12.5px; padding: 3px 8px; border-radius: 8px; box-shadow: inset 0 0 0 1px var(--line); }
   @media (max-width: 640px) { .cr-title h1 { font-size: 22px; } .cr-title > div { width: 100%; } .stackbar .muted:last-child { margin-left: 0; } .merge-acts .why { margin-left: 0; } }
-  @media (max-width: 980px) { .files-wrap { grid-template-columns: 1fr; } .ftl { display: none; } }
+  @media (max-width: 980px) { .files-wrap { grid-template-columns: minmax(0, 1fr); } .ftl { display: none; } }
 `;
 export default css;

@@ -35,6 +35,6 @@ const css = String.raw`
   .rv-grid > * { min-width: 0; }
   .dry { display: grid; gap: 8px; padding: 14px 20px; font-size: 13.5px; }
   .dry div { display: flex; gap: 10px; align-items: baseline; }
-  @media (max-width: 1100px) { .rv-grid { grid-template-columns: 1fr; } }
+  @media (max-width: 1100px) { .rv-grid { grid-template-columns: minmax(0, 1fr); } }
 `;
 export default css;

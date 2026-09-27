@@ -46,7 +46,7 @@ const css = String.raw`
   .reader ol { padding-left: 22px; display: grid; gap: 8px; }
   .helpful { margin-top: 32px; padding-top: 24px; border-top: 1px solid var(--border); display: flex; align-items: center; gap: 12px; flex-wrap: wrap; font-size: 15px; color: var(--muted); }
   @media (max-width: 1180px) { .cats { grid-template-columns: repeat(3, 1fr); } }
-  @media (max-width: 920px) { .cats { grid-template-columns: 1fr 1fr; } .articles { grid-template-columns: 1fr; } .help-band { grid-template-columns: 1fr; padding: 32px; } .reader-in { padding: 30px 24px; } .search kbd { display: none; } .search input { padding-right: 24px; } }
+  @media (max-width: 920px) { .cats { grid-template-columns: repeat(2, minmax(0, 1fr)); } .articles { grid-template-columns: minmax(0, 1fr); } .help-band { grid-template-columns: minmax(0, 1fr); padding: 32px; } .reader-in { padding: 30px 24px; } .search kbd { display: none; } .search input { padding-right: 24px; } }
 
 
   :root { --mono: 'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, monospace; --t-ok: oklch(0.82 0.14 158); --t-high: oklch(0.76 0.15 32); --t-low: oklch(0.8 0.1 235); --term: oklch(0.2 0.012 205); }

@@ -35,6 +35,6 @@ const css = String.raw`
   .tm .ic { width: 40px; height: 40px; border-radius: 12px; display: grid; place-items: center; background: var(--tint-2); font: 700 15px var(--font); }
   .tm b { display: block; font-size: 15px; font-weight: 600; }
   .tm small { display: block; font-size: 13px; color: var(--muted); }
-  @media (max-width: 980px) { .org-grid { grid-template-columns: 1fr; } .ppl { grid-template-columns: 1fr 1fr; } .spark { display: none; } }
+  @media (max-width: 980px) { .org-grid { grid-template-columns: minmax(0, 1fr); } .ppl { grid-template-columns: repeat(2, minmax(0, 1fr)); } .spark { display: none; } }
 `;
 export default css;

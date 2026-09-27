@@ -67,7 +67,7 @@ export function ReleasesView() {
           {"\n    "}
           <div className="modal-b">
             {"\n      "}
-            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "12px" } as React.CSSProperties}>
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: "12px" } as React.CSSProperties}>
               {"\n        "}
               <div className="field">
                 <label htmlFor="d-tag">

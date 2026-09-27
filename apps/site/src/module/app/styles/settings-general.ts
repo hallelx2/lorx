@@ -14,6 +14,6 @@ const css = String.raw`
   .vis label:has(input:checked) { box-shadow: inset 0 0 0 1.5px var(--fg); }
   .vis small { display: block; margin-top: 2px; font-size: 12.5px; color: var(--muted); }
   .vis input { accent-color: var(--fg); margin-top: 3px; }
-  @media (max-width: 640px) { .two, .vis { grid-template-columns: 1fr; } }
+  @media (max-width: 640px) { .two, .vis { grid-template-columns: minmax(0, 1fr); } }
 `;
 export default css;

@@ -38,6 +38,6 @@ const css = String.raw`
   .act svg { width: 16px; height: 16px; color: var(--muted); margin-top: 2px; }
   .act small { display: block; font-size: 13px; color: var(--muted); margin-top: 2px; }
   .act time { font-size: 12.5px; color: var(--muted); }
-  @media (max-width: 980px) { .pf { grid-template-columns: 1fr; } .me-card img { max-width: 120px; } .pins { grid-template-columns: 1fr; } .heat { grid-auto-columns: 1fr; } }
+  @media (max-width: 980px) { .pf { grid-template-columns: minmax(0, 1fr); } .me-card img { max-width: 120px; } .pins { grid-template-columns: minmax(0, 1fr); } .heat { grid-auto-columns: 1fr; } }
 `;
 export default css;

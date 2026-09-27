@@ -90,6 +90,8 @@ export function AppBar({ username }: { username?: string }) {
             Search or jump to<kbd>⌘K</kbd>
           </button>
           <div className="tools">
+            {/* Creating things and notifications are for a signed-in account; a visitor gets Sign in. */}
+            {username ? (<>
             <div className="dd">
               <button
                 className="btn btn-dark btn-sm new-btn"
@@ -200,6 +202,7 @@ export function AppBar({ username }: { username?: string }) {
                 </div>
               </div>
             </div>
+            </>) : null}
             <button
               className="icon-btn theme-btn"
               data-theme-btn=""

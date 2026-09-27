@@ -51,7 +51,7 @@
   .frow2 .ch { font: 500 12.5px var(--mono); white-space: nowrap; }
   .add { color: oklch(0.55 0.15 152); } html[data-theme="dark"] .add { color: oklch(0.75 0.15 152); }
   .stackrow { display: flex; align-items: flex-start; gap: 10px; }
-  @media (max-width: 1100px) { .cmp-grid { grid-template-columns: 1fr; } .refs .status { margin-left: 0; } }
+  @media (max-width: 1100px) { .cmp-grid { grid-template-columns: minmax(0, 1fr); } .refs .status { margin-left: 0; } }
 </style>
 </head>
 <body class="app" data-page="app" data-nav="crs" data-rtab="crs">

@@ -12,11 +12,12 @@ const css = String.raw`
   .nr-page h1 { font-size: 26px; font-weight: 650; letter-spacing: -0.02em; }
   .nr-page .l { margin-top: 6px; font-size: 15px; color: var(--muted); }
   .nr-page .box { margin-top: 24px; }
-  .nr-page form { display: grid; }
+  .nr-page form { display: grid; grid-template-columns: minmax(0, 1fr); }
+  .nr-page code { overflow-wrap: anywhere; }
   .nr-owner { display: grid; grid-template-columns: 180px minmax(0, 1fr); gap: 10px; align-items: end; }
   .nr-page .check input:disabled + span { opacity: .6; cursor: default; }
   .nr-page [data-err-form] { padding: 12px 14px; border-radius: 12px; background: color-mix(in srgb, var(--bad, #c33) 8%, var(--surface)); }
-  @media (max-width: 560px) { .nr-owner { grid-template-columns: 1fr; } }
+  @media (max-width: 560px) { .nr-owner { grid-template-columns: minmax(0, 1fr); } }
 `;
 
 export function NewRepoView({ username, gitOrigin }: { username: string; gitOrigin: string }) {

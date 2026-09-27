@@ -2,6 +2,7 @@
 // see), in the design's error layout (design-source/site/error.html) inside the app shell.
 import Link from "next/link";
 import css from "@/module/app/styles/error";
+import { AppPageBehaviors } from "@/module/app/behaviors/AppPageBehaviors";
 
 export default function NotFound() {
   return (
@@ -23,6 +24,8 @@ export default function NotFound() {
           </div>
         </section>
       </main>
+      {/* the shell's menus, theme and shortcuts only: the design's "error" script would fill in its sample page */}
+      <AppPageBehaviors page="not-found" body={{ nav: "" }} />
     </>
   );
 }
