@@ -30,7 +30,11 @@
   .avatars img { width: 60px; height: 60px; border-radius: 50%; border: 3px solid var(--surface); object-fit: cover; }
   .avatars img + img { margin-left: -16px; }
   .proof-band b { display: block; font-size: 44px; letter-spacing: -0.03em; line-height: 1; font-weight: 600; }
-  .proof-band span { font-size: 16px; color: var(--muted); }
+  .proof-band .pb-lead span { display: block; margin-top: 10px; font-size: 16px; color: var(--muted); }
+  .pb-facts { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; }
+  .pb-facts li { display: inline-flex; align-items: center; gap: 8px; height: 40px; padding: 0 16px; border-radius: 999px; background: var(--tint); font-size: 15px; font-weight: 600; white-space: nowrap; }
+  .pb-facts svg { width: 16px; height: 16px; color: var(--accent-text); flex: none; }
+  .proof-band > .btn { justify-self: end; }
   .principles .card { min-height: 300px; }
   .principles .n { font-size: 14px; font-weight: 700; color: var(--accent-text); letter-spacing: .06em; }
   .principles h3 { margin-top: 70px; }
@@ -57,7 +61,7 @@
   .tips h3 { font-size: 24px; }
   .tips ul { margin-top: 20px; display: grid; grid-template-columns: repeat(3, 1fr); gap: 24px; font-size: 16px; line-height: 1.6; color: color-mix(in oklch, var(--on-fill) 88%, var(--accent)); }
   .tips li { display: flex; gap: 10px; } .tips svg { width: 20px; height: 20px; flex: none; margin-top: 3px; color: var(--on-fill); }
-  @media (max-width: 920px) { .proof-band { grid-template-columns: minmax(0, 1fr); gap: 20px; padding: 30px; } .sec-list, .tips ul { grid-template-columns: minmax(0, 1fr); } .innov-visual { zoom: .8; } }
+  @media (max-width: 920px) { .proof-band { grid-template-columns: minmax(0, 1fr); gap: 20px; padding: 30px; } .pb-facts { justify-content: flex-start; } .proof-band > .btn { justify-self: start; } .sec-list, .tips ul { grid-template-columns: minmax(0, 1fr); } .innov-visual { zoom: .8; } }
 </style>
 <style>
   :root { --mono: 'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, monospace; --t-ok: oklch(0.82 0.14 158); --t-high: oklch(0.76 0.15 32); --t-low: oklch(0.8 0.1 235); --term: oklch(0.2 0.012 205); }
@@ -84,7 +88,12 @@
       <figcaption class="q-by">The Lorx mission</figcaption>
     </figure>
     <div class="proof-band reveal">
-      <div><b>Free to start</b><span>Unlimited repositories, public or private</span></div>
+      <div class="pb-lead"><b>Free to start</b><span>No card. Bring your GitHub work with you.</span></div>
+      <ul class="pb-facts">
+        <li><svg><use href="#i-bolt"/></svg>Runs only what changed</li>
+        <li><svg><use href="#i-check"/></svg>Skips what already passed</li>
+        <li><svg><use href="#i-repo"/></svg>On the git you know</li>
+      </ul>
       <a href="register.html" class="btn btn-accent">Get started free</a>
     </div>
   </section>

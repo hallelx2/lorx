@@ -2,7 +2,7 @@ import Link from "next/link";
 import { BrandMark } from "./BrandMark";
 
 const COLUMNS: [string, [string, string][]][] = [
-  ["Product", [["Git hosting", "/product#hosting"], ["CI", "/product#actions"], ["Change requests", "/product#requests"], ["bit", "/product#bit"], ["Move from GitHub", "/product#move"]]],
+  ["Product", [["Fast CI", "/product#actions"], ["Git hosting", "/product#hosting"], ["Change requests", "/product#requests"], ["bit", "/product#bit"], ["Move from GitHub", "/product#move"]]],
   ["Company", [["About", "/about"], ["Press kit", "/company#press"], ["Contact", "/company#contact"]]],
   ["Resources", [["Docs", "/docs"], ["Guides", "/docs#guides"], ["Security", "/about#security"], ["Pricing", "/pricing"]]],
   ["Get started", [["Install bit", "/#bit"], ["Sign in", "/register#signin"], ["Create an account", "/register"]]],
@@ -19,7 +19,7 @@ export function Footer() {
               <BrandMark />
               Lorx
             </Link>
-            <p>Your code, your reviews and your CI, together. Free for every repository.</p>
+            <p>Fast CI that only runs what changed, with your code and reviews right next to it. Free to start.</p>
             <Link href="/register" className="btn btn-accent btn-sm" style={{ marginTop: "24px" }}>
               Get started free
             </Link>

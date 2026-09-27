@@ -75,14 +75,39 @@ export function AboutView() {
           {"\n    "}
           <div className="proof-band reveal">
             {"\n      "}
-            <div>
+            <div className="pb-lead">
               <b>
                 {"Free to start"}
               </b>
               <span>
-                {"Unlimited repositories, public or private"}
+                {"No card. Bring your GitHub work with you."}
               </span>
             </div>
+            {"\n      "}
+            <ul className="pb-facts">
+              {"\n        "}
+              <li>
+                <svg>
+                  <use href="#i-bolt"></use>
+                </svg>
+                {"Runs only what changed"}
+              </li>
+              {"\n        "}
+              <li>
+                <svg>
+                  <use href="#i-check"></use>
+                </svg>
+                {"Skips what already passed"}
+              </li>
+              {"\n        "}
+              <li>
+                <svg>
+                  <use href="#i-repo"></use>
+                </svg>
+                {"On the git you know"}
+              </li>
+              {"\n      "}
+            </ul>
             {"\n      "}
             <Link href="/register" className="btn btn-accent">
               {"Get started free"}

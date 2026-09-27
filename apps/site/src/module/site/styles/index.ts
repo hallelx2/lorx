@@ -88,7 +88,10 @@ const css = String.raw`
   .t-received small { display: block; font-size: 13px; }
   .t-received b { font-size: 17px; font-weight: 500; }
   .t-eur { left: 225px; top: 430px; width: 200px; height: 200px; transform: rotate(-30deg); transform-origin: 0 0; padding: 20px; }
-  .wide { grid-column: span 2; height: 380px; }
+  /* every card in a row the same height: the wide one too */
+  .wide { grid-column: span 2; height: 530px; }
+  /* the tall wide card: tiles up top on the right, words at the bottom left, like its neighbour */
+  .wide .ccy-list { top: 120px; bottom: auto; }
   .ccy-list { position: absolute; right: 30px; bottom: 30px; left: 45%; display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; }
   .ccy-list div { display: flex; align-items: center; gap: 12px; padding: 14px 16px; border-radius: 18px; background: var(--surface); box-shadow: var(--shadow-sm); font-size: 15px; }
   .ccy-list img { width: 30px; height: 30px; }
@@ -189,12 +192,12 @@ const css = String.raw`
   .switch[aria-checked="false"] { background: var(--muted); } .switch[aria-checked="false"]::after { right: 21px; }
 
   @media (max-width: 1180px) {
-    .stage { zoom: .78; } .bento { grid-template-columns: repeat(2, minmax(0, 1fr)); } .wide { grid-column: span 2; }
+    .stage { zoom: .78; } .bento { grid-template-columns: repeat(2, minmax(0, 1fr)); } .wide { grid-column: span 2; order: 1; }
     .sec-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } .app-panel { grid-template-columns: minmax(0, 1fr); padding: 70px 48px 0; } .app-btns { margin-bottom: 20px; }
   }
   @media (max-width: 920px) {
-    .stage { zoom: .5; height: 640px; } .bento, .plans, .sec-grid { grid-template-columns: minmax(0, 1fr); } .wide { grid-column: auto; height: 520px; }
-    .ccy-list { left: 30px; bottom: 30px; } .feature .bottom { position: absolute; top: 32px; bottom: auto; max-width: 70%; }
+    .stage { zoom: .5; height: 640px; } .bento, .plans, .sec-grid { grid-template-columns: minmax(0, 1fr); } .wide { grid-column: auto; height: 530px; }
+    .ccy-list, .wide .ccy-list { left: 30px; top: auto; bottom: 30px; } .feature .bottom { position: absolute; top: 32px; bottom: auto; max-width: 70%; }
     .app-panel { padding: 56px 24px 0; border-radius: 28px; } .biz-badge { right: 10px; }
     .payout-rows div { grid-template-columns: 38px 1fr auto; } .payout-rows .st { grid-column: 2 / -1; justify-self: start; }
   }

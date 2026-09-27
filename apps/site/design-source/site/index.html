@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Lorx · Your code, your reviews and your CI, together</title>
-<meta name="description" content="Host your code on Lorx, review every change in one place, and run your CI before you push. Free for every repository." />
+<title>Lorx · Fast CI that only runs what changed</title>
+<meta name="description" content="Fast CI that runs only the jobs your change touches and skips every step that already passed, with your code and reviews alongside. Free to start." />
 <script>(function(){try{var q=new URLSearchParams(location.search).get("theme"),t=(q==="dark"||q==="light")?q:localStorage.getItem("lorx-theme");if(t!=="dark"&&t!=="light")t=matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light";document.documentElement.dataset.theme=t}catch(e){}})()</script>
 <meta name="color-scheme" content="light dark" />
 <link rel="stylesheet" href="css/lorx.css" />
@@ -97,7 +97,10 @@
   .t-received small { display: block; font-size: 13px; }
   .t-received b { font-size: 17px; font-weight: 500; }
   .t-eur { left: 225px; top: 430px; width: 200px; height: 200px; transform: rotate(-30deg); transform-origin: 0 0; padding: 20px; }
-  .wide { grid-column: span 2; height: 380px; }
+  /* every card in a row the same height: the wide one too */
+  .wide { grid-column: span 2; height: 530px; }
+  /* the tall wide card: tiles up top on the right, words at the bottom left, like its neighbour */
+  .wide .ccy-list { top: 120px; bottom: auto; }
   .ccy-list { position: absolute; right: 30px; bottom: 30px; left: 45%; display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; }
   .ccy-list div { display: flex; align-items: center; gap: 12px; padding: 14px 16px; border-radius: 18px; background: var(--surface); box-shadow: var(--shadow-sm); font-size: 15px; }
   .ccy-list img { width: 30px; height: 30px; }
@@ -198,12 +201,12 @@
   .switch[aria-checked="false"] { background: var(--muted); } .switch[aria-checked="false"]::after { right: 21px; }
 
   @media (max-width: 1180px) {
-    .stage { zoom: .78; } .bento { grid-template-columns: repeat(2, minmax(0, 1fr)); } .wide { grid-column: span 2; }
+    .stage { zoom: .78; } .bento { grid-template-columns: repeat(2, minmax(0, 1fr)); } .wide { grid-column: span 2; order: 1; }
     .sec-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } .app-panel { grid-template-columns: minmax(0, 1fr); padding: 70px 48px 0; } .app-btns { margin-bottom: 20px; }
   }
   @media (max-width: 920px) {
-    .stage { zoom: .5; height: 640px; } .bento, .plans, .sec-grid { grid-template-columns: minmax(0, 1fr); } .wide { grid-column: auto; height: 520px; }
-    .ccy-list { left: 30px; bottom: 30px; } .feature .bottom { position: absolute; top: 32px; bottom: auto; max-width: 70%; }
+    .stage { zoom: .5; height: 640px; } .bento, .plans, .sec-grid { grid-template-columns: minmax(0, 1fr); } .wide { grid-column: auto; height: 530px; }
+    .ccy-list, .wide .ccy-list { left: 30px; top: auto; bottom: 30px; } .feature .bottom { position: absolute; top: 32px; bottom: auto; max-width: 70%; }
     .app-panel { padding: 56px 24px 0; border-radius: 28px; } .biz-badge { right: 10px; }
     .payout-rows div { grid-template-columns: 38px 1fr auto; } .payout-rows .st { grid-column: 2 / -1; justify-self: start; }
   }
@@ -241,15 +244,15 @@
 
 <main id="main">
   <section class="hero container" data-od-id="hero">
-    <span class="tag"><i><svg width="12" height="12"><use href="#i-bolt"/></svg></i>New · Bring your GitHub pull requests with you</span>
-    <h1 class="display" data-od-id="hero-title">Your code, your reviews and your CI, together</h1>
-    <p class="lead">Lorx is the home for your repositories. Review every change in one place, and run your whole pipeline on your laptop before you push.</p>
+    <span class="tag"><i><svg width="12" height="12"><use href="#i-bolt"/></svg></i>Hosted runs on Lorx are coming · run it on your laptop today</span>
+    <h1 class="display" data-od-id="hero-title">Fast CI that only runs what changed</h1>
+    <p class="lead">Lorx plans every push into one graph, runs only the jobs your change touches, and skips every step that already passed. Your code and your reviews live right next to it.</p>
     <div class="hero-actions">
       <a href="register.html" class="btn btn-accent btn-lg" data-od-id="hero-cta">Get started free</a>
       <a href="#how" class="btn btn-ghost btn-lg">See how it works</a>
     </div>
     <div class="proof" data-od-id="hero-proof">
-      <div><b>Free for every repository</b><span>Public or private, as many as you like.</span></div>
+      <div><b>Free to start</b><span>No card. Bring your GitHub repositories and pull requests.</span></div>
     </div>
 
     <div class="stage" data-od-id="hero-stage" aria-label="Lorx app preview">
@@ -286,8 +289,8 @@
 
   <section class="section container" id="tools" data-od-id="tools">
     <div class="sec-head">
-      <div><span class="tag">Tools</span><h2 class="h2" data-od-id="tools-title">Everything your code needs, in one place</h2></div>
-      <div><p class="body">Hosting, change requests and CI are designed together, so they work together from your very first push.</p><a href="product.html" class="link" style="margin-top:18px">Explore the product <svg><use href="#i-arrow"/></svg></a></div>
+      <div><span class="tag">Tools</span><h2 class="h2" data-od-id="tools-title">Fast CI, with everything around it</h2></div>
+      <div><p class="body">CI, hosting and change requests are built together, so a push goes from code to green without anything in between.</p><a href="product.html" class="link" style="margin-top:18px">Explore the product <svg><use href="#i-arrow"/></svg></a></div>
     </div>
     <div class="bento">
       <a href="product.html#actions" class="feature dark reveal" data-od-id="feature-card-actions">
@@ -419,16 +422,16 @@
     <div class="container">
       <div class="sec-head">
         <div><span class="tag on-tint">Pricing</span><h2 class="h2" style="margin-top:20px">Start free</h2></div>
-        <div><p class="body">Everything you need to host and ship your code is free. Pro, for teams that ship every day, is on its way.</p><a href="pricing.html" class="link" style="margin-top:18px">See the plans <svg><use href="#i-arrow"/></svg></a></div>
+        <div><p class="body">Start free, no card. When hosted runs open, every plan gets CI minutes each month, and Pro gets more. The numbers come out before anyone pays.</p><a href="pricing.html" class="link" style="margin-top:18px">See the plans <svg><use href="#i-arrow"/></svg></a></div>
       </div>
       <div class="plans">
         <div class="plan dark reveal" data-od-id="plan-card-free"><svg class="rings" aria-hidden="true" viewBox="0 0 400 400"><use href="#i-rings"/></svg>
-          <h3>Free</h3><p class="for">For you and your side projects</p><p class="price">Free<small> · forever</small></p>
-          <ul><li><svg><use href="#i-check"/></svg>Unlimited public and private repositories</li><li><svg><use href="#i-check"/></svg>Change requests and reviews</li><li><svg><use href="#i-check"/></svg>The bit command line</li></ul>
+          <h3>Free</h3><p class="for">To start, and for side projects</p><p class="price">Free<small> · to start</small></p>
+          <ul><li><svg><use href="#i-check"/></svg>Fast CI on your own machine with bit</li><li><svg><use href="#i-check"/></svg>Public and private repositories</li><li><svg><use href="#i-check"/></svg>Change requests and reviews</li></ul>
           <a href="register.html" class="btn btn-on-dark">Get started free</a></div>
         <div class="plan violet reveal" data-od-id="plan-card-pro"><svg class="rings" aria-hidden="true" viewBox="0 0 400 400"><use href="#i-rings"/></svg><span class="plan-badge">Coming soon</span>
           <h3>Pro</h3><p class="for">For teams that ship every day</p><p class="price">Soon</p>
-          <ul><li><svg><use href="#i-check"/></svg>Everything in Free</li><li><svg><use href="#i-check"/></svg>CI that runs on Lorx</li><li><svg><use href="#i-check"/></svg>Priority support</li></ul>
+          <ul><li><svg><use href="#i-check"/></svg>Everything in Free</li><li><svg><use href="#i-check"/></svg>More CI minutes on Lorx</li><li><svg><use href="#i-check"/></svg>Priority support</li></ul>
           <a href="pricing.html" class="btn btn-on-dark">See what's in Pro</a></div>
       </div>
     </div>
