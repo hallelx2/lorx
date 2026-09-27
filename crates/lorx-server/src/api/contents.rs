@@ -98,11 +98,38 @@ fn check_path(path: &str) -> ApiResult<()> {
         if segment == "." || segment == ".." {
             return bad("A path can't contain . or .. parts.");
         }
-        if segment.eq_ignore_ascii_case(".git") {
-            return bad("Files under .git belong to git itself.");
+        if segment.contains(':') || segment.contains('\\') {
+            return bad("A path can't contain : or \\.");
+        }
+        if git_reserved(segment) {
+            return bad(
+                "That name is reserved by git (.git, .gitmodules, or a name some systems read as one).",
+            );
         }
     }
     Ok(())
+}
+
+/// Whether a path part is one git keeps for itself on some system: `.git` or `.gitmodules`
+/// however it is spelled (macOS ignores some invisible characters in names, Windows trailing
+/// dots and spaces, case everywhere) or a Windows short name for one (`GIT~1`). Git refuses these
+/// in pushes; this API writes trees itself, so it refuses them too.
+fn git_reserved(segment: &str) -> bool {
+    // Code points HFS+ ignores in names (git's is_hfs_dotgit).
+    let ignorable = |c: char| matches!(c, '\u{200c}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{206a}'..='\u{206f}' | '\u{feff}');
+    let plain: String = segment.chars().filter(|c| !ignorable(*c)).collect();
+    let trimmed = plain.trim_end_matches(['.', ' ']).to_ascii_lowercase();
+    if trimmed == ".git" || trimmed == ".gitmodules" {
+        return true;
+    }
+    // 8.3 short names: git~1 for .git, gi7eba~1 for .gitmodules (git's is_ntfs_dotgit).
+    let short = |prefix: &str| {
+        trimmed
+            .strip_prefix(prefix)
+            .and_then(|rest| rest.strip_prefix('~'))
+            .is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))
+    };
+    short("git") || short("gi7eba")
 }
 
 /// The repository, if the principal may write its code.
@@ -199,6 +226,20 @@ async fn commit_and_move(
     let tree = git::replace_in_tree(&dir, &state.data.tmp(), &base_tree, entries)
         .await
         .map_err(ApiError::internal)?;
+    // git drops a path it won't take without failing: check the tree holds what was asked, so
+    // a refusal is never mistaken for "unchanged" or committed as an empty tree.
+    for (path, mode, oid) in entries {
+        let got = git::entry_at(&dir, &tree, path)
+            .await
+            .map_err(ApiError::internal)?;
+        let wanted = if mode == "0" { None } else { Some(oid) };
+        if got.as_ref().map(|e| &e.oid) != wanted {
+            return Err(ApiError::field(
+                "path",
+                &format!("git won't store a file at {path}: choose another name."),
+            ));
+        }
+    }
     if tip.is_some() && tree == base_tree {
         return Err(conflict(
             "unchanged",
@@ -313,6 +354,12 @@ pub async fn put(
     let blob = git::write_blob(&dir, &bytes)
         .await
         .map_err(ApiError::internal)?;
+    if existing.as_ref().is_some_and(|e| e.mode == "120000") {
+        return Err(ApiError::field(
+            "path",
+            &format!("{} is a symbolic link: change it with git.", req.path),
+        ));
+    }
     // An edit keeps the file's mode (executable, say); a new file is a plain one.
     let mode = existing
         .as_ref()
@@ -475,5 +522,34 @@ mod tests {
             assert!(check_path(bad).is_err(), "{bad:?}");
         }
         assert!(check_path(&"a".repeat(5000)).is_err());
+    }
+
+    #[test]
+    fn names_some_system_reads_as_git_are_refused() {
+        for bad in [
+            ".git\u{200c}/hooks/post-checkout",
+            "x/.gi\u{feff}t/config",
+            "GIT~1/config",
+            "git~12",
+            ".git./x",
+            ".git /y",
+            ".GITMODULES",
+            ".gitmodules.",
+            "GI7EBA~1",
+            "a:b",
+            "a\\b",
+        ] {
+            assert!(check_path(bad).is_err(), "{bad:?}");
+        }
+        for ok in [
+            ".github/workflows/ci.yml",
+            ".gitignore",
+            ".gitattributes",
+            "git~x",
+            "legit~1",
+            "digit",
+        ] {
+            assert!(check_path(ok).is_ok(), "{ok:?}");
+        }
     }
 }

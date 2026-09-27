@@ -3511,7 +3511,7 @@ export interface components {
             /** @description The README's text; absent when it can't be shown (see `unshown`). */
             text?: string | null;
             /**
-             * @description Why the text is absent: `too_large` or `binary`. The README is still there, and a page
+             * @description Why the text is absent: `too_large`, `binary` or `symlink`. The README is still there, and a page
              *     links to it rather than saying there is none.
              */
             unshown?: string | null;

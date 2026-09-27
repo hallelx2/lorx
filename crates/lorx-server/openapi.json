@@ -8841,7 +8841,7 @@
               "string",
               "null"
             ],
-            "description": "Why the text is absent: `too_large` or `binary`. The README is still there, and a page\nlinks to it rather than saying there is none."
+            "description": "Why the text is absent: `too_large`, `binary` or `symlink`. The README is still there, and a page\nlinks to it rather than saying there is none."
           }
         }
       },

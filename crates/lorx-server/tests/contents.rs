@@ -283,3 +283,82 @@ async fn a_readme_that_cannot_be_shown_is_still_named() {
     assert_eq!(tree["readme"]["text"], Value::Null);
     assert_eq!(tree["readme"]["unshown"], "binary");
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn names_git_keeps_for_itself_are_refused_and_nothing_is_written() {
+    require_git();
+    let server = TestServer::start().await;
+    let anna = server.sign_up("anna").await;
+    // An empty repository too: a refused first write must not commit an empty tree.
+    repo(&anna, "fresh", false).await;
+    for path in [
+        ".git\u{200c}/hooks/post-checkout",
+        "GIT~1/config",
+        ".git./x",
+        ".git /y",
+        ".gitmodules",
+    ] {
+        let (s, _) = put(&anna, "fresh", json!({ "path": path, "content": "x" })).await;
+        assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{path:?}");
+    }
+    let r: Value = anna
+        .get("/api/v1/repos/anna/fresh")
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(r["empty"], true, "nothing was committed");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn links_are_not_turned_into_files_and_a_linked_readme_is_named() {
+    require_git();
+    let server = TestServer::start().await;
+    let anna = server.sign_up("anna").await;
+    repo(&anna, "app", false).await;
+    let res = anna
+        .post("/api/v1/user/tokens", json!({ "name": "git", "expires_in_days": 7, "repo_scope": "all_mine", "permissions": { "code": "write" } }))
+        .await;
+    let secret = res.json::<Value>().await.unwrap()["secret"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let url = server
+        .base_url()
+        .replacen("http://", &format!("http://x-token:{secret}@"), 1)
+        + "/anna/app.git";
+    let work = Git::new(server.scratch());
+    work.run(&["init", "-q", "-b", "main", "work"]);
+    let work = Git::new(server.scratch().join("work"));
+    std::fs::write(work.dir().join("docs.md"), "# docs\n").unwrap();
+    std::os::unix::fs::symlink("docs.md", work.dir().join("README.md")).unwrap();
+    work.run(&["add", "-A"]);
+    work.run(&[
+        "-c",
+        "user.name=anna",
+        "-c",
+        "user.email=anna@lorx.test",
+        "commit",
+        "-qm",
+        "link",
+    ]);
+    work.run(&["push", "-q", &url, "main"]);
+
+    let tree: Value = anna
+        .get("/api/v1/repos/anna/app/tree")
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(tree["readme"]["path"], "README.md");
+    assert_eq!(tree["readme"]["unshown"], "symlink");
+
+    let b = blob(&anna, "app", "README.md").await;
+    let (s, e) = put(
+        &anna,
+        "app",
+        json!({ "path": "README.md", "content": "# now a file\n", "sha": b["sha"] }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{e}");
+}

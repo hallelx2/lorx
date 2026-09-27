@@ -132,7 +132,7 @@ export function TreeView({ repo, gitRef, path, tree, lastCommit, stats, communit
         </div>
       </section>
 
-      {readmeHtml && tree.readme ? (
+      {readmeHtml !== undefined && tree.readme ? (
         <section className="box" data-od-id="readme" data-readme="" id="readme" style={{ marginTop: "20px" }}>
           <div className="readme-h">
             <Icon id="i-doc" />
@@ -148,7 +148,11 @@ export function TreeView({ repo, gitRef, path, tree, lastCommit, stats, communit
             <Link href={blobPath(o, repo.name, gitRef, tree.readme.path)}>{tree.readme.path.split("/").pop()}</Link>
           </div>
           <p style={{ padding: "22px 20px", fontSize: "14px", color: "var(--muted)" }}>
-            {tree.readme.unshown === "too_large" ? "This README is too large to show here. " : "This README can't be shown here. "}
+            {tree.readme.unshown === "too_large"
+              ? "This README is too large to show here. "
+              : tree.readme.unshown === "symlink"
+                ? "This README is a link to another file. "
+                : "This README can't be shown here. "}
             <Link href={blobPath(o, repo.name, gitRef, tree.readme.path)}>Open the file</Link>
             {" to read it."}
           </p>
