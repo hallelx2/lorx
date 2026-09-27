@@ -17,4 +17,5 @@ export const commitPath = (owner: string, repo: string, sha: string) => `${repoP
 export const branchesPath = (owner: string, repo: string) => `${repoPath(owner, repo)}/branches`;
 export const comparePath = (owner: string, repo: string, base: string, head: string) => `${repoPath(owner, repo)}/compare/${refPath(base)}...${refPath(head)}`;
 export const crsPath = (owner: string, repo: string) => `${repoPath(owner, repo)}/crs`;
+export const repoRulesPath = (owner: string, repo: string) => `${repoPath(owner, repo)}/settings/rules`;
 export const crPath = (owner: string, repo: string, n: number | string) => `${repoPath(owner, repo)}/cr/${seg(String(n))}`;

@@ -4,7 +4,7 @@ import type { Repo } from "../data.server";
 import css from "../styles";
 import { CodeRepoHeader } from "./CodeRepoHeader";
 
-type Props = { repo: Repo; tab?: "code" | "crs"; extraCss?: string; children: React.ReactNode };
+type Props = { repo: Repo; tab?: "code" | "crs" | "settings"; extraCss?: string; children: React.ReactNode };
 
 /**
  * One repository page: the design's repo styles plus ours, the live header, and <main id="main">.
