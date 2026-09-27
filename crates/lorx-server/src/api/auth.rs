@@ -684,7 +684,7 @@ pub async fn verify_email(
         }
         Err(e) => return Err(e.into()),
     };
-    // The account now exists (and a cloud sign-up is on the waitlist). If starting the session
+    // The account now exists (and a Pro sign-up is on the Pro waitlist). If starting the session
     // fails, say so plainly: the code is used up, and the way on is to sign in.
     let [session, known] = start_session(&state, &ctx, &user, SignInMethod::EmailCode, false).await.map_err(|e| {
         tracing::error!(error = ?e, user = %user.id, "account created but the session could not start");

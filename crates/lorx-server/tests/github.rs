@@ -154,6 +154,7 @@ async fn a_new_person_signs_up_with_github_and_signs_in_without_a_password() {
     assert_eq!(me["email"], "octo@example.com");
     assert_eq!(me["has_password"], false);
     assert_eq!(me["identities"], json!(["github"]));
+    assert_eq!(me["plan"], "free", "a GitHub sign-up starts on Free too");
     // The link works once.
     assert_eq!(complete(&server, &b, &token, "octo2").await.status(), 400);
 

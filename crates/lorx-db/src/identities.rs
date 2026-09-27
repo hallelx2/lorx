@@ -369,7 +369,7 @@ impl Store {
             name: Set(name.to_owned()),
             kind: Set("personal".into()),
             pending_team_name: Set(None),
-            plan: Set("self".into()),
+            plan: Set("free".into()),
             security_stamp: Set(crate::accounts::new_stamp()),
             created_at: Set(now),
             verified_at: Set(Some(now)),

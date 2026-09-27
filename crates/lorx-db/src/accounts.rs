@@ -285,7 +285,7 @@ impl Store {
     }
 
     /// Turns a proven sign-up into an account, atomically: the pending row is consumed and the
-    /// verified user, email and password are created (and, for the cloud plan, the waitlist
+    /// verified user, email and password are created (and, for a Pro sign-up, the Pro waitlist
     /// joined), or nothing happens. Fails with [`Error::UsernameTaken`] / [`Error::EmailTaken`]
     /// when someone else verified first, and [`Error::PendingGone`] when this sign-up was already
     /// used or can never complete.
