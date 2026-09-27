@@ -3,7 +3,7 @@ import Link from "next/link";
 import css from "../styles/index";
 import { PageBehaviors } from "../behaviors/PageBehaviors";
 
-export const homeMeta = { title: "Lorx · The code forge that reviews before you push", description: "Lorx is a code forge built on plain git, with a native actions engine, an automatic review engine and bit, a Rust CLI." };
+export const homeMeta = { title: "Lorx · Your code, your reviews and your CI, together", description: "Host your code on Lorx, review every change in one place, and run your CI before you push. Free for every repository." };
 
 export function HomeView() {
   return (
@@ -28,15 +28,15 @@ export function HomeView() {
                 <use href="#i-bolt"></use>
               </svg>
             </i>
-            {"New · Jobs that start in under a second"}
+            {"New · Bring your GitHub pull requests with you"}
           </span>
           {"\n    "}
           <h1 className="display" data-od-id="hero-title">
-            {"The code forge that reviews before you push"}
+            {"Your code, your reviews and your CI, together"}
           </h1>
           {"\n    "}
           <p className="lead">
-            {"Host your code on plain git, run CI with a native actions engine, and get an automatic review on every change — from the web or from bit, our Rust CLI."}
+            {"Lorx is the home for your repositories. Review every change in one place, and run your whole pipeline on your laptop before you push."}
           </p>
           {"\n    "}
           <div className="hero-actions">
@@ -53,19 +53,12 @@ export function HomeView() {
           {"\n    "}
           <div className="proof" data-od-id="hero-proof">
             {"\n      "}
-            <div className="avatars">
-              <img src="/assets/people/women-44.jpg" width="128" height="128" alt="" />
-              <img src="/assets/people/women-65.jpg" width="128" height="128" alt="" />
-              <img src="/assets/people/men-11.jpg" width="128" height="128" alt="" />
-              <img src="/assets/people/men-46.jpg" width="128" height="128" alt="" />
-            </div>
-            {"\n      "}
             <div>
               <b>
-                {"Open source · Apache-2.0"}
+                {"Free for every repository"}
               </b>
               <span>
-                {"Self-host it, or use Lorx Cloud."}
+                {"Public or private, as many as you like."}
               </span>
             </div>
             {"\n    "}
@@ -192,11 +185,11 @@ export function HomeView() {
                     </svg>
                   </span>
                   <span className="pan">
-                    {"lorx / lorx"}
+                    {"acme / shop"}
                   </span>
                   <div className="row">
                     <span>
-                      {"Rust · Apache-2.0"}
+                      {"Rust"}
                     </span>
                     <span className="num">
                       {"main"}
@@ -213,7 +206,7 @@ export function HomeView() {
                       {"CR #42"}
                     </b>
                     <span>
-                      {"anna · feat/dag"}
+                      {"anna · feat/checkout"}
                     </span>
                   </span>
                   <span className="amt num">
@@ -251,16 +244,16 @@ export function HomeView() {
                 <img src="/assets/people/men-75.jpg" width="128" height="128" alt="" />
                 <span className="who">
                   <b>
-                    {"lorx review"}
+                    {"abrar"}
                   </b>
                   <span>
-                    {"2 findings · lease.rs"}
+                    {"Changes requested · CR #41"}
                   </span>
                 </span>
                 <span className="amt">
                   {"2"}
                   <span className="down">
-                    {"1 high"}
+                    {"threads"}
                   </span>
                 </span>
               </div>
@@ -346,13 +339,13 @@ export function HomeView() {
                 {"Tools"}
               </span>
               <h2 className="h2" data-od-id="tools-title">
-                {"Everything Your Code Needs, Built In"}
+                {"Everything your code needs, in one place"}
               </h2>
             </div>
             {"\n      "}
             <div>
               <p className="body">
-                {"Hosting, CI, code review and the CLI come from one team and one codebase, so they work together from the first push."}
+                {"Hosting, change requests and CI are designed together, so they work together from your very first push."}
               </p>
               <Link href="/product" className="link" style={{ marginTop: "18px" } as React.CSSProperties}>
                 {"Explore the product "}
@@ -374,9 +367,9 @@ export function HomeView() {
                 </svg>
               </span>
               <h3>
-                {"Actions"}
+                {"CI"}
                 <br />
-                {"Engine"}
+                {"Built In"}
               </h3>
               {"\n        "}
               <div className="tilt t-transfer">
@@ -399,17 +392,17 @@ export function HomeView() {
                 </svg>
               </span>
               <h3>
-                {"Automatic"}
+                {"Code"}
                 <br />
-                {"Code Review"}
+                {"Review"}
               </h3>
               {"\n        "}
               <div className="tilt t-profit">
                 <p className="lbl">
-                  {"Review findings"}
+                  {"Review threads"}
                 </p>
                 {"\n          "}
-                <svg className="gauge" viewBox="0 0 150 84" aria-label="70 percent of findings resolved, 30 percent open">
+                <svg className="gauge" viewBox="0 0 150 84" aria-label="70 percent of threads resolved, 30 percent open">
                   <path d="M16 76a59 59 0 0 1 96-46" fill="none" stroke="var(--accent)" strokeWidth="22" strokeLinecap="round"></path>
                   <path d="M124 44a59 59 0 0 1 10 30" fill="none" stroke="var(--accent-soft)" strokeWidth="22" strokeLinecap="round"></path>
                 </svg>
@@ -432,9 +425,9 @@ export function HomeView() {
               {"\n        "}
               <div className="pill-balance num">
                 <small>
-                  {"Checks passed"}
+                  {"Approved"}
                 </small>
-                {"5 of 5"}
+                {"2 reviews"}
               </div>
               {"\n      "}
             </Link>
@@ -459,7 +452,7 @@ export function HomeView() {
                       <use href="#i-branch"></use>
                     </svg>
                   </span>
-                  {"feat/dag "}
+                  {"feat/checkout "}
                   <svg>
                     <use href="#i-chev"></use>
                   </svg>
@@ -510,7 +503,7 @@ export function HomeView() {
                   {"Git hosting that's just git"}
                 </h3>
                 <p>
-                  {"Every repository is a real git repository. Clone it however you like, and bring your history over with one push."}
+                  {"Every repository is real git. Keep the tools you love, and bring your history over in one step."}
                 </p>
               </div>
               {"\n        "}
@@ -562,7 +555,7 @@ export function HomeView() {
               {"\n      "}
             </Link>
             {"\n      "}
-            <Link href="/product#runners" className="feature dark reveal" data-od-id="feature-card-runners">
+            <Link href="/product#move" className="feature dark reveal" data-od-id="feature-card-move">
               {"\n        "}
               <span className="f-ico">
                 <svg>
@@ -572,10 +565,10 @@ export function HomeView() {
               {"\n        "}
               <div className="bottom" style={{ maxWidth: "80%" } as React.CSSProperties}>
                 <h3 className="h3">
-                  {"Runners on any machine"}
+                  {"Move from GitHub in minutes"}
                 </h3>
                 <p style={{ color: "var(--on-dark-2)" } as React.CSSProperties}>
-                  {"Warm microVMs start jobs in under a second. Attach your own machines to any Lorx, even the cloud."}
+                  {"Your code with its full history, and your pull requests with every comment and review."}
                 </p>
               </div>
               {"\n        "}
@@ -583,19 +576,19 @@ export function HomeView() {
                 <div className="bank-card c-teal">
                   <span className="chip"></span>
                   <span className="num">
-                    {"gpu · self-hosted"}
+                    {"reviews · comments"}
                   </span>
                 </div>
                 <div className="bank-card c-indigo">
                   <span className="chip"></span>
                   <span className="num">
-                    {"macos · arm64"}
+                    {"pull requests"}
                   </span>
                 </div>
                 <div className="bank-card c-violet">
                   <span className="chip"></span>
                   <span className="num">
-                    {"linux · x86_64"}
+                    {"code · history"}
                   </span>
                 </div>
               </div>
@@ -621,7 +614,7 @@ export function HomeView() {
               </h2>
               {"\n        "}
               <p className="body" style={{ marginTop: "20px", maxWidth: "48ch" } as React.CSSProperties}>
-                {"One push starts CI and an automatic review at the same time, so feedback arrives before your teammates even open the change."}
+                {"Push, propose, merge. Your code, the conversation about it and your CI stay together the whole way."}
               </p>
               {"\n        "}
               <div className="steps" data-accordion="always" data-od-id="how-steps">
@@ -634,7 +627,7 @@ export function HomeView() {
                     {"Push your code"}
                   </button>
                   <p>
-                    {"Add Lorx as your git remote and push. Any git client works, and nothing about your repository changes."}
+                    {"Add Lorx as a remote and push. Every git tool you use keeps working, and nothing about your repository changes."}
                   </p>
                 </div>
                 {"\n          "}
@@ -646,11 +639,7 @@ export function HomeView() {
                     {"Open a change request"}
                   </button>
                   <p>
-                    {"The jobs in "}
-                    <code>
-                      {".lorx/ci.yml"}
-                    </code>
-                    {" that your change affects run automatically, and the review engine leaves inline comments with a severity on each one."}
+                    {"Propose your change and get feedback line by line. Run your CI with bit first, so it's green before anyone looks."}
                   </p>
                 </div>
                 {"\n          "}
@@ -659,10 +648,10 @@ export function HomeView() {
                     <span className="n">
                       {"3"}
                     </span>
-                    {"Merge with confidence"}
+                    {"Merge"}
                   </button>
                   <p>
-                    {"Resolve the findings, watch the checks turn green, and merge. Branch protection enforces both."}
+                    {"Approve and merge, or let it merge itself once it's ready. Protected branches make sure every change to main was reviewed."}
                   </p>
                 </div>
                 {"\n        "}
@@ -687,10 +676,10 @@ export function HomeView() {
                     {"bit status"}
                   </button>
                   <button role="tab" aria-selected="false" data-scene="1">
-                    {"bit run ci"}
+                    {"bit run"}
                   </button>
                   <button role="tab" aria-selected="false" data-scene="2">
-                    {"bit review"}
+                    {"bit import"}
                   </button>
                   <button role="tab" aria-selected="false" data-scene="3">
                     {"bit cr create"}
@@ -733,7 +722,7 @@ export function HomeView() {
                 </div>
                 <div>
                   <dt>
-                    {"Runs CI and review"}
+                    {"Runs your CI"}
                   </dt>
                   <dd>
                     {"Before you push"}
@@ -772,12 +761,12 @@ export function HomeView() {
                   {"Security"}
                 </span>
                 <h2 className="h2" style={{ marginTop: "20px" } as React.CSSProperties}>
-                  {"Your code, protected at every step"}
+                  {"Your code, protected"}
                 </h2>
               </div>
               {"\n        "}
               <p className="body">
-                {"Every job runs in its own sandbox, every push lands on three replicas, and nothing reaches your main branch without the checks you require."}
+                {"You decide who can change what, and nothing sensitive happens on your account without you knowing."}
               </p>
               {"\n      "}
             </div>
@@ -787,14 +776,14 @@ export function HomeView() {
               <div className="sec-item reveal">
                 <span className="ico">
                   <svg>
-                    <use href="#i-sandbox"></use>
+                    <use href="#i-shield"></use>
                   </svg>
                 </span>
                 <h3>
-                  {"Sandboxed runners"}
+                  {"Protected branches"}
                 </h3>
                 <p>
-                  {"Containers for your own branches. Firecracker microVMs for untrusted changes from forks."}
+                  {"Keep direct pushes, force pushes and deletions off the branches that matter."}
                 </p>
               </div>
               {"\n        "}
@@ -805,38 +794,38 @@ export function HomeView() {
                   </svg>
                 </span>
                 <h3>
-                  {"Scoped secrets"}
+                  {"Scoped access tokens"}
                 </h3>
                 <p>
-                  {"Secrets are masked in logs and never exposed to runs from forks."}
+                  {"Give every tool its own token, limited to the repositories and access it needs."}
                 </p>
               </div>
               {"\n        "}
               <div className="sec-item reveal">
                 <span className="ico">
                   <svg>
-                    <use href="#i-cloud"></use>
+                    <use href="#i-lock"></use>
                   </svg>
                 </span>
                 <h3>
-                  {"Replicated storage"}
+                  {"Confirm what matters"}
                 </h3>
                 <p>
-                  {"Every push is written to three replicas and acknowledged on quorum."}
+                  {"Adding a key or a token asks for your password again, so a borrowed session can't."}
                 </p>
               </div>
               {"\n        "}
               <div className="sec-item reveal">
                 <span className="ico">
                   <svg>
-                    <use href="#i-shield"></use>
+                    <use href="#i-eye"></use>
                   </svg>
                 </span>
                 <h3>
-                  {"Branch protection"}
+                  {"A log of every sign-in"}
                 </h3>
                 <p>
-                  {"Require passing CI and a clean review before anything merges."}
+                  {"See every sign-in and security change on your account, and where it came from."}
                 </p>
               </div>
               {"\n      "}
@@ -863,7 +852,7 @@ export function HomeView() {
                 <svg width="18" height="18">
                   <use href="#i-users"></use>
                 </svg>
-                {"Team of 12 · 3 code owners"}
+                {"Reviewing together"}
               </span>
               {"\n        "}
               <div className="payout">
@@ -875,7 +864,7 @@ export function HomeView() {
                     </b>
                     <br />
                     <span>
-                      {"lorx/lorx · this week"}
+                      {"acme/shop · this week"}
                     </span>
                   </div>
                   <span className="select-pill">
@@ -891,7 +880,7 @@ export function HomeView() {
                   <div>
                     <img src="/assets/people/men-32.jpg" width="128" height="128" alt="" />
                     <span>
-                      {"bit: add cr create"}
+                      {"checkout: save the cart"}
                       <small>
                         {"hallelx2 · CR #44"}
                       </small>
@@ -907,7 +896,7 @@ export function HomeView() {
                   <div>
                     <img src="/assets/people/women-68.jpg" width="128" height="128" alt="" />
                     <span>
-                      {"actions: plan job graph"}
+                      {"search: faster results"}
                       <small>
                         {"anna · CR #42"}
                       </small>
@@ -923,7 +912,7 @@ export function HomeView() {
                   <div>
                     <img src="/assets/people/men-75.jpg" width="128" height="128" alt="" />
                     <span>
-                      {"runner: renew leases"}
+                      {"emails: order receipts"}
                       <small>
                         {"abrar · CR #41"}
                       </small>
@@ -939,7 +928,7 @@ export function HomeView() {
                   <div>
                     <img src="/assets/people/women-21.jpg" width="128" height="128" alt="" />
                     <span>
-                      {"docs: architecture"}
+                      {"docs: getting started"}
                       <small>
                         {"aliva · CR #40"}
                       </small>
@@ -970,15 +959,15 @@ export function HomeView() {
             <div>
               {"\n        "}
               <span className="tag">
-                {"Lorx for Teams"}
+                {"Change requests"}
               </span>
               {"\n        "}
               <h2 className="h2" style={{ marginTop: "20px" } as React.CSSProperties}>
-                {"Built for teams that ship every day"}
+                {"Reviews that keep work moving"}
               </h2>
               {"\n        "}
               <p className="body" style={{ marginTop: "20px", maxWidth: "46ch" } as React.CSSProperties}>
-                {"Code owners, required checks and a shared review queue keep a busy repository moving without anything slipping through."}
+                {"Every change waiting on you, with the conversation, the diff and the history side by side."}
               </p>
               {"\n        "}
               <ul className="ticks">
@@ -988,7 +977,7 @@ export function HomeView() {
                     <use href="#i-check"></use>
                   </svg>
                   <span>
-                    {"Branch protection with required checks"}
+                    {"Comment on any line, and resolve threads as you go"}
                   </span>
                 </li>
                 {"\n          "}
@@ -997,7 +986,7 @@ export function HomeView() {
                     <use href="#i-check"></use>
                   </svg>
                   <span>
-                    {"Code owners and multi-step approvals"}
+                    {"Approve, or ask for changes"}
                   </span>
                 </li>
                 {"\n          "}
@@ -1006,7 +995,7 @@ export function HomeView() {
                     <use href="#i-check"></use>
                   </svg>
                   <span>
-                    {"Self-hosted runners with labels"}
+                    {"Fix merge conflicts right in your browser"}
                   </span>
                 </li>
                 {"\n          "}
@@ -1015,22 +1004,95 @@ export function HomeView() {
                     <use href="#i-check"></use>
                   </svg>
                   <span>
-                    {"Lorx Projects: issues that move themselves on push, review and merge"}
+                    {"Merge automatically once it's ready, and revert a merge with a click"}
                   </span>
                 </li>
                 {"\n        "}
               </ul>
               {"\n        "}
               <div style={{ marginTop: "36px", display: "flex", gap: "14px", flexWrap: "wrap" } as React.CSSProperties}>
-                <Link href="/product#teams" className="btn btn-dark">
-                  {"Explore Teams"}
+                <Link href="/register" className="btn btn-dark">
+                  {"Get started free"}
                 </Link>
-                <Link href="/company#contact" className="btn btn-ghost">
-                  {"Talk to us"}
+                <Link href="/product#requests" className="btn btn-ghost">
+                  {"See change requests"}
                 </Link>
               </div>
               {"\n      "}
             </div>
+            {"\n    "}
+          </div>
+          {"\n  "}
+        </section>
+        {"\n\n  "}
+        <section className="section container" id="next" data-od-id="coming-soon">
+          {"\n    "}
+          <div className="split">
+            {"\n      "}
+            <div>
+              {"\n        "}
+              <span className="tag">
+                {"Coming soon"}
+              </span>
+              {"\n        "}
+              <h2 className="h2" style={{ marginTop: "20px" } as React.CSSProperties}>
+                {"What's next on Lorx"}
+              </h2>
+              {"\n        "}
+              <p className="body" style={{ marginTop: "20px", maxWidth: "46ch" } as React.CSSProperties}>
+                {"Lorx ships new features every week. Here's what's on its way."}
+              </p>
+              {"\n      "}
+            </div>
+            {"\n      "}
+            <ul className="ticks" style={{ alignSelf: "center" } as React.CSSProperties}>
+              {"\n        "}
+              <li>
+                <svg>
+                  <use href="#i-check"></use>
+                </svg>
+                <span>
+                  {"CI that runs on Lorx for every push"}
+                </span>
+              </li>
+              {"\n        "}
+              <li>
+                <svg>
+                  <use href="#i-check"></use>
+                </svg>
+                <span>
+                  {"Checks on every change request"}
+                </span>
+              </li>
+              {"\n        "}
+              <li>
+                <svg>
+                  <use href="#i-check"></use>
+                </svg>
+                <span>
+                  {"Secrets for your workflows"}
+                </span>
+              </li>
+              {"\n        "}
+              <li>
+                <svg>
+                  <use href="#i-check"></use>
+                </svg>
+                <span>
+                  {"Automatic code review"}
+                </span>
+              </li>
+              {"\n        "}
+              <li>
+                <svg>
+                  <use href="#i-check"></use>
+                </svg>
+                <span>
+                  {"Issues and projects that keep up with your work"}
+                </span>
+              </li>
+              {"\n      "}
+            </ul>
             {"\n    "}
           </div>
           {"\n  "}
@@ -1047,16 +1109,16 @@ export function HomeView() {
                   {"Pricing"}
                 </span>
                 <h2 className="h2" style={{ marginTop: "20px" } as React.CSSProperties}>
-                  {"Choose How You Run Lorx"}
+                  {"Start free"}
                 </h2>
               </div>
               {"\n        "}
               <div>
                 <p className="body">
-                  {"Lorx is open source, and Cloud runs the same code. No feature is Cloud-only — Cloud adds the operations: replication, a microVM fleet and a global edge."}
+                  {"Everything you need to host and ship your code is free. Pro, for teams that ship every day, is on its way."}
                 </p>
                 <Link href="/pricing" className="link" style={{ marginTop: "18px" } as React.CSSProperties}>
-                  {"Compare every feature "}
+                  {"See the plans "}
                   <svg>
                     <use href="#i-arrow"></use>
                   </svg>
@@ -1067,21 +1129,21 @@ export function HomeView() {
             {"\n      "}
             <div className="plans">
               {"\n        "}
-              <div className="plan dark reveal" data-od-id="plan-card-self">
+              <div className="plan dark reveal" data-od-id="plan-card-free">
                 <svg className="rings" aria-hidden="true" viewBox="0 0 400 400">
                   <use href="#i-rings"></use>
                 </svg>
                 {"\n          "}
                 <h3>
-                  {"Self-hosted"}
+                  {"Free"}
                 </h3>
                 <p className="for">
-                  {"For teams who run their own infrastructure"}
+                  {"For you and your side projects"}
                 </p>
                 <p className="price">
                   {"Free"}
                   <small>
-                    {" · Apache-2.0"}
+                    {" · forever"}
                   </small>
                 </p>
                 {"\n          "}
@@ -1090,31 +1152,28 @@ export function HomeView() {
                     <svg>
                       <use href="#i-check"></use>
                     </svg>
-                    {"Hosting, actions, review and Projects"}
+                    {"Unlimited public and private repositories"}
                   </li>
                   <li>
                     <svg>
                       <use href="#i-check"></use>
                     </svg>
-                    {"Everything in one process with "}
-                    <code>
-                      {"lorx serve"}
-                    </code>
+                    {"Change requests and reviews"}
                   </li>
                   <li>
                     <svg>
                       <use href="#i-check"></use>
                     </svg>
-                    {"Bring your own review model"}
+                    {"The bit command line"}
                   </li>
                 </ul>
                 {"\n          "}
-                <a href="https://github.com/hallelx2/lorx" className="btn btn-on-dark">
-                  {"Get the source"}
-                </a>
+                <Link href="/register" className="btn btn-on-dark">
+                  {"Get started free"}
+                </Link>
               </div>
               {"\n        "}
-              <div className="plan violet reveal" data-od-id="plan-card-cloud">
+              <div className="plan violet reveal" data-od-id="plan-card-pro">
                 <svg className="rings" aria-hidden="true" viewBox="0 0 400 400">
                   <use href="#i-rings"></use>
                 </svg>
@@ -1123,16 +1182,13 @@ export function HomeView() {
                 </span>
                 {"\n          "}
                 <h3>
-                  {"Lorx Cloud"}
+                  {"Pro"}
                 </h3>
                 <p className="for">
-                  {"For teams who want it managed"}
+                  {"For teams that ship every day"}
                 </p>
                 <p className="price">
                   {"Soon"}
-                  <small>
-                    {" · [pricing TBA]"}
-                  </small>
                 </p>
                 {"\n          "}
                 <ul>
@@ -1140,24 +1196,24 @@ export function HomeView() {
                     <svg>
                       <use href="#i-check"></use>
                     </svg>
-                    {"The same code, fully managed"}
+                    {"Everything in Free"}
                   </li>
                   <li>
                     <svg>
                       <use href="#i-check"></use>
                     </svg>
-                    {"A warm microVM runner fleet"}
+                    {"CI that runs on Lorx"}
                   </li>
                   <li>
                     <svg>
                       <use href="#i-check"></use>
                     </svg>
-                    {"Replicated storage and a global edge"}
+                    {"Priority support"}
                   </li>
                 </ul>
                 {"\n          "}
-                <Link href="/register?plan=cloud" className="btn btn-on-dark">
-                  {"Join the waitlist"}
+                <Link href="/pricing" className="btn btn-on-dark">
+                  {"See what's in Pro"}
                 </Link>
               </div>
               {"\n      "}
@@ -1176,15 +1232,15 @@ export function HomeView() {
                 {"FAQ"}
               </span>
               <h2 className="h2" style={{ marginTop: "20px" } as React.CSSProperties}>
-                {"Have Questions?"}
+                {"Questions?"}
                 <br />
-                {"We Have Answers!"}
+                {"Here are answers."}
               </h2>
               <p className="body" style={{ marginTop: "20px" } as React.CSSProperties}>
                 {"Everything you need to know before your first push."}
               </p>
-              <Link href="/docs" className="link" style={{ marginTop: "20px" } as React.CSSProperties}>
-                {"Read the docs "}
+              <Link href="/company#contact" className="link" style={{ marginTop: "20px" } as React.CSSProperties}>
+                {"Ask us something else "}
                 <svg>
                   <use href="#i-arrow"></use>
                 </svg>
@@ -1195,61 +1251,61 @@ export function HomeView() {
               {"\n        "}
               <div className="qa-item open">
                 <button aria-expanded="true">
-                  {"Is Lorx a new version control system?"}
+                  {"Do I have to learn something new?"}
                   <svg>
                     <use href="#i-chev"></use>
                   </svg>
                 </button>
                 <p className="a">
-                  {"No. Every repository on Lorx is a real git repository, served over git's own HTTP and SSH protocols. You keep git, your editor and your habits; Lorx adds the forge around them."}
+                  {"No. Every repository on Lorx is real git. Keep your editor, your tools and your habits: Lorx adds everything around them."}
                 </p>
               </div>
               {"\n        "}
               <div className="qa-item">
                 <button aria-expanded="false">
-                  {"Do I have to use the bit CLI?"}
+                  {"Can I bring my work from GitHub?"}
                   <svg>
                     <use href="#i-chev"></use>
                   </svg>
                 </button>
                 <p className="a">
-                  {"No. Plain git works for everything. bit adds what git can't do on its own: opening change requests, running CI locally and reviewing before you push. Anything bit doesn't recognise is passed to git."}
+                  {"Yes. Your code comes with its full history, and bit brings your pull requests over too, with every comment and review."}
                 </p>
               </div>
               {"\n        "}
               <div className="qa-item">
                 <button aria-expanded="false">
-                  {"Can I bring my GitHub Actions workflows?"}
+                  {"Do I have to use bit?"}
                   <svg>
                     <use href="#i-chev"></use>
                   </svg>
                 </button>
                 <p className="a">
-                  {"Yes. bit ci import converts a GitHub Actions workflow into one .lorx/ci.yml file, where top-level keys are jobs and a bare string is a command. Toolchains and caches are inferred from your lockfiles, so most of the setup steps disappear."}
+                  {"No, plain git works for everything. bit adds what git can't do alone: change requests from your terminal, your CI on your own machine, and moving your GitHub work over."}
                 </p>
               </div>
               {"\n        "}
               <div className="qa-item">
                 <button aria-expanded="false">
-                  {"What does the review engine look at?"}
+                  {"How does CI work on Lorx?"}
                   <svg>
                     <use href="#i-chev"></use>
                   </svg>
                 </button>
                 <p className="a">
-                  {"The diff, the files it touches, your repository's rules in .lorx/review.yml and AGENTS.md, and earlier review threads. It posts inline comments with a severity and reports a check that branch protection can require. Self-hosted, you choose the model: Anthropic, OpenAI or one you run locally."}
+                  {"You describe your pipeline in a short file in your repository, and bit runs it on your machine, skipping anything that already passed. Running it on Lorx for every push is coming soon."}
                 </p>
               </div>
               {"\n        "}
               <div className="qa-item">
                 <button aria-expanded="false">
-                  {"Can AI agents work in Lorx?"}
+                  {"Is my private code private?"}
                   <svg>
                     <use href="#i-chev"></use>
                   </svg>
                 </button>
                 <p className="a">
-                  {"Yes, and safely. Assigning an issue to an agent gives it a copy-on-write workspace and a short-lived token scoped to one repo, branch pattern and set of actions. Every change records which agent, model, session and task produced it, and an operation log lets you undo any step."}
+                  {"Yes. Nobody else can see or clone a private repository."}
                 </p>
               </div>
               {"\n      "}
@@ -1270,11 +1326,11 @@ export function HomeView() {
             <div>
               {"\n        "}
               <h2>
-                {"Get the bit Command Line"}
+                {"Get the bit command line"}
               </h2>
               {"\n        "}
               <p className="body">
-                {"bit is git with your forge built in: a single static binary, written in Rust. Open change requests, run CI locally and review your changes before you push, all from the terminal."}
+                {"bit is git with Lorx built in. Open change requests, run your CI before you push and bring your GitHub work over, all from your terminal. Install it once and it keeps itself up to date."}
               </p>
               {"\n        "}
               <div className="app-btns">
@@ -1284,12 +1340,12 @@ export function HomeView() {
                   </svg>
                   {"Install bit"}
                 </button>
-                <a href="https://github.com/hallelx2/lorx" className="btn btn-light btn-lg">
+                <Link href="/docs" className="btn btn-light btn-lg">
                   <svg>
-                    <use href="#i-github"></use>
+                    <use href="#i-doc"></use>
                   </svg>
-                  {"View source"}
-                </a>
+                  {"Read the guide"}
+                </Link>
               </div>
               {"\n      "}
             </div>

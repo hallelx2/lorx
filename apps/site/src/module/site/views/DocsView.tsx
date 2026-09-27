@@ -3,7 +3,7 @@ import Link from "next/link";
 import css from "../styles/docs";
 import { PageBehaviors } from "../behaviors/PageBehaviors";
 
-export const docsMeta = { title: "Docs · Lorx", description: "Docs and guides for Lorx: repositories, ci.yml, review rules, the bit CLI, Projects, agents and security." };
+export const docsMeta = { title: "Docs · Lorx", description: "Docs and guides for Lorx: repositories, moving from GitHub, CI, change requests, bit and your account." };
 
 export function DocsView() {
   return (
@@ -44,7 +44,7 @@ export function DocsView() {
             <label htmlFor="q" className="sr-only">
               {"Search the docs"}
             </label>
-            <input id="q" type="search" placeholder="Search for remotes, ci.yml, review rules, agents…" autoComplete="off" />
+            <input id="q" type="search" placeholder="Search for remotes, workflows, change requests…" autoComplete="off" />
             <kbd>
               {"/"}
             </kbd>
@@ -55,14 +55,14 @@ export function DocsView() {
             <button data-q="remote">
               {"add a remote"}
             </button>
-            <button data-q="ci.yml">
-              {"ci.yml"}
+            <button data-q="GitHub">
+              {"move from GitHub"}
             </button>
-            <button data-q="LX-123">
-              {"link issues"}
+            <button data-q="workflow">
+              {"workflows"}
             </button>
-            <button data-q="lorx serve">
-              {"lorx serve"}
+            <button data-q="bit run">
+              {"bit run"}
             </button>
           </p>
           {"\n  "}
@@ -82,7 +82,7 @@ export function DocsView() {
                 {"Getting started"}
               </b>
               <span>
-                {"Repos, remotes, lorx serve"}
+                {"Repositories, remotes, moving"}
               </span>
             </button>
             {"\n      "}
@@ -93,24 +93,24 @@ export function DocsView() {
                 </svg>
               </span>
               <b>
-                {"Actions"}
+                {"CI"}
               </b>
               <span>
-                {"ci.yml, speed, runners"}
+                {"Workflows, local runs, speed"}
               </span>
             </button>
             {"\n      "}
-            <button className="cat" aria-pressed="false" data-cat="review">
+            <button className="cat" aria-pressed="false" data-cat="requests">
               <span className="ico">
                 <svg>
-                  <use href="#i-review"></use>
+                  <use href="#i-cr"></use>
                 </svg>
               </span>
               <b>
-                {"Review"}
+                {"Change requests"}
               </b>
               <span>
-                {"Findings, rules, models"}
+                {"Review, conflicts, merging"}
               </span>
             </button>
             {"\n      "}
@@ -121,38 +121,24 @@ export function DocsView() {
                 </svg>
               </span>
               <b>
-                {"bit CLI"}
+                {"bit"}
               </b>
               <span>
-                {"Install, commands, local runs"}
+                {"Install, sign in, upgrade"}
               </span>
             </button>
             {"\n      "}
-            <button className="cat" aria-pressed="false" data-cat="projects">
-              <span className="ico">
-                <svg>
-                  <use href="#i-doc"></use>
-                </svg>
-              </span>
-              <b>
-                {"Projects & agents"}
-              </b>
-              <span>
-                {"Issues, planning, agents"}
-              </span>
-            </button>
-            {"\n      "}
-            <button className="cat" aria-pressed="false" data-cat="security">
+            <button className="cat" aria-pressed="false" data-cat="account">
               <span className="ico">
                 <svg>
                   <use href="#i-shield"></use>
                 </svg>
               </span>
               <b>
-                {"Security"}
+                {"Account & security"}
               </b>
               <span>
-                {"Secrets, sandboxes, storage"}
+                {"Tokens, keys, your log"}
               </span>
             </button>
             {"\n    "}
@@ -211,7 +197,7 @@ export function DocsView() {
                 {"Getting started"}
               </span>
               <h3>
-                {"Move a repository from another forge"}
+                {"Move from GitHub, pull requests and all"}
               </h3>
               <button className="link" data-open="migrate">
                 {"Read guide "}
@@ -223,10 +209,10 @@ export function DocsView() {
             {"\n      "}
             <div className="card violet lift reveal">
               <span className="kicker">
-                {"Actions"}
+                {"CI"}
               </span>
               <h3>
-                {"Port a GitHub Actions workflow to Lorx"}
+                {"Set up CI in five minutes"}
               </h3>
               <button className="link" data-open="port">
                 {"Read guide "}
@@ -238,10 +224,10 @@ export function DocsView() {
             {"\n      "}
             <div className="card lift reveal">
               <span className="kicker" style={{ color: "var(--accent-text)" } as React.CSSProperties}>
-                {"Review"}
+                {"Change requests"}
               </span>
               <h3>
-                {"Write review rules your team will trust"}
+                {"Protect main and review every change"}
               </h3>
               <button className="link" data-open="rules">
                 {"Read guide "}
@@ -263,16 +249,13 @@ export function DocsView() {
                 {"Still stuck?"}
               </h2>
               <p>
-                {"Open an issue or start a discussion, and someone from the team will get back to you."}
+                {"Write to us and a person will get back to you."}
               </p>
             </div>
             <div style={{ display: "flex", gap: "12px", flexWrap: "wrap" } as React.CSSProperties}>
               <Link href="/company#contact" className="btn btn-accent btn-lg">
                 {"Contact us"}
               </Link>
-              <a href="https://github.com/hallelx2/lorx" className="btn btn-ghost btn-lg">
-                {"Open an issue"}
-              </a>
             </div>
           </div>
           {"\n  "}

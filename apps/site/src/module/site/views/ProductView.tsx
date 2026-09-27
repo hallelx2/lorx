@@ -3,7 +3,7 @@ import Link from "next/link";
 import css from "../styles/product";
 import { PageBehaviors } from "../behaviors/PageBehaviors";
 
-export const productMeta = { title: "Product · Lorx", description: "Git hosting, an actions engine, automatic code review and the bit CLI from Lorx." };
+export const productMeta = { title: "Product · Lorx", description: "Git hosting, change requests, CI you can run before you push, and the bit command line." };
 
 export function ProductView() {
   return (
@@ -34,11 +34,11 @@ export function ProductView() {
           </nav>
           {"\n    "}
           <h1 className="display">
-            {"Everything you need to ship, in one forge"}
+            {"Everything you need to ship, in one place"}
           </h1>
           {"\n    "}
           <p className="lead">
-            {"Git hosting, fast CI, automatic code review, planning and a CLI that runs it all before you push — for you, your team and your agents."}
+            {"Host your code, review every change and run your CI before you push, from the web or from your terminal."}
           </p>
           {"\n    "}
           <div className="actions">
@@ -55,18 +55,14 @@ export function ProductView() {
         <section className="container" data-od-id="product-overview" style={{ position: "relative", zIndex: "1" } as React.CSSProperties}>
           {"\n    "}
           <div className="tabs-bar">
-            <div className="seg" role="tablist" aria-label="Audience" data-tabs="">
+            <div className="seg" role="tablist" aria-label="What Lorx does" data-tabs="">
               {"\n      "}
               <button role="tab" id="tab-you" aria-selected="true" aria-controls="panel-you">
-                {"For you"}
+                {"Build"}
               </button>
               {"\n      "}
               <button role="tab" id="tab-teams" aria-selected="false" aria-controls="panel-teams" tabIndex={-1}>
-                {"For teams"}
-              </button>
-              {"\n      "}
-              <button role="tab" id="tab-agents" aria-selected="false" aria-controls="panel-agents" tabIndex={-1}>
-                {"For agents"}
+                {"Collaborate"}
               </button>
               {"\n    "}
             </div>
@@ -84,7 +80,7 @@ export function ProductView() {
                 {"Git hosting"}
               </h3>
               <p>
-                {"Real git repositories over HTTPS and SSH. Nothing new to learn."}
+                {"Real git repositories. Nothing new to learn."}
               </p>
               <span className="link">
                 {"Learn more "}
@@ -101,30 +97,10 @@ export function ProductView() {
                 </svg>
               </span>
               <h3>
-                {"Actions engine"}
+                {"CI built in"}
               </h3>
               <p>
-                {"Jobs start in under a second and skip anything that already passed."}
-              </p>
-              <span className="link">
-                {"Learn more "}
-                <svg>
-                  <use href="#i-arrow"></use>
-                </svg>
-              </span>
-            </a>
-            {"\n      "}
-            <a href="#review" className="card white lift svc-card">
-              <span className="ico">
-                <svg>
-                  <use href="#i-review"></use>
-                </svg>
-              </span>
-              <h3>
-                {"Code review"}
-              </h3>
-              <p>
-                {"An automatic review with inline comments on every change."}
+                {"Run your pipeline before you push, and skip what already passed."}
               </p>
               <span className="link">
                 {"Learn more "}
@@ -141,10 +117,30 @@ export function ProductView() {
                 </svg>
               </span>
               <h3>
-                {"bit CLI"}
+                {"The bit command line"}
               </h3>
               <p>
-                {"Run CI and review on your machine before you push."}
+                {"Lorx in your terminal, and it keeps itself up to date."}
+              </p>
+              <span className="link">
+                {"Learn more "}
+                <svg>
+                  <use href="#i-arrow"></use>
+                </svg>
+              </span>
+            </a>
+            {"\n      "}
+            <a href="#move" className="card white lift svc-card">
+              <span className="ico">
+                <svg>
+                  <use href="#i-swap"></use>
+                </svg>
+              </span>
+              <h3>
+                {"Move from GitHub"}
+              </h3>
+              <p>
+                {"Your code, your history and your pull requests."}
               </p>
               <span className="link">
                 {"Learn more "}
@@ -158,17 +154,57 @@ export function ProductView() {
           {"\n    "}
           <div id="panel-teams" role="tabpanel" aria-labelledby="tab-teams" className="grid-4" hidden>
             {"\n      "}
-            <a href="#teams" className="card white lift svc-card">
+            <a href="#requests" className="card white lift svc-card">
+              <span className="ico">
+                <svg>
+                  <use href="#i-cr"></use>
+                </svg>
+              </span>
+              <h3>
+                {"Change requests"}
+              </h3>
+              <p>
+                {"Propose a change, talk it through and merge it."}
+              </p>
+              <span className="link">
+                {"Learn more "}
+                <svg>
+                  <use href="#i-arrow"></use>
+                </svg>
+              </span>
+            </a>
+            {"\n      "}
+            <a href="#requests" className="card white lift svc-card">
+              <span className="ico">
+                <svg>
+                  <use href="#i-review"></use>
+                </svg>
+              </span>
+              <h3>
+                {"Code review"}
+              </h3>
+              <p>
+                {"Comments on any line, approvals and requested changes."}
+              </p>
+              <span className="link">
+                {"Learn more "}
+                <svg>
+                  <use href="#i-arrow"></use>
+                </svg>
+              </span>
+            </a>
+            {"\n      "}
+            <a href="#requests" className="card white lift svc-card">
               <span className="ico">
                 <svg>
                   <use href="#i-shield"></use>
                 </svg>
               </span>
               <h3>
-                {"Branch protection"}
+                {"Protected branches"}
               </h3>
               <p>
-                {"Require passing checks and a clean review before merging."}
+                {"Every change to main goes through a change request."}
               </p>
               <span className="link">
                 {"Learn more "}
@@ -178,91 +214,7 @@ export function ProductView() {
               </span>
             </a>
             {"\n      "}
-            <a href="#teams" className="card white lift svc-card">
-              <span className="ico">
-                <svg>
-                  <use href="#i-users"></use>
-                </svg>
-              </span>
-              <h3>
-                {"Code owners"}
-              </h3>
-              <p>
-                {"The right people are asked to review the right files."}
-              </p>
-              <span className="link">
-                {"Learn more "}
-                <svg>
-                  <use href="#i-arrow"></use>
-                </svg>
-              </span>
-            </a>
-            {"\n      "}
-            <a href="#teams" className="card white lift svc-card">
-              <span className="ico">
-                <svg>
-                  <use href="#i-runner"></use>
-                </svg>
-              </span>
-              <h3>
-                {"Self-hosted runners"}
-              </h3>
-              <p>
-                {"Run jobs on your own machines, with labels you choose."}
-              </p>
-              <span className="link">
-                {"Learn more "}
-                <svg>
-                  <use href="#i-arrow"></use>
-                </svg>
-              </span>
-            </a>
-            {"\n      "}
-            <a href="#projects" className="card white lift svc-card">
-              <span className="ico">
-                <svg>
-                  <use href="#i-doc"></use>
-                </svg>
-              </span>
-              <h3>
-                {"Lorx Projects"}
-              </h3>
-              <p>
-                {"Initiatives, milestones and issues that move on push and merge."}
-              </p>
-              <span className="link">
-                {"Learn more "}
-                <svg>
-                  <use href="#i-arrow"></use>
-                </svg>
-              </span>
-            </a>
-            {"\n    "}
-          </div>
-          {"\n    "}
-          <div id="panel-agents" role="tabpanel" aria-labelledby="tab-agents" className="grid-4" hidden>
-            {"\n      "}
-            <a href="#agents" className="card white lift svc-card">
-              <span className="ico">
-                <svg>
-                  <use href="#i-branch"></use>
-                </svg>
-              </span>
-              <h3>
-                {"Instant workspaces"}
-              </h3>
-              <p>
-                {"A copy-on-write workspace for every task, ready in an instant."}
-              </p>
-              <span className="link">
-                {"Learn more "}
-                <svg>
-                  <use href="#i-arrow"></use>
-                </svg>
-              </span>
-            </a>
-            {"\n      "}
-            <a href="#agents" className="card white lift svc-card">
+            <a href="#bit" className="card white lift svc-card">
               <span className="ico">
                 <svg>
                   <use href="#i-key"></use>
@@ -272,47 +224,7 @@ export function ProductView() {
                 {"Scoped tokens"}
               </h3>
               <p>
-                {"Short-lived access to one repo, branch pattern, path and action."}
-              </p>
-              <span className="link">
-                {"Learn more "}
-                <svg>
-                  <use href="#i-arrow"></use>
-                </svg>
-              </span>
-            </a>
-            {"\n      "}
-            <a href="#agents" className="card white lift svc-card">
-              <span className="ico">
-                <svg>
-                  <use href="#i-users"></use>
-                </svg>
-              </span>
-              <h3>
-                {"Provenance"}
-              </h3>
-              <p>
-                {"Every change records the agent, model, session, task and approver."}
-              </p>
-              <span className="link">
-                {"Learn more "}
-                <svg>
-                  <use href="#i-arrow"></use>
-                </svg>
-              </span>
-            </a>
-            {"\n      "}
-            <a href="#agents" className="card white lift svc-card">
-              <span className="ico">
-                <svg>
-                  <use href="#i-mirror"></use>
-                </svg>
-              </span>
-              <h3>
-                {"Undoable history"}
-              </h3>
-              <p>
-                {"Automatic snapshots and an operation log you can roll back."}
+                {"Each tool gets only the access it needs."}
               </p>
               <span className="link">
                 {"Learn more "}
@@ -340,9 +252,9 @@ export function ProductView() {
                 <div className="v-row">
                   <img src="/assets/people/women-68.jpg" width="128" height="128" alt="" />
                   <span className="who">
-                    {"anna pushed to feat/dag"}
+                    {"anna pushed to feat/checkout"}
                     <small>
-                      {"lorx / lorx"}
+                      {"acme / shop"}
                     </small>
                   </span>
                   <b className="num">
@@ -357,19 +269,19 @@ export function ProductView() {
                   <ol>
                     <li className="done">
                       <i></i>
-                      {"Push received over git"}
+                      {"Your commits land on Lorx"}
                     </li>
                     <li className="done">
                       <i></i>
-                      {"Workflows started"}
+                      {"The branch shows up in the repository"}
                     </li>
                     <li className="now">
                       <i></i>
-                      {"Automatic review running"}
+                      {"Your activity and contribution graph update"}
                     </li>
                     <li>
                       <i></i>
-                      {"Checks reported on CR #42"}
+                      {"Open a change request when you're ready"}
                     </li>
                   </ol>
                 </div>
@@ -387,7 +299,7 @@ export function ProductView() {
               </h2>
               {"\n        "}
               <p className="body">
-                {"Every repository on Lorx is plain git, served over git's own protocols. Add Lorx as your remote and push — every client, editor and tool you use keeps working."}
+                {"Every repository on Lorx is plain git. Add Lorx as a remote and push: every tool, editor and workflow you already use keeps working."}
               </p>
               {"\n        "}
               <ul className="ticks">
@@ -396,7 +308,7 @@ export function ProductView() {
                     <use href="#i-check"></use>
                   </svg>
                   <span>
-                    {"HTTPS and SSH, with any git client"}
+                    {"Works with any git client, over HTTPS or SSH"}
                   </span>
                 </li>
                 <li>
@@ -404,10 +316,7 @@ export function ProductView() {
                     <use href="#i-check"></use>
                   </svg>
                   <span>
-                    {"Move a repo over with one "}
-                    <code>
-                      {"git push --mirror"}
-                    </code>
+                    {"Unlimited public and private repositories"}
                   </span>
                 </li>
                 <li>
@@ -415,7 +324,7 @@ export function ProductView() {
                     <use href="#i-check"></use>
                   </svg>
                   <span>
-                    {"Every push stored on three replicas, acknowledged on quorum"}
+                    {"Browse code, history and every commit on the web"}
                   </span>
                 </li>
                 <li>
@@ -423,7 +332,7 @@ export function ProductView() {
                     <use href="#i-check"></use>
                   </svg>
                   <span>
-                    {"git keeps working even if the web app is down"}
+                    {"Your code is yours: clone it and go, any time"}
                   </span>
                 </li>
               </ul>
@@ -443,18 +352,14 @@ export function ProductView() {
             {"\n      "}
             <div>
               <span className="tag">
-                {"Actions"}
+                {"CI"}
               </span>
               <h2 className="h2">
-                {"CI that starts in under a second"}
+                {"CI that skips what already passed"}
               </h2>
               {"\n        "}
               <p className="body">
-                {"Your whole pipeline is one file, "}
-                <code>
-                  {".lorx/ci.yml"}
-                </code>
-                {". Top-level keys are jobs and a bare string is a command. Lorx works out toolchains and caches from your lockfiles, and runs only the jobs your change affects."}
+                {"Describe your pipeline in a short file in your repository. bit runs it on your machine, skips every step whose inputs haven't changed, and tells you it's green before you push."}
               </p>
               {"\n        "}
               <ul className="ticks">
@@ -463,7 +368,7 @@ export function ProductView() {
                     <use href="#i-check"></use>
                   </svg>
                   <span>
-                    {"Warm microVMs restored from memory snapshots"}
+                    {"Only the jobs your change affects run"}
                   </span>
                 </li>
                 <li>
@@ -471,7 +376,7 @@ export function ProductView() {
                     <use href="#i-check"></use>
                   </svg>
                   <span>
-                    {"Runners sit next to git storage, so checkout is a local copy"}
+                    {"Steps that already passed are skipped, so reruns take seconds"}
                   </span>
                 </li>
                 <li>
@@ -479,7 +384,7 @@ export function ProductView() {
                     <use href="#i-check"></use>
                   </svg>
                   <span>
-                    {"Steps that already passed with the same files, command and env are skipped"}
+                    {"Several workflows share their common steps, and run each once"}
                   </span>
                 </li>
                 <li>
@@ -487,22 +392,23 @@ export function ProductView() {
                     <use href="#i-check"></use>
                   </svg>
                   <span>
-                    {"Bring GitHub Actions over with "}
-                    <code>
-                      {"bit ci import"}
-                    </code>
+                    {"See your whole pipeline as a graph before it runs"}
                   </span>
                 </li>
               </ul>
               {"\n        "}
-              <Link href="/docs" className="btn btn-dark">
-                {"Write your ci.yml"}
+              <p className="body" style={{ marginTop: "18px", fontSize: "15px" } as React.CSSProperties}>
+                {"Coming soon: the same pipeline running on Lorx for every push."}
+              </p>
+              {"\n        "}
+              <Link href="/#bit" className="btn btn-dark">
+                {"Get bit"}
               </Link>
             </div>
             {"\n      "}
             <div className="visual reveal">
               {"\n        "}
-              <div className="v-wallets" aria-label="Run 318 of the ci workflow">
+              <div className="v-wallets" aria-label="A run of the ci workflow">
                 {"\n          "}
                 <div className="v-row">
                   <span className="code ok-disc">
@@ -513,7 +419,7 @@ export function ProductView() {
                   <span className="who">
                     {"fmt"}
                     <small>
-                      {"unchanged · skipped from cache"}
+                      {"unchanged · skipped"}
                     </small>
                   </span>
                   <b className="num">
@@ -528,9 +434,9 @@ export function ProductView() {
                     </svg>
                   </span>
                   <span className="who">
-                    {"clippy"}
+                    {"lint"}
                     <small>
-                      {"started in 0.4s · warm microVM"}
+                      {"passed"}
                     </small>
                   </span>
                   <b className="num">
@@ -543,9 +449,9 @@ export function ProductView() {
                     <span className="spin-dot"></span>
                   </span>
                   <span className="who">
-                    {"test · macos"}
+                    {"test"}
                     <small>
-                      {"needs fmt · matrix"}
+                      {"needs fmt"}
                     </small>
                   </span>
                   <b className="num" data-run-t="">
@@ -560,12 +466,12 @@ export function ProductView() {
                     </svg>
                   </span>
                   <span className="who">
-                    {"build-bit"}
+                    {"build"}
                     <small>
                       {"waiting on test"}
                     </small>
                   </span>
-                  <button className="btn btn-sm btn-ghost" data-onclick-toast="Run 318 queued again with the same inputs.">
+                  <button className="btn btn-sm btn-ghost" data-onclick-toast="Run queued again with the same inputs.">
                     {"Re-run"}
                   </button>
                 </div>
@@ -578,270 +484,7 @@ export function ProductView() {
           {"\n  "}
         </section>
         {"\n\n  "}
-        <section className="detail container" id="review" data-od-id="product-review">
-          {"\n    "}
-          <div className="split">
-            {"\n      "}
-            <div className="visual dark reveal">
-              <svg className="rings" aria-hidden="true" viewBox="0 0 400 400" style={{ color: "color-mix(in oklch, var(--on-fill) 8%, transparent)" } as React.CSSProperties}>
-                <use href="#i-rings"></use>
-              </svg>
-              {"\n        "}
-              <div className="v-cards">
-                {"\n          "}
-                <div className="bank-card c-indigo finding">
-                  <span className="sev low">
-                    {"low · docs"}
-                  </span>
-                  <div className="row">
-                    <span className="pan">
-                      {"planner.rs:5"}
-                    </span>
-                    <span>
-                      {"doc comment out of date"}
-                    </span>
-                  </div>
-                </div>
-                {"\n          "}
-                <div className="bank-card c-violet finding">
-                  <span className="sev high">
-                    {"high · security"}
-                  </span>
-                  <div className="row">
-                    <span className="pan">
-                      {"lease.rs:20"}
-                    </span>
-                    <span>
-                      {"token written to job log"}
-                    </span>
-                  </div>
-                </div>
-                {"\n          "}
-                <div className="card-ctrl">
-                  {"Block merge on high "}
-                  <button className="switch" role="switch" aria-checked="true" aria-label="Block merge on high findings" data-onclick="toggle-checked" data-onclick-toast-on="High findings now block merging." data-onclick-toast-off="High findings no longer block merging."></button>
-                </div>
-                {"\n        "}
-              </div>
-              {"\n      "}
-            </div>
-            {"\n      "}
-            <div>
-              <span className="tag">
-                {"Review"}
-              </span>
-              <h2 className="h2">
-                {"A reviewer that has read your conventions"}
-              </h2>
-              {"\n        "}
-              <p className="body">
-                {"Every change request gets an automatic review with inline comments and a severity on each one. It reads your rules, so its feedback sounds like your team, not a linter."}
-              </p>
-              {"\n        "}
-              <ul className="ticks">
-                <li>
-                  <svg>
-                    <use href="#i-check"></use>
-                  </svg>
-                  <span>
-                    {"Reads the diff, "}
-                    <code>
-                      {".lorx/review.yml"}
-                    </code>
-                    {" and "}
-                    <code>
-                      {"AGENTS.md"}
-                    </code>
-                  </span>
-                </li>
-                <li>
-                  <svg>
-                    <use href="#i-check"></use>
-                  </svg>
-                  <span>
-                    {"A check that branch protection can require"}
-                  </span>
-                </li>
-                <li>
-                  <svg>
-                    <use href="#i-check"></use>
-                  </svg>
-                  <span>
-                    {"Runs before you push with "}
-                    <code>
-                      {"bit review"}
-                    </code>
-                  </span>
-                </li>
-                <li>
-                  <svg>
-                    <use href="#i-check"></use>
-                  </svg>
-                  <span>
-                    {"Self-hosted: bring your own model — Anthropic, OpenAI or local"}
-                  </span>
-                </li>
-              </ul>
-              {"\n        "}
-              <Link href="/register" className="btn btn-dark">
-                {"Turn on review"}
-              </Link>
-            </div>
-            {"\n    "}
-          </div>
-          {"\n  "}
-        </section>
-        {"\n\n  "}
-        <section className="detail flip container" id="bit" data-od-id="product-bit">
-          {"\n    "}
-          <div className="split">
-            {"\n      "}
-            <div>
-              <span className="tag">
-                {"bit CLI"}
-              </span>
-              <h2 className="h2">
-                {"Your forge, in the terminal"}
-              </h2>
-              {"\n        "}
-              <p className="body">
-                {"bit is git with Lorx built in: a single static binary, written in Rust. Anything it doesn't recognise goes straight to git. What it adds is what git can't know about."}
-              </p>
-              {"\n        "}
-              <ul className="ticks">
-                <li>
-                  <svg>
-                    <use href="#i-check"></use>
-                  </svg>
-                  <span>
-                    <code>
-                      {"bit run"}
-                    </code>
-                    {" runs your CI locally, with the server's engine"}
-                  </span>
-                </li>
-                <li>
-                  <svg>
-                    <use href="#i-check"></use>
-                  </svg>
-                  <span>
-                    <code>
-                      {"bit review"}
-                    </code>
-                    {" shows findings before you push"}
-                  </span>
-                </li>
-                <li>
-                  <svg>
-                    <use href="#i-check"></use>
-                  </svg>
-                  <span>
-                    <code>
-                      {"bit ci check"}
-                    </code>
-                    {" validates "}
-                    <code>
-                      {".lorx/ci.yml"}
-                    </code>
-                  </span>
-                </li>
-                <li>
-                  <svg>
-                    <use href="#i-check"></use>
-                  </svg>
-                  <span>
-                    <code>
-                      {"--json"}
-                    </code>
-                    {" on every command, for scripts and agents"}
-                  </span>
-                </li>
-              </ul>
-              {"\n        "}
-              <Link href="/#bit" className="btn btn-dark">
-                {"Install bit"}
-              </Link>
-            </div>
-            {"\n      "}
-            <div className="visual reveal">
-              {"\n        "}
-              <div className="v-budget" aria-label="A local bit run of the ci workflow">
-                {"\n          "}
-                <h4>
-                  {"$ bit run ci "}
-                  <span>
-                    {"on your machine"}
-                  </span>
-                </h4>
-                {"\n          "}
-                <div className="cat">
-                  <div>
-                    <span>
-                      {"fmt"}
-                    </span>
-                    <small className="num">
-                      {"6s"}
-                    </small>
-                  </div>
-                  <div className="bar">
-                    <i style={{ width: "100%" } as React.CSSProperties}></i>
-                  </div>
-                </div>
-                {"\n          "}
-                <div className="cat">
-                  <div>
-                    <span>
-                      {"clippy"}
-                    </span>
-                    <small className="num">
-                      {"41s"}
-                    </small>
-                  </div>
-                  <div className="bar">
-                    <i style={{ width: "100%" } as React.CSSProperties}></i>
-                  </div>
-                </div>
-                {"\n          "}
-                <div className="cat">
-                  <div>
-                    <span>
-                      {"test · linux"}
-                    </span>
-                    <small className="num">
-                      {"running"}
-                    </small>
-                  </div>
-                  <div className="bar">
-                    <i className="warn" style={{ width: "68%" } as React.CSSProperties}></i>
-                  </div>
-                </div>
-                {"\n          "}
-                <div className="cat">
-                  <div>
-                    <span>
-                      {"build-bit"}
-                    </span>
-                    <small className="num">
-                      {"waiting"}
-                    </small>
-                  </div>
-                  <div className="bar">
-                    <i style={{ width: "4%" } as React.CSSProperties}></i>
-                  </div>
-                </div>
-                {"\n        "}
-              </div>
-              {"\n      "}
-            </div>
-            {"\n    "}
-          </div>
-          {"\n  "}
-        </section>
-        {"\n\n  "}
-        <section className="detail container" id="teams" data-od-id="product-teams">
-          {"\n    "}
-          <span id="requests" className="sr-only"></span>
-          <span id="runners" className="sr-only"></span>
+        <section className="detail container" id="requests" data-od-id="product-review">
           {"\n    "}
           <div className="split">
             {"\n      "}
@@ -852,10 +495,10 @@ export function ProductView() {
                 <div className="approve">
                   <div>
                     <b>
-                      {"CR #44 · bit: add cr create"}
+                      {"CR #44 · checkout: save the cart"}
                     </b>
                     <small>
-                      {"5 of 5 checks passed · review clean"}
+                      {"2 threads resolved · ready to merge"}
                     </small>
                   </div>
                   <div className="acts">
@@ -874,10 +517,10 @@ export function ProductView() {
                 <div className="approve" data-state="approved">
                   <div>
                     <b>
-                      {"CR #42 · actions: plan job graph"}
+                      {"CR #42 · search: faster results"}
                     </b>
                     <small>
-                      {"Approved by anna and hallelx2"}
+                      {"Approved by anna and abrar"}
                     </small>
                   </div>
                   <span className="done-lbl">
@@ -888,19 +531,19 @@ export function ProductView() {
                 <div className="approve">
                   <div>
                     <b>
-                      {"Runner · gpu-box"}
+                      {"CR #41 · docs: getting started"}
                     </b>
                     <small>
-                      {"labels: linux, gpu · self-hosted"}
+                      {"Conflicts with main · fix them here"}
                     </small>
                   </div>
                   <div className="acts">
-                    <button className="btn btn-sm btn-accent" data-onclick="approve" data-onclick-toast="Runner gpu-box registered.">
-                      {"Register"}
+                    <button className="btn btn-sm btn-accent" data-onclick="approve" data-onclick-toast="Conflicts resolved on CR #41.">
+                      {"Resolve"}
                     </button>
                   </div>
                   <span className="done-lbl">
-                    {"Online"}
+                    {"Resolved"}
                   </span>
                 </div>
                 {"\n        "}
@@ -910,14 +553,14 @@ export function ProductView() {
             {"\n      "}
             <div>
               <span className="tag">
-                {"Teams"}
+                {"Change requests"}
               </span>
               <h2 className="h2">
-                {"Controls for teams that ship every day"}
+                {"Reviews that keep work moving"}
               </h2>
               {"\n        "}
               <p className="body">
-                {"Protect the branches that matter, route reviews to the people who own the code, and run jobs on your own hardware."}
+                {"Propose a change and get feedback where it matters, line by line. Everything about the change, from the first comment to the merge, lives in one place."}
               </p>
               {"\n        "}
               <ul className="ticks">
@@ -926,7 +569,7 @@ export function ProductView() {
                     <use href="#i-check"></use>
                   </svg>
                   <span>
-                    {"Branch protection with required checks"}
+                    {"Comment on any line, and resolve threads as you go"}
                   </span>
                 </li>
                 <li>
@@ -934,7 +577,7 @@ export function ProductView() {
                     <use href="#i-check"></use>
                   </svg>
                   <span>
-                    {"Code owners and multi-step approvals"}
+                    {"Approve, or ask for changes"}
                   </span>
                 </li>
                 <li>
@@ -942,7 +585,7 @@ export function ProductView() {
                     <use href="#i-check"></use>
                   </svg>
                   <span>
-                    {"Your own runners, attached to any Lorx — even the cloud"}
+                    {"Fix merge conflicts right in your browser"}
                   </span>
                 </li>
                 <li>
@@ -950,39 +593,42 @@ export function ProductView() {
                     <use href="#i-check"></use>
                   </svg>
                   <span>
-                    {"Sign in with OIDC or SAML"}
+                    {"Merge automatically once it's ready, and revert a merge with a click"}
+                  </span>
+                </li>
+                <li>
+                  <svg>
+                    <use href="#i-check"></use>
+                  </svg>
+                  <span>
+                    {"Protect main, so every change there is reviewed first"}
                   </span>
                 </li>
               </ul>
               {"\n        "}
-              <div style={{ display: "flex", gap: "14px", flexWrap: "wrap" } as React.CSSProperties}>
-                <Link href="/register?type=team" className="btn btn-dark">
-                  {"Start a team"}
-                </Link>
-                <Link href="/company#contact" className="btn btn-ghost" style={{ marginTop: "34px" } as React.CSSProperties}>
-                  {"Talk to us"}
-                </Link>
-              </div>
+              <Link href="/register" className="btn btn-dark">
+                {"Get started free"}
+              </Link>
             </div>
             {"\n    "}
           </div>
           {"\n  "}
         </section>
         {"\n\n  "}
-        <section className="detail flip container" id="projects" data-od-id="product-projects">
+        <section className="detail flip container" id="bit" data-od-id="product-bit">
           {"\n    "}
           <div className="split">
             {"\n      "}
             <div>
               <span className="tag">
-                {"Lorx Projects"}
+                {"bit"}
               </span>
               <h2 className="h2">
-                {"Planning that moves by itself"}
+                {"Lorx, in your terminal"}
               </h2>
               {"\n        "}
               <p className="body">
-                {"Initiatives, projects, milestones and issues live above your repositories. Because Lorx owns git, change requests, CI and review, an issue's status updates itself as the work happens."}
+                {"bit is git with Lorx built in. Use it for everything, or only for what git can't do alone. Install it with one command, and it keeps itself up to date."}
               </p>
               {"\n        "}
               <ul className="ticks">
@@ -991,11 +637,7 @@ export function ProductView() {
                     <use href="#i-check"></use>
                   </svg>
                   <span>
-                    {"Reference "}
-                    <code>
-                      {"LX-123"}
-                    </code>
-                    {" in a branch or trailer to link the work"}
+                    {"Open, check out and merge change requests without leaving the terminal"}
                   </span>
                 </li>
                 <li>
@@ -1003,7 +645,7 @@ export function ProductView() {
                     <use href="#i-check"></use>
                   </svg>
                   <span>
-                    {"One issue can span many repositories and change requests"}
+                    {"Run your CI on your machine before you push"}
                   </span>
                 </li>
                 <li>
@@ -1011,15 +653,102 @@ export function ProductView() {
                     <use href="#i-check"></use>
                   </svg>
                   <span>
-                    {"Cycles, milestones and sub-issues for the whole organisation"}
+                    {"Check your pipeline for mistakes before it ever runs"}
+                  </span>
+                </li>
+                <li>
+                  <svg>
+                    <use href="#i-check"></use>
+                  </svg>
+                  <span>
+                    {"Sign in once from the browser, no passwords in the terminal"}
                   </span>
                 </li>
               </ul>
               {"\n        "}
-              <Link href="/docs" className="btn btn-dark">
-                {"Plan your first project"}
+              <Link href="/#bit" className="btn btn-dark">
+                {"Install bit"}
               </Link>
             </div>
+            {"\n      "}
+            <div className="visual reveal">
+              {"\n        "}
+              <div className="v-budget" aria-label="A local bit run of the ci workflow">
+                {"\n          "}
+                <h4>
+                  {"$ bit run "}
+                  <span>
+                    {"on your machine"}
+                  </span>
+                </h4>
+                {"\n          "}
+                <div className="cat">
+                  <div>
+                    <span>
+                      {"fmt"}
+                    </span>
+                    <small className="num">
+                      {"skipped"}
+                    </small>
+                  </div>
+                  <div className="bar">
+                    <i style={{ width: "100%" } as React.CSSProperties}></i>
+                  </div>
+                </div>
+                {"\n          "}
+                <div className="cat">
+                  <div>
+                    <span>
+                      {"lint"}
+                    </span>
+                    <small className="num">
+                      {"41s"}
+                    </small>
+                  </div>
+                  <div className="bar">
+                    <i style={{ width: "100%" } as React.CSSProperties}></i>
+                  </div>
+                </div>
+                {"\n          "}
+                <div className="cat">
+                  <div>
+                    <span>
+                      {"test"}
+                    </span>
+                    <small className="num">
+                      {"running"}
+                    </small>
+                  </div>
+                  <div className="bar">
+                    <i className="warn" style={{ width: "68%" } as React.CSSProperties}></i>
+                  </div>
+                </div>
+                {"\n          "}
+                <div className="cat">
+                  <div>
+                    <span>
+                      {"build"}
+                    </span>
+                    <small className="num">
+                      {"waiting"}
+                    </small>
+                  </div>
+                  <div className="bar">
+                    <i style={{ width: "4%" } as React.CSSProperties}></i>
+                  </div>
+                </div>
+                {"\n        "}
+              </div>
+              {"\n      "}
+            </div>
+            {"\n    "}
+          </div>
+          {"\n  "}
+        </section>
+        {"\n\n  "}
+        <section className="detail container" id="move" data-od-id="product-move">
+          {"\n    "}
+          <div className="split">
             {"\n      "}
             <div className="visual reveal">
               <svg className="rings ink" aria-hidden="true" viewBox="0 0 400 400">
@@ -1029,124 +758,44 @@ export function ProductView() {
               <div className="v-transfer">
                 {"\n          "}
                 <div className="v-row">
-                  <img src="/assets/people/women-68.jpg" width="128" height="128" alt="" />
+                  <span className="code">
+                    <svg>
+                      <use href="#i-github"></use>
+                    </svg>
+                  </span>
                   <span className="who">
-                    {"LX-123 · Plan jobs from needs"}
+                    {"you/app on GitHub"}
                     <small>
-                      {"Actions engine · milestone M2"}
+                      {"to lorx.space/you/app"}
                     </small>
                   </span>
                   <b className="num">
-                    {"2 repos"}
+                    {"42 PRs"}
                   </b>
                 </div>
                 {"\n          "}
                 <div className="track">
                   <b>
-                    {"Status, updated by Lorx"}
+                    {"Moving to Lorx"}
                   </b>
                   <ol>
                     <li className="done">
                       <i></i>
-                      {"In Progress — branch pushed"}
+                      {"Code and full history"}
                     </li>
                     <li className="done">
                       <i></i>
-                      {"In Review — CR #42 opened"}
+                      {"Every branch and tag"}
+                    </li>
+                    <li className="done">
+                      <i></i>
+                      {"Pull requests, as change requests"}
                     </li>
                     <li className="now">
                       <i></i>
-                      {"Done — waiting on merge"}
-                    </li>
-                    <li>
-                      <i></i>
-                      {"Deployed — when the deploy job passes"}
+                      {"Comments and reviews, in their threads"}
                     </li>
                   </ol>
-                </div>
-                {"\n        "}
-              </div>
-              {"\n      "}
-            </div>
-            {"\n    "}
-          </div>
-          {"\n  "}
-        </section>
-        {"\n\n  "}
-        <section className="detail container" id="agents" data-od-id="product-agents">
-          {"\n    "}
-          <div className="split">
-            {"\n      "}
-            <div className="visual reveal">
-              {"\n        "}
-              <div className="v-wallets" aria-label="An agent working on issue LX-123">
-                {"\n          "}
-                <div className="v-row">
-                  <span className="code">
-                    <svg>
-                      <use href="#i-branch"></use>
-                    </svg>
-                  </span>
-                  <span className="who">
-                    {"Workspace ready"}
-                    <small>
-                      {"copy-on-write · LX-123"}
-                    </small>
-                  </span>
-                  <b className="num">
-                    {"instant"}
-                  </b>
-                </div>
-                {"\n          "}
-                <div className="v-row">
-                  <span className="code">
-                    <svg>
-                      <use href="#i-key"></use>
-                    </svg>
-                  </span>
-                  <span className="who">
-                    {"Token scoped"}
-                    <small>
-                      {"lorx/lorx · feat/* · push, cr"}
-                    </small>
-                  </span>
-                  <b className="num">
-                    {"1h"}
-                  </b>
-                </div>
-                {"\n          "}
-                <div className="v-row">
-                  <span className="code ok-disc">
-                    <svg>
-                      <use href="#i-check"></use>
-                    </svg>
-                  </span>
-                  <span className="who">
-                    {"Verified before push"}
-                    <small>
-                      {"ci and review passed"}
-                    </small>
-                  </span>
-                  <b className="num">
-                    {"5/5"}
-                  </b>
-                </div>
-                {"\n          "}
-                <div className="v-row">
-                  <span className="code">
-                    <svg>
-                      <use href="#i-mirror"></use>
-                    </svg>
-                  </span>
-                  <span className="who">
-                    {"Operation log"}
-                    <small>
-                      {"12 snapshots · every step undoable"}
-                    </small>
-                  </span>
-                  <button className="btn btn-sm btn-ghost" data-onclick-toast="Rolled the workspace back one step.">
-                    {"Undo"}
-                  </button>
                 </div>
                 {"\n        "}
               </div>
@@ -1155,14 +804,14 @@ export function ProductView() {
             {"\n      "}
             <div>
               <span className="tag">
-                {"Agents"}
+                {"Move from GitHub"}
               </span>
               <h2 className="h2">
-                {"Built for agents, not just people"}
+                {"Bring everything with you"}
               </h2>
               {"\n        "}
               <p className="body">
-                {"Assign an issue to an agent and it gets its own workspace and a scoped, short-lived token. Everything it does is verified before it pushes and linked back to the issue."}
+                {"Moving shouldn't mean starting over. Bring your repositories with their whole history, and your pull requests with every comment and review."}
               </p>
               {"\n        "}
               <ul className="ticks">
@@ -1171,7 +820,7 @@ export function ProductView() {
                     <use href="#i-check"></use>
                   </svg>
                   <span>
-                    {"Provenance on every change: agent, model, session, task and approver"}
+                    {"Every branch, tag and commit, in one push"}
                   </span>
                 </li>
                 <li>
@@ -1179,7 +828,7 @@ export function ProductView() {
                     <use href="#i-check"></use>
                   </svg>
                   <span>
-                    {"Code search and symbol APIs without cloning"}
+                    {"Pull requests arrive as change requests, numbers intact"}
                   </span>
                 </li>
                 <li>
@@ -1187,21 +836,13 @@ export function ProductView() {
                     <use href="#i-check"></use>
                   </svg>
                   <span>
-                    {"Leases so agents and people don't collide"}
-                  </span>
-                </li>
-                <li>
-                  <svg>
-                    <use href="#i-check"></use>
-                  </svg>
-                  <span>
-                    {"Stacked changes with stable change IDs, stored in plain git"}
+                    {"Run it again any time to bring over what's new"}
                   </span>
                 </li>
               </ul>
               {"\n        "}
-              <Link href="/docs" className="btn btn-dark">
-                {"Connect an agent"}
+              <Link href="/register" className="btn btn-dark">
+                {"Start moving"}
               </Link>
             </div>
             {"\n    "}
@@ -1221,7 +862,7 @@ export function ProductView() {
                 {"Ready to push your first repository?"}
               </h2>
               <p>
-                {"Create an account, add Lorx as a remote, and push. Your history, your CI and your review rules come with you."}
+                {"Create an account, add Lorx as a remote and push. Your whole history comes with you."}
               </p>
             </div>
             {"\n      "}
@@ -1230,7 +871,7 @@ export function ProductView() {
                 {"Get started free"}
               </Link>
               <Link href="/pricing" className="btn btn-outline-light btn-lg">
-                {"Compare plans"}
+                {"See pricing"}
               </Link>
             </div>
             {"\n    "}

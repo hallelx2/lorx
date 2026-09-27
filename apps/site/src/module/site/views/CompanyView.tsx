@@ -3,7 +3,7 @@ import Link from "next/link";
 import css from "../styles/company";
 import { PageBehaviors } from "../behaviors/PageBehaviors";
 
-export const companyMeta = { title: "Company · Lorx", description: "Careers, press kit and contact details for Lorx." };
+export const companyMeta = { title: "Company · Lorx", description: "Contact Lorx, and brand assets for press." };
 
 export function CompanyView() {
   return (
@@ -34,277 +34,23 @@ export function CompanyView() {
           </nav>
           {"\n    "}
           <h1 className="display">
-            {"Building the Forge We Want to Use"}
+            {"Say hello to Lorx"}
           </h1>
           {"\n    "}
           <p className="lead">
-            {"Join the team, grab our brand assets, or get in touch — everything about Lorx the company lives here."}
+            {"Questions, press or partnerships: we read every message. Writing about Lorx? Our brand assets are here too."}
           </p>
           {"\n    "}
           <div className="jump">
-            <a href="#careers" className="btn btn-dark">
-              {"Careers"}
+            <a href="#contact" className="btn btn-dark">
+              {"Contact"}
             </a>
             <a href="#press" className="btn btn-ghost">
               {"Press kit"}
             </a>
-            <a href="#contact" className="btn btn-ghost">
-              {"Contact"}
-            </a>
           </div>
           {"\n  "}
         </header>
-        {"\n\n  "}
-        <section className="section tint" id="careers" data-od-id="careers">
-          {"\n    "}
-          <div className="container">
-            {"\n      "}
-            <div className="sec-head">
-              <div>
-                <span className="tag on-tint">
-                  {"Careers"}
-                </span>
-                <h2 className="h2" style={{ marginTop: "20px" } as React.CSSProperties}>
-                  {"Work on the tools developers use all day"}
-                </h2>
-              </div>
-              <p className="body">
-                {"We're a small, remote-first team building a forge in Rust, in the open. Here's how we work."}
-              </p>
-            </div>
-            {"\n      "}
-            <div className="grid-4 perks">
-              {"\n        "}
-              <div className="card white reveal">
-                <span className="ico">
-                  <svg>
-                    <use href="#i-globe"></use>
-                  </svg>
-                </span>
-                <h3>
-                  {"Remote-first"}
-                </h3>
-                <p>
-                  {"Work from where you do your best work, with overlap hours that respect time zones."}
-                </p>
-              </div>
-              {"\n        "}
-              <div className="card white reveal">
-                <span className="ico">
-                  <svg>
-                    <use href="#i-users"></use>
-                  </svg>
-                </span>
-                <h3>
-                  {"Small, senior teams"}
-                </h3>
-                <p>
-                  {"Own a crate end to end, from the design doc to the release."}
-                </p>
-              </div>
-              {"\n        "}
-              <div className="card white reveal">
-                <span className="ico">
-                  <svg>
-                    <use href="#i-github"></use>
-                  </svg>
-                </span>
-                <h3>
-                  {"Work in the open"}
-                </h3>
-                <p>
-                  {"Most of what we build is public, from design notes to pull requests."}
-                </p>
-              </div>
-              {"\n        "}
-              <div className="card white reveal">
-                <span className="ico">
-                  <svg>
-                    <use href="#i-bolt"></use>
-                  </svg>
-                </span>
-                <h3>
-                  {"Dogfood everything"}
-                </h3>
-                <p>
-                  {"Lorx is built on Lorx. Every rough edge you hit, you can fix."}
-                </p>
-              </div>
-              {"\n      "}
-            </div>
-            {"\n\n      "}
-            <div style={{ marginTop: "80px" } as React.CSSProperties}>
-              {"\n        "}
-              <div className="roles-head">
-                <h3 className="h3">
-                  {"Open roles"}
-                </h3>
-                {"\n          "}
-                <div className="chips" role="group" aria-label="Filter by department" data-role-filter="">
-                  {"\n            "}
-                  <button aria-pressed="true" data-dept="all">
-                    {"All"}
-                  </button>
-                  <button aria-pressed="false" data-dept="eng">
-                    {"Engineering"}
-                  </button>
-                  <button aria-pressed="false" data-dept="design">
-                    {"Design"}
-                  </button>
-                  <button aria-pressed="false" data-dept="community">
-                    {"Community"}
-                  </button>
-                  {"\n          "}
-                </div>
-                {"\n        "}
-              </div>
-              {"\n        "}
-              <div className="roles" data-roles="">
-                {"\n          "}
-                <div className="role" data-dept="eng">
-                  <button aria-expanded="false">
-                    <b>
-                      {"Rust Engineer, git hosting"}
-                    </b>
-                    <span className="meta">
-                      {"Remote · Full-time"}
-                    </span>
-                    <span className="pill">
-                      {"Engineering"}
-                    </span>
-                    <svg className="chev">
-                      <use href="#i-chev"></use>
-                    </svg>
-                  </button>
-                  <div className="detail">
-                    <p>
-                      {"Build lorx-server: git smart HTTP and SSH on gix, the API, and the event bus that feeds every other engine. Correctness first, then speed."}
-                    </p>
-                    <a href="#contact" className="btn btn-dark" data-apply="">
-                      {"Apply"}
-                    </a>
-                  </div>
-                </div>
-                {"\n          "}
-                <div className="role" data-dept="eng">
-                  <button aria-expanded="false">
-                    <b>
-                      {"Rust Engineer, actions engine"}
-                    </b>
-                    <span className="meta">
-                      {"Remote · Full-time"}
-                    </span>
-                    <span className="pill">
-                      {"Engineering"}
-                    </span>
-                    <svg className="chev">
-                      <use href="#i-chev"></use>
-                    </svg>
-                  </button>
-                  <div className="detail">
-                    <p>
-                      {"Own the workflow parser, the job-graph planner and the scheduler — the same code that runs in CI and behind "}
-                      <code>
-                        {"bit run"}
-                      </code>
-                      {"."}
-                    </p>
-                    <a href="#contact" className="btn btn-dark" data-apply="">
-                      {"Apply"}
-                    </a>
-                  </div>
-                </div>
-                {"\n          "}
-                <div className="role" data-dept="eng">
-                  <button aria-expanded="false">
-                    <b>
-                      {"Systems Engineer, runners & sandboxing"}
-                    </b>
-                    <span className="meta">
-                      {"Remote · Full-time"}
-                    </span>
-                    <span className="pill">
-                      {"Engineering"}
-                    </span>
-                    <svg className="chev">
-                      <use href="#i-chev"></use>
-                    </svg>
-                  </button>
-                  <div className="detail">
-                    <p>
-                      {"Make lorx-runner safe and fast: containers for trusted branches, Firecracker microVMs for forks, and logs that stream in real time."}
-                    </p>
-                    <a href="#contact" className="btn btn-dark" data-apply="">
-                      {"Apply"}
-                    </a>
-                  </div>
-                </div>
-                {"\n          "}
-                <div className="role" data-dept="design">
-                  <button aria-expanded="false">
-                    <b>
-                      {"Senior Product Designer"}
-                    </b>
-                    <span className="meta">
-                      {"Remote · Full-time"}
-                    </span>
-                    <span className="pill">
-                      {"Design"}
-                    </span>
-                    <svg className="chev">
-                      <use href="#i-chev"></use>
-                    </svg>
-                  </button>
-                  <div className="detail">
-                    <p>
-                      {"Shape how developers read diffs, act on review findings and follow a run — in the web app and in the terminal."}
-                    </p>
-                    <a href="#contact" className="btn btn-dark" data-apply="">
-                      {"Apply"}
-                    </a>
-                  </div>
-                </div>
-                {"\n          "}
-                <div className="role" data-dept="community">
-                  <button aria-expanded="false">
-                    <b>
-                      {"Developer Advocate"}
-                    </b>
-                    <span className="meta">
-                      {"Remote · Full-time"}
-                    </span>
-                    <span className="pill">
-                      {"Community"}
-                    </span>
-                    <svg className="chev">
-                      <use href="#i-chev"></use>
-                    </svg>
-                  </button>
-                  <div className="detail">
-                    <p>
-                      {"Help teams move from other forges, write the guides you wish existed, and bring what you hear straight back to the roadmap."}
-                    </p>
-                    <a href="#contact" className="btn btn-dark" data-apply="">
-                      {"Apply"}
-                    </a>
-                  </div>
-                </div>
-                {"\n          "}
-                <p className="empty" data-empty="">
-                  {"No open roles in this team right now — send us a note and we'll keep you in mind."}
-                </p>
-                {"\n        "}
-              </div>
-              {"\n        "}
-              <p className="sample">
-                {"[Sample roles for this prototype — replace with the live job board feed.]"}
-              </p>
-              {"\n      "}
-            </div>
-            {"\n    "}
-          </div>
-          {"\n  "}
-        </section>
         {"\n\n  "}
         <section className="section container" id="press" data-od-id="press">
           {"\n    "}
@@ -442,27 +188,11 @@ export function CompanyView() {
               </h2>
               {"\n        "}
               <p className="body" style={{ marginTop: "20px" } as React.CSSProperties}>
-                {"Cloud and self-hosting questions, press enquiries or applications — tell us what you need and the right person will reply."}
+                {"Plans, press, partnerships or a question about your account: tell us what you need and we'll get back to you."}
               </p>
               {"\n        "}
               <div className="channels">
-                {"\n          "}
-                <div className="channel">
-                  <span className="ico">
-                    <svg>
-                      <use href="#i-github"></use>
-                    </svg>
-                  </span>
-                  <div>
-                    <b>
-                      {"Issues & discussions"}
-                    </b>
-                    <span>
-                      {"Fastest for bugs and feature ideas"}
-                    </span>
-                  </div>
-                </div>
-                {"\n          "}
+                {"\n                    "}
                 <div className="channel">
                   <span className="ico">
                     <svg>
@@ -474,27 +204,13 @@ export function CompanyView() {
                       {"Email"}
                     </b>
                     <span>
-                      {"[support email to be confirmed]"}
+                      <a href="mailto:hello@lorx.space">
+                        {"hello@lorx.space"}
+                      </a>
                     </span>
                   </div>
                 </div>
-                {"\n          "}
-                <div className="channel">
-                  <span className="ico">
-                    <svg>
-                      <use href="#i-pin"></use>
-                    </svg>
-                  </span>
-                  <div>
-                    <b>
-                      {"Office"}
-                    </b>
-                    <span>
-                      {"[registered address to be confirmed]"}
-                    </span>
-                  </div>
-                </div>
-                {"\n        "}
+                {"\n          \n        "}
               </div>
               {"\n      "}
             </div>
@@ -539,16 +255,19 @@ export function CompanyView() {
                     <option value="">
                       {"Choose a topic"}
                     </option>
-                    <option value="sales">
-                      {"Lorx Cloud & self-hosting"}
+                    <option value="Plans">
+                      {"Plans and pricing"}
                     </option>
-                    <option value="press">
+                    <option value="Account">
+                      {"My account"}
+                    </option>
+                    <option value="Press">
                       {"Press"}
                     </option>
-                    <option value="careers">
-                      {"Careers application"}
+                    <option value="Partnerships">
+                      {"Partnerships"}
                     </option>
-                    <option value="other">
+                    <option value="Other">
                       {"Something else"}
                     </option>
                   </select>
@@ -567,16 +286,8 @@ export function CompanyView() {
                   </p>
                 </div>
                 {"\n          "}
-                <label className="check">
-                  <input type="checkbox" required id="cf-consent" />
-                  {" "}
-                  <span>
-                    {"I agree to Lorx contacting me about this request."}
-                  </span>
-                </label>
-                {"\n          "}
                 <button className="btn btn-accent btn-lg" type="submit">
-                  {"Send message"}
+                  {"Write the email"}
                 </button>
                 {"\n        "}
               </form>
@@ -588,11 +299,19 @@ export function CompanyView() {
                   </svg>
                 </span>
                 <h3>
-                  {"Message sent"}
+                  {"Your email is ready"}
                 </h3>
                 <p className="body" style={{ marginTop: "10px" } as React.CSSProperties}>
-                  {"Thanks — we'll reply to "}
+                  {"Your email app opened with your message, addressed to "}
+                  <b>
+                    {"hello@lorx.space"}
+                  </b>
+                  {". Press send there and we'll reply to "}
                   <b data-sent-email=""></b>
+                  {". Nothing opened? Write to us at "}
+                  <a href="mailto:hello@lorx.space">
+                    {"hello@lorx.space"}
+                  </a>
                   {"."}
                 </p>
                 <button className="btn btn-ghost" style={{ marginTop: "24px" } as React.CSSProperties} data-again="">

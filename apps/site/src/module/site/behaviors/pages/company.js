@@ -3,25 +3,26 @@
 export default function init({ setTimeout, setInterval, clearTimeout, clearInterval, requestAnimationFrame, cancelAnimationFrame }) {
 {
 
-  // role filter + expand
-  const chips = [...document.querySelectorAll('[data-role-filter] button')], roles = [...document.querySelectorAll('.role')], empty = document.querySelector('[data-empty]');
-  chips.forEach(c => c.addEventListener('click', () => {
-    chips.forEach(x => x.setAttribute('aria-pressed', x === c));
-    let n = 0; roles.forEach(r => { const show = c.dataset.dept === 'all' || r.dataset.dept === c.dataset.dept; r.hidden = !show; n += show; });
-    empty.style.display = n ? 'none' : 'block';
-  }));
-  roles.forEach(r => r.querySelector('button').addEventListener('click', () => { const o = r.classList.toggle('open'); r.querySelector('button').setAttribute('aria-expanded', o); }));
-  document.querySelectorAll('[data-apply]').forEach(a => a.addEventListener('click', () => {
-    document.getElementById('cf-topic').value = 'careers';
-    document.getElementById('cf-msg').value = `Application: ${a.closest('.role').querySelector('b').textContent}\n\n`;
-  }));
   // swatches
   document.querySelectorAll('[data-copy]').forEach(s => s.addEventListener('click', async () => {
     try { await navigator.clipboard.writeText(s.dataset.copy); lorxToast(`${s.dataset.copy} copied`); } catch { lorxToast(s.dataset.copy); }
   }));
   // contact success state
   const cf = document.getElementById('contact-form'), card = cf.closest('.form-card');
-  cf.addEventListener('valid-submit', () => { card.querySelector('[data-sent-email]').textContent = document.getElementById('cf-email').value.trim(); card.classList.add('done'); cf.reset(); });
+  // No server behind the form: it writes the email in the visitor's own mail app, addressed to us.
+  cf.addEventListener('valid-submit', () => {
+    const v = id => document.getElementById(id).value.trim();
+    const subject = `${v('cf-topic')}: a message from ${v('cf-name')}`;
+    const body = `${v('cf-msg')}\n\n${v('cf-name')}\n${v('cf-email')}`;
+    const mail = document.createElement('a');
+    mail.href = `mailto:hello@lorx.space?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+    document.body.append(mail);
+    mail.click();
+    mail.remove();
+    card.querySelector('[data-sent-email]').textContent = v('cf-email');
+    card.classList.add('done');
+    cf.reset();
+  });
   card.querySelector('[data-again]').addEventListener('click', () => card.classList.remove('done'));
 
 }

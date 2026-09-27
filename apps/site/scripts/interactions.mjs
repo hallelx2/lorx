@@ -77,7 +77,7 @@ await check("home: bit command tabs play the terminal", async (page) => {
   await tabs.nth(1).scrollIntoViewIfNeeded();
   await tabs.nth(1).click();
   expectEq(await tabs.nth(1).getAttribute("aria-selected"), "true", "selected tab");
-  await page.locator("#try-term .tb-cmd", { hasText: "bit run ci" }).waitFor({ timeout: 5000 });
+  await page.locator("#try-term .tb-cmd", { hasText: "bit run" }).waitFor({ timeout: 5000 });
 });
 
 await check("home: copy install command shows a toast", async (page) => {
@@ -97,17 +97,13 @@ await check("pricing: FAQ accordion opens one item at a time", async (page) => {
   expectEq(await page.locator("[data-accordion] > .open").count(), 1, "open count");
 });
 
-await check("product: tabs, toggle, approve and toasts", async (page) => {
+await check("product: tabs, approve and toasts", async (page) => {
   await page.goto(`${BASE}/product`);
   await ready(page);
   const tab = page.locator('[role="tab"][aria-controls="panel-teams"]');
   await tab.click();
-  expectEq(await page.locator("#panel-teams").isHidden(), false, "teams panel visible");
-  expectEq(await page.locator("#panel-you").isHidden(), true, "you panel hidden");
-  const toggle = page.locator("[data-onclick='toggle-checked']").first();
-  const before = await toggle.getAttribute("aria-checked");
-  await toggle.click();
-  expectEq(await toggle.getAttribute("aria-checked"), before === "true" ? "false" : "true", "toggle flipped");
+  expectEq(await page.locator("#panel-teams").isHidden(), false, "collaborate panel visible");
+  expectEq(await page.locator("#panel-you").isHidden(), true, "build panel hidden");
   await page.locator("[data-onclick='approve']").first().click();
   await page.locator(".approve[data-state='approved']").first().waitFor({ timeout: 2000 });
 });
@@ -246,17 +242,30 @@ for (const [from, wait] of [["/repo-new", 10000], ["/agents", 30000]]) {
   });
 }
 
-await check("company: role filter and contact form", async (page) => {
+await check("company: the contact form writes the email in the visitor's mail app", async (page) => {
   await page.goto(`${BASE}/company`);
   await ready(page);
-  const chips = page.locator("[data-role-filter] button");
-  await chips.nth(1).click();
-  expectEq(await chips.nth(1).getAttribute("aria-pressed"), "true", "chip pressed");
-  const dept = await chips.nth(1).getAttribute("data-dept");
-  const visible = await page.locator(".role:not([hidden])").evaluateAll((rs) => rs.map((r) => r.dataset.dept));
-  if (visible.some((d) => d !== dept)) throw new Error(`filter leaked ${visible}`);
   await page.locator("#contact-form [type=submit]").click();
   if ((await page.locator("#contact-form [aria-invalid='true']").count()) === 0) throw new Error("contact empty submit not flagged");
+  // No server takes the message: it becomes a mailto: link to Lorx, filled in, and clicked.
+  await page.evaluate(() => {
+    window.__mailto = null;
+    document.addEventListener("click", (e) => {
+      const a = e.target.closest?.("a[href^='mailto:']");
+      if (a) { window.__mailto = a.href; e.preventDefault(); }
+    }, true);
+  });
+  await page.fill("#cf-name", "Ada Lovelace");
+  await page.fill("#cf-email", "ada@example.com");
+  await page.selectOption("#cf-topic", "Press");
+  await page.fill("#cf-msg", "Could we write about Lorx next month?");
+  await page.locator("#contact-form [type=submit]").click();
+  const to = await page.evaluate(() => window.__mailto);
+  if (!to?.startsWith("mailto:hello@lorx.space?")) throw new Error(`no mailto to Lorx: ${to}`);
+  const q = new URLSearchParams(to.split("?")[1]);
+  expectEq(q.get("subject"), "Press: a message from Ada Lovelace", "subject");
+  if (!q.get("body").includes("ada@example.com")) throw new Error("the reply address is not in the body");
+  expectEq(await page.locator(".form-card.done [data-sent-email]").textContent(), "ada@example.com", "sent state");
 });
 
 await check("about: quote words wrapped exactly once", async (page) => {
@@ -279,9 +288,6 @@ await check("client navigation keeps behaviours wired once", async (page) => {
   const items = page.locator("[data-accordion] > *");
   await items.nth(1).locator("button").click();
   expectEq(await items.nth(1).evaluate((i) => i.classList.contains("open")), true, "accordion toggled exactly once");
-  await page.fill("#nl-email", "not-an-email");
-  await page.locator("[data-newsletter] [type=submit]").click();
-  expectEq(await page.locator(".nl-msg").textContent(), "Enter a valid email address.", "newsletter message");
 });
 
 await browser.close();

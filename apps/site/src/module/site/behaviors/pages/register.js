@@ -29,7 +29,7 @@ export default function init({ setTimeout, setInterval, clearTimeout, clearInter
 
   // stepper
   const steps = $$('[data-step]'), bars = $$('[data-p]');
-  const titles = [['Create your Lorx account', 'It takes a minute. Then add Lorx as a remote and push.'], ['Where should Lorx run?', 'You can move between self-hosted and Cloud later with a mirror push.'], ['Verify your email', 'One last step to secure your account.']];
+  const titles = [['Create your Lorx account', 'It takes a minute. Then add Lorx as a remote and push.'], ['Choose your plan', 'Start on Free. Move to Pro the day it opens.'], ['Verify your email', 'One last step to secure your account.']];
   let cur = 1, timerId;
   const go = n => {
     cur = n; steps.forEach(f => f.hidden = +f.dataset.step !== n);
@@ -43,7 +43,7 @@ export default function init({ setTimeout, setInterval, clearTimeout, clearInter
     if (cur < 3) return go(cur + 1);
     const plan = document.querySelector('input[name="plan"]:checked').value;
     $('[data-name]').textContent = $('#r-first').value.trim();
-    $('[data-plan-name]').textContent = plan === 'cloud' ? 'Lorx Cloud waitlist' : 'self-hosted';
+    $('[data-plan-name]').textContent = plan === 'pro' ? 'Pro' : 'Free';
     $('[data-step-wrap]').hidden = true; $('[data-done]').hidden = false; clearInterval(timerId);
   }));
   $$('[data-back]').forEach(b => b.addEventListener('click', () => go(cur - 1)));

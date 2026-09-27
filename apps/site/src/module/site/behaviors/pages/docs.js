@@ -3,260 +3,236 @@
 export default function init({ setTimeout, setInterval, clearTimeout, clearInterval, requestAnimationFrame, cancelAnimationFrame }) {
 {
 
-  const ICON = {"start": "i-repo", "actions": "i-actions", "review": "i-review", "bit": "i-terminal", "projects": "i-doc", "security": "i-shield"};
-  const LABEL = {"start": "Getting started", "actions": "Actions", "review": "Review", "bit": "bit CLI", "projects": "Projects & agents", "security": "Security", "guide": "Guide"};
+  const ICON = {"start": "i-repo", "actions": "i-actions", "requests": "i-cr", "bit": "i-terminal", "account": "i-shield"};
+  const LABEL = {"start": "Getting started", "actions": "CI", "requests": "Change requests", "bit": "bit", "account": "Account & security", "guide": "Guide"};
   const A = [
  {
   "id": "first-repo",
   "cat": "start",
   "t": "Create your first repository and push",
   "b": [
-   "Every Lorx repository is a plain git repository, so pushing to it works with any git client.",
+   "Every Lorx repository is plain git, so any git tool can push to it.",
    [
-    "Create an empty repository from the web app.",
-    "Add it as a remote: git remote add origin https://lorx.dev/you/app.git",
-    "Push your branch: git push -u origin main"
+    "Sign in and choose New repository.",
+    "Add it as a remote: git remote add lorx https://git.lorx.space/you/app.git",
+    "Push your branch: git push -u lorx main"
    ]
   ]
  },
  {
   "id": "remotes",
   "cat": "start",
-  "t": "Add Lorx as a git remote over HTTPS or SSH",
+  "t": "Connect over HTTPS or SSH",
   "b": [
-   "Use HTTPS with a personal token, or SSH with a key you add under Settings → Keys.",
-   "HTTPS: git remote add origin https://lorx.dev/you/app.git",
-   "SSH: git remote add origin git@lorx.dev:you/app.git"
+   "Over HTTPS, use your username and an access token as the password. Over SSH, add a key under Settings first.",
+   "HTTPS: https://git.lorx.space/you/app.git",
+   "SSH: git@git.lorx.space:you/app.git"
   ]
  },
  {
-  "id": "mirror",
+  "id": "move",
   "cat": "start",
-  "t": "Move a repository with git push --mirror",
+  "t": "Move a repository from GitHub",
   "b": [
-   "Mirroring copies every branch, tag and commit exactly as it is.",
+   "Your code, history, branches and tags come over in one push. bit can bring your pull requests too.",
    [
-    "git clone --mirror <old-forge-url>",
-    "cd app.git",
-    "git push --mirror https://lorx.dev/you/app.git"
-   ]
-  ]
- },
- {
-  "id": "serve",
-  "cat": "start",
-  "t": "Run Lorx yourself with lorx serve",
-  "b": [
-   "lorx serve runs git hosting, the API, the web app, the scheduler and a local runner in one process, on SQLite by default.",
-   "As you grow, swap in Postgres, S3-compatible storage, NATS and OIDC or SAML sign-in. Nothing else changes."
-  ]
- },
- {
-  "id": "ci-yml",
-  "cat": "actions",
-  "t": "Write your .lorx/ci.yml",
-  "b": [
-   "Your whole pipeline is one file. Each top-level key is a job, and a bare string is the command it runs.",
-   "Toolchains and dependency caches are inferred from your lockfiles, so you rarely need setup steps. Check the file with bit ci check."
-  ]
- },
- {
-  "id": "speed",
-  "cat": "actions",
-  "t": "Why jobs start in under a second",
-  "b": [
-   "Jobs run in warm Firecracker microVMs restored from memory snapshots, on runners that sit next to git storage — so checkout is a local copy-on-write, not a network clone.",
-   "A step whose files, command and env already passed is skipped, and path-aware triggering runs only the jobs your change affects."
-  ]
- },
- {
-  "id": "import",
-  "cat": "actions",
-  "t": "Import GitHub Actions with bit ci import",
-  "b": [
-   "bit ci import reads a GitHub Actions workflow and writes the equivalent .lorx/ci.yml.",
-   "Review the result, run it locally with bit run, then push."
-  ]
- },
- {
-  "id": "runners",
-  "cat": "actions",
-  "t": "Attach your own runner — even to Lorx Cloud",
-  "b": [
-   "Runners deploy separately and can attach to any Lorx, self-hosted or Cloud. Use them for GPUs, macOS or on-prem machines.",
-   "Jobs are leased with heartbeats, so if a runner dies its job is requeued."
-  ]
- },
- {
-  "id": "findings",
-  "cat": "review",
-  "t": "Understand review findings and severities",
-  "b": [
-   "Every finding has a severity: high, medium or low. High findings can block merging when the review check is required.",
-   "Each finding explains what is wrong, why it matters and, where possible, suggests a fix."
-  ]
- },
- {
-  "id": "review-yml",
-  "cat": "review",
-  "t": "Configure rules in .lorx/review.yml",
-  "b": [
-   "review.yml sets which severity blocks a merge and lists your own rules, each with the paths it applies to.",
-   "The engine also reads AGENTS.md for conventions, and earlier review threads for context."
-  ]
- },
- {
-  "id": "required",
-  "cat": "review",
-  "t": "Make the review check required on main",
-  "b": [
-   "Open Settings → Branches, choose main, and add \"lorx review\" to the required checks. Change requests can then only merge once high findings are resolved."
-  ]
- },
- {
-  "id": "model",
-  "cat": "review",
-  "t": "Choose the review model on a self-hosted Lorx",
-  "b": [
-   "Self-hosted Lorx brings its own model: Anthropic, OpenAI or a model you run locally. Set it once for your instance."
-  ]
- },
- {
-  "id": "install-bit",
-  "cat": "bit",
-  "t": "Install the bit CLI",
-  "b": [
-   "bit is a single static binary written in Rust. It needs git 2.x on your machine.",
-   [
-    "Linux and macOS: curl -fsSL https://lorx.space/install.sh | sh",
-    "Windows, in PowerShell: irm https://lorx.space/install.ps1 | iex",
-    "From source, in a checkout of Lorx: cargo install --locked --path crates/bit"
+    "Create an empty repository on Lorx.",
+    "git clone --mirror https://github.com/you/app.git && cd app.git",
+    "git push --mirror https://git.lorx.space/you/app.git",
+    "Bring your pull requests, with their comments and reviews: bit import github you/app"
    ],
-   "Each installer checks the download against the release's SHA256SUMS. Then sign in with bit auth login.",
-   "Anything bit does not recognise is passed to git, so bit status runs git status."
+   "Run bit import github again any time to bring over what's new."
   ]
  },
  {
-  "id": "bit-run",
-  "cat": "bit",
-  "t": "Run CI locally with bit run",
+  "id": "workflow",
+  "cat": "actions",
+  "t": "Write your first workflow",
   "b": [
-   "bit run plans and runs .lorx/ci.yml on your machine with the same engine the server uses, so what passes locally passes in CI."
+   "A workflow is a short file in .lorx/actions in your repository, like .lorx/actions/ci.yml. Each top-level name is a job, and a line of text is the command it runs.",
+   "lint: npm run lint",
+   "test: { needs: [lint], run: npm test }",
+   "Add as many workflows as you like: jobs they share run once."
   ]
  },
  {
-  "id": "bit-review",
-  "cat": "bit",
-  "t": "Review your changes before you push",
+  "id": "run-locally",
+  "cat": "actions",
+  "t": "Run your CI before you push",
   "b": [
-   "bit review sends your working diff to the review engine and prints findings in your terminal. Nothing is pushed."
-  ]
- },
- {
-  "id": "json",
-  "cat": "bit",
-  "t": "Script bit with --json",
-  "b": [
-   "Every bit command accepts --json, so scripts, editors and agents can read its output without parsing text."
-  ]
- },
- {
-  "id": "link-issues",
-  "cat": "projects",
-  "t": "Link work to issues with LX-123",
-  "b": [
-   "Put an issue key like LX-123 in a branch name or commit trailer and Lorx moves the issue for you:",
+   "bit runs your workflows on your machine, the same way Lorx plans them.",
    [
-    "In Progress when the branch is pushed",
-    "In Review when a change request opens",
-    "Done when it merges",
-    "Deployed when the deploy job passes"
+    "bit run runs what a push from here would run.",
+    "bit run test runs one job, and whatever it needs first.",
+    "bit run --list shows the plan without running anything."
    ]
   ]
  },
  {
-  "id": "plan",
-  "cat": "projects",
-  "t": "Organise work with initiatives, projects and milestones",
+  "id": "skip",
+  "cat": "actions",
+  "t": "Why reruns take seconds",
   "b": [
-   "Planning lives above repositories: Organisation > Initiatives > Projects > Milestones > Issues, with sub-issues and cycles.",
-   "An issue belongs to the organisation, not a repo, and can link to any number of repos, branches and change requests."
+   "Every step remembers what it ran with: its files, its command and its settings. If none of that changed since it last passed, it's skipped.",
+   "Use bit run --no-cache when you want every step to run anyway."
   ]
  },
  {
-  "id": "agents",
-  "cat": "projects",
-  "t": "Assign an issue to an agent",
+  "id": "graph",
+  "cat": "actions",
+  "t": "See your pipeline as a graph",
   "b": [
-   "Assigning an issue to an agent creates a copy-on-write workspace and a scoped, short-lived token for it. Everything the agent does is linked back to the issue.",
-   "Changes are verified with CI and review before the agent pushes."
+   "bit ci graph draws every job and what it waits for, level by level.",
+   "Paste the output into any Markdown that renders diagrams, or use bit ci graph --format dot for Graphviz."
   ]
  },
  {
-  "id": "provenance",
-  "cat": "projects",
-  "t": "See who — or what — made a change",
+  "id": "check",
+  "cat": "actions",
+  "t": "Check a workflow for mistakes",
   "b": [
-   "Every change records its agent, model, session, task and approver. Automatic snapshots and an operation log let you undo any step."
+   "bit ci check reads your workflows and points at the exact line of anything wrong, before anything runs."
   ]
  },
  {
-  "id": "secrets",
-  "cat": "security",
-  "t": "Store secrets for CI",
+  "id": "open-cr",
+  "cat": "requests",
+  "t": "Open a change request",
   "b": [
-   "Add secrets under Settings → Secrets and reference them in .lorx/ci.yml. They are masked in logs and never passed to runs from forks."
+   "Push a branch, then open a change request from the web, or from your terminal:",
+   [
+    "git push lorx my-branch",
+    "bit cr create"
+   ],
+   "bit cr list shows what's open, and bit cr checkout 42 puts a change on your machine."
   ]
  },
  {
-  "id": "forks",
-  "cat": "security",
-  "t": "How runs from forks are isolated",
+  "id": "review",
+  "cat": "requests",
+  "t": "Review a change",
   "b": [
-   "Untrusted changes from forks run in Firecracker microVMs, without access to your secrets. Changes from your own branches run in containers."
+   "Open the change request's Files tab and comment on any line. Reply in the thread, and resolve it when it's settled.",
+   "When you're done, approve it or ask for changes."
   ]
  },
  {
-  "id": "replication",
-  "cat": "security",
-  "t": "How your repositories are stored",
+  "id": "conflicts",
+  "cat": "requests",
+  "t": "Fix merge conflicts in your browser",
   "b": [
-   "Every push is written to three replicas and acknowledged once a quorum has it. The git data path is independent of the API and web app, so git keeps working if the web app is down."
+   "When a change conflicts with its base, Lorx shows each conflict side by side. Pick a side or edit the result, and Lorx commits the fix to the branch."
+  ]
+ },
+ {
+  "id": "merge",
+  "cat": "requests",
+  "t": "Merge, merge automatically, or revert",
+  "b": [
+   "Merge from the change request, or with bit cr merge 42.",
+   "Turn on auto-merge and it merges itself once it's ready.",
+   "Changed your mind? Revert opens a new change request that undoes it."
+  ]
+ },
+ {
+  "id": "protect",
+  "cat": "requests",
+  "t": "Protect your main branch",
+  "b": [
+   "Under the repository's settings, add a rule for main.",
+   [
+    "Require a change request, so nothing lands on main without review.",
+    "Block force pushes.",
+    "Block deletion."
+   ]
+  ]
+ },
+ {
+  "id": "install",
+  "cat": "bit",
+  "t": "Install bit",
+  "b": [
+   "Linux and macOS: curl -fsSL https://lorx.space/install.sh | sh",
+   "Windows, in PowerShell: irm https://lorx.space/install.ps1 | iex",
+   "Anything bit doesn't know goes straight to git, so you can use it for everything."
+  ]
+ },
+ {
+  "id": "signin",
+  "cat": "bit",
+  "t": "Sign in to bit",
+  "b": [
+   "bit auth login opens your browser to approve this device. No password ever goes through the terminal.",
+   "bit auth status shows who you're signed in as."
+  ]
+ },
+ {
+  "id": "upgrade",
+  "cat": "bit",
+  "t": "Keep bit up to date",
+  "b": [
+   "bit tells you when a new version is out. Run bit upgrade and it replaces itself."
+  ]
+ },
+ {
+  "id": "tokens",
+  "cat": "account",
+  "t": "Create an access token",
+  "b": [
+   "Under Settings, create a token for each tool that needs one: a script, a CI system, a laptop.",
+   "Limit it to the repositories and access it needs, and pick when it expires. You see the secret once."
+  ]
+ },
+ {
+  "id": "keys",
+  "cat": "account",
+  "t": "Add an SSH key",
+  "b": [
+   "Under Settings, add your public key to push and pull over SSH. Lorx asks for your password first, and emails you when a key is added."
+  ]
+ },
+ {
+  "id": "security-log",
+  "cat": "account",
+  "t": "See your security log",
+  "b": [
+   "Under Settings, your security log lists every sign-in and security change on your account, with where it came from."
   ]
  }
 ];
   const G = {
  "migrate": {
-  "t": "Move a repository from another forge",
+  "t": "Move from GitHub, pull requests and all",
   "b": [
-   "Because Lorx speaks plain git, moving is a mirror push. Your history arrives exactly as it was.",
+   "Moving doesn't mean starting over. Your code, history and conversations come with you.",
    [
     "Create an empty repository on Lorx.",
-    "git clone --mirror <old-forge-url> && cd app.git",
-    "git push --mirror https://lorx.dev/you/app.git",
-    "Point your local clone at the new remote with git remote set-url origin."
+    "git clone --mirror https://github.com/you/app.git && cd app.git",
+    "git push --mirror https://git.lorx.space/you/app.git",
+    "bit import github you/app brings your pull requests, with every comment and review.",
+    "Point your clone at Lorx: git remote set-url origin https://git.lorx.space/you/app.git"
    ]
   ]
  },
  "port": {
-  "t": "Port a GitHub Actions workflow to Lorx",
+  "t": "Set up CI in five minutes",
   "b": [
-   "Lorx CI is one file, .lorx/ci.yml, and bit can write it for you.",
+   "Start with one job and grow from there.",
    [
-    "Run bit ci import in your repository.",
-    "Remove setup steps that Lorx now infers from your lockfiles.",
-    "Check the file with bit ci check, then run it locally with bit run before you push."
+    "Create .lorx/actions/ci.yml with one line per job, like test: npm test.",
+    "Check it with bit ci check.",
+    "Run it with bit run. Run it again, and anything unchanged is skipped."
    ]
   ]
  },
  "rules": {
-  "t": "Write review rules your team will trust",
+  "t": "Protect main and review every change",
   "b": [
-   "Start small. A few precise rules beat a long list the team learns to ignore.",
+   "A small rule saves a lot of cleanup.",
    [
-    "Write each rule as something a reviewer would say out loud.",
-    "Scope it to the paths it applies to.",
-    "Only mark a rule high if you would block a merge for it."
+    "Add a rule for main that requires a change request.",
+    "Block force pushes and deletion on it too.",
+    "Open every change as a change request, and merge it once it's approved."
    ]
   ]
  }

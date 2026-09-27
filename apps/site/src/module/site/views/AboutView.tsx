@@ -3,7 +3,7 @@ import Link from "next/link";
 import css from "../styles/about";
 import { PageBehaviors } from "../behaviors/PageBehaviors";
 
-export const aboutMeta = { title: "About · Lorx", description: "Lorx is an open-source code forge built on plain git, with actions, review and the bit CLI." };
+export const aboutMeta = { title: "About · Lorx", description: "Why Lorx exists, what it believes, and how it keeps your code safe." };
 
 export function AboutView() {
   return (
@@ -34,11 +34,11 @@ export function AboutView() {
           </nav>
           {"\n    "}
           <h1 className="display">
-            {"A Forge That Works the Way git Does"}
+            {"Shipping code should feel like one motion"}
           </h1>
           {"\n    "}
           <p className="lead">
-            {"Lorx exists so that shipping code feels like one motion: push, get feedback, merge."}
+            {"Push, get feedback, merge. Lorx brings your code, your reviews and your CI together so nothing slows you down in between."}
           </p>
           {"\n  "}
         </header>
@@ -56,11 +56,11 @@ export function AboutView() {
             </svg>
             {"\n      "}
             <blockquote className="statement" style={{ margin: "28px 0 0" } as React.CSSProperties}>
-              {"We're building a code forge where "}
+              {"We're building the place where "}
               <em>
-                {"every push is built, tested and reviewed"}
+                {"every change is built, tested and reviewed"}
               </em>
-              {" before a teammate has to look — on plain git, in the open, for teams of any size."}
+              {" before it reaches your main branch, on the git you already know."}
             </blockquote>
             {"\n      "}
             <svg className="q-mark close" viewBox="0 0 84 64" aria-hidden="true">
@@ -75,25 +75,18 @@ export function AboutView() {
           {"\n    "}
           <div className="proof-band reveal">
             {"\n      "}
-            <div className="avatars">
-              <img src="/assets/people/women-44.jpg" width="128" height="128" alt="" />
-              <img src="/assets/people/women-65.jpg" width="128" height="128" alt="" />
-              <img src="/assets/people/men-11.jpg" width="128" height="128" alt="" />
-              <img src="/assets/people/women-79.jpg" width="128" height="128" alt="" />
-            </div>
-            {"\n      "}
             <div>
               <b>
-                {"Open source"}
+                {"Free to start"}
               </b>
               <span>
-                {"Apache-2.0 · built in Rust · built in the open"}
+                {"Unlimited repositories, public or private"}
               </span>
             </div>
             {"\n      "}
-            <a href="https://github.com/hallelx2/lorx" className="btn btn-accent">
-              {"View the source"}
-            </a>
+            <Link href="/register" className="btn btn-accent">
+              {"Get started free"}
+            </Link>
             {"\n    "}
           </div>
           {"\n  "}
@@ -111,7 +104,7 @@ export function AboutView() {
               </h2>
             </div>
             <p className="body">
-              {"They decide what we build, what we charge for, and what we'll never ask you to give up."}
+              {"They decide what we build, and what we'll never ask you to give up."}
             </p>
           </div>
           {"\n    "}
@@ -122,7 +115,7 @@ export function AboutView() {
                 {"01"}
               </span>
               <h3>
-                {"git first"}
+                {"Git first"}
               </h3>
               <p>
                 {"We never replace git. Your repository is always a real one you can take anywhere."}
@@ -134,10 +127,10 @@ export function AboutView() {
                 {"02"}
               </span>
               <h3>
-                {"Local is CI"}
+                {"Your laptop is CI"}
               </h3>
               <p>
-                {"What runs on your laptop with bit is exactly what runs on the server."}
+                {"What runs on your machine with bit is exactly what Lorx runs. No more pushing to find out."}
               </p>
             </div>
             {"\n      "}
@@ -146,10 +139,10 @@ export function AboutView() {
                 {"03"}
               </span>
               <h3>
-                {"Built for agents"}
+                {"No lock-in"}
               </h3>
               <p>
-                {"Workspaces, scoped tokens and provenance, so people and agents ship side by side."}
+                {"Bring your history in, take it out whenever you like. Your code is always yours."}
               </p>
             </div>
             {"\n      "}
@@ -158,10 +151,10 @@ export function AboutView() {
                 {"04"}
               </span>
               <h3>
-                {"One codebase"}
+                {"Fast by default"}
               </h3>
               <p>
-                {"Cloud and self-hosted are the same code. No feature is Cloud-only."}
+                {"Work that already passed never runs twice. Your time goes to the change, not the wait."}
               </p>
             </div>
             {"\n    "}
@@ -198,7 +191,7 @@ export function AboutView() {
                   <svg>
                     <use href="#i-mail"></use>
                   </svg>
-                  {"hallelx2@lorx.dev"}
+                  {"you@example.com"}
                 </div>
                 {"\n          "}
                 <div className="fake-field">
@@ -221,19 +214,15 @@ export function AboutView() {
             <div>
               {"\n        "}
               <span className="tag on-tint">
-                {"How it's built"}
+                {"How it works"}
               </span>
               {"\n        "}
               <h2 className="h2" style={{ marginTop: "20px" } as React.CSSProperties}>
-                {"One Push, Two Engines"}
+                {"One push, everything in step"}
               </h2>
               {"\n        "}
               <p className="body" style={{ marginTop: "20px", maxWidth: "50ch" } as React.CSSProperties}>
-                {"Lorx is a small set of Rust services — or one process, with "}
-                <code>
-                  {"lorx serve"}
-                </code>
-                {". A push becomes an event; the actions engine turns it into jobs and the review engine turns it into comments."}
+                {"Everything on Lorx starts with a push. From there, your code, your review and your CI move together."}
               </p>
               {"\n        "}
               <div className="steps" data-accordion="always">
@@ -243,10 +232,10 @@ export function AboutView() {
                     <span className="n">
                       {"1"}
                     </span>
-                    {"lorx-server hosts your git"}
+                    {"Your code lands on Lorx"}
                   </button>
                   <p>
-                    {"Serves git over HTTPS and SSH using gix, handles the API and sign-in, and emits an event on every push."}
+                    {"Push from any git tool. Your branches, history and activity show up straight away."}
                   </p>
                 </div>
                 {"\n          "}
@@ -255,14 +244,10 @@ export function AboutView() {
                     <span className="n">
                       {"2"}
                     </span>
-                    {"lorx-actions plans the job graph"}
+                    {"Lorx plans your CI"}
                   </button>
                   <p>
-                    {"Reads "}
-                    <code>
-                      {".lorx/ci.yml"}
-                    </code>
-                    {", works out which jobs your change affects, skips steps that already passed, and schedules the rest onto runners."}
+                    {"It works out which jobs your change affects and skips anything that already passed. Run it with bit before you push."}
                   </p>
                 </div>
                 {"\n          "}
@@ -271,10 +256,10 @@ export function AboutView() {
                     <span className="n">
                       {"3"}
                     </span>
-                    {"lorx-runner runs each job in a sandbox"}
+                    {"Your team reviews"}
                   </button>
                   <p>
-                    {"Leases a job with a heartbeat, starts a warm microVM next to your git storage, and streams logs back. If a runner dies, its job is requeued."}
+                    {"Open a change request, talk it through line by line and resolve every thread."}
                   </p>
                 </div>
                 {"\n          "}
@@ -283,10 +268,10 @@ export function AboutView() {
                     <span className="n">
                       {"4"}
                     </span>
-                    {"lorx-review turns diffs into comments"}
+                    {"You merge"}
                   </button>
                   <p>
-                    {"Reads the change, the files it touches and your rules, then posts inline findings and a check status. Self-hosted, it runs on the model you choose."}
+                    {"Merge when it's ready, or let it merge itself. Protected branches make sure main only changes through review."}
                   </p>
                 </div>
                 {"\n        "}
@@ -312,7 +297,7 @@ export function AboutView() {
                 </h2>
               </div>
               <p className="body">
-                {"A forge runs other people's code all day. We isolate every job, keep secrets away from untrusted runs, and let you decide what reaches your main branch."}
+                {"You decide who can change what, and nothing sensitive happens on your account without you knowing about it."}
               </p>
             </div>
             {"\n      "}
@@ -321,15 +306,15 @@ export function AboutView() {
               <div className="card reveal">
                 <span className="ico">
                   <svg>
-                    <use href="#i-sandbox"></use>
+                    <use href="#i-shield"></use>
                   </svg>
                 </span>
                 <div>
                   <h3>
-                    {"Sandboxed runners"}
+                    {"Protected branches"}
                   </h3>
                   <p>
-                    {"Every job gets its own container. Changes from forks run in Firecracker microVMs."}
+                    {"Keep direct pushes, force pushes and deletions off the branches that matter. Changes reach them through review."}
                   </p>
                 </div>
               </div>
@@ -342,10 +327,10 @@ export function AboutView() {
                 </span>
                 <div>
                   <h3>
-                    {"Scoped tokens and secrets"}
+                    {"Scoped access tokens"}
                   </h3>
                   <p>
-                    {"Secrets never reach fork runs. Agents get short-lived tokens limited to one repo, branch pattern, path and action."}
+                    {"Each tool gets its own token, limited to the repositories and access it needs. Revoke one without touching the rest."}
                   </p>
                 </div>
               </div>
@@ -353,15 +338,15 @@ export function AboutView() {
               <div className="card reveal">
                 <span className="ico">
                   <svg>
-                    <use href="#i-cloud"></use>
+                    <use href="#i-lock"></use>
                   </svg>
                 </span>
                 <div>
                   <h3>
-                    {"Replicated storage"}
+                    {"Confirm what matters"}
                   </h3>
                   <p>
-                    {"Every push is written to three replicas and acknowledged on quorum. git keeps working even if the web app is down."}
+                    {"Adding a key or creating a token asks for your password again, and every new key sends you an email."}
                   </p>
                 </div>
               </div>
@@ -369,15 +354,15 @@ export function AboutView() {
               <div className="card reveal">
                 <span className="ico">
                   <svg>
-                    <use href="#i-shield"></use>
+                    <use href="#i-eye"></use>
                   </svg>
                 </span>
                 <div>
                   <h3>
-                    {"Branch protection"}
+                    {"A log of every sign-in"}
                   </h3>
                   <p>
-                    {"Require passing CI and a clean review before anything merges."}
+                    {"See every sign-in and security change on your account, with where it came from."}
                   </p>
                 </div>
               </div>
@@ -396,21 +381,21 @@ export function AboutView() {
                   <svg>
                     <use href="#i-check"></use>
                   </svg>
-                  {"Never commit a token. Store it as a scoped secret and reference it from your workflow."}
+                  {"Give every tool its own token, with only the access it needs."}
                 </li>
                 {"\n          "}
                 <li>
                   <svg>
                     <use href="#i-check"></use>
                   </svg>
-                  {"Make the review check required on main, and give agents tokens scoped to a branch pattern."}
+                  {"Protect main, so every change reaches it through a change request."}
                 </li>
                 {"\n          "}
                 <li>
                   <svg>
                     <use href="#i-check"></use>
                   </svg>
-                  {"Use microVM runners for public repositories that accept changes from forks."}
+                  {"Check your security log now and then, and revoke what you no longer use."}
                 </li>
                 {"\n        "}
               </ul>
@@ -430,17 +415,17 @@ export function AboutView() {
             {"\n      "}
             <div>
               <h2>
-                {"Want to build this with us?"}
+                {"Come ship with us"}
               </h2>
               <p>
-                {"Lorx is open source. Issues, ideas and pull requests are all welcome."}
+                {"Create your account and push your first repository in a minute."}
               </p>
             </div>
             {"\n      "}
             <div className="actions">
-              <a href="https://github.com/hallelx2/lorx" className="btn btn-on-dark btn-lg">
-                {"Contribute"}
-              </a>
+              <Link href="/register" className="btn btn-on-dark btn-lg">
+                {"Get started free"}
+              </Link>
               <Link href="/company#contact" className="btn btn-outline-light btn-lg">
                 {"Contact us"}
               </Link>
