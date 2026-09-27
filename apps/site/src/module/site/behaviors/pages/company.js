@@ -21,9 +21,9 @@ export default function init({ setTimeout, setInterval, clearTimeout, clearInter
     mail.remove();
     card.querySelector('[data-sent-email]').textContent = v('cf-email');
     card.classList.add('done');
-    cf.reset();
+    // Kept until "Send another": if no mail app opened, what they wrote isn't lost.
   });
-  card.querySelector('[data-again]').addEventListener('click', () => card.classList.remove('done'));
+  card.querySelector('[data-again]').addEventListener('click', () => { cf.reset(); card.classList.remove('done'); });
 
 }
 }

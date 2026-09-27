@@ -93,7 +93,7 @@ export default function init({
     const r = $<HTMLInputElement>(
       `input[name="plan"][value="${CSS.escape(plan)}"]`,
     );
-    if (r) r.checked = true;
+    if (r && !r.disabled) r.checked = true;
   }
   if (params.get("type") === "team")
     $<HTMLInputElement>('input[name="type"][value="team"]')!.checked = true;
@@ -314,7 +314,7 @@ export default function init({
       $("[data-name]")!.textContent = inputs.name!.value.trim();
       $("[data-plan-name]")!.textContent =
         $<HTMLInputElement>('input[name="plan"]:checked')!.value === "pro"
-          ? "Pro"
+          ? "Free (you're on the list for Pro)"
           : "Free";
       $("[data-step-wrap]")!.hidden = true;
       $("[data-done]")!.hidden = false;

@@ -8,7 +8,7 @@ export default function init({ setTimeout, setInterval, clearTimeout, clearInter
   const params = new URLSearchParams(location.search);
   if (location.hash === '#signin') $('#tab-signin').click();
   addEventListener('hashchange', () => { if (location.hash === '#signin') $('#tab-signin').click(); });
-  if (params.get('plan')) { const r = document.querySelector(`input[name="plan"][value="${params.get('plan')}"]`); if (r) r.checked = true; }
+  if (params.get('plan')) { const r = document.querySelector(`input[name="plan"][value="${params.get('plan')}"]`); if (r && !r.disabled) r.checked = true; }
   if (params.get('type') === 'team') document.querySelector('input[name="type"][value="team"]').checked = true;
 
   // business toggles company field
@@ -43,7 +43,7 @@ export default function init({ setTimeout, setInterval, clearTimeout, clearInter
     if (cur < 3) return go(cur + 1);
     const plan = document.querySelector('input[name="plan"]:checked').value;
     $('[data-name]').textContent = $('#r-first').value.trim();
-    $('[data-plan-name]').textContent = plan === 'pro' ? 'Pro' : 'Free';
+    $('[data-plan-name]').textContent = plan === 'pro' ? 'Free (you\'re on the list for Pro)' : 'Free';
     $('[data-step-wrap]').hidden = true; $('[data-done]').hidden = false; clearInterval(timerId);
   }));
   $$('[data-back]').forEach(b => b.addEventListener('click', () => go(cur - 1)));

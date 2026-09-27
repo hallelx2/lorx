@@ -207,7 +207,7 @@ export function RegisterView() {
                     </label>
                     {"\n              "}
                     <label>
-                      <input type="radio" name="plan" value="pro" disabled />
+                      <input type="radio" name="plan" value="pro" />
                       <b>
                         {"Pro"}
                       </b>
@@ -215,7 +215,7 @@ export function RegisterView() {
                         {"Coming soon"}
                       </span>
                       <span>
-                        {"CI on Lorx, checks and priority support · move up the day it opens"}
+                        {"Start on Free now, and we'll tell you the day Pro opens"}
                       </span>
                     </label>
                     {"\n            "}

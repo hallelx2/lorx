@@ -113,7 +113,7 @@
           <fieldset style="border:0;padding:0;margin:0"><legend class="sr-only">Choose your plan</legend>
             <div class="choice" data-plans>
               <label><input type="radio" name="plan" value="free" checked /><b>Free</b><span class="price">Free</span><span>Unlimited repositories, change requests and bit</span></label>
-              <label><input type="radio" name="plan" value="pro" disabled /><b>Pro</b><span class="price">Coming soon</span><span>CI on Lorx, checks and priority support · move up the day it opens</span></label>
+              <label><input type="radio" name="plan" value="pro" /><b>Pro</b><span class="price">Coming soon</span><span>Start on Free now, and we'll tell you the day Pro opens</span></label>
             </div></fieldset>
           <a href="pricing.html" class="link" target="_blank">Compare the plans <svg><use href="#i-arrow"/></svg></a>
           <div class="form-actions"><button type="button" class="btn btn-ghost btn-lg" data-back>Back</button><button class="btn btn-accent btn-lg" type="submit">Continue</button></div>
@@ -179,7 +179,7 @@
   const params = new URLSearchParams(location.search);
   if (location.hash === '#signin') $('#tab-signin').click();
   addEventListener('hashchange', () => { if (location.hash === '#signin') $('#tab-signin').click(); });
-  if (params.get('plan')) { const r = document.querySelector(`input[name="plan"][value="${params.get('plan')}"]`); if (r) r.checked = true; }
+  if (params.get('plan')) { const r = document.querySelector(`input[name="plan"][value="${params.get('plan')}"]`); if (r && !r.disabled) r.checked = true; }
   if (params.get('type') === 'team') document.querySelector('input[name="type"][value="team"]').checked = true;
 
   // business toggles company field
@@ -214,7 +214,7 @@
     if (cur < 3) return go(cur + 1);
     const plan = document.querySelector('input[name="plan"]:checked').value;
     $('[data-name]').textContent = $('#r-first').value.trim();
-    $('[data-plan-name]').textContent = plan === 'pro' ? 'Pro' : 'Free';
+    $('[data-plan-name]').textContent = plan === 'pro' ? 'Free (you\'re on the list for Pro)' : 'Free';
     $('[data-step-wrap]').hidden = true; $('[data-done]').hidden = false; clearInterval(timerId);
   }));
   $$('[data-back]').forEach(b => b.addEventListener('click', () => go(cur - 1)));

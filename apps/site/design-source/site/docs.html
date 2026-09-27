@@ -149,10 +149,10 @@
   "cat": "start",
   "t": "Move a repository from GitHub",
   "b": [
-   "Your code, history, branches and tags come over in one push. bit can bring your pull requests too.",
+   "Your code, history, branches and tags come over in one push. bit brings your pull requests too.",
    [
     "Create an empty repository on Lorx.",
-    "git clone --mirror https://github.com/you/app.git && cd app.git",
+    "git clone --bare https://github.com/you/app.git && cd app.git",
     "git push --mirror https://git.lorx.space/you/app.git",
     "Bring your pull requests, with their comments and reviews: bit import github you/app"
    ],
@@ -322,7 +322,7 @@
    "Moving doesn't mean starting over. Your code, history and conversations come with you.",
    [
     "Create an empty repository on Lorx.",
-    "git clone --mirror https://github.com/you/app.git && cd app.git",
+    "git clone --bare https://github.com/you/app.git && cd app.git",
     "git push --mirror https://git.lorx.space/you/app.git",
     "bit import github you/app brings your pull requests, with every comment and review.",
     "Point your clone at Lorx: git remote set-url origin https://git.lorx.space/you/app.git"
