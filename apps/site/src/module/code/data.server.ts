@@ -23,6 +23,7 @@ export type DiffFile = S["DiffFile"];
 export type Ref = S["RefOut"];
 export type Stats = S["RepoStats"];
 export type Community = S["Community"];
+export type BranchRule = S["BranchRuleOut"];
 
 /** An API answer the page has to treat as something other than data. */
 export class ApiAnswer extends Error {
@@ -66,6 +67,12 @@ export const getRepo = cache(
     );
   },
 );
+
+/** The repository's branch rules; anyone who can read its code may see them. */
+export const getRules = cache(async (owner: string, repo: string): Promise<BranchRule[]> => {
+  const c = await client();
+  return take("GET rules", await c.GET("/api/v1/repos/{owner}/{repo}/rules", { params: pp(owner, repo) })).items;
+});
 
 const pathMissing = (res: Res<unknown>) =>
   res.response.status === 404 &&

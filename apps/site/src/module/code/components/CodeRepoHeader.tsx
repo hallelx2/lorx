@@ -1,9 +1,9 @@
 import Link from "next/link";
 import { Icon } from "@/module/app/components/Icon";
-import { crsPath, profilePath, repoPath } from "@/lib/paths";
+import { crsPath, profilePath, repoPath, repoRulesPath } from "@/lib/paths";
 import type { Repo } from "../data.server";
 
-type Props = { repo: Repo; tab: "code" | "crs" };
+type Props = { repo: Repo; tab: "code" | "crs" | "settings" };
 
 /**
  * The design's repository header (components/RepoHeader.tsx, from js/app.js), for a real
@@ -75,6 +75,12 @@ export function CodeRepoHeader({ repo, tab }: Props) {
             <Icon id="i-cr" />
             Change requests
           </Link>
+          {repo.viewer.can.includes("admin") ? (
+            <Link href={repoRulesPath(owner.username, name)} aria-current={tab === "settings" ? "page" : undefined} data-settings-tab="">
+              <Icon id="d-gear" />
+              Settings
+            </Link>
+          ) : null}
         </nav>
       </div>
     </div>

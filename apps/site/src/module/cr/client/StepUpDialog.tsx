@@ -32,7 +32,15 @@ export function StepUpDialog() {
   };
 
   return (
-    <dialog className="modal" ref={ref} aria-labelledby="stepup-h" onClose={() => pending.current && finish(null)}>
+    <dialog
+      className="modal"
+      ref={ref}
+      aria-labelledby="stepup-h"
+      // Escape closes it: that is a cancel. A close event can also arrive after a wrong password
+      // closed the dialog and asking again reopened it (the event is queued); the dialog is open
+      // again then, and that stale event must not cancel the new question.
+      onClose={() => !ref.current?.open && pending.current && finish(null)}
+    >
       <form
         method="dialog"
         onSubmit={(e) => {
