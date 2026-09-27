@@ -3,7 +3,7 @@ import Link from "next/link";
 import css from "../styles/pricing";
 import { PageBehaviors } from "../behaviors/PageBehaviors";
 
-export const pricingMeta = { title: "Pricing · Lorx", description: "Run Lorx yourself for free, or let us host it. Compare self-hosted, Lorx Cloud and hybrid." };
+export const pricingMeta = { title: "Pricing · Lorx", description: "Lorx is free for unlimited repositories. Pro, for teams that ship every day, is coming soon." };
 
 export function PricingView() {
   return (
@@ -34,11 +34,11 @@ export function PricingView() {
           </nav>
           {"\n    "}
           <h1 className="display">
-            {"Choose How You Run Lorx"}
+            {"Start free. Grow when you're ready."}
           </h1>
           {"\n    "}
           <p className="lead">
-            {"Lorx is open source, and Cloud runs the same code. No feature is Cloud-only — you choose who runs the operations."}
+            {"Everything you need to host your code and ship it is free. Pro adds more for teams that ship every day."}
           </p>
           {"\n  "}
         </header>
@@ -47,22 +47,22 @@ export function PricingView() {
           {"\n    "}
           <div className="plans">
             {"\n      "}
-            <div className="plan dark" data-od-id="plan-card-self">
+            <div className="plan dark" data-od-id="plan-card-free">
               <svg className="rings" aria-hidden="true" viewBox="0 0 400 400">
                 <use href="#i-rings"></use>
               </svg>
               {"\n        "}
               <h3>
-                {"Self-hosted"}
+                {"Free"}
               </h3>
               <p className="for">
-                {"For teams who run their own infrastructure"}
+                {"For you and your side projects"}
               </p>
               {"\n        "}
               <p className="price">
                 {"Free"}
                 <small>
-                  {" · Apache-2.0"}
+                  {" · forever"}
                 </small>
               </p>
               {"\n        "}
@@ -71,44 +71,41 @@ export function PricingView() {
                   <svg>
                     <use href="#i-check"></use>
                   </svg>
-                  {"Every Lorx feature, nothing held back"}
+                  {"Unlimited public and private repositories"}
                 </li>
                 <li>
                   <svg>
                     <use href="#i-check"></use>
                   </svg>
-                  {"One process with "}
-                  <code>
-                    {"lorx serve"}
-                  </code>
+                  {"Change requests with reviews and comments"}
                 </li>
                 <li>
                   <svg>
                     <use href="#i-check"></use>
                   </svg>
-                  {"SQLite or Postgres, disk or S3"}
+                  {"Protected branches"}
                 </li>
                 <li>
                   <svg>
                     <use href="#i-check"></use>
                   </svg>
-                  {"Bring your own review model"}
+                  {"Bring your GitHub repositories, pull requests included"}
                 </li>
                 <li>
                   <svg>
                     <use href="#i-check"></use>
                   </svg>
-                  {"Community support"}
+                  {"The bit command line, with CI on your own machine"}
                 </li>
               </ul>
               {"\n        "}
-              <a href="https://github.com/hallelx2/lorx" className="btn btn-on-dark btn-lg">
-                {"Get the source"}
-              </a>
+              <Link href="/register" className="btn btn-on-dark btn-lg">
+                {"Get started free"}
+              </Link>
               {"\n      "}
             </div>
             {"\n      "}
-            <div className="plan violet" data-od-id="plan-card-cloud">
+            <div className="plan violet" data-od-id="plan-card-pro">
               <svg className="rings" aria-hidden="true" viewBox="0 0 400 400">
                 <use href="#i-rings"></use>
               </svg>
@@ -117,72 +114,14 @@ export function PricingView() {
               </span>
               {"\n        "}
               <h3>
-                {"Lorx Cloud"}
+                {"Pro"}
               </h3>
               <p className="for">
-                {"For teams who want it managed"}
-              </p>
-              {"\n        "}
-              <p className="price">
-                {"Soon"}
-                <small>
-                  {" · [pricing TBA]"}
-                </small>
-              </p>
-              {"\n        "}
-              <ul>
-                <li>
-                  <svg>
-                    <use href="#i-check"></use>
-                  </svg>
-                  {"The same code, fully managed"}
-                </li>
-                <li>
-                  <svg>
-                    <use href="#i-check"></use>
-                  </svg>
-                  {"Warm microVM runner fleet"}
-                </li>
-                <li>
-                  <svg>
-                    <use href="#i-check"></use>
-                  </svg>
-                  {"Three replicas for every push"}
-                </li>
-                <li>
-                  <svg>
-                    <use href="#i-check"></use>
-                  </svg>
-                  {"Global edge"}
-                </li>
-                <li>
-                  <svg>
-                    <use href="#i-check"></use>
-                  </svg>
-                  {"Managed upgrades and backups"}
-                </li>
-              </ul>
-              {"\n        "}
-              <Link href="/register?plan=cloud" className="btn btn-on-dark btn-lg">
-                {"Join the waitlist"}
-              </Link>
-              {"\n      "}
-            </div>
-            {"\n      "}
-            <div className="plan light" data-od-id="plan-card-hybrid">
-              <svg className="rings" aria-hidden="true" viewBox="0 0 400 400">
-                <use href="#i-rings"></use>
-              </svg>
-              {"\n        "}
-              <h3>
-                {"Hybrid"}
-              </h3>
-              <p className="for">
-                {"Lorx Cloud with your own runners"}
+                {"For teams that ship every day"}
               </p>
               {"\n        "}
               <p className="price talk">
-                {"Cloud + yours"}
+                {"Pricing soon"}
               </p>
               {"\n        "}
               <ul>
@@ -190,36 +129,36 @@ export function PricingView() {
                   <svg>
                     <use href="#i-check"></use>
                   </svg>
-                  {"Everything in Lorx Cloud"}
+                  {"Everything in Free"}
                 </li>
                 <li>
                   <svg>
                     <use href="#i-check"></use>
                   </svg>
-                  {"Attach your own runners"}
+                  {"CI that runs on Lorx for every push"}
                 </li>
                 <li>
                   <svg>
                     <use href="#i-check"></use>
                   </svg>
-                  {"GPUs, macOS or on-prem machines"}
+                  {"Checks on every change request"}
                 </li>
                 <li>
                   <svg>
                     <use href="#i-check"></use>
                   </svg>
-                  {"Your runners are free"}
+                  {"Secrets for your workflows"}
                 </li>
                 <li>
                   <svg>
                     <use href="#i-check"></use>
                   </svg>
-                  {"Hosted runners when you need more"}
+                  {"Priority support"}
                 </li>
               </ul>
               {"\n        "}
-              <Link href="/company#contact" className="btn btn-dark btn-lg">
-                {"Talk to us"}
+              <Link href="/register?plan=pro" className="btn btn-on-dark btn-lg">
+                {"Start free, upgrade later"}
               </Link>
               {"\n      "}
             </div>
@@ -227,401 +166,8 @@ export function PricingView() {
           </div>
           {"\n    "}
           <p className="note">
-            {"[Lorx Cloud pricing and the hosted review model are to be announced before launch.]"}
+            {"Pro is on its way. Start on Free today and move up the moment it opens."}
           </p>
-          {"\n  "}
-        </section>
-        {"\n\n  "}
-        <section className="section container" id="compare" data-od-id="compare">
-          {"\n    "}
-          <div className="sec-head center">
-            <span className="tag">
-              {"Compare"}
-            </span>
-            <h2 className="h2" style={{ marginTop: "20px" } as React.CSSProperties}>
-              {"Every feature, side by side"}
-            </h2>
-          </div>
-          {"\n    "}
-          <div className="table-wrap">
-            {"\n      "}
-            <table className="table">
-              <caption className="sr-only">
-                {"Plan comparison"}
-              </caption>
-              <thead>
-                <tr>
-                  <th scope="col">
-                    {"Feature"}
-                  </th>
-                  <th scope="col">
-                    {"Self-hosted"}
-                  </th>
-                  <th scope="col" className="hl">
-                    {"Lorx Cloud"}
-                  </th>
-                  <th scope="col">
-                    {"Hybrid"}
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr className="group">
-                  <td colSpan={4}>
-                    {"Hosting & git"}
-                  </td>
-                </tr>
-                <tr>
-                  <td>
-                    {"Unlimited public and private repositories"}
-                  </td>
-                  <td>
-                    <svg className="yes" aria-label="Included">
-                      <use href="#i-check"></use>
-                    </svg>
-                  </td>
-                  <td>
-                    <svg className="yes" aria-label="Included">
-                      <use href="#i-check"></use>
-                    </svg>
-                  </td>
-                  <td>
-                    <svg className="yes" aria-label="Included">
-                      <use href="#i-check"></use>
-                    </svg>
-                  </td>
-                </tr>
-                <tr>
-                  <td>
-                    {"git over HTTPS and SSH"}
-                    <small>
-                      {"Any git client"}
-                    </small>
-                  </td>
-                  <td>
-                    <svg className="yes" aria-label="Included">
-                      <use href="#i-check"></use>
-                    </svg>
-                  </td>
-                  <td>
-                    <svg className="yes" aria-label="Included">
-                      <use href="#i-check"></use>
-                    </svg>
-                  </td>
-                  <td>
-                    <svg className="yes" aria-label="Included">
-                      <use href="#i-check"></use>
-                    </svg>
-                  </td>
-                </tr>
-                <tr>
-                  <td>
-                    {"Migration with "}
-                    <code>
-                      {"git push --mirror"}
-                    </code>
-                  </td>
-                  <td>
-                    <svg className="yes" aria-label="Included">
-                      <use href="#i-check"></use>
-                    </svg>
-                  </td>
-                  <td>
-                    <svg className="yes" aria-label="Included">
-                      <use href="#i-check"></use>
-                    </svg>
-                  </td>
-                  <td>
-                    <svg className="yes" aria-label="Included">
-                      <use href="#i-check"></use>
-                    </svg>
-                  </td>
-                </tr>
-                <tr>
-                  <td>
-                    {"The bit CLI"}
-                  </td>
-                  <td>
-                    <svg className="yes" aria-label="Included">
-                      <use href="#i-check"></use>
-                    </svg>
-                  </td>
-                  <td>
-                    <svg className="yes" aria-label="Included">
-                      <use href="#i-check"></use>
-                    </svg>
-                  </td>
-                  <td>
-                    <svg className="yes" aria-label="Included">
-                      <use href="#i-check"></use>
-                    </svg>
-                  </td>
-                </tr>
-                <tr className="group">
-                  <td colSpan={4}>
-                    {"Actions"}
-                  </td>
-                </tr>
-                <tr>
-                  <td>
-                    {"One-file CI in "}
-                    <code>
-                      {".lorx/ci.yml"}
-                    </code>
-                  </td>
-                  <td>
-                    <svg className="yes" aria-label="Included">
-                      <use href="#i-check"></use>
-                    </svg>
-                  </td>
-                  <td>
-                    <svg className="yes" aria-label="Included">
-                      <use href="#i-check"></use>
-                    </svg>
-                  </td>
-                  <td>
-                    <svg className="yes" aria-label="Included">
-                      <use href="#i-check"></use>
-                    </svg>
-                  </td>
-                </tr>
-                <tr>
-                  <td>
-                    {"Step cache and path-aware triggering"}
-                  </td>
-                  <td>
-                    <svg className="yes" aria-label="Included">
-                      <use href="#i-check"></use>
-                    </svg>
-                  </td>
-                  <td>
-                    <svg className="yes" aria-label="Included">
-                      <use href="#i-check"></use>
-                    </svg>
-                  </td>
-                  <td>
-                    <svg className="yes" aria-label="Included">
-                      <use href="#i-check"></use>
-                    </svg>
-                  </td>
-                </tr>
-                <tr>
-                  <td>
-                    {"Runners"}
-                  </td>
-                  <td className="val">
-                    {"Yours"}
-                  </td>
-                  <td className="val">
-                    {"Hosted"}
-                  </td>
-                  <td className="val">
-                    {"Yours + hosted"}
-                  </td>
-                </tr>
-                <tr>
-                  <td>
-                    {"Warm microVM fleet"}
-                    <small>
-                      {"Sub-second job start"}
-                    </small>
-                  </td>
-                  <td className="val">
-                    {"Your setup"}
-                  </td>
-                  <td>
-                    <svg className="yes" aria-label="Included">
-                      <use href="#i-check"></use>
-                    </svg>
-                  </td>
-                  <td>
-                    <svg className="yes" aria-label="Included">
-                      <use href="#i-check"></use>
-                    </svg>
-                  </td>
-                </tr>
-                <tr className="group">
-                  <td colSpan={4}>
-                    {"Review, Projects & agents"}
-                  </td>
-                </tr>
-                <tr>
-                  <td>
-                    {"Automatic review on every change request"}
-                  </td>
-                  <td>
-                    <svg className="yes" aria-label="Included">
-                      <use href="#i-check"></use>
-                    </svg>
-                  </td>
-                  <td>
-                    <svg className="yes" aria-label="Included">
-                      <use href="#i-check"></use>
-                    </svg>
-                  </td>
-                  <td>
-                    <svg className="yes" aria-label="Included">
-                      <use href="#i-check"></use>
-                    </svg>
-                  </td>
-                </tr>
-                <tr>
-                  <td>
-                    {"Review model"}
-                    <small>
-                      {"Anthropic, OpenAI or local"}
-                    </small>
-                  </td>
-                  <td className="val">
-                    {"Bring your own"}
-                  </td>
-                  <td className="val">
-                    {"[TBA]"}
-                  </td>
-                  <td className="val">
-                    {"[TBA]"}
-                  </td>
-                </tr>
-                <tr>
-                  <td>
-                    {"Lorx Projects: issues, milestones, cycles"}
-                  </td>
-                  <td>
-                    <svg className="yes" aria-label="Included">
-                      <use href="#i-check"></use>
-                    </svg>
-                  </td>
-                  <td>
-                    <svg className="yes" aria-label="Included">
-                      <use href="#i-check"></use>
-                    </svg>
-                  </td>
-                  <td>
-                    <svg className="yes" aria-label="Included">
-                      <use href="#i-check"></use>
-                    </svg>
-                  </td>
-                </tr>
-                <tr>
-                  <td>
-                    {"Agent workspaces, scoped tokens, provenance"}
-                  </td>
-                  <td>
-                    <svg className="yes" aria-label="Included">
-                      <use href="#i-check"></use>
-                    </svg>
-                  </td>
-                  <td>
-                    <svg className="yes" aria-label="Included">
-                      <use href="#i-check"></use>
-                    </svg>
-                  </td>
-                  <td>
-                    <svg className="yes" aria-label="Included">
-                      <use href="#i-check"></use>
-                    </svg>
-                  </td>
-                </tr>
-                <tr className="group">
-                  <td colSpan={4}>
-                    {"Operations"}
-                  </td>
-                </tr>
-                <tr>
-                  <td>
-                    {"Sign in with OIDC or SAML"}
-                  </td>
-                  <td>
-                    <svg className="yes" aria-label="Included">
-                      <use href="#i-check"></use>
-                    </svg>
-                  </td>
-                  <td>
-                    <svg className="yes" aria-label="Included">
-                      <use href="#i-check"></use>
-                    </svg>
-                  </td>
-                  <td>
-                    <svg className="yes" aria-label="Included">
-                      <use href="#i-check"></use>
-                    </svg>
-                  </td>
-                </tr>
-                <tr>
-                  <td>
-                    {"Replicated storage (3 replicas, quorum)"}
-                  </td>
-                  <td className="val">
-                    {"Your setup"}
-                  </td>
-                  <td>
-                    <svg className="yes" aria-label="Included">
-                      <use href="#i-check"></use>
-                    </svg>
-                  </td>
-                  <td>
-                    <svg className="yes" aria-label="Included">
-                      <use href="#i-check"></use>
-                    </svg>
-                  </td>
-                </tr>
-                <tr>
-                  <td>
-                    {"Global edge"}
-                  </td>
-                  <td>
-                    <svg className="no" aria-label="Not included">
-                      <use href="#i-dash"></use>
-                    </svg>
-                  </td>
-                  <td>
-                    <svg className="yes" aria-label="Included">
-                      <use href="#i-check"></use>
-                    </svg>
-                  </td>
-                  <td>
-                    <svg className="yes" aria-label="Included">
-                      <use href="#i-check"></use>
-                    </svg>
-                  </td>
-                </tr>
-                <tr>
-                  <td>
-                    {"Upgrades and backups"}
-                  </td>
-                  <td className="val">
-                    {"You run them"}
-                  </td>
-                  <td className="val">
-                    {"Managed"}
-                  </td>
-                  <td className="val">
-                    {"Managed"}
-                  </td>
-                </tr>
-                <tr className="group">
-                  <td colSpan={4}>
-                    {"Price"}
-                  </td>
-                </tr>
-                <tr>
-                  <td>
-                    {"Price"}
-                  </td>
-                  <td className="val">
-                    {"Free"}
-                  </td>
-                  <td className="val">
-                    {"[TBA]"}
-                  </td>
-                  <td className="val">
-                    {"[TBA]"}
-                  </td>
-                </tr>
-              </tbody>
-            </table>
-            {"\n    "}
-          </div>
           {"\n  "}
         </section>
         {"\n\n  "}
@@ -639,7 +185,7 @@ export function PricingView() {
                 </h2>
               </div>
               <p className="body">
-                {"However you run Lorx, the parts that make it Lorx are always there. None of them sit behind a paywall."}
+                {"The essentials are never behind a paywall."}
               </p>
             </div>
             {"\n      "}
@@ -652,10 +198,24 @@ export function PricingView() {
                   </svg>
                 </span>
                 <h3>
-                  {"Plain git"}
+                  {"Your code, your way"}
                 </h3>
                 <p>
-                  {"Real repositories, served over git's own protocols."}
+                  {"Real git. Use any tool you like, and take your code anywhere."}
+                </p>
+              </div>
+              {"\n        "}
+              <div className="card white">
+                <span className="ico">
+                  <svg>
+                    <use href="#i-cr"></use>
+                  </svg>
+                </span>
+                <h3>
+                  {"Change requests"}
+                </h3>
+                <p>
+                  {"Propose, discuss, review and merge, all in one place."}
                 </p>
               </div>
               {"\n        "}
@@ -666,38 +226,24 @@ export function PricingView() {
                   </svg>
                 </span>
                 <h3>
-                  {"Actions engine"}
+                  {"CI you can run anywhere"}
                 </h3>
                 <p>
-                  {"One-file CI, step cache and path-aware runs."}
+                  {"Run your pipeline on your laptop before you push."}
                 </p>
               </div>
               {"\n        "}
               <div className="card white">
                 <span className="ico">
                   <svg>
-                    <use href="#i-review"></use>
+                    <use href="#i-terminal"></use>
                   </svg>
                 </span>
                 <h3>
-                  {"Automatic review"}
+                  {"The bit command line"}
                 </h3>
                 <p>
-                  {"Inline findings on every change request."}
-                </p>
-              </div>
-              {"\n        "}
-              <div className="card white">
-                <span className="ico">
-                  <svg>
-                    <use href="#i-doc"></use>
-                  </svg>
-                </span>
-                <h3>
-                  {"Lorx Projects"}
-                </h3>
-                <p>
-                  {"Issues that move on push, review and merge."}
+                  {"One install, and it keeps itself up to date."}
                 </p>
               </div>
               {"\n      "}
@@ -719,10 +265,10 @@ export function PricingView() {
                 {"Questions about plans"}
               </h2>
               <p className="body" style={{ marginTop: "20px" } as React.CSSProperties}>
-                {"Anything else? The docs cover self-hosting, runners and limits."}
+                {"Something else on your mind? Get in touch and a person will answer."}
               </p>
-              <Link href="/docs" className="link" style={{ marginTop: "20px" } as React.CSSProperties}>
-                {"Read the docs "}
+              <Link href="/company#contact" className="link" style={{ marginTop: "20px" } as React.CSSProperties}>
+                {"Contact us "}
                 <svg>
                   <use href="#i-arrow"></use>
                 </svg>
@@ -733,57 +279,49 @@ export function PricingView() {
               {"\n        "}
               <div className="qa-item open">
                 <button aria-expanded="true">
-                  {"Is self-hosted Lorx really free?"}
+                  {"Is the Free plan really free?"}
                   <svg>
                     <use href="#i-chev"></use>
                   </svg>
                 </button>
                 <p className="a">
-                  {"Yes. Lorx is open source under Apache-2.0, and self-hosted Lorx has every feature. Start with "}
-                  <code>
-                    {"lorx serve"}
-                  </code>
-                  {", which runs hosting, the API, the web app, the scheduler and a runner in one process on SQLite, then swap in Postgres, S3 or NATS as you grow."}
+                  {"Yes. No card, no trial that runs out. Host as many repositories as you like, public or private."}
                 </p>
               </div>
               {"\n        "}
               <div className="qa-item">
                 <button aria-expanded="false">
-                  {"When will Lorx Cloud open?"}
+                  {"When does Pro open?"}
                   <svg>
                     <use href="#i-chev"></use>
                   </svg>
                 </button>
                 <p className="a">
-                  {"Join the waitlist and we'll email you when it opens. Pricing will be published before anyone is asked to pay."}
+                  {"Soon. Sign up on Free now and you can move to Pro the day it opens, without moving anything."}
                 </p>
               </div>
               {"\n        "}
               <div className="qa-item">
                 <button aria-expanded="false">
-                  {"Can I move between self-hosted and Cloud?"}
+                  {"Can I bring my repositories from GitHub?"}
                   <svg>
                     <use href="#i-chev"></use>
                   </svg>
                 </button>
                 <p className="a">
-                  {"Yes. Your repositories are plain git, so moving is a "}
-                  <code>
-                    {"git push --mirror"}
-                  </code>
-                  {". Workflows and review rules live in your repository and come along automatically."}
+                  {"Yes, history and all. bit can bring your pull requests over too, with their comments and reviews."}
                 </p>
               </div>
               {"\n        "}
               <div className="qa-item">
                 <button aria-expanded="false">
-                  {"Is anything only available in Lorx Cloud?"}
+                  {"What if I want to leave?"}
                   <svg>
                     <use href="#i-chev"></use>
                   </svg>
                 </button>
                 <p className="a">
-                  {"Only operations. Cloud is the same code in multi-tenant mode, plus replication, the microVM fleet and a global edge. Your own runners are free on every plan, including when they are attached to Cloud."}
+                  {"Your code is plain git. Clone it and go, whenever you like."}
                 </p>
               </div>
               {"\n      "}
@@ -802,10 +340,10 @@ export function PricingView() {
             {"\n      "}
             <div>
               <h2>
-                {"Start self-hosted, move to Cloud whenever you like"}
+                {"Your next push could be on Lorx"}
               </h2>
               <p>
-                {"Your code is plain git and your CI lives in .lorx/ci.yml, so nothing locks you in."}
+                {"Create an account in a minute and bring your first repository over."}
               </p>
             </div>
             {"\n      "}
@@ -813,8 +351,8 @@ export function PricingView() {
               <Link href="/register" className="btn btn-on-dark btn-lg">
                 {"Get started free"}
               </Link>
-              <Link href="/company#contact" className="btn btn-outline-light btn-lg">
-                {"Talk to us"}
+              <Link href="/product" className="btn btn-outline-light btn-lg">
+                {"See the product"}
               </Link>
             </div>
             {"\n    "}

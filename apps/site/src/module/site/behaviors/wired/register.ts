@@ -93,7 +93,7 @@ export default function init({
     const r = $<HTMLInputElement>(
       `input[name="plan"][value="${CSS.escape(plan)}"]`,
     );
-    if (r) r.checked = true;
+    if (r && !r.disabled) r.checked = true;
   }
   if (params.get("type") === "team")
     $<HTMLInputElement>('input[name="type"][value="team"]')!.checked = true;
@@ -163,8 +163,8 @@ export default function init({
       "It takes a minute. Then add Lorx as a remote and push.",
     ],
     [
-      "Where should Lorx run?",
-      "You can move between self-hosted and Cloud later with a mirror push.",
+      "Choose your plan",
+      "Start on Free. Move to Pro the day it opens.",
     ],
     ["Verify your email", "One last step to secure your account."],
   ];
@@ -313,9 +313,9 @@ export default function init({
       );
       $("[data-name]")!.textContent = inputs.name!.value.trim();
       $("[data-plan-name]")!.textContent =
-        $<HTMLInputElement>('input[name="plan"]:checked')!.value === "cloud"
-          ? "Lorx Cloud waitlist"
-          : "self-hosted";
+        $<HTMLInputElement>('input[name="plan"]:checked')!.value === "pro"
+          ? "Free (you're on the list for Pro)"
+          : "Free";
       $("[data-step-wrap]")!.hidden = true;
       $("[data-done]")!.hidden = false;
       clearInterval(timerId);

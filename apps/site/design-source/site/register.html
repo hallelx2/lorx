@@ -110,12 +110,12 @@
         </form>
 
         <form class="form" data-step="2" novalidate hidden>
-          <fieldset style="border:0;padding:0;margin:0"><legend class="sr-only">Choose where Lorx runs</legend>
+          <fieldset style="border:0;padding:0;margin:0"><legend class="sr-only">Choose your plan</legend>
             <div class="choice" data-plans>
-              <label><input type="radio" name="plan" value="self" checked /><b>Self-hosted</b><span class="price">Free</span><span>Run Lorx on your own hardware</span></label>
-              <label><input type="radio" name="plan" value="cloud" /><b>Lorx Cloud</b><span class="price">Waitlist</span><span>We host it for you · opening soon</span></label>
+              <label><input type="radio" name="plan" value="free" checked /><b>Free</b><span class="price">Free</span><span>Unlimited repositories, change requests and bit</span></label>
+              <label><input type="radio" name="plan" value="pro" /><b>Pro</b><span class="price">Coming soon</span><span>Start on Free now, and we'll tell you the day Pro opens</span></label>
             </div></fieldset>
-          <a href="pricing.html#compare" class="link" target="_blank">Compare self-hosted and Cloud <svg><use href="#i-arrow"/></svg></a>
+          <a href="pricing.html" class="link" target="_blank">Compare the plans <svg><use href="#i-arrow"/></svg></a>
           <div class="form-actions"><button type="button" class="btn btn-ghost btn-lg" data-back>Back</button><button class="btn btn-accent btn-lg" type="submit">Continue</button></div>
         </form>
 
@@ -166,9 +166,8 @@
     <span class="blob" aria-hidden="true"></span>
     <svg class="rings" aria-hidden="true" viewBox="0 0 400 400"><use href="#i-rings"/></svg>
     <h2>From push to merge, in one place</h2>
-    <p class="body">Host your code on plain git, run CI with the actions engine, and get an automatic review on every change.</p>
-    <ul class="bp-list"><li><svg><use href="#i-check"/></svg>Plain git hosting</li><li><svg><use href="#i-check"/></svg>CI with a job graph</li><li><svg><use href="#i-check"/></svg>Automatic review on every change</li></ul>
-    <div class="bp-proof"><span class="avatars"><img src="../assets/people/women-44.jpg" width="128" height="128" alt="" /><img src="../assets/people/men-11.jpg" width="128" height="128" alt="" /><img src="../assets/people/women-65.jpg" width="128" height="128" alt="" /></span><b>Open source</b></div>
+    <p class="body">Host your code, review every change and run your CI before you push.</p>
+    <ul class="bp-list"><li><svg><use href="#i-check"/></svg>Unlimited repositories, free</li><li><svg><use href="#i-check"/></svg>Change requests and reviews</li><li><svg><use href="#i-check"/></svg>Bring your GitHub work with you</li></ul>
     <div class="bank-card c-violet bp-card" aria-hidden="true"><span class="chip" style="display:grid;place-items:center"><svg style="width:16px;height:16px;color:var(--on-fill)"><use href="#i-repo"/></svg></span><div style="display:flex;justify-content:space-between;align-items:flex-end"><span style="font:600 19px var(--mono)">you / app</span><span style="font:500 13px var(--mono)">main</span></div></div>
   </aside>
 </main>
@@ -180,7 +179,7 @@
   const params = new URLSearchParams(location.search);
   if (location.hash === '#signin') $('#tab-signin').click();
   addEventListener('hashchange', () => { if (location.hash === '#signin') $('#tab-signin').click(); });
-  if (params.get('plan')) { const r = document.querySelector(`input[name="plan"][value="${params.get('plan')}"]`); if (r) r.checked = true; }
+  if (params.get('plan')) { const r = document.querySelector(`input[name="plan"][value="${params.get('plan')}"]`); if (r && !r.disabled) r.checked = true; }
   if (params.get('type') === 'team') document.querySelector('input[name="type"][value="team"]').checked = true;
 
   // business toggles company field
@@ -201,7 +200,7 @@
 
   // stepper
   const steps = $$('[data-step]'), bars = $$('[data-p]');
-  const titles = [['Create your Lorx account', 'It takes a minute. Then add Lorx as a remote and push.'], ['Where should Lorx run?', 'You can move between self-hosted and Cloud later with a mirror push.'], ['Verify your email', 'One last step to secure your account.']];
+  const titles = [['Create your Lorx account', 'It takes a minute. Then add Lorx as a remote and push.'], ['Choose your plan', 'Start on Free. Move to Pro the day it opens.'], ['Verify your email', 'One last step to secure your account.']];
   let cur = 1, timerId;
   const go = n => {
     cur = n; steps.forEach(f => f.hidden = +f.dataset.step !== n);
@@ -215,7 +214,7 @@
     if (cur < 3) return go(cur + 1);
     const plan = document.querySelector('input[name="plan"]:checked').value;
     $('[data-name]').textContent = $('#r-first').value.trim();
-    $('[data-plan-name]').textContent = plan === 'cloud' ? 'Lorx Cloud waitlist' : 'self-hosted';
+    $('[data-plan-name]').textContent = plan === 'pro' ? 'Free (you\'re on the list for Pro)' : 'Free';
     $('[data-step-wrap]').hidden = true; $('[data-done]').hidden = false; clearInterval(timerId);
   }));
   $$('[data-back]').forEach(b => b.addEventListener('click', () => go(cur - 1)));

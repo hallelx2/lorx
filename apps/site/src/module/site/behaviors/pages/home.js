@@ -5,30 +5,27 @@ export default function init({ setTimeout, setInterval, clearTimeout, clearInter
 
   // Terminal demos — shared LorxTerm component (js/lorx.js)
   const SCENES = [
-    { cmd: 'bit status', branch: 'feat/dag', status: ['ok', 'via git'], dur: '12ms', lines: [
-      { k: 'dim', l: 'On branch **feat/dag**, 2 files changed' },
-      { i: 'modified', l: 'crates/lorx-actions/src/planner.rs', r: '+38 −4' },
-      { i: 'modified', l: 'crates/lorx-runner/src/lease.rs', r: '+9 −1' },
+    { cmd: 'bit status', branch: 'feat/checkout', status: ['ok', 'via git'], dur: '12ms', lines: [
+      { k: 'dim', l: 'On branch **feat/checkout**, 2 files changed' },
+      { i: 'modified', l: 'src/checkout.ts', r: '+38 −4' },
+      { i: 'modified', l: 'README.md', r: '+9 −1' },
       { k: 'sub', l: 'not a bit command, so git ran it' } ] },
-    { cmd: 'bit run ci', branch: 'feat/dag', status: ['ok', 'exit 0'], dur: '31.2s', lines: [
-      { k: 'dim', i: 'Planning', l: '`.lorx/ci.yml`, 5 jobs in 3 levels' },
-      { k: 'ok', i: 'Cached', l: 'fmt' },
-      { k: 'ok', i: 'Passed', l: 'clippy', r: '4.1s' },
-      { k: 'ok', i: 'Passed', l: 'test (linux)', r: '24.8s' },
-      { k: 'warn', i: 'Skipped', l: 'test (macos), no local runner' },
-      { k: 'ok', i: 'Passed', l: 'build-bit', r: '2.3s' },
-      { i: 'Finished', l: '4 passed, 1 skipped', r: '31.2s' } ] },
-    { cmd: 'bit review', branch: 'feat/dag', status: ['warn', '2 findings'], dur: '8.4s', lines: [
-      { k: 'dim', i: 'Reviewing', l: '3 files against `.lorx/review.yml`' },
-      { k: 'err', i: 'high', l: '**lease.rs:20** token written to job log' },
-      { k: 'sub', l: 'fix: log the lease id instead' },
-      { k: 'warn', i: 'low', l: '**planner.rs:5** doc comment out of date' },
-      { i: 'Finished', l: 'nothing pushed' } ] },
-    { cmd: 'bit cr create', branch: 'feat/dag', status: ['ok', 'exit 0'], dur: '1.1s', lines: [
-      { k: 'dim', i: 'Pushing', l: '**feat/dag** to lorx.dev/lorx/lorx' },
-      { k: 'ok', i: 'Opened', l: 'change request **#42**' },
-      { i: 'Moved', l: '**LX-123** to In Review' },
-      { k: 'dim', i: 'Queued', l: '`ci`, `lorx review`' } ] },
+    { cmd: 'bit run', branch: 'feat/checkout', status: ['ok', 'exit 0'], dur: '29.6s', lines: [
+      { k: 'dim', i: 'Planning', l: '`ci`, 4 jobs in 3 levels' },
+      { k: 'ok', i: 'Cached', l: 'fmt, unchanged since it last passed' },
+      { k: 'ok', i: 'Passed', l: 'lint', r: '4.1s' },
+      { k: 'ok', i: 'Passed', l: 'test', r: '23.2s' },
+      { k: 'ok', i: 'Passed', l: 'build', r: '2.3s' },
+      { i: 'Finished', l: '4 passed', r: '29.6s' } ] },
+    { cmd: 'bit import github you/app', branch: 'main', status: ['ok', 'exit 0'], dur: '14.8s', lines: [
+      { k: 'dim', i: 'Reading', l: 'pull requests from **you/app** on GitHub' },
+      { k: 'ok', i: 'Imported', l: '**42** pull requests as change requests' },
+      { k: 'ok', i: 'With', l: 'every comment and review' },
+      { i: 'Finished', l: 'run it again any time to bring over what\'s new' } ] },
+    { cmd: 'bit cr create', branch: 'feat/checkout', status: ['ok', 'exit 0'], dur: '1.1s', lines: [
+      { k: 'dim', i: 'Pushing', l: '**feat/checkout** to lorx.space/you/app' },
+      { k: 'ok', i: 'Opened', l: 'change request **#43**' },
+      { k: 'dim', i: 'Link', l: 'lorx.space/you/app/cr/43' } ] },
   ];
   const tabs = [...document.querySelectorAll('.bit-cmds button')];
   const tryT = LorxTerm.mount(document.getElementById('try-term'), { scenes: SCENES, keep: 1 });

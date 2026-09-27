@@ -188,42 +188,42 @@ export function RegisterView() {
                 {"\n          "}
                 <fieldset style={{ border: "0", padding: "0", margin: "0" } as React.CSSProperties}>
                   <legend className="sr-only">
-                    {"Choose where Lorx runs"}
+                    {"Choose your plan"}
                   </legend>
                   {"\n            "}
                   <div className="choice" data-plans="">
                     {"\n              "}
                     <label>
-                      <input type="radio" name="plan" value="self" defaultChecked />
+                      <input type="radio" name="plan" value="free" defaultChecked />
                       <b>
-                        {"Self-hosted"}
+                        {"Free"}
                       </b>
                       <span className="price">
                         {"Free"}
                       </span>
                       <span>
-                        {"Run Lorx on your own hardware"}
+                        {"Unlimited repositories, change requests and bit"}
                       </span>
                     </label>
                     {"\n              "}
                     <label>
-                      <input type="radio" name="plan" value="cloud" />
+                      <input type="radio" name="plan" value="pro" />
                       <b>
-                        {"Lorx Cloud"}
+                        {"Pro"}
                       </b>
                       <span className="price">
-                        {"Waitlist"}
+                        {"Coming soon"}
                       </span>
                       <span>
-                        {"We host it for you · opening soon"}
+                        {"Start on Free now, and we'll tell you the day Pro opens"}
                       </span>
                     </label>
                     {"\n            "}
                   </div>
                 </fieldset>
                 {"\n          "}
-                <Link href="/pricing#compare" className="link" target="_blank">
-                  {"Compare self-hosted and Cloud "}
+                <Link href="/pricing" className="link" target="_blank">
+                  {"Compare the plans "}
                   <svg>
                     <use href="#i-arrow"></use>
                   </svg>
@@ -453,7 +453,7 @@ export function RegisterView() {
           </h2>
           {"\n    "}
           <p className="body">
-            {"Host your code on plain git, run CI with the actions engine, and get an automatic review on every change."}
+            {"Host your code, review every change and run your CI before you push."}
           </p>
           {"\n    "}
           <ul className="bp-list">
@@ -461,32 +461,21 @@ export function RegisterView() {
               <svg>
                 <use href="#i-check"></use>
               </svg>
-              {"Plain git hosting"}
+              {"Unlimited repositories, free"}
             </li>
             <li>
               <svg>
                 <use href="#i-check"></use>
               </svg>
-              {"CI with a job graph"}
+              {"Change requests and reviews"}
             </li>
             <li>
               <svg>
                 <use href="#i-check"></use>
               </svg>
-              {"Automatic review on every change"}
+              {"Bring your GitHub work with you"}
             </li>
           </ul>
-          {"\n    "}
-          <div className="bp-proof">
-            <span className="avatars">
-              <img src="/assets/people/women-44.jpg" width="128" height="128" alt="" />
-              <img src="/assets/people/men-11.jpg" width="128" height="128" alt="" />
-              <img src="/assets/people/women-65.jpg" width="128" height="128" alt="" />
-            </span>
-            <b>
-              {"Open source"}
-            </b>
-          </div>
           {"\n    "}
           <div className="bank-card c-violet bp-card" aria-hidden="true">
             <span className="chip" style={{ display: "grid", placeItems: "center" } as React.CSSProperties}>

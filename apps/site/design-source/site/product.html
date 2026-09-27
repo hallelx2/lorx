@@ -4,7 +4,7 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>Product · Lorx</title>
-<meta name="description" content="Git hosting, an actions engine, automatic code review and the bit CLI from Lorx." />
+<meta name="description" content="Git hosting, change requests, CI you can run before you push, and the bit command line." />
 <script>(function(){try{var q=new URLSearchParams(location.search).get("theme"),t=(q==="dark"||q==="light")?q:localStorage.getItem("lorx-theme");if(t!=="dark"&&t!=="light")t=matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light";document.documentElement.dataset.theme=t}catch(e){}})()</script>
 <meta name="color-scheme" content="light dark" />
 <link rel="stylesheet" href="css/lorx.css" />
@@ -100,34 +100,27 @@
 <main id="main">
   <header class="page-head container" data-od-id="product-head">
     <nav class="crumbs" aria-label="Breadcrumb"><a href="index.html">Home</a><span aria-hidden="true">/</span><span aria-current="page">Product</span></nav>
-    <h1 class="display">Everything you need to ship, in one forge</h1>
-    <p class="lead">Git hosting, fast CI, automatic code review, planning and a CLI that runs it all before you push — for you, your team and your agents.</p>
+    <h1 class="display">Everything you need to ship, in one place</h1>
+    <p class="lead">Host your code, review every change and run your CI before you push, from the web or from your terminal.</p>
     <div class="actions"><a href="register.html" class="btn btn-accent btn-lg">Get started free</a><a href="pricing.html" class="btn btn-ghost btn-lg">See pricing</a></div>
   </header>
 
   <section class="container" data-od-id="product-overview" style="position:relative;z-index:1">
-    <div class="tabs-bar"><div class="seg" role="tablist" aria-label="Audience" data-tabs>
-      <button role="tab" id="tab-you" aria-selected="true" aria-controls="panel-you">For you</button>
-      <button role="tab" id="tab-teams" aria-selected="false" aria-controls="panel-teams" tabindex="-1">For teams</button>
-      <button role="tab" id="tab-agents" aria-selected="false" aria-controls="panel-agents" tabindex="-1">For agents</button>
+    <div class="tabs-bar"><div class="seg" role="tablist" aria-label="What Lorx does" data-tabs>
+      <button role="tab" id="tab-you" aria-selected="true" aria-controls="panel-you">Build</button>
+      <button role="tab" id="tab-teams" aria-selected="false" aria-controls="panel-teams" tabindex="-1">Collaborate</button>
     </div></div>
     <div id="panel-you" role="tabpanel" aria-labelledby="tab-you" class="grid-4">
-      <a href="#hosting" class="card white lift svc-card"><span class="ico"><svg><use href="#i-repo"/></svg></span><h3>Git hosting</h3><p>Real git repositories over HTTPS and SSH. Nothing new to learn.</p><span class="link">Learn more <svg><use href="#i-arrow"/></svg></span></a>
-      <a href="#actions" class="card white lift svc-card"><span class="ico"><svg><use href="#i-actions"/></svg></span><h3>Actions engine</h3><p>Jobs start in under a second and skip anything that already passed.</p><span class="link">Learn more <svg><use href="#i-arrow"/></svg></span></a>
-      <a href="#review" class="card white lift svc-card"><span class="ico"><svg><use href="#i-review"/></svg></span><h3>Code review</h3><p>An automatic review with inline comments on every change.</p><span class="link">Learn more <svg><use href="#i-arrow"/></svg></span></a>
-      <a href="#bit" class="card white lift svc-card"><span class="ico"><svg><use href="#i-terminal"/></svg></span><h3>bit CLI</h3><p>Run CI and review on your machine before you push.</p><span class="link">Learn more <svg><use href="#i-arrow"/></svg></span></a>
+      <a href="#hosting" class="card white lift svc-card"><span class="ico"><svg><use href="#i-repo"/></svg></span><h3>Git hosting</h3><p>Real git repositories. Nothing new to learn.</p><span class="link">Learn more <svg><use href="#i-arrow"/></svg></span></a>
+      <a href="#actions" class="card white lift svc-card"><span class="ico"><svg><use href="#i-actions"/></svg></span><h3>CI built in</h3><p>Run your pipeline before you push, and skip what already passed.</p><span class="link">Learn more <svg><use href="#i-arrow"/></svg></span></a>
+      <a href="#bit" class="card white lift svc-card"><span class="ico"><svg><use href="#i-terminal"/></svg></span><h3>The bit command line</h3><p>Lorx in your terminal, and it keeps itself up to date.</p><span class="link">Learn more <svg><use href="#i-arrow"/></svg></span></a>
+      <a href="#move" class="card white lift svc-card"><span class="ico"><svg><use href="#i-swap"/></svg></span><h3>Move from GitHub</h3><p>Your code, your history and your pull requests.</p><span class="link">Learn more <svg><use href="#i-arrow"/></svg></span></a>
     </div>
     <div id="panel-teams" role="tabpanel" aria-labelledby="tab-teams" class="grid-4" hidden>
-      <a href="#teams" class="card white lift svc-card"><span class="ico"><svg><use href="#i-shield"/></svg></span><h3>Branch protection</h3><p>Require passing checks and a clean review before merging.</p><span class="link">Learn more <svg><use href="#i-arrow"/></svg></span></a>
-      <a href="#teams" class="card white lift svc-card"><span class="ico"><svg><use href="#i-users"/></svg></span><h3>Code owners</h3><p>The right people are asked to review the right files.</p><span class="link">Learn more <svg><use href="#i-arrow"/></svg></span></a>
-      <a href="#teams" class="card white lift svc-card"><span class="ico"><svg><use href="#i-runner"/></svg></span><h3>Self-hosted runners</h3><p>Run jobs on your own machines, with labels you choose.</p><span class="link">Learn more <svg><use href="#i-arrow"/></svg></span></a>
-      <a href="#projects" class="card white lift svc-card"><span class="ico"><svg><use href="#i-doc"/></svg></span><h3>Lorx Projects</h3><p>Initiatives, milestones and issues that move on push and merge.</p><span class="link">Learn more <svg><use href="#i-arrow"/></svg></span></a>
-    </div>
-    <div id="panel-agents" role="tabpanel" aria-labelledby="tab-agents" class="grid-4" hidden>
-      <a href="#agents" class="card white lift svc-card"><span class="ico"><svg><use href="#i-branch"/></svg></span><h3>Instant workspaces</h3><p>A copy-on-write workspace for every task, ready in an instant.</p><span class="link">Learn more <svg><use href="#i-arrow"/></svg></span></a>
-      <a href="#agents" class="card white lift svc-card"><span class="ico"><svg><use href="#i-key"/></svg></span><h3>Scoped tokens</h3><p>Short-lived access to one repo, branch pattern, path and action.</p><span class="link">Learn more <svg><use href="#i-arrow"/></svg></span></a>
-      <a href="#agents" class="card white lift svc-card"><span class="ico"><svg><use href="#i-users"/></svg></span><h3>Provenance</h3><p>Every change records the agent, model, session, task and approver.</p><span class="link">Learn more <svg><use href="#i-arrow"/></svg></span></a>
-      <a href="#agents" class="card white lift svc-card"><span class="ico"><svg><use href="#i-mirror"/></svg></span><h3>Undoable history</h3><p>Automatic snapshots and an operation log you can roll back.</p><span class="link">Learn more <svg><use href="#i-arrow"/></svg></span></a>
+      <a href="#requests" class="card white lift svc-card"><span class="ico"><svg><use href="#i-cr"/></svg></span><h3>Change requests</h3><p>Propose a change, talk it through and merge it.</p><span class="link">Learn more <svg><use href="#i-arrow"/></svg></span></a>
+      <a href="#requests" class="card white lift svc-card"><span class="ico"><svg><use href="#i-review"/></svg></span><h3>Code review</h3><p>Comments on any line, approvals and requested changes.</p><span class="link">Learn more <svg><use href="#i-arrow"/></svg></span></a>
+      <a href="#requests" class="card white lift svc-card"><span class="ico"><svg><use href="#i-shield"/></svg></span><h3>Protected branches</h3><p>Every change to main goes through a change request.</p><span class="link">Learn more <svg><use href="#i-arrow"/></svg></span></a>
+      <a href="#bit" class="card white lift svc-card"><span class="ico"><svg><use href="#i-key"/></svg></span><h3>Scoped tokens</h3><p>Each tool gets only the access it needs.</p><span class="link">Learn more <svg><use href="#i-arrow"/></svg></span></a>
     </div>
   </section>
 
@@ -135,121 +128,88 @@
     <div class="split">
       <div class="visual reveal"><svg class="rings ink" aria-hidden="true" viewBox="0 0 400 400"><use href="#i-rings"/></svg>
         <div class="v-transfer">
-          <div class="v-row"><img src="../assets/people/women-68.jpg" width="128" height="128" alt="" /><span class="who">anna pushed to feat/dag<small>lorx / lorx</small></span><b class="num">e07d3b4</b></div>
-          <div class="track"><b>What happens after a push</b><ol><li class="done"><i></i>Push received over git</li><li class="done"><i></i>Workflows started</li><li class="now"><i></i>Automatic review running</li><li><i></i>Checks reported on CR #42</li></ol></div>
+          <div class="v-row"><img src="../assets/people/women-68.jpg" width="128" height="128" alt="" /><span class="who">anna pushed to feat/checkout<small>acme / shop</small></span><b class="num">e07d3b4</b></div>
+          <div class="track"><b>What happens after a push</b><ol><li class="done"><i></i>Your commits land on Lorx</li><li class="done"><i></i>The branch shows up in the repository</li><li class="now"><i></i>Your activity and contribution graph update</li><li><i></i>Open a change request when you're ready</li></ol></div>
         </div>
       </div>
       <div><span class="tag">Hosting</span><h2 class="h2">Push to a real git repository</h2>
-        <p class="body">Every repository on Lorx is plain git, served over git's own protocols. Add Lorx as your remote and push — every client, editor and tool you use keeps working.</p>
-        <ul class="ticks"><li><svg><use href="#i-check"/></svg><span>HTTPS and SSH, with any git client</span></li><li><svg><use href="#i-check"/></svg><span>Move a repo over with one <code>git push --mirror</code></span></li><li><svg><use href="#i-check"/></svg><span>Every push stored on three replicas, acknowledged on quorum</span></li><li><svg><use href="#i-check"/></svg><span>git keeps working even if the web app is down</span></li></ul>
+        <p class="body">Every repository on Lorx is plain git. Add Lorx as a remote and push: every tool, editor and workflow you already use keeps working.</p>
+        <ul class="ticks"><li><svg><use href="#i-check"/></svg><span>Works with any git client, over HTTPS or SSH</span></li><li><svg><use href="#i-check"/></svg><span>Unlimited public and private repositories</span></li><li><svg><use href="#i-check"/></svg><span>Browse code, history and every commit on the web</span></li><li><svg><use href="#i-check"/></svg><span>Your code is yours: clone it and go, any time</span></li></ul>
         <a href="register.html" class="btn btn-dark">Create a repository</a></div>
     </div>
   </section>
 
   <section class="detail flip container" id="actions" data-od-id="product-actions">
     <div class="split">
-      <div><span class="tag">Actions</span><h2 class="h2">CI that starts in under a second</h2>
-        <p class="body">Your whole pipeline is one file, <code>.lorx/ci.yml</code>. Top-level keys are jobs and a bare string is a command. Lorx works out toolchains and caches from your lockfiles, and runs only the jobs your change affects.</p>
-        <ul class="ticks"><li><svg><use href="#i-check"/></svg><span>Warm microVMs restored from memory snapshots</span></li><li><svg><use href="#i-check"/></svg><span>Runners sit next to git storage, so checkout is a local copy</span></li><li><svg><use href="#i-check"/></svg><span>Steps that already passed with the same files, command and env are skipped</span></li><li><svg><use href="#i-check"/></svg><span>Bring GitHub Actions over with <code>bit ci import</code></span></li></ul>
-        <a href="docs.html" class="btn btn-dark">Write your ci.yml</a></div>
+      <div><span class="tag">CI</span><h2 class="h2">CI that skips what already passed</h2>
+        <p class="body">Describe your pipeline in a short file in your repository. bit runs it on your machine, skips every step whose inputs haven't changed, and tells you it's green before you push.</p>
+        <ul class="ticks"><li><svg><use href="#i-check"/></svg><span>Only the jobs your change affects run</span></li><li><svg><use href="#i-check"/></svg><span>Steps that already passed are skipped, so reruns take seconds</span></li><li><svg><use href="#i-check"/></svg><span>Several workflows share their common steps, and run each once</span></li><li><svg><use href="#i-check"/></svg><span>See your whole pipeline as a graph before it runs</span></li></ul>
+        <p class="body" style="margin-top:18px;font-size:15px">Coming soon: the same pipeline running on Lorx for every push.</p>
+        <a href="index.html#bit" class="btn btn-dark">Get bit</a></div>
       <div class="visual reveal">
-        <div class="v-wallets" aria-label="Run 318 of the ci workflow">
-          <div class="v-row"><span class="code ok-disc"><svg><use href="#i-check"/></svg></span><span class="who">fmt<small>unchanged · skipped from cache</small></span><b class="num">0s</b></div>
-          <div class="v-row"><span class="code ok-disc"><svg><use href="#i-check"/></svg></span><span class="who">clippy<small>started in 0.4s · warm microVM</small></span><b class="num">41s</b></div>
-          <div class="v-row"><span class="code run-disc"><span class="spin-dot"></span></span><span class="who">test · macos<small>needs fmt · matrix</small></span><b class="num" data-run-t>1m 12s</b></div>
-          <div class="v-row"><span class="code"><svg><use href="#i-actions"/></svg></span><span class="who">build-bit<small>waiting on test</small></span><button class="btn btn-sm btn-ghost" onclick="lorxToast('Run 318 queued again with the same inputs.')">Re-run</button></div>
+        <div class="v-wallets" aria-label="A run of the ci workflow">
+          <div class="v-row"><span class="code ok-disc"><svg><use href="#i-check"/></svg></span><span class="who">fmt<small>unchanged · skipped</small></span><b class="num">0s</b></div>
+          <div class="v-row"><span class="code ok-disc"><svg><use href="#i-check"/></svg></span><span class="who">lint<small>passed</small></span><b class="num">41s</b></div>
+          <div class="v-row"><span class="code run-disc"><span class="spin-dot"></span></span><span class="who">test<small>needs fmt</small></span><b class="num" data-run-t>1m 12s</b></div>
+          <div class="v-row"><span class="code"><svg><use href="#i-actions"/></svg></span><span class="who">build<small>waiting on test</small></span><button class="btn btn-sm btn-ghost" onclick="lorxToast('Run queued again with the same inputs.')">Re-run</button></div>
         </div>
       </div>
     </div>
   </section>
 
-  <section class="detail container" id="review" data-od-id="product-review">
+  <section class="detail container" id="requests" data-od-id="product-review">
     <div class="split">
-      <div class="visual dark reveal"><svg class="rings" aria-hidden="true" viewBox="0 0 400 400" style="color:color-mix(in oklch, var(--on-fill) 8%, transparent)"><use href="#i-rings"/></svg>
-        <div class="v-cards">
-          <div class="bank-card c-indigo finding"><span class="sev low">low · docs</span><div class="row"><span class="pan">planner.rs:5</span><span>doc comment out of date</span></div></div>
-          <div class="bank-card c-violet finding"><span class="sev high">high · security</span><div class="row"><span class="pan">lease.rs:20</span><span>token written to job log</span></div></div>
-          <div class="card-ctrl">Block merge on high <button class="switch" role="switch" aria-checked="true" aria-label="Block merge on high findings" onclick="const on=this.getAttribute('aria-checked')!=='true';this.setAttribute('aria-checked',on);lorxToast(on?'High findings now block merging.':'High findings no longer block merging.')"></button></div>
+      <div class="visual reveal">
+        <div class="v-biz">
+          <div class="approve"><div><b>CR #44 · checkout: save the cart</b><small>2 threads resolved · ready to merge</small></div><div class="acts"><button class="btn btn-sm btn-ghost" onclick="lorxToast('Changes requested on CR #44.')">Request changes</button><button class="btn btn-sm btn-accent" onclick="this.closest('.approve').dataset.state='approved';lorxToast('CR #44 approved.')">Approve</button></div><span class="done-lbl">Approved</span></div>
+          <div class="approve" data-state="approved"><div><b>CR #42 · search: faster results</b><small>Approved by anna and abrar</small></div><span class="done-lbl">Merged</span></div>
+          <div class="approve"><div><b>CR #41 · docs: getting started</b><small>Conflicts with main · fix them here</small></div><div class="acts"><button class="btn btn-sm btn-accent" onclick="this.closest('.approve').dataset.state='approved';lorxToast('Conflicts resolved on CR #41.')">Resolve</button></div><span class="done-lbl">Resolved</span></div>
         </div>
       </div>
-      <div><span class="tag">Review</span><h2 class="h2">A reviewer that has read your conventions</h2>
-        <p class="body">Every change request gets an automatic review with inline comments and a severity on each one. It reads your rules, so its feedback sounds like your team, not a linter.</p>
-        <ul class="ticks"><li><svg><use href="#i-check"/></svg><span>Reads the diff, <code>.lorx/review.yml</code> and <code>AGENTS.md</code></span></li><li><svg><use href="#i-check"/></svg><span>A check that branch protection can require</span></li><li><svg><use href="#i-check"/></svg><span>Runs before you push with <code>bit review</code></span></li><li><svg><use href="#i-check"/></svg><span>Self-hosted: bring your own model — Anthropic, OpenAI or local</span></li></ul>
-        <a href="register.html" class="btn btn-dark">Turn on review</a></div>
+      <div><span class="tag">Change requests</span><h2 class="h2">Reviews that keep work moving</h2>
+        <p class="body">Propose a change and get feedback where it matters, line by line. Everything about the change, from the first comment to the merge, lives in one place.</p>
+        <ul class="ticks"><li><svg><use href="#i-check"/></svg><span>Comment on any line, and resolve threads as you go</span></li><li><svg><use href="#i-check"/></svg><span>Approve, or ask for changes</span></li><li><svg><use href="#i-check"/></svg><span>Fix merge conflicts right in your browser</span></li><li><svg><use href="#i-check"/></svg><span>Merge automatically once it's ready, and revert a merge with a click</span></li><li><svg><use href="#i-check"/></svg><span>Protect main, so every change there is reviewed first</span></li></ul>
+        <a href="register.html" class="btn btn-dark">Get started free</a></div>
     </div>
   </section>
 
   <section class="detail flip container" id="bit" data-od-id="product-bit">
     <div class="split">
-      <div><span class="tag">bit CLI</span><h2 class="h2">Your forge, in the terminal</h2>
-        <p class="body">bit is git with Lorx built in: a single static binary, written in Rust. Anything it doesn't recognise goes straight to git. What it adds is what git can't know about.</p>
-        <ul class="ticks"><li><svg><use href="#i-check"/></svg><span><code>bit run</code> runs your CI locally, with the server's engine</span></li><li><svg><use href="#i-check"/></svg><span><code>bit review</code> shows findings before you push</span></li><li><svg><use href="#i-check"/></svg><span><code>bit ci check</code> validates <code>.lorx/ci.yml</code></span></li><li><svg><use href="#i-check"/></svg><span><code>--json</code> on every command, for scripts and agents</span></li></ul>
+      <div><span class="tag">bit</span><h2 class="h2">Lorx, in your terminal</h2>
+        <p class="body">bit is git with Lorx built in. Use it for everything, or only for what git can't do alone. Install it with one command, and it keeps itself up to date.</p>
+        <ul class="ticks"><li><svg><use href="#i-check"/></svg><span>Open, check out and merge change requests without leaving the terminal</span></li><li><svg><use href="#i-check"/></svg><span>Run your CI on your machine before you push</span></li><li><svg><use href="#i-check"/></svg><span>Check your pipeline for mistakes before it ever runs</span></li><li><svg><use href="#i-check"/></svg><span>Sign in once from the browser, no passwords in the terminal</span></li></ul>
         <a href="index.html#bit" class="btn btn-dark">Install bit</a></div>
       <div class="visual reveal">
         <div class="v-budget" aria-label="A local bit run of the ci workflow">
-          <h4>$ bit run ci <span>on your machine</span></h4>
-          <div class="cat"><div><span>fmt</span><small class="num">6s</small></div><div class="bar"><i style="width:100%"></i></div></div>
-          <div class="cat"><div><span>clippy</span><small class="num">41s</small></div><div class="bar"><i style="width:100%"></i></div></div>
-          <div class="cat"><div><span>test · linux</span><small class="num">running</small></div><div class="bar"><i class="warn" style="width:68%"></i></div></div>
-          <div class="cat"><div><span>build-bit</span><small class="num">waiting</small></div><div class="bar"><i style="width:4%"></i></div></div>
+          <h4>$ bit run <span>on your machine</span></h4>
+          <div class="cat"><div><span>fmt</span><small class="num">skipped</small></div><div class="bar"><i style="width:100%"></i></div></div>
+          <div class="cat"><div><span>lint</span><small class="num">41s</small></div><div class="bar"><i style="width:100%"></i></div></div>
+          <div class="cat"><div><span>test</span><small class="num">running</small></div><div class="bar"><i class="warn" style="width:68%"></i></div></div>
+          <div class="cat"><div><span>build</span><small class="num">waiting</small></div><div class="bar"><i style="width:4%"></i></div></div>
         </div>
       </div>
     </div>
   </section>
 
-  <section class="detail container" id="teams" data-od-id="product-teams">
-    <span id="requests" class="sr-only"></span><span id="runners" class="sr-only"></span>
+  <section class="detail container" id="move" data-od-id="product-move">
     <div class="split">
-      <div class="visual reveal">
-        <div class="v-biz">
-          <div class="approve"><div><b>CR #44 · bit: add cr create</b><small>5 of 5 checks passed · review clean</small></div><div class="acts"><button class="btn btn-sm btn-ghost" onclick="lorxToast('Changes requested on CR #44.')">Request changes</button><button class="btn btn-sm btn-accent" onclick="this.closest('.approve').dataset.state='approved';lorxToast('CR #44 approved.')">Approve</button></div><span class="done-lbl">Approved</span></div>
-          <div class="approve" data-state="approved"><div><b>CR #42 · actions: plan job graph</b><small>Approved by anna and hallelx2</small></div><span class="done-lbl">Merged</span></div>
-          <div class="approve"><div><b>Runner · gpu-box</b><small>labels: linux, gpu · self-hosted</small></div><div class="acts"><button class="btn btn-sm btn-accent" onclick="this.closest('.approve').dataset.state='approved';lorxToast('Runner gpu-box registered.')">Register</button></div><span class="done-lbl">Online</span></div>
-        </div>
-      </div>
-      <div><span class="tag">Teams</span><h2 class="h2">Controls for teams that ship every day</h2>
-        <p class="body">Protect the branches that matter, route reviews to the people who own the code, and run jobs on your own hardware.</p>
-        <ul class="ticks"><li><svg><use href="#i-check"/></svg><span>Branch protection with required checks</span></li><li><svg><use href="#i-check"/></svg><span>Code owners and multi-step approvals</span></li><li><svg><use href="#i-check"/></svg><span>Your own runners, attached to any Lorx — even the cloud</span></li><li><svg><use href="#i-check"/></svg><span>Sign in with OIDC or SAML</span></li></ul>
-        <div style="display:flex;gap:14px;flex-wrap:wrap"><a href="register.html?type=team" class="btn btn-dark">Start a team</a><a href="company.html#contact" class="btn btn-ghost" style="margin-top:34px">Talk to us</a></div></div>
-    </div>
-  </section>
-
-  <section class="detail flip container" id="projects" data-od-id="product-projects">
-    <div class="split">
-      <div><span class="tag">Lorx Projects</span><h2 class="h2">Planning that moves by itself</h2>
-        <p class="body">Initiatives, projects, milestones and issues live above your repositories. Because Lorx owns git, change requests, CI and review, an issue's status updates itself as the work happens.</p>
-        <ul class="ticks"><li><svg><use href="#i-check"/></svg><span>Reference <code>LX-123</code> in a branch or trailer to link the work</span></li><li><svg><use href="#i-check"/></svg><span>One issue can span many repositories and change requests</span></li><li><svg><use href="#i-check"/></svg><span>Cycles, milestones and sub-issues for the whole organisation</span></li></ul>
-        <a href="docs.html" class="btn btn-dark">Plan your first project</a></div>
       <div class="visual reveal"><svg class="rings ink" aria-hidden="true" viewBox="0 0 400 400"><use href="#i-rings"/></svg>
         <div class="v-transfer">
-          <div class="v-row"><img src="../assets/people/women-68.jpg" width="128" height="128" alt="" /><span class="who">LX-123 · Plan jobs from needs<small>Actions engine · milestone M2</small></span><b class="num">2 repos</b></div>
-          <div class="track"><b>Status, updated by Lorx</b><ol><li class="done"><i></i>In Progress — branch pushed</li><li class="done"><i></i>In Review — CR #42 opened</li><li class="now"><i></i>Done — waiting on merge</li><li><i></i>Deployed — when the deploy job passes</li></ol></div>
+          <div class="v-row"><span class="code"><svg><use href="#i-github"/></svg></span><span class="who">you/app on GitHub<small>to lorx.space/you/app</small></span><b class="num">42 PRs</b></div>
+          <div class="track"><b>Moving to Lorx</b><ol><li class="done"><i></i>Code and full history</li><li class="done"><i></i>Every branch and tag</li><li class="done"><i></i>Pull requests, as change requests</li><li class="now"><i></i>Comments and reviews, in their threads</li></ol></div>
         </div>
       </div>
-    </div>
-  </section>
-
-  <section class="detail container" id="agents" data-od-id="product-agents">
-    <div class="split">
-      <div class="visual reveal">
-        <div class="v-wallets" aria-label="An agent working on issue LX-123">
-          <div class="v-row"><span class="code"><svg><use href="#i-branch"/></svg></span><span class="who">Workspace ready<small>copy-on-write · LX-123</small></span><b class="num">instant</b></div>
-          <div class="v-row"><span class="code"><svg><use href="#i-key"/></svg></span><span class="who">Token scoped<small>lorx/lorx · feat/* · push, cr</small></span><b class="num">1h</b></div>
-          <div class="v-row"><span class="code ok-disc"><svg><use href="#i-check"/></svg></span><span class="who">Verified before push<small>ci and review passed</small></span><b class="num">5/5</b></div>
-          <div class="v-row"><span class="code"><svg><use href="#i-mirror"/></svg></span><span class="who">Operation log<small>12 snapshots · every step undoable</small></span><button class="btn btn-sm btn-ghost" onclick="lorxToast('Rolled the workspace back one step.')">Undo</button></div>
-        </div>
-      </div>
-      <div><span class="tag">Agents</span><h2 class="h2">Built for agents, not just people</h2>
-        <p class="body">Assign an issue to an agent and it gets its own workspace and a scoped, short-lived token. Everything it does is verified before it pushes and linked back to the issue.</p>
-        <ul class="ticks"><li><svg><use href="#i-check"/></svg><span>Provenance on every change: agent, model, session, task and approver</span></li><li><svg><use href="#i-check"/></svg><span>Code search and symbol APIs without cloning</span></li><li><svg><use href="#i-check"/></svg><span>Leases so agents and people don't collide</span></li><li><svg><use href="#i-check"/></svg><span>Stacked changes with stable change IDs, stored in plain git</span></li></ul>
-        <a href="docs.html" class="btn btn-dark">Connect an agent</a></div>
+      <div><span class="tag">Move from GitHub</span><h2 class="h2">Bring everything with you</h2>
+        <p class="body">Moving shouldn't mean starting over. Bring your repositories with their whole history, and your pull requests with every comment and review.</p>
+        <ul class="ticks"><li><svg><use href="#i-check"/></svg><span>Every branch, tag and commit, in one push</span></li><li><svg><use href="#i-check"/></svg><span>Pull requests arrive as change requests, numbers intact</span></li><li><svg><use href="#i-check"/></svg><span>Run it again any time to bring over what's new</span></li></ul>
+        <a href="register.html" class="btn btn-dark">Start moving</a></div>
     </div>
   </section>
 
   <section class="container" data-od-id="product-cta">
     <div class="cta-panel"><svg class="rings" aria-hidden="true" viewBox="0 0 400 400"><use href="#i-rings"/></svg>
-      <div><h2>Ready to push your first repository?</h2><p>Create an account, add Lorx as a remote, and push. Your history, your CI and your review rules come with you.</p></div>
-      <div class="actions"><a href="register.html" class="btn btn-on-dark btn-lg">Get started free</a><a href="pricing.html" class="btn btn-outline-light btn-lg">Compare plans</a></div>
+      <div><h2>Ready to push your first repository?</h2><p>Create an account, add Lorx as a remote and push. Your whole history comes with you.</p></div>
+      <div class="actions"><a href="register.html" class="btn btn-on-dark btn-lg">Get started free</a><a href="pricing.html" class="btn btn-outline-light btn-lg">See pricing</a></div>
     </div>
   </section>
 </main>

@@ -5,8 +5,8 @@ import { Nav } from "@/module/site/components/Nav";
 
 export const metadata: Metadata = {
   metadataBase: new URL("https://lorx.space"),
-  title: "Lorx · The code forge that reviews before you push",
-  description: "Lorx is a code forge built on plain git, with a native actions engine, an automatic review engine and bit, a Rust CLI.",
+  title: "Lorx · Your code, your reviews and your CI, together",
+  description: "Host your code on Lorx, review every change in one place, and run your CI before you push. Free for every repository.",
   icons: { icon: "/press/lorx-mark.svg" },
 };
 
