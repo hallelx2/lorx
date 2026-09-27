@@ -5,7 +5,7 @@
 use chrono::{DateTime, Utc};
 use sea_orm::{
     ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, Set,
-    TransactionTrait, sea_query::OnConflict,
+    sea_query::OnConflict,
 };
 
 use crate::{
@@ -93,7 +93,7 @@ impl Store {
         commits: &[IndexedCommit],
         replace: bool,
     ) -> Result<(), Error> {
-        let txn = self.db.begin().await?;
+        let txn = self.begin_write().await?;
         if replace {
             commit_index::Entity::delete_many()
                 .filter(commit_index::Column::RepoId.eq(repo_id))
@@ -168,7 +168,7 @@ impl Store {
 
     /// Forgets a repository's index (its default branch was deleted).
     pub async fn forget_commit_index(&self, repo_id: &str) -> Result<(), Error> {
-        let txn = self.db.begin().await?;
+        let txn = self.begin_write().await?;
         commit_index::Entity::delete_many()
             .filter(commit_index::Column::RepoId.eq(repo_id))
             .exec(&txn)

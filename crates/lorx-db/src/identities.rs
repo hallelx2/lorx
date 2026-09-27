@@ -5,7 +5,7 @@ use chrono::{DateTime, Duration, Utc};
 use lorx_core::{Email, User};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder,
-    QuerySelect, Set, SqlErr, TransactionTrait, sea_query::Expr,
+    QuerySelect, Set, SqlErr, sea_query::Expr,
 };
 use serde::{Deserialize, Serialize};
 
@@ -304,7 +304,7 @@ impl Store {
     /// (no password and no other identity): [`Error::LastSignInMethod`]. False if the account
     /// has no such identity.
     pub async fn unlink_identity(&self, user_id: &str, identity_id: &str) -> Result<bool, Error> {
-        let txn = self.db.begin().await?;
+        let txn = self.begin_write().await?;
         // Two unlinks at once must not each see the other's identity still there and both
         // succeed: lock the account's row (Postgres), and delete before counting what is left
         // (the first write takes SQLite's write lock).
@@ -352,7 +352,7 @@ impl Store {
     ) -> Result<(User, Email), Error> {
         let now = Utc::now();
         let email_address = p.verified_email.clone().ok_or(Error::PendingGone)?;
-        let txn = self.db.begin().await?;
+        let txn = self.begin_write().await?;
         let completed = oauth_flows::Entity::update_many()
             .col_expr(oauth_flows::Column::CompletedAt, Expr::value(now))
             .filter(oauth_flows::Column::Id.eq(flow_id))

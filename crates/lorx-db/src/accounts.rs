@@ -4,7 +4,7 @@ use chrono::{DateTime, Duration, Utc};
 use lorx_core::{Actor, AuditEvent, Email, Session, SignInMethod, User};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder,
-    QuerySelect, Set, SqlErr, TransactionTrait,
+    QuerySelect, Set, SqlErr,
     sea_query::{Expr, ExprTrait},
 };
 
@@ -291,7 +291,7 @@ impl Store {
     /// used or can never complete.
     pub async fn complete_pending_signup(&self, id: &str) -> Result<(User, Email), Error> {
         let now = Utc::now();
-        let txn = self.db.begin().await?;
+        let txn = self.begin_write().await?;
         // Write first: on SQLite a deferred transaction that reads before writing can fail with
         // SQLITE_BUSY_SNAPSHOT when another verification commits in between; one that starts
         // with a write takes the write lock up front (waiting out the busy timeout instead).

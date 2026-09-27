@@ -8,8 +8,7 @@
 
 use chrono::{DateTime, Utc};
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, QueryOrder, Set, TransactionTrait,
-    sea_query::Expr,
+    ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, QueryOrder, Set, sea_query::Expr,
 };
 
 use crate::{
@@ -94,7 +93,7 @@ impl Store {
         repo_id: &str,
         cr: &ImportedCr,
     ) -> Result<ImportReport, Error> {
-        let txn = self.db.begin().await?;
+        let txn = self.begin_write().await?;
         let mut report = ImportReport::default();
         let existing = change_requests::Entity::find()
             .filter(change_requests::Column::RepoId.eq(repo_id))

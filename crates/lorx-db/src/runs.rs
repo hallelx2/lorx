@@ -7,7 +7,7 @@
 use chrono::{DateTime, Duration, Utc};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseTransaction, EntityTrait, QueryFilter,
-    QueryOrder, QuerySelect, Set, TransactionTrait,
+    QueryOrder, QuerySelect, Set,
     sea_query::{Expr, ExprTrait},
 };
 
@@ -246,10 +246,8 @@ impl Store {
                 ))
                 .await?;
             }
-            Backend::Sqlite => {
-                txn.execute_unprepared("DELETE FROM run_log_lines WHERE 0")
-                    .await?;
-            }
+            // `begin_write` made the transaction SQLite's one writer already.
+            Backend::Sqlite => {}
         }
         Ok(())
     }
@@ -349,7 +347,7 @@ impl Store {
         let now = Utc::now();
         // Numbers are unique per repository; two runs created at once retry the loser.
         for _ in 0..5 {
-            let txn = self.db.begin().await?;
+            let txn = self.begin_write().await?;
             // Numbering is per repository: one run numbered at a time.
             self.lock(&txn, &format!("runs-of:{}", new.repo_id)).await?;
             let last = runs::Entity::find()
@@ -571,7 +569,7 @@ impl Store {
             if !wanted.iter().all(|l| labels.contains(l)) {
                 continue;
             }
-            let txn = self.db.begin().await?;
+            let txn = self.begin_write().await?;
             self.lock(&txn, &format!("run:{}", c.run_id)).await?;
             let took = set_job_status(&txn, &c.id, &[JobStatus::Queued], JobStatus::Running, |q| {
                 q.col_expr(run_jobs::Column::RunnerId, Expr::value(runner_id))
@@ -648,7 +646,7 @@ impl Store {
         else {
             return Ok(false);
         };
-        let txn = self.db.begin().await?;
+        let txn = self.begin_write().await?;
         self.lock(&txn, &format!("run:{}", j.run_id)).await?;
         let done = run_jobs::Entity::update_many()
             .col_expr(run_jobs::Column::Status, Expr::value(status.as_str()))
@@ -682,7 +680,7 @@ impl Store {
             .await?;
         let mut touched = Vec::new();
         for j in expired {
-            let txn = self.db.begin().await?;
+            let txn = self.begin_write().await?;
             self.lock(&txn, &format!("run:{}", j.run_id)).await?;
             self.lock(&txn, &format!("log:{}", j.id)).await?;
             let lost = |q: sea_orm::UpdateMany<run_jobs::Entity>| {
@@ -744,7 +742,7 @@ impl Store {
     /// when their runner next checks in. Returns the run's status.
     pub async fn cancel_run(&self, run_id: &str) -> Result<String, Error> {
         let now = Utc::now();
-        let txn = self.db.begin().await?;
+        let txn = self.begin_write().await?;
         self.lock(&txn, &format!("run:{run_id}")).await?;
         run_jobs::Entity::update_many()
             .col_expr(
@@ -773,7 +771,7 @@ impl Store {
     /// that did not pass and those that depend on them.
     pub async fn rerun(&self, run_id: &str, failed_only: bool) -> Result<Run, Error> {
         let now = Utc::now();
-        let txn = self.db.begin().await?;
+        let txn = self.begin_write().await?;
         self.lock(&txn, &format!("run:{run_id}")).await?;
         let r = runs::Entity::find_by_id(run_id.to_owned())
             .one(&txn)
@@ -853,7 +851,7 @@ impl Store {
 
     /// Adds lines to a job's log. Returns the sequence number of the last one.
     pub async fn append_log(&self, job_id: &str, lines: &[String]) -> Result<i64, Error> {
-        let txn = self.db.begin().await?;
+        let txn = self.begin_write().await?;
         // A job's lines are numbered one writer at a time (a runner, and the reaper noting it
         // lost the runner, may write at once).
         self.lock(&txn, &format!("log:{job_id}")).await?;

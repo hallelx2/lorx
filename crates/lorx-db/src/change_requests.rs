@@ -6,7 +6,7 @@
 use chrono::{DateTime, Utc};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, DatabaseTransaction, EntityTrait, PaginatorTrait,
-    QueryFilter, QueryOrder, QuerySelect, Set, SqlErr, TransactionTrait,
+    QueryFilter, QueryOrder, QuerySelect, Set, SqlErr,
     sea_query::{Expr, ExprTrait, Func},
 };
 
@@ -276,7 +276,7 @@ impl Store {
             {
                 return Err(Error::ChangeRequestExists(n));
             }
-            let txn = self.db.begin().await?;
+            let txn = self.begin_write().await?;
             self.lock_outbox(&txn).await?;
             let number: i64 = change_requests::Entity::find()
                 .select_only()
@@ -502,7 +502,7 @@ impl Store {
         rev: NewRevision<'_>,
         events: Vec<NewEvent>,
     ) -> Result<Option<Revision>, Error> {
-        let txn = self.db.begin().await?;
+        let txn = self.begin_write().await?;
         self.lock_outbox(&txn).await?;
         let Some(current) = change_requests::Entity::find_by_id(cr_id.to_owned())
             .one(&txn)
@@ -576,7 +576,7 @@ impl Store {
         merge_base_sha: &str,
         events: Vec<NewEvent>,
     ) -> Result<bool, Error> {
-        let txn = self.db.begin().await?;
+        let txn = self.begin_write().await?;
         self.lock_outbox(&txn).await?;
         let res = change_requests::Entity::update_many()
             .col_expr(change_requests::Column::BaseSha, Expr::value(base_sha))
@@ -605,7 +605,7 @@ impl Store {
         actor_id: Option<&str>,
         events: Vec<NewEvent>,
     ) -> Result<bool, Error> {
-        let txn = self.db.begin().await?;
+        let txn = self.begin_write().await?;
         self.lock_outbox(&txn).await?;
         let now = Utc::now();
         let res = change_requests::Entity::update_many()
@@ -644,7 +644,7 @@ impl Store {
         edit: CrEdit,
         events: Vec<NewEvent>,
     ) -> Result<Option<ChangeRequest>, Error> {
-        let txn = self.db.begin().await?;
+        let txn = self.begin_write().await?;
         self.lock_outbox(&txn).await?;
         let Some(current) = change_requests::Entity::find_by_id(cr_id.to_owned())
             .one(&txn)
@@ -778,7 +778,7 @@ impl Store {
         reason: Option<&str>,
         events: Vec<NewEvent>,
     ) -> Result<bool, Error> {
-        let txn = self.db.begin().await?;
+        let txn = self.begin_write().await?;
         self.lock_outbox(&txn).await?;
         let now = Utc::now();
         let Some(current) = change_requests::Entity::find_by_id(cr_id.to_owned())
@@ -948,7 +948,7 @@ impl Store {
         events: Vec<NewEvent>,
         states: &[&str],
     ) -> Result<bool, Error> {
-        let txn = self.db.begin().await?;
+        let txn = self.begin_write().await?;
         self.lock_outbox(&txn).await?;
         let now = Utc::now();
         let res = change_requests::Entity::update_many()
@@ -1001,7 +1001,7 @@ impl Store {
         // Stored as every backend keeps it (microseconds), so a disarm can match it exactly.
         let at = chrono::DurationRound::duration_trunc(arm.at, chrono::TimeDelta::microseconds(1))
             .unwrap_or(arm.at);
-        let txn = self.db.begin().await?;
+        let txn = self.begin_write().await?;
         self.lock_outbox(&txn).await?;
         let res = change_requests::Entity::update_many()
             .col_expr(
@@ -1057,7 +1057,7 @@ impl Store {
         reason: &str,
         events: Vec<NewEvent>,
     ) -> Result<bool, Error> {
-        let txn = self.db.begin().await?;
+        let txn = self.begin_write().await?;
         self.lock_outbox(&txn).await?;
         let now = Utc::now();
         let mut q = change_requests::Entity::update_many()
@@ -1112,7 +1112,7 @@ impl Store {
         data: serde_json::Value,
         events: Vec<NewEvent>,
     ) -> Result<(), Error> {
-        let txn = self.db.begin().await?;
+        let txn = self.begin_write().await?;
         self.lock_outbox(&txn).await?;
         insert_cr_event(&txn, cr_id, kind, actor_id, data, Utc::now()).await?;
         Self::insert_events(&txn, events).await?;
@@ -1132,7 +1132,7 @@ impl Store {
         conflicts: &[String],
         events: Vec<NewEvent>,
     ) -> Result<bool, Error> {
-        let txn = self.db.begin().await?;
+        let txn = self.begin_write().await?;
         self.lock_outbox(&txn).await?;
         let Some(current) = change_requests::Entity::find_by_id(cr_id.to_owned())
             .one(&txn)
