@@ -987,28 +987,36 @@ export function HomeView() {
                   <svg>
                     <use href="#i-check"></use>
                   </svg>
-                  {"Branch protection with required checks"}
+                  <span>
+                    {"Branch protection with required checks"}
+                  </span>
                 </li>
                 {"\n          "}
                 <li>
                   <svg>
                     <use href="#i-check"></use>
                   </svg>
-                  {"Code owners and multi-step approvals"}
+                  <span>
+                    {"Code owners and multi-step approvals"}
+                  </span>
                 </li>
                 {"\n          "}
                 <li>
                   <svg>
                     <use href="#i-check"></use>
                   </svg>
-                  {"Self-hosted runners with labels"}
+                  <span>
+                    {"Self-hosted runners with labels"}
+                  </span>
                 </li>
                 {"\n          "}
                 <li>
                   <svg>
                     <use href="#i-check"></use>
                   </svg>
-                  {"Lorx Projects: issues that move themselves on push, review and merge"}
+                  <span>
+                    {"Lorx Projects: issues that move themselves on push, review and merge"}
+                  </span>
                 </li>
                 {"\n        "}
               </ul>

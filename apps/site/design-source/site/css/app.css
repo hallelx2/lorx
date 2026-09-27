@@ -86,8 +86,8 @@ dialog.modal { width: min(560px, calc(100% - 32px)); padding: 0; border: 0; bord
 .modal-h { display: flex; align-items: center; gap: 12px; padding: 20px 24px 0; }
 .modal-h h2 { font-size: 18px; font-weight: 650; letter-spacing: -0.01em; }
 .modal-h .icon-btn { margin-left: auto; }
-.modal-b { display: grid; gap: 18px; padding: 18px 24px; }
-.modal-f { display: flex; justify-content: flex-end; gap: 8px; padding: 16px 24px 20px; border-top: 1px solid var(--line); }
+.modal-b { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; padding: 18px 24px; }
+.modal-f { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; padding: 16px 24px 20px; border-top: 1px solid var(--line); }
 
 /* ─── page scaffolding ─── */
 .wrap { max-width: 1280px; margin: 0 auto; padding: 0 28px; }
@@ -238,6 +238,10 @@ h3.h { font-size: 15px; font-weight: 650; }
 
 /* tables */
 .tbl { width: 100%; border-collapse: collapse; font-size: 14px; }
+/* a table wider than its box (a phone) scrolls inside the box, not the page, and cells still
+   wrap; not where a row has a menu, which a scrolling box would clip: those tables must fit */
+.box:has(> .tbl):not(:has(.dd)) { overflow-x: auto; scrollbar-width: thin; }
+@media (max-width: 640px) { .tbl th { padding: 0 12px; } .tbl td { padding: 12px; } }
 .tbl th { height: 42px; padding: 0 20px; text-align: left; font-size: 12.5px; font-weight: 600; color: var(--muted); border-bottom: 1px solid var(--line); white-space: nowrap; }
 .tbl td { padding: 14px 20px; border-top: 1px solid var(--line); vertical-align: middle; }
 .tbl tbody tr:first-child td { border-top: 0; }
@@ -423,7 +427,7 @@ h3.h { font-size: 15px; font-weight: 650; }
 /* kanban */
 .board { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; }
 @media (max-width: 1100px) { .board { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-@media (max-width: 640px) { .board { grid-template-columns: 1fr; } }
+@media (max-width: 640px) { .board { grid-template-columns: minmax(0, 1fr); } }
 .bcol { display: grid; align-content: start; gap: 10px; min-width: 0; padding: 10px; border-radius: 18px; background: var(--sub); }
 .bcol-h { display: flex; align-items: center; gap: 8px; padding: 2px 4px 4px; font-size: 13.5px; font-weight: 650; }
 .bcol-h .count { font-weight: 500; }
@@ -475,10 +479,10 @@ h3.h { font-size: 15px; font-weight: 650; }
 @media (max-width: 980px) {
   .app-links, .cmdk { display: none; } .appbar-row { padding: 0 16px; } .tools { margin-left: auto; }
   .wrap { padding: 0 16px; }
-  .split-r, .split-l { grid-template-columns: 1fr; } .sticky { position: static; }
+  .split-r, .split-l { grid-template-columns: minmax(0, 1fr); } .sticky { position: static; }
   .snav { grid-auto-flow: column; grid-auto-columns: max-content; overflow-x: auto; scrollbar-width: none; } .snav .grp { display: none; }
   .frow { grid-template-columns: 18px minmax(0, 1fr) 70px; } .frow .msg { display: none; }
-  .tgrid { grid-template-columns: 1fr; } .keys { grid-template-columns: 1fr; }
+  .tgrid { grid-template-columns: minmax(0, 1fr); } .keys { grid-template-columns: minmax(0, 1fr); }
   .lrow .side .hide-s { display: none; }
 }
 

@@ -93,7 +93,7 @@ export function AgentsView() {
               <textarea id="ns-x" className="ta" rows={3} style={{ minHeight: "80px" } as React.CSSProperties} placeholder="Keep the change under 300 lines. Add tests." />
             </div>
             {"\n      "}
-            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "12px" } as React.CSSProperties}>
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: "12px" } as React.CSSProperties}>
               {"\n        "}
               <div className="field">
                 <label htmlFor="ns-b">
@@ -133,7 +133,7 @@ export function AgentsView() {
                 {"It can"}
               </span>
               {"\n        "}
-              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "10px" } as React.CSSProperties}>
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: "10px" } as React.CSSProperties}>
                 <label className="check">
                   <input type="checkbox" defaultChecked disabled />
                   {"Push to agent/lx-*"}

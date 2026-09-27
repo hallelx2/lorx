@@ -47,7 +47,7 @@
   .verify svg { width: 16px; height: 16px; color: var(--accent-text); flex: none; }
   .verify code { font-size: 12px; }
   .gen-list { display: grid; gap: 6px; max-height: none; padding: 12px 14px; border-radius: 12px; background: var(--sub); font-size: 13px; }
-  @media (max-width: 980px) { .rel-grid { grid-template-columns: 1fr; } .reltl { grid-auto-flow: column; grid-auto-columns: max-content; } .dep { grid-template-columns: 1fr; } .asset { grid-template-columns: 18px minmax(0, 1fr) auto; } .asset small { display: none; } }
+  @media (max-width: 980px) { .rel-grid { grid-template-columns: minmax(0, 1fr); } .reltl { grid-auto-flow: column; grid-auto-columns: max-content; overflow-x: auto; scrollbar-width: none; } .dep { grid-template-columns: minmax(0, 1fr); } .asset { grid-template-columns: 18px minmax(0, 1fr) auto; } .asset small { display: none; } }
 </style>
 </head>
 <body class="app" data-page="app" data-nav="" data-rtab="code">
@@ -68,7 +68,7 @@
   <form method="dialog" data-df novalidate>
     <div class="modal-h"><h2 id="dr-t">Draft a release</h2><button type="button" class="icon-btn sm" data-close aria-label="Close"><svg><use href="#d-x"/></svg></button></div>
     <div class="modal-b">
-      <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
+      <div style="display:grid;grid-template-columns:repeat(2, minmax(0, 1fr));gap:12px">
         <div class="field"><label for="d-tag">Tag</label><input id="d-tag" class="inp mono" value="v0.1.0" data-d-tag /><span class="err-t" data-d-err hidden>Use a version like v0.1.0.</span></div>
         <div class="field"><label for="d-tgt">From</label><select id="d-tgt" class="sel"><option>main · b41e0d9</option><option>release/0.1</option></select></div>
       </div>

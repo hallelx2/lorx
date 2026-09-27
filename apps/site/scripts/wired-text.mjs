@@ -39,6 +39,10 @@ export function restoreDesignText(pairs) {
  */
 export function liveScreens(root) {
   const src = readFileSync(join(root, "src/lib/data-source.ts"), "utf8");
-  const list = src.match(/const LIVE[^=]*=\s*new Set<Screen>\(\[([^\]]*)\]\)/)?.[1] ?? "";
-  return new Set([...list.matchAll(/"([a-z-]+)"/g)].map((m) => m[1]));
+  // Up to the list's own "]);": its comments may hold brackets ("[owner]/[repo]"), which once cut
+  // the match short and emptied the set without a word.
+  const list = src.match(/const LIVE[^=]*=\s*new Set<Screen>\(\[([\s\S]*?)\]\);/)?.[1];
+  if (list === undefined) throw new Error("src/lib/data-source.ts: could not find the LIVE set");
+  const code = list.replace(/\/\/.*$/gm, "");
+  return new Set([...code.matchAll(/"([a-z-]+)"/g)].map((m) => m[1]));
 }

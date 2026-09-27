@@ -395,28 +395,36 @@ export function ProductView() {
                   <svg>
                     <use href="#i-check"></use>
                   </svg>
-                  {"HTTPS and SSH, with any git client"}
+                  <span>
+                    {"HTTPS and SSH, with any git client"}
+                  </span>
                 </li>
                 <li>
                   <svg>
                     <use href="#i-check"></use>
                   </svg>
-                  {"Move a repo over with one "}
-                  <code>
-                    {"git push --mirror"}
-                  </code>
+                  <span>
+                    {"Move a repo over with one "}
+                    <code>
+                      {"git push --mirror"}
+                    </code>
+                  </span>
                 </li>
                 <li>
                   <svg>
                     <use href="#i-check"></use>
                   </svg>
-                  {"Every push stored on three replicas, acknowledged on quorum"}
+                  <span>
+                    {"Every push stored on three replicas, acknowledged on quorum"}
+                  </span>
                 </li>
                 <li>
                   <svg>
                     <use href="#i-check"></use>
                   </svg>
-                  {"git keeps working even if the web app is down"}
+                  <span>
+                    {"git keeps working even if the web app is down"}
+                  </span>
                 </li>
               </ul>
               {"\n        "}
@@ -454,28 +462,36 @@ export function ProductView() {
                   <svg>
                     <use href="#i-check"></use>
                   </svg>
-                  {"Warm microVMs restored from memory snapshots"}
+                  <span>
+                    {"Warm microVMs restored from memory snapshots"}
+                  </span>
                 </li>
                 <li>
                   <svg>
                     <use href="#i-check"></use>
                   </svg>
-                  {"Runners sit next to git storage, so checkout is a local copy"}
+                  <span>
+                    {"Runners sit next to git storage, so checkout is a local copy"}
+                  </span>
                 </li>
                 <li>
                   <svg>
                     <use href="#i-check"></use>
                   </svg>
-                  {"Steps that already passed with the same files, command and env are skipped"}
+                  <span>
+                    {"Steps that already passed with the same files, command and env are skipped"}
+                  </span>
                 </li>
                 <li>
                   <svg>
                     <use href="#i-check"></use>
                   </svg>
-                  {"Bring GitHub Actions over with "}
-                  <code>
-                    {"bit ci import"}
-                  </code>
+                  <span>
+                    {"Bring GitHub Actions over with "}
+                    <code>
+                      {"bit ci import"}
+                    </code>
+                  </span>
                 </li>
               </ul>
               {"\n        "}
@@ -627,35 +643,43 @@ export function ProductView() {
                   <svg>
                     <use href="#i-check"></use>
                   </svg>
-                  {"Reads the diff, "}
-                  <code>
-                    {".lorx/review.yml"}
-                  </code>
-                  {" and "}
-                  <code>
-                    {"AGENTS.md"}
-                  </code>
+                  <span>
+                    {"Reads the diff, "}
+                    <code>
+                      {".lorx/review.yml"}
+                    </code>
+                    {" and "}
+                    <code>
+                      {"AGENTS.md"}
+                    </code>
+                  </span>
                 </li>
                 <li>
                   <svg>
                     <use href="#i-check"></use>
                   </svg>
-                  {"A check that branch protection can require"}
+                  <span>
+                    {"A check that branch protection can require"}
+                  </span>
                 </li>
                 <li>
                   <svg>
                     <use href="#i-check"></use>
                   </svg>
-                  {"Runs before you push with "}
-                  <code>
-                    {"bit review"}
-                  </code>
+                  <span>
+                    {"Runs before you push with "}
+                    <code>
+                      {"bit review"}
+                    </code>
+                  </span>
                 </li>
                 <li>
                   <svg>
                     <use href="#i-check"></use>
                   </svg>
-                  {"Self-hosted: bring your own model — Anthropic, OpenAI or local"}
+                  <span>
+                    {"Self-hosted: bring your own model — Anthropic, OpenAI or local"}
+                  </span>
                 </li>
               </ul>
               {"\n        "}
@@ -689,40 +713,48 @@ export function ProductView() {
                   <svg>
                     <use href="#i-check"></use>
                   </svg>
-                  <code>
-                    {"bit run"}
-                  </code>
-                  {" runs your CI locally, with the server's engine"}
+                  <span>
+                    <code>
+                      {"bit run"}
+                    </code>
+                    {" runs your CI locally, with the server's engine"}
+                  </span>
                 </li>
                 <li>
                   <svg>
                     <use href="#i-check"></use>
                   </svg>
-                  <code>
-                    {"bit review"}
-                  </code>
-                  {" shows findings before you push"}
+                  <span>
+                    <code>
+                      {"bit review"}
+                    </code>
+                    {" shows findings before you push"}
+                  </span>
                 </li>
                 <li>
                   <svg>
                     <use href="#i-check"></use>
                   </svg>
-                  <code>
-                    {"bit ci check"}
-                  </code>
-                  {" validates "}
-                  <code>
-                    {".lorx/ci.yml"}
-                  </code>
+                  <span>
+                    <code>
+                      {"bit ci check"}
+                    </code>
+                    {" validates "}
+                    <code>
+                      {".lorx/ci.yml"}
+                    </code>
+                  </span>
                 </li>
                 <li>
                   <svg>
                     <use href="#i-check"></use>
                   </svg>
-                  <code>
-                    {"--json"}
-                  </code>
-                  {" on every command, for scripts and agents"}
+                  <span>
+                    <code>
+                      {"--json"}
+                    </code>
+                    {" on every command, for scripts and agents"}
+                  </span>
                 </li>
               </ul>
               {"\n        "}
@@ -893,25 +925,33 @@ export function ProductView() {
                   <svg>
                     <use href="#i-check"></use>
                   </svg>
-                  {"Branch protection with required checks"}
+                  <span>
+                    {"Branch protection with required checks"}
+                  </span>
                 </li>
                 <li>
                   <svg>
                     <use href="#i-check"></use>
                   </svg>
-                  {"Code owners and multi-step approvals"}
+                  <span>
+                    {"Code owners and multi-step approvals"}
+                  </span>
                 </li>
                 <li>
                   <svg>
                     <use href="#i-check"></use>
                   </svg>
-                  {"Your own runners, attached to any Lorx — even the cloud"}
+                  <span>
+                    {"Your own runners, attached to any Lorx — even the cloud"}
+                  </span>
                 </li>
                 <li>
                   <svg>
                     <use href="#i-check"></use>
                   </svg>
-                  {"Sign in with OIDC or SAML"}
+                  <span>
+                    {"Sign in with OIDC or SAML"}
+                  </span>
                 </li>
               </ul>
               {"\n        "}
@@ -950,23 +990,29 @@ export function ProductView() {
                   <svg>
                     <use href="#i-check"></use>
                   </svg>
-                  {"Reference "}
-                  <code>
-                    {"LX-123"}
-                  </code>
-                  {" in a branch or trailer to link the work"}
+                  <span>
+                    {"Reference "}
+                    <code>
+                      {"LX-123"}
+                    </code>
+                    {" in a branch or trailer to link the work"}
+                  </span>
                 </li>
                 <li>
                   <svg>
                     <use href="#i-check"></use>
                   </svg>
-                  {"One issue can span many repositories and change requests"}
+                  <span>
+                    {"One issue can span many repositories and change requests"}
+                  </span>
                 </li>
                 <li>
                   <svg>
                     <use href="#i-check"></use>
                   </svg>
-                  {"Cycles, milestones and sub-issues for the whole organisation"}
+                  <span>
+                    {"Cycles, milestones and sub-issues for the whole organisation"}
+                  </span>
                 </li>
               </ul>
               {"\n        "}
@@ -1124,25 +1170,33 @@ export function ProductView() {
                   <svg>
                     <use href="#i-check"></use>
                   </svg>
-                  {"Provenance on every change: agent, model, session, task and approver"}
+                  <span>
+                    {"Provenance on every change: agent, model, session, task and approver"}
+                  </span>
                 </li>
                 <li>
                   <svg>
                     <use href="#i-check"></use>
                   </svg>
-                  {"Code search and symbol APIs without cloning"}
+                  <span>
+                    {"Code search and symbol APIs without cloning"}
+                  </span>
                 </li>
                 <li>
                   <svg>
                     <use href="#i-check"></use>
                   </svg>
-                  {"Leases so agents and people don't collide"}
+                  <span>
+                    {"Leases so agents and people don't collide"}
+                  </span>
                 </li>
                 <li>
                   <svg>
                     <use href="#i-check"></use>
                   </svg>
-                  {"Stacked changes with stable change IDs, stored in plain git"}
+                  <span>
+                    {"Stacked changes with stable change IDs, stored in plain git"}
+                  </span>
                 </li>
               </ul>
               {"\n        "}

@@ -26,6 +26,6 @@ const css = String.raw`
   .ck-list a.done svg:first-child { color: var(--accent-text); }
   .ck-list a.done span { color: var(--muted); text-decoration: line-through; }
   .ck-list small { display: block; font-size: 12.5px; color: var(--muted); }
-  @media (max-width: 1100px) { .paths { grid-template-columns: 1fr; } }
+  @media (max-width: 1100px) { .paths { grid-template-columns: minmax(0, 1fr); } }
 `;
 export default css;

@@ -36,6 +36,6 @@ const css = String.raw`
   .live { display: inline-flex; align-items: center; gap: 7px; font-size: 13px; font-weight: 600; }
   .cmdline { display: flex; align-items: center; gap: 6px; padding: 6px 6px 6px 12px; border-radius: 12px; background: var(--sub); font: 500 12.5px var(--mono); }
   .cmdline span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-  @media (max-width: 1100px) { .ag-grid { grid-template-columns: 1fr; } .facts { grid-template-columns: repeat(2, minmax(0, 1fr)); } .facts div:nth-child(3) { border-left: 0; } }
+  @media (max-width: 1100px) { .ag-grid { grid-template-columns: minmax(0, 1fr); } .facts { grid-template-columns: repeat(2, minmax(0, 1fr)); } .facts div:nth-child(3) { border-left: 0; } }
 `;
 export default css;

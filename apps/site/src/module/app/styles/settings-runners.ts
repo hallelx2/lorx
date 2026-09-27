@@ -32,5 +32,10 @@ const css = String.raw`
   .wait.ok { box-shadow: inset 0 0 0 1.5px var(--accent); }
   .wait.ok svg { color: var(--accent-text); }
   @media (max-width: 980px) { .pool { grid-template-columns: repeat(2, minmax(0, 1fr)); } .pool > div:nth-child(3) { border-left: 0; } .hide-m { display: none; } }
+  .tags-in { display: none; }
+  /* the smallest phones: the labels move under the runner's name, and their column goes */
+  @media (max-width: 420px) { .tbl .col-labels { display: none; } .tags-in { display: flex; margin-top: 6px; } }
+  /* on a phone the busy job wraps under its dot rather than widening the table */
+  @media (max-width: 640px) { .st { white-space: normal; align-items: flex-start; } .st .st-dot { margin-top: 5px; flex: none; } }
 `;
 export default css;

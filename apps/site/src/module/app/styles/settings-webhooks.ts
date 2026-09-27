@@ -19,6 +19,6 @@ const css = String.raw`
   .payload pre { margin: 0; padding: 12px 14px; border-radius: 12px; background: var(--surface); box-shadow: inset 0 0 0 1px var(--line); font-size: 12px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
   .payload .acts { grid-column: 1 / -1; display: flex; gap: 8px; }
   .events { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
-  @media (max-width: 980px) { .payload, .events { grid-template-columns: 1fr; } .dl { grid-template-columns: 50px minmax(0, 1fr) 70px; } .dl span.m:last-child { display: none; } }
+  @media (max-width: 980px) { .payload, .events { grid-template-columns: minmax(0, 1fr); } .dl { grid-template-columns: 50px minmax(0, 1fr) 70px; } .dl span.m:last-child { display: none; } }
 `;
 export default css;

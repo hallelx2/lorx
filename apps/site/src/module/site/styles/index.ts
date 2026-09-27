@@ -6,11 +6,13 @@ const css = String.raw`
   .hero .lead { margin: 26px auto 0; max-width: 52ch; }
   .hero-actions { margin-top: 38px; display: flex; gap: 14px; justify-content: center; flex-wrap: wrap; }
   .proof { margin-top: 44px; display: inline-flex; align-items: center; gap: 16px; text-align: left; }
-  .avatars { display: flex; }
+  .avatars { display: flex; flex: none; }
+  .proof > div { min-width: 0; }
   .avatars img { width: 46px; height: 46px; border-radius: 50%; border: 3px solid var(--surface); object-fit: cover; }
   .avatars img + img { margin-left: -12px; }
   .proof b { display: block; font-size: 24px; font-weight: 600; letter-spacing: -0.02em; line-height: 1.1; }
   .proof span { font-size: 14px; color: var(--muted); }
+  @media (max-width: 480px) { .proof b { font-size: 19px; } }
 
   .stage { position: relative; height: 600px; max-width: 1180px; margin: 64px auto 0; -webkit-mask-image: linear-gradient(to bottom, #000 78%, transparent); mask-image: linear-gradient(to bottom, #000 78%, transparent); }
   .stage .phone { left: 50%; top: 20px; width: 350px; height: 720px; margin-left: -175px; padding: 58px 18px 0; z-index: 2; text-align: left; }
@@ -161,6 +163,7 @@ const css = String.raw`
   .biz-badge { position: absolute; right: -18px; top: -22px; display: flex; align-items: center; gap: 10px; padding: 12px 18px; border-radius: 999px; background: var(--ink); color: var(--on-fill); font-size: 14px; font-weight: 600; box-shadow: var(--shadow); }
   .ticks { margin-top: 30px; display: grid; gap: 14px; }
   .ticks li { display: flex; gap: 12px; font-size: 17px; }
+  .ticks li > span { min-width: 0; overflow-wrap: anywhere; }
   .ticks svg { width: 22px; height: 22px; color: var(--accent-text); flex: none; margin-top: 2px; }
 
   /* pricing teaser */
@@ -186,11 +189,11 @@ const css = String.raw`
   .switch[aria-checked="false"] { background: var(--muted); } .switch[aria-checked="false"]::after { right: 21px; }
 
   @media (max-width: 1180px) {
-    .stage { zoom: .78; } .bento { grid-template-columns: 1fr 1fr; } .wide { grid-column: span 2; }
-    .sec-grid { grid-template-columns: 1fr 1fr; } .app-panel { grid-template-columns: 1fr; padding: 70px 48px 0; } .app-btns { margin-bottom: 20px; }
+    .stage { zoom: .78; } .bento { grid-template-columns: repeat(2, minmax(0, 1fr)); } .wide { grid-column: span 2; }
+    .sec-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } .app-panel { grid-template-columns: minmax(0, 1fr); padding: 70px 48px 0; } .app-btns { margin-bottom: 20px; }
   }
   @media (max-width: 920px) {
-    .stage { zoom: .5; height: 640px; } .bento, .plans, .sec-grid { grid-template-columns: 1fr; } .wide { grid-column: auto; height: 520px; }
+    .stage { zoom: .5; height: 640px; } .bento, .plans, .sec-grid { grid-template-columns: minmax(0, 1fr); } .wide { grid-column: auto; height: 520px; }
     .ccy-list { left: 30px; bottom: 30px; } .feature .bottom { position: absolute; top: 32px; bottom: auto; max-width: 70%; }
     .app-panel { padding: 56px 24px 0; border-radius: 28px; } .biz-badge { right: 10px; }
     .payout-rows div { grid-template-columns: 38px 1fr auto; } .payout-rows .st { grid-column: 2 / -1; justify-self: start; }

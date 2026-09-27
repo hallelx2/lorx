@@ -45,7 +45,7 @@
   .live { display: inline-flex; align-items: center; gap: 7px; font-size: 13px; font-weight: 600; }
   .cmdline { display: flex; align-items: center; gap: 6px; padding: 6px 6px 6px 12px; border-radius: 12px; background: var(--sub); font: 500 12.5px var(--mono); }
   .cmdline span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-  @media (max-width: 1100px) { .ag-grid { grid-template-columns: 1fr; } .facts { grid-template-columns: repeat(2, minmax(0, 1fr)); } .facts div:nth-child(3) { border-left: 0; } }
+  @media (max-width: 1100px) { .ag-grid { grid-template-columns: minmax(0, 1fr); } .facts { grid-template-columns: repeat(2, minmax(0, 1fr)); } .facts div:nth-child(3) { border-left: 0; } }
 </style>
 </head>
 <body class="app" data-page="app" data-nav="">
@@ -67,12 +67,12 @@
     <div class="modal-b">
       <div class="field"><label for="ns-i">Issue</label><select id="ns-i" class="sel" data-ns-issue><option value="LX-138">LX-138 · Review: suggest fixes as applyable diffs</option><option value="LX-140">LX-140 · Show step cache hits in the run summary</option><option value="LX-142">LX-142 · Import GitHub Actions matrix include/exclude</option></select><span class="hint">The issue body becomes the task. It moves to In Progress when the agent pushes.</span></div>
       <div class="field"><label for="ns-x">Extra instructions <span class="muted" style="font-weight:400">optional</span></label><textarea id="ns-x" class="ta" rows="3" style="min-height:80px" placeholder="Keep the change under 300 lines. Add tests."></textarea></div>
-      <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
+      <div style="display:grid;grid-template-columns:repeat(2, minmax(0, 1fr));gap:12px">
         <div class="field"><label for="ns-b">Start from</label><select id="ns-b" class="sel"><option>main</option><option>feat/dag</option></select></div>
         <div class="field"><label for="ns-l">Stop after</label><select id="ns-l" class="sel"><option>2 hours</option><option selected>6 hours</option><option>24 hours</option></select></div>
       </div>
       <div class="field"><span class="lbl">It can</span>
-        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px"><label class="check"><input type="checkbox" checked disabled />Push to agent/lx-*</label><label class="check"><input type="checkbox" checked />Run ci</label><label class="check"><input type="checkbox" checked />Open a change request</label><label class="check"><input type="checkbox" />Read allowed secrets</label></div></div>
+        <div style="display:grid;grid-template-columns:repeat(2, minmax(0, 1fr));gap:10px"><label class="check"><input type="checkbox" checked disabled />Push to agent/lx-*</label><label class="check"><input type="checkbox" checked />Run ci</label><label class="check"><input type="checkbox" checked />Open a change request</label><label class="check"><input type="checkbox" />Read allowed secrets</label></div></div>
     </div>
     <div class="modal-f"><button type="button" class="btn btn-ghost btn-s" data-close>Cancel</button><button class="btn btn-dark btn-s">Start session</button></div>
   </form>

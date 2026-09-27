@@ -11,8 +11,8 @@ export default function init({ setTimeout, setInterval, clearTimeout, clearInter
     { n: 'gpu-box', who: 'tomi', tags: ['linux', 'gpu', 'cuda-12'], st: 'off', seen: '3h ago', v: '0.2.9' },
   ];
   const renderR = () => {
-    $('[data-runners]').innerHTML = RUNNERS.map((r, i) => `<tr><td><div class="rn">${I('i-runner')}<div><code>${esc(r.n)}</code><small>added by ${esc(r.who)}</small></div></div></td>
-      <td><div class="tags">${r.tags.map(t => `<code>${esc(t)}</code>`).join('')}</div></td>
+    $('[data-runners]').innerHTML = RUNNERS.map((r, i) => `<tr><td><div class="rn">${I('i-runner')}<div><code>${esc(r.n)}</code><small>added by ${esc(r.who)}</small><div class="tags tags-in">${r.tags.map(t => `<code>${esc(t)}</code>`).join('')}</div></div></div></td>
+      <td class="col-labels"><div class="tags">${r.tags.map(t => `<code>${esc(t)}</code>`).join('')}</div></td>
       <td><span class="st ${r.st === 'off' ? 'off' : ''}"><span class="st-dot ${r.st === 'busy' ? 'run' : r.st === 'idle' ? 'ok' : ''}"></span>${r.st === 'busy' ? esc(r.job) : r.st === 'idle' ? 'Idle' : r.st === 'drain' ? 'Draining' : 'Offline ' + esc(r.seen || '')}</span></td>
       <td class="hide-m"><code style="font-size:12.5px">${esc(r.v)}</code>${r.v !== '0.3.1' ? ' <span class="muted" style="font-size:12px">update</span>' : ''}</td>
       <td class="r"><div class="dd" style="display:inline-block"><button class="icon-btn sm" data-dd="rn-${i}" aria-label="Actions for ${esc(r.n)}">${I('d-dots')}</button><div class="menu" id="rn-${i}" hidden>

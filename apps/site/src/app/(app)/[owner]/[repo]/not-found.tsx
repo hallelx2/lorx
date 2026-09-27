@@ -3,6 +3,7 @@
 // (error.html), without its sample path and suggestions.
 import Link from "next/link";
 import css from "@/module/app/styles/error";
+import { AppPageBehaviors } from "@/module/app/behaviors/AppPageBehaviors";
 
 export default function RepoNotFound() {
   return (
@@ -25,6 +26,8 @@ export default function RepoNotFound() {
           </div>
         </section>
       </main>
+      {/* the shell's menus, theme and shortcuts only: the design's "error" script would fill in its sample page */}
+      <AppPageBehaviors page="not-found" body={{ nav: "" }} />
     </>
   );
 }

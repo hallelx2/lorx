@@ -102,7 +102,7 @@ export function SettingsRunnersView() {
                     <th>
                       {"Runner"}
                     </th>
-                    <th>
+                    <th className="col-labels">
                       {"Labels"}
                     </th>
                     <th>
