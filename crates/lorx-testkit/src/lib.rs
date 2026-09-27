@@ -339,7 +339,7 @@ impl TestServer {
             .post(
                 "/api/v1/auth/signup",
                 serde_json::json!({ "kind": "personal", "name": username, "username": username, "email": email,
-                                    "password": TEST_PASSWORD, "plan": "self", "accept_terms": true }),
+                                    "password": TEST_PASSWORD, "plan": "free", "accept_terms": true }),
             )
             .await;
         assert_eq!(

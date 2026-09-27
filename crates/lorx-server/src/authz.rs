@@ -443,6 +443,7 @@ mod tests {
             verified_at: Some(Utc::now()),
             disabled_at: None,
             security_stamp: String::new(),
+            plan: "free".into(),
         }
     }
 

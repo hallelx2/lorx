@@ -27,6 +27,9 @@ pub struct Me {
     /// Connected sign-in identities, e.g. `github`.
     pub identities: Vec<String>,
     pub created_at: chrono::DateTime<chrono::Utc>,
+    /// `free` or `pro`. Absent for a personal access token.
+    #[schema(example = "free")]
+    pub plan: Option<String>,
     /// True when called with a personal access token: only the public profile is shown. A
     /// token is scoped to repositories, never to the account, so it does not see email
     /// addresses or sign-in methods.
@@ -71,6 +74,7 @@ pub async fn me_for(state: &AppState, user_id: &str) -> ApiResult<Me> {
             .map(|i| i.provider)
             .collect(),
         created_at: user.created_at,
+        plan: Some(user.plan),
         limited: false,
     })
 }
@@ -108,6 +112,7 @@ pub async fn me(State(state): State<AppState>, principal: Principal) -> ApiResul
             second_factors: Vec::new(),
             identities: Vec::new(),
             created_at: user.created_at,
+            plan: None,
             limited: true,
         })),
     }

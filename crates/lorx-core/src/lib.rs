@@ -423,6 +423,8 @@ pub struct User {
     pub disabled_at: Option<DateTime<Utc>>,
     /// Changes when the password does; signs device cookies so a reset invalidates them.
     pub security_stamp: String,
+    /// `free` or `pro`. Everyone is on Free until Pro opens.
+    pub plan: String,
 }
 
 /// An email address on an account.

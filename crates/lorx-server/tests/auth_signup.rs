@@ -328,14 +328,14 @@ async fn usernames_are_unique_regardless_of_case_and_validated() {
 }
 
 #[tokio::test]
-async fn cloud_sign_ups_join_the_waitlist_once_verified() {
+async fn pro_sign_ups_start_on_free_and_join_the_pro_waitlist_once_verified() {
     let server = TestServer::start().await;
     let web = server.web();
     let res = web
         .post(
             "/api/v1/auth/signup",
             json!({ "kind": "personal", "name": "Tomi", "username": "tomi", "email": "tomi@lorx.test",
-                    "password": PASSWORD, "plan": "cloud", "accept_terms": true }),
+                    "password": PASSWORD, "plan": "pro", "accept_terms": true }),
         )
         .await;
     assert_eq!(res.status(), 202);
@@ -358,6 +358,55 @@ async fn cloud_sign_ups_join_the_waitlist_once_verified() {
             .await
             .unwrap()
     );
+    // Pro hasn't opened: the account itself is on Free.
+    let tomi = server
+        .state
+        .store
+        .user_by_username("tomi")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(tomi.plan, "free");
+}
+
+#[tokio::test]
+async fn plans_are_free_or_pro_and_the_old_names_still_work() {
+    let server = TestServer::start().await;
+    let web = server.web();
+    let signup = |plan: &'static str, who: &'static str| {
+        json!({ "kind": "personal", "name": who, "username": who, "email": format!("{who}@lorx.test"),
+                "password": PASSWORD, "plan": plan, "accept_terms": true })
+    };
+    let res = web
+        .post("/api/v1/auth/signup", signup("enterprise", "ada"))
+        .await;
+    assert_eq!(res.status(), 422);
+    let body: Value = res.json().await.unwrap();
+    assert_eq!(body["error"]["fields"]["plan"], "Choose Free or Pro.");
+    for (plan, who, waitlisted) in [
+        ("free", "bea", false),
+        ("self", "cai", false),
+        ("cloud", "dee", true),
+    ] {
+        let res = web.post("/api/v1/auth/signup", signup(plan, who)).await;
+        assert_eq!(res.status(), 202, "{plan}");
+        let email = format!("{who}@lorx.test");
+        let code = latest_code(&server, &email).await;
+        assert_eq!(verify(&web, &email, &code).await.status(), 200, "{plan}");
+        let u = server
+            .state
+            .store
+            .user_by_username(who)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(u.plan, "free", "{plan}");
+        assert_eq!(
+            server.state.store.on_waitlist(&email).await.unwrap(),
+            waitlisted,
+            "{plan}"
+        );
+    }
 }
 
 #[tokio::test]

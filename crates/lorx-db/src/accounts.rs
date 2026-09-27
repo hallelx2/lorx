@@ -91,6 +91,7 @@ fn user(m: users::Model) -> User {
         verified_at: m.verified_at,
         disabled_at: m.disabled_at,
         security_stamp: m.security_stamp,
+        plan: m.plan,
     }
 }
 
@@ -284,7 +285,7 @@ impl Store {
     }
 
     /// Turns a proven sign-up into an account, atomically: the pending row is consumed and the
-    /// verified user, email and password are created (and, for the cloud plan, the waitlist
+    /// verified user, email and password are created (and, for a Pro sign-up, the Pro waitlist
     /// joined), or nothing happens. Fails with [`Error::UsernameTaken`] / [`Error::EmailTaken`]
     /// when someone else verified first, and [`Error::PendingGone`] when this sign-up was already
     /// used or can never complete.
@@ -315,7 +316,8 @@ impl Store {
             name: Set(row.name.clone()),
             kind: Set(row.kind.clone()),
             pending_team_name: Set(row.team_name.clone()),
-            plan: Set(row.plan.clone()),
+            // Everyone starts on Free; choosing Pro, which hasn't opened, puts you on its list.
+            plan: Set("free".to_owned()),
             security_stamp: Set(new_stamp()),
             created_at: Set(now),
             verified_at: Set(Some(now)),
@@ -355,7 +357,7 @@ impl Store {
         }
         .insert(&txn)
         .await?;
-        if row.plan == "cloud" {
+        if row.plan == "pro" {
             waitlist_entries::Entity::insert(waitlist_entries::ActiveModel {
                 id: Set(new_id()),
                 email_key: Set(row.email_key.clone()),

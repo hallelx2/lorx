@@ -294,7 +294,8 @@ pub struct SignupRequest {
     pub team_name: Option<String>,
     pub email: String,
     pub password: String,
-    /// `self` (self-hosted, free) or `cloud` (joins the waitlist once verified).
+    /// `free`, or `pro`: Pro hasn't opened, so a `pro` sign-up gets a Free account and joins the
+    /// Pro waitlist once verified. (`self` and `cloud`, from before, mean `free` and `pro`.)
     pub plan: String,
     pub accept_terms: bool,
 }
@@ -363,9 +364,14 @@ pub async fn signup(
             fields.insert("kind".into(), "Choose personal or team.".into());
         }
     }
-    if !matches!(req.plan.as_str(), "self" | "cloud") {
-        fields.insert("plan".into(), "Choose self-hosted or cloud.".into());
-    }
+    let plan = match req.plan.as_str() {
+        "free" | "self" => "free",
+        "pro" | "cloud" => "pro",
+        _ => {
+            fields.insert("plan".into(), "Choose Free or Pro.".into());
+            "free"
+        }
+    };
     if !req.accept_terms {
         fields.insert(
             "accept_terms".into(),
@@ -415,7 +421,7 @@ pub async fn signup(
             name,
             kind: &req.kind,
             team_name,
-            plan: &req.plan,
+            plan,
             password_hash: &hash,
             nonce_hash: &sha256_hex(&nonce),
             code_hash: &sha256_hex(&code),
@@ -444,7 +450,7 @@ pub async fn signup(
                 Actor::Anonymous,
                 "auth.signup",
                 None,
-                json!({ "pending": pending.id, "kind": req.kind, "plan": req.plan, "sent": sent }),
+                json!({ "pending": pending.id, "kind": req.kind, "plan": plan, "sent": sent }),
             )
             .await?
         }
@@ -678,7 +684,7 @@ pub async fn verify_email(
         }
         Err(e) => return Err(e.into()),
     };
-    // The account now exists (and a cloud sign-up is on the waitlist). If starting the session
+    // The account now exists (and a Pro sign-up is on the Pro waitlist). If starting the session
     // fails, say so plainly: the code is used up, and the way on is to sign in.
     let [session, known] = start_session(&state, &ctx, &user, SignInMethod::EmailCode, false).await.map_err(|e| {
         tracing::error!(error = ?e, user = %user.id, "account created but the session could not start");

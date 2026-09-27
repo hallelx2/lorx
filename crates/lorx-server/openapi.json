@@ -8189,6 +8189,14 @@
             "type": "string",
             "example": "Halleluyah Oludele"
           },
+          "plan": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`free` or `pro`. Absent for a personal access token.",
+            "example": "free"
+          },
           "second_factors": {
             "type": "array",
             "items": {
@@ -9453,7 +9461,7 @@
           },
           "plan": {
             "type": "string",
-            "description": "`self` (self-hosted, free) or `cloud` (joins the waitlist once verified)."
+            "description": "`free`, or `pro`: Pro hasn't opened, so a `pro` sign-up gets a Free account and joins the\nPro waitlist once verified. (`self` and `cloud`, from before, mean `free` and `pro`.)"
           },
           "team_name": {
             "type": [
