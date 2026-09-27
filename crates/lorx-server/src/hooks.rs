@@ -718,11 +718,16 @@ pub async fn server_move_branch(
 ) -> Result<Result<(), MoveRefused>, lorx_db::Error> {
     let ref_name = format!("refs/heads/{branch}");
     let dir = state.data.repo(&repo.id);
-    let ancestor = match git::is_ancestor(&dir, old, new).await {
-        Ok(a) => Some(a),
-        Err(e) => {
-            tracing::warn!(error = %e, "checking a server-side branch move failed");
-            None
+    // Creating or deleting the branch: there is no ancestry to check (None, as for a push).
+    let ancestor = if is_zero_oid(old) || is_zero_oid(new) {
+        None
+    } else {
+        match git::is_ancestor(&dir, old, new).await {
+            Ok(a) => Some(a),
+            Err(e) => {
+                tracing::warn!(error = %e, "checking a server-side branch move failed");
+                None
+            }
         }
     };
     let update = Update {

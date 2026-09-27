@@ -1629,6 +1629,198 @@
         }
       }
     },
+    "/api/v1/repos/{owner}/{repo}/contents": {
+      "put": {
+        "tags": [
+          "code"
+        ],
+        "summary": "Creates or updates one file as a commit on a branch. Branch rules apply; a branch that\nrequires change requests refuses.",
+        "operationId": "put",
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "repo",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PutFileRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Updated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileWritten"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileWritten"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such repository, or `branch_missing`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`exists` (creating a file that is there), `stale` (it changed since `sha`), `gone` (it was removed since), `unchanged`, `moved` (the branch moved: try again), `refused` (a branch rule)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Larger than 1 MiB: push it with git",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A bad path, branch, encoding or content",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "code"
+        ],
+        "summary": "Removes one file as a commit on a branch. Branch rules apply.",
+        "operationId": "delete",
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "repo",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeleteFileRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileWritten"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such repository, `branch_missing`, or `not_found` (no such file)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`stale` (it changed since `sha`), `moved`, `refused` (a branch rule)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/repos/{owner}/{repo}/crs": {
       "get": {
         "tags": [
@@ -7006,6 +7198,35 @@
           }
         }
       },
+      "DeleteFileRequest": {
+        "type": "object",
+        "required": [
+          "path",
+          "sha"
+        ],
+        "properties": {
+          "branch": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "message": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`Delete {path}` by default."
+          },
+          "path": {
+            "type": "string"
+          },
+          "sha": {
+            "type": "string",
+            "description": "The blob being removed: refused if the file has changed since."
+          }
+        }
+      },
       "DeviceClientOut": {
         "type": "object",
         "required": [
@@ -7418,6 +7639,33 @@
             "format": "int64",
             "description": "For `rate_limited`: seconds until trying again is worthwhile.",
             "minimum": 0
+          }
+        }
+      },
+      "FileWritten": {
+        "type": "object",
+        "required": [
+          "path",
+          "branch",
+          "commit"
+        ],
+        "properties": {
+          "branch": {
+            "type": "string"
+          },
+          "commit": {
+            "type": "string",
+            "description": "The new commit, now the branch's tip."
+          },
+          "path": {
+            "type": "string"
+          },
+          "sha": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The file's blob; absent when it was deleted."
           }
         }
       },
@@ -8527,18 +8775,73 @@
           }
         }
       },
-      "Readme": {
+      "PutFileRequest": {
         "type": "object",
         "required": [
           "path",
-          "text"
+          "content"
+        ],
+        "properties": {
+          "branch": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The repository's default branch if left out. It must exist, unless the repository is\nempty and this is its default branch: then this is the first commit."
+          },
+          "content": {
+            "type": "string",
+            "description": "The file's new contents."
+          },
+          "encoding": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`utf-8` (the default) or `base64`."
+          },
+          "message": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The commit message; `Create {path}` or `Update {path}` by default."
+          },
+          "path": {
+            "type": "string",
+            "description": "From the repository's root: `README.md`, `docs/setup.md`."
+          },
+          "sha": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The blob this edit was made against, from `GET …/blob`. Leave it out to create a file;\nit is refused if the file already exists."
+          }
+        }
+      },
+      "Readme": {
+        "type": "object",
+        "required": [
+          "path"
         ],
         "properties": {
           "path": {
             "type": "string"
           },
           "text": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The README's text; absent when it can't be shown (see `unshown`)."
+          },
+          "unshown": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the text is absent: `too_large`, `binary` or `symlink`. The README is still there, and a page\nlinks to it rather than saying there is none."
           }
         }
       },

@@ -600,6 +600,45 @@ pub async fn file_at(dir: &Path, commit: &str, path: &str) -> Result<Option<Stri
     })
 }
 
+/// What stands at a path in a commit's tree.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TreeEntry {
+    /// `100644`, `100755`, `120000` (a symlink), `040000` (a directory) or `160000` (a submodule).
+    pub mode: String,
+    /// `blob`, `tree` or `commit`.
+    pub kind: String,
+    pub oid: String,
+}
+
+/// The entry at `path` in `commit`'s tree (a directory is one `tree` entry), if anything is
+/// there. The path is matched literally, never as a pattern.
+pub async fn entry_at(dir: &Path, commit: &str, path: &str) -> Result<Option<TreeEntry>, GitError> {
+    let out = run(
+        Some(dir),
+        &["ls-tree", "-z", "--full-tree", commit, "--", path],
+        &[("GIT_LITERAL_PATHSPECS", "1")],
+        None,
+    )
+    .await?;
+    for record in out.split('\0') {
+        let Some((meta, name)) = record.split_once('\t') else {
+            continue;
+        };
+        if name != path {
+            continue;
+        }
+        let mut parts = meta.split(' ');
+        if let (Some(mode), Some(kind), Some(oid)) = (parts.next(), parts.next(), parts.next()) {
+            return Ok(Some(TreeEntry {
+                mode: mode.to_owned(),
+                kind: kind.to_owned(),
+                oid: oid.to_owned(),
+            }));
+        }
+    }
+    Ok(None)
+}
+
 /// Deletes `name` only if it points at `old` now.
 pub async fn delete_ref_if(dir: &Path, name: &str, old: &str) -> Result<(), GitError> {
     run(Some(dir), &["update-ref", "-d", name, old], &[], None)

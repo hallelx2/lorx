@@ -172,7 +172,12 @@ pub struct LastCommit {
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema, PartialEq, Eq)]
 pub struct Readme {
     pub path: String,
-    pub text: String,
+    /// The README's text; absent when it can't be shown (see `unshown`).
+    pub text: Option<String>,
+    /// Why the text is absent: `too_large`, `binary` or `symlink`. The README is still there, and a page
+    /// links to it rather than saying there is none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unshown: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema, PartialEq, Eq)]
@@ -616,7 +621,7 @@ pub fn readme(
 ) -> Result<Option<Readme>> {
     let pick = entries
         .iter()
-        .filter(|e| e.kind == "file")
+        .filter(|e| e.kind == "file" || e.kind == "symlink")
         .filter(|e| {
             let n = e.name.to_lowercase();
             n == "readme" || n.starts_with("readme.")
@@ -626,14 +631,34 @@ pub fn readme(
             (!(n.ends_with(".md") || n.ends_with(".markdown")), n.len())
         });
     let Some(e) = pick else { return Ok(None) };
-    if e.size.unwrap_or(u64::MAX) > MAX_README_BYTES {
-        return Ok(None);
-    }
     let _ = dir;
+    // A link: it's there, but its text is the link's target, not the README.
+    if e.kind == "symlink" {
+        return Ok(Some(Readme {
+            path: e.path.clone(),
+            text: None,
+            unshown: Some("symlink".to_owned()),
+        }));
+    }
+    if e.size.unwrap_or(u64::MAX) > MAX_README_BYTES {
+        return Ok(Some(Readme {
+            path: e.path.clone(),
+            text: None,
+            unshown: Some("too_large".to_owned()),
+        }));
+    }
     let blob = blob(repo, commit, &e.path)?;
-    Ok(blob.text.map(|text| Readme {
-        path: e.path.clone(),
-        text,
+    Ok(Some(match blob.text {
+        Some(text) => Readme {
+            path: e.path.clone(),
+            text: Some(text),
+            unshown: None,
+        },
+        None => Readme {
+            path: e.path.clone(),
+            text: None,
+            unshown: Some("binary".to_owned()),
+        },
     }))
 }
 
