@@ -17,13 +17,37 @@ const SETTINGS: [keyof Settings, string, string][] = [
   ["block_deletion", "Block deletion", "It can't be deleted."],
 ];
 
+/** The server also refuses deleting a branch that needs a change request or can't be force-pushed:
+ * otherwise it could be deleted and pushed again with any history. */
+const deletionImplied = (s: Settings) => s.require_change_request || s.block_force_push;
+
 function summary(s: Settings): string {
-  const on = [s.require_change_request && "change request required", s.block_force_push && "no force pushes", s.block_deletion && "can't be deleted"].filter(Boolean);
+  const on = [s.require_change_request && "change request required", s.block_force_push && "no force pushes", (s.block_deletion || deletionImplied(s)) && "can't be deleted"].filter(Boolean);
   return on.length ? on.join(" · ").replace(/^./, (c) => c.toUpperCase()) : "No protections turned on";
 }
 
 function Switch({ on, label, disabled, onChange }: { on: boolean; label: string; disabled?: boolean; onChange: (v: boolean) => void }) {
   return <button type="button" className="switch" role="switch" aria-checked={on} aria-label={label} disabled={disabled} onClick={() => onChange(!on)} />;
+}
+
+/** The three settings as switches; deletion shows as blocked, and can't be turned off, while the others imply it. */
+function Rows({ s, set, disabled }: { s: Settings; set: (s: Settings) => void; disabled: boolean }) {
+  return (
+    <>
+      {SETTINGS.map(([k, title, d]) => {
+        const implied = k === "block_deletion" && deletionImplied(s);
+        return (
+          <div className="set-row" key={k}>
+            <div>
+              <b>{title}</b>
+              <span className="d">{implied ? "Always, while a change request is required or force pushes are blocked." : d}</span>
+            </div>
+            <Switch on={s[k] || implied} label={title} disabled={disabled || implied} onChange={(v) => set({ ...s, [k]: v })} />
+          </div>
+        );
+      })}
+    </>
+  );
 }
 
 function Card({ rule, admin, owner, repo, isDefault }: { rule: Rule; admin: boolean; owner: string; repo: string; isDefault: boolean }) {
@@ -32,6 +56,7 @@ function Card({ rule, admin, owner, repo, isDefault }: { rule: Rule; admin: bool
   const [s, setS] = useState<Settings>({ require_change_request: rule.require_change_request, block_force_push: rule.block_force_push, block_deletion: rule.block_deletion });
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const dirty = SETTINGS.some(([k]) => s[k] !== rule[k]);
   const params = { path: { owner, repo, id: rule.id } };
   const run = async (what: () => Promise<unknown>) => {
@@ -58,36 +83,41 @@ function Card({ rule, admin, owner, repo, isDefault }: { rule: Rule; admin: bool
         <Icon id="d-chev-d" className="cv" />
       </button>
       <div className="rb">
-        {SETTINGS.map(([k, title, d]) => (
-          <div className="set-row" key={k}>
-            <div>
-              <b>{title}</b>
-              <span className="d">{d}</span>
-            </div>
-            <Switch on={s[k]} label={title} disabled={!admin || busy} onChange={(v) => setS({ ...s, [k]: v })} />
-          </div>
-        ))}
+        <Rows s={s} set={setS} disabled={!admin || busy} />
         {admin ? (
           <div className="box-f">
             {err ? (
               <span role="alert" style={{ color: "var(--danger, #c0392b)" }} data-rule-error="">
                 {err}
               </span>
+            ) : confirmDelete ? (
+              <span data-confirm-delete="">{`Remove every protection from ${rule.pattern}?`}</span>
             ) : (
               <span>Rules apply to the next push straight away.</span>
             )}
-            <button
-              className="btn btn-ghost btn-xs"
-              style={{ marginLeft: "auto" }}
-              disabled={busy}
-              data-del-rule=""
-              onClick={() => run(() => send((headers) => api().DELETE("/api/v1/repos/{owner}/{repo}/rules/{id}", { params, headers })))}
-            >
-              Delete rule
-            </button>
+            {confirmDelete ? (
+              <>
+                <button className="btn btn-ghost btn-xs" style={{ marginLeft: "auto" }} disabled={busy} onClick={() => setConfirmDelete(false)}>
+                  Keep it
+                </button>
+                <button
+                  className="btn btn-dark btn-xs"
+                  disabled={busy}
+                  data-del-rule-confirm=""
+                  onClick={() => run(() => send((headers) => api().DELETE("/api/v1/repos/{owner}/{repo}/rules/{id}", { params, headers })))}
+                >
+                  {busy ? "Removing…" : "Remove rule"}
+                </button>
+              </>
+            ) : (
+              <button className="btn btn-ghost btn-xs" style={{ marginLeft: "auto" }} disabled={busy} data-del-rule="" onClick={() => setConfirmDelete(true)}>
+                Delete rule
+              </button>
+            )}
             <button
               className="btn btn-dark btn-xs"
               disabled={busy || !dirty}
+              hidden={confirmDelete}
               data-save-rule=""
               onClick={() => run(() => send((headers) => api().PATCH("/api/v1/repos/{owner}/{repo}/rules/{id}", { params, headers, body: s })))}
             >
@@ -130,15 +160,7 @@ function AddRule({ owner, repo, defaultBranch, taken, onDone }: { owner: string;
         <input className="inp mono" style={{ width: "220px" }} value={pattern} onChange={(e) => setPattern(e.target.value)} aria-label="Branch or pattern" autoFocus required />
       </div>
       <div className="rb" style={{ display: "block" }}>
-        {SETTINGS.map(([k, title, d]) => (
-          <div className="set-row" key={k}>
-            <div>
-              <b>{title}</b>
-              <span className="d">{d}</span>
-            </div>
-            <Switch on={s[k]} label={title} disabled={busy} onChange={(v) => setS({ ...s, [k]: v })} />
-          </div>
-        ))}
+        <Rows s={s} set={setS} disabled={busy} />
         <div className="box-f">
           {err ? (
             <span role="alert" style={{ color: "var(--danger, #c0392b)" }} data-rule-error="">
@@ -180,7 +202,9 @@ export function RulesEditor({ owner, repo, defaultBranch, rules, admin }: { owne
       {rules.length ? (
         <div data-rules="" style={{ marginTop: adding ? "14px" : 0 }}>
           {rules.map((r) => (
-            <Card key={r.id} rule={r} admin={admin} owner={owner} repo={repo} isDefault={r.pattern === defaultBranch} />
+            // Keyed on the saved version too: a rule changed elsewhere starts its card afresh
+            // after a refresh, rather than keeping switches that would save the old values back.
+            <Card key={`${r.id}@${r.updated_at}`} rule={r} admin={admin} owner={owner} repo={repo} isDefault={r.pattern === defaultBranch} />
           ))}
         </div>
       ) : !adding ? (

@@ -173,6 +173,9 @@ else ok("changing a rule saves it");
 await anna.goto(`${SITE}/anna/app/settings/rules`);
 await anna.click('[data-rule="main"] button.rh');
 await anna.click('[data-rule="main"] [data-del-rule]');
+// Deleting asks first; keeping it changes nothing.
+await anna.waitForSelector('[data-rule="main"] [data-confirm-delete]');
+await anna.click('[data-rule="main"] [data-del-rule-confirm]');
 await anna.waitForSelector("#stepup-pw", { state: "visible" });
 await anna.fill("#stepup-pw", "not the password");
 await anna.click("dialog.modal .btn-dark");
@@ -186,16 +189,12 @@ res = await call(anna, "GET", "/api/v1/repos/anna/app/rules");
 if (res.body?.items?.length !== 0) fail(`server still holds ${JSON.stringify(res.body)}`);
 else ok("a wrong password is asked again; deleting a rule removes it");
 
-// A bad pattern is refused in place.
+// A bad pattern is refused in place (the server checks it before asking for the password).
 await anna.click("[data-add-rule]");
 await anna.fill("[data-add-rule-form] input.inp", "bad pattern..");
 await anna.click("[data-create-rule]");
-await anna.waitForSelector("#stepup-pw", { state: "visible" }).then(async () => {
-  await anna.fill("#stepup-pw", PASSWORD);
-  await anna.click("dialog.modal .btn-dark");
-}).catch(() => {});
-await anna.waitForSelector("[data-add-rule-form] [data-rule-error]", { timeout: 10000 }).catch(() => fail("a bad pattern was not refused in place"));
-ok("a bad pattern is refused in place");
+if (await anna.waitForSelector("[data-add-rule-form] [data-rule-error]", { timeout: 10000 }).then(() => true, () => false)) ok("a bad pattern is refused in place");
+else fail("a bad pattern was not refused in place");
 res = await confirmed(anna, "POST", "/api/v1/repos/anna/app/rules", { pattern: "release/*", require_change_request: true, block_force_push: true, block_deletion: false });
 if (res.status !== 201) die(`adding release/* answered ${res.status}`);
 
@@ -208,6 +207,10 @@ await bob.waitForSelector('[data-rule="release/*"]');
 if ((await bob.locator("[data-add-rule], [data-save-rule], [data-del-rule]").count()) !== 0) fail("a reader sees editing controls");
 await bob.click('[data-rule="release/*"] button.rh');
 if (!(await bob.locator('[data-rule="release/*"] [role=switch]').first().isDisabled())) fail("a reader's switches are live");
+// release/* has deletion off, but the server blocks it anyway while the others are on: say so.
+const del = bob.locator('[data-rule="release/*"] [aria-label="Block deletion"]');
+if ((await del.getAttribute("aria-checked")) !== "true") fail("deletion shows as allowed where the server blocks it");
+if (!(await bob.locator('[data-rule="release/*"] small').innerText()).includes("can't be deleted")) fail("the summary leaves out that deletion is blocked");
 ok("a reader sees the rules read-only, and no Settings tab");
 
 await browser.close();
