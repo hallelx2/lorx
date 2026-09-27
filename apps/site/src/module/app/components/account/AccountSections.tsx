@@ -6,6 +6,7 @@
 // the section the person is on.
 
 import { useEffect, useState } from "react";
+import Link from "next/link";
 
 export type SectionId = "profile" | "appearance" | "notifications" | "keys" | "tokens" | "security";
 
@@ -67,6 +68,14 @@ export function AccountSections({ sections }: { sections: Record<SectionId, Reac
             </a>
           )),
         ])}
+        {/* Pages of their own, beside the sections. */}
+        <div className="grp">CI</div>
+        <Link href="/settings/runners" data-p="runners">
+          <svg aria-hidden="true">
+            <use href="#i-runner" />
+          </svg>
+          Runners
+        </Link>
       </nav>
       <div style={{ minWidth: 0 }}>
         {IDS.map((id) => (

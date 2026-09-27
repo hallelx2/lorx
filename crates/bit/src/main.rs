@@ -76,6 +76,10 @@ enum Cmd {
     Ci(CiCmd),
     /// Ask the review engine to review the working diff before you push.
     Review,
+    /// Make this machine a runner: it takes CI jobs from your repositories on Lorx and runs
+    /// them here, with the same engine as bit run.
+    #[command(subcommand)]
+    Runner(RunnerCmd),
     /// Upgrade bit to the latest version (or --version), checked against the release's
     /// SHA256SUMS. At most once a day bit also says, after a command, when a newer one is out
     /// (BIT_NO_UPDATE_CHECK=1 turns that off).
@@ -244,6 +248,34 @@ enum RepoCmd {
         #[arg(long)]
         host: Option<String>,
     },
+}
+
+#[derive(Subcommand)]
+enum RunnerCmd {
+    /// Register this machine, with a one-time token from Settings, then Runners (on your
+    /// account or on one repository).
+    Register {
+        /// The host (default: LORX_HOST, then the host you signed in to, then git.lorx.space).
+        host: Option<String>,
+        /// The `lorx_rr_…` registration token.
+        #[arg(long, env = "LORX_RUNNER_TOKEN")]
+        token: String,
+        /// What to call it (default: this machine's name).
+        #[arg(long)]
+        name: Option<String>,
+        /// Labels it offers, comma-separated (its os and arch are always added). Jobs that ask
+        /// for `runner: <label>` go to a runner with that label.
+        #[arg(long, value_delimiter = ',')]
+        labels: Vec<String>,
+    },
+    /// Take jobs and run them, until Ctrl-C (once: finish the job in hand; twice: stop now).
+    Run {
+        /// Run one job, then stop.
+        #[arg(long)]
+        once: bool,
+    },
+    /// Show which host this runner is registered with, and its labels.
+    Status,
 }
 
 #[derive(Subcommand)]
@@ -615,6 +647,22 @@ fn run(cmd: Cmd) -> Result<()> {
             format,
             workflow,
         }),
+        Cmd::Runner(c) => {
+            lorx_runner::identify(lorx_runner::Identity {
+                command: "bit runner".to_owned(),
+                version: format!("bit {}", env!("CARGO_PKG_VERSION")),
+            });
+            match c {
+                RunnerCmd::Register {
+                    host,
+                    token,
+                    name,
+                    labels,
+                } => lorx_runner::register(&hosts::resolve(host.as_deref())?, &token, name, labels),
+                RunnerCmd::Run { once } => lorx_runner::run(once),
+                RunnerCmd::Status => lorx_runner::status(),
+            }
+        }
         Cmd::Review => {
             bail!("not implemented yet: needs lorx-server API (see docs/ARCHITECTURE.md)")
         }

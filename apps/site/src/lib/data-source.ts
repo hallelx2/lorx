@@ -22,6 +22,8 @@ const LIVE: ReadonlySet<Screen> = new Set<Screen>([
   "change-request",
   // HAL-1449: Settings → Account (tokens, SSH keys, sign-in methods, security log).
   "settings-account",
+  // HAL-1612: Settings → Runners, the account's runners (and /{owner}/{repo}/settings/runners).
+  "settings-runners",
 ]);
 
 /** Extra screens to switch on for local testing: NEXT_PUBLIC_LORX_API_SCREENS=repo,inbox */

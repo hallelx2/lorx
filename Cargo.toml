@@ -10,6 +10,7 @@ repository = "https://github.com/hallelx2/lorx"
 [workspace.dependencies]
 lorx-core = { path = "crates/lorx-core" }
 lorx-actions = { path = "crates/lorx-actions" }
+lorx-runner = { path = "crates/lorx-runner" }
 lorx-db = { path = "crates/lorx-db" }
 lorx-server = { path = "crates/lorx-server" }
 lorx-testkit = { path = "crates/lorx-testkit" }

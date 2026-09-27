@@ -27,5 +27,5 @@ command = "scripts/nextest-build-lorx.sh"
 slow-timeout = { period = "60s", terminate-after = 60 }
 
 [[profile.default.scripts]]
-filter = "package(bit)"
+filter = "package(bit) | package(lorx-runner)"
 setup = "lorx-hook-program"

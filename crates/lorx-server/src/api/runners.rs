@@ -1,0 +1,784 @@
+//! Runners (HAL-1612). Two sides:
+//!
+//! - **People** issue a one-time registration token (for their account, or for one repository
+//!   they administer), list their runners and remove them. Issuing a token needs a fresh
+//!   password confirmation: a runner receives their code.
+//! - **Runners** trade the registration token for their own credential, then lease jobs, keep
+//!   the lease with heartbeats, send log lines and report how each job went. A runner only
+//!   ever leases jobs from the repositories it serves, and each job comes with a token that
+//!   reads that one repository's code while the job runs.
+
+use std::time::Duration as StdDuration;
+
+use axum::{
+    Json,
+    extract::{Path, State},
+    http::{HeaderMap, StatusCode, header},
+};
+use chrono::{DateTime, Duration, Utc};
+use lorx_core::Actor;
+use lorx_db::{JobStatus, NewRunner, Runner, RunnerScope};
+use serde::{Deserialize, Serialize};
+use utoipa::ToSchema;
+
+use super::repos::load;
+use crate::{
+    audit,
+    auth::{
+        context::RequestContext,
+        step_up,
+        tokens::{SecretKind, new_secret, parse_secret, sha256_hex},
+    },
+    authz::{Action, Principal},
+    error::{ApiError, ApiResult, ErrorBody},
+    state::AppState,
+};
+
+/// How long a registration token can be used.
+pub const REGISTRATION_TTL: Duration = Duration::hours(1);
+/// How long a lease lasts without a heartbeat.
+pub const LEASE: Duration = Duration::seconds(60);
+/// How often a runner should heartbeat (well inside [`LEASE`]).
+pub const HEARTBEAT_EVERY_SECS: u64 = 15;
+/// The longest a lease request waits for a job.
+pub const MAX_WAIT_SECS: u64 = 30;
+/// Most log lines one request may send.
+pub const MAX_LINES_PER_CALL: usize = 2_000;
+/// Most characters kept of one log line.
+pub const MAX_LINE_CHARS: usize = 8_192;
+/// A job's whole log, in lines. Past it the runner's lines are dropped.
+pub const MAX_LOG_LINES: i64 = 100_000;
+/// A runner not heard from for this long is offline.
+pub const OFFLINE_AFTER: Duration = Duration::seconds(60);
+
+// ---- people --------------------------------------------------------------------------------
+
+#[derive(Serialize, ToSchema)]
+pub struct RegistrationToken {
+    /// `lorx_rr_…`: shown once. Give it to `bit runner register` within the hour.
+    pub token: String,
+    pub expires_at: DateTime<Utc>,
+    /// The command that registers a runner with it.
+    pub command: String,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct RunnerOut {
+    pub id: String,
+    pub name: String,
+    pub labels: Vec<String>,
+    /// `account`, or `repo` for one repository's runner.
+    pub scope: String,
+    /// The repository a repo runner serves.
+    pub repo_id: Option<String>,
+    pub os: String,
+    pub arch: String,
+    pub version: String,
+    /// `busy`, `idle`, `draining` or `offline`.
+    pub state: String,
+    /// The job it is running.
+    pub job_id: Option<String>,
+    pub created_at: DateTime<Utc>,
+    pub last_seen_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct RunnerList {
+    pub items: Vec<RunnerOut>,
+}
+
+fn runner_out(r: Runner) -> RunnerOut {
+    let offline = r
+        .last_seen_at
+        .is_none_or(|t| Utc::now() - t > OFFLINE_AFTER);
+    let state = if r.job_id.is_some() && !offline {
+        "busy"
+    } else if offline {
+        "offline"
+    } else if r.draining {
+        "draining"
+    } else {
+        "idle"
+    };
+    RunnerOut {
+        state: state.to_owned(),
+        scope: match r.scope {
+            RunnerScope::Account { .. } => "account",
+            RunnerScope::Repo { .. } => "repo",
+        }
+        .to_owned(),
+        repo_id: r.scope.repo_id().map(str::to_owned),
+        id: r.id,
+        name: r.name,
+        labels: r.labels,
+        os: r.os,
+        arch: r.arch,
+        version: r.version,
+        job_id: r.job_id,
+        created_at: r.created_at,
+        last_seen_at: r.last_seen_at,
+    }
+}
+
+async fn issue(
+    state: &AppState,
+    ctx: &RequestContext,
+    principal: &Principal,
+    scope: RunnerScope,
+) -> ApiResult<(StatusCode, Json<RegistrationToken>)> {
+    let user = principal.user().ok_or_else(ApiError::unauthenticated)?;
+    let token = new_secret(SecretKind::RunnerRegistration);
+    let expires_at = Utc::now() + REGISTRATION_TTL;
+    state
+        .store
+        .create_runner_registration(&scope, &user.id, &sha256_hex(&token), expires_at)
+        .await?;
+    audit::record_after(
+        state,
+        ctx,
+        Actor::User {
+            id: user.id.clone(),
+        },
+        "runner.registration_token",
+        Some(scope.owner_id()),
+        serde_json::json!({ "repo": scope.repo_id() }),
+    )
+    .await;
+    let command = format!(
+        "bit runner register {} --token {token}",
+        state.config.public_base()
+    );
+    Ok((
+        StatusCode::CREATED,
+        Json(RegistrationToken {
+            token,
+            expires_at,
+            command,
+        }),
+    ))
+}
+
+/// A one-time token that registers a runner for every repository you own. Needs step-up.
+#[utoipa::path(
+    post,
+    path = "/user/runners/registration-token",
+    operation_id = "runners_account_registration_token",
+    tag = "runners",
+    responses(
+        (status = 201, body = RegistrationToken),
+        (status = 401, body = ErrorBody),
+        (status = 403, description = "`step_up_required`, or a token rather than a session", body = ErrorBody),
+    )
+)]
+pub async fn account_registration_token(
+    State(state): State<AppState>,
+    ctx: RequestContext,
+    principal: Principal,
+    headers: HeaderMap,
+) -> ApiResult<(StatusCode, Json<RegistrationToken>)> {
+    step_up::require(&state, &principal, &headers).await?;
+    let user = principal.user().ok_or_else(ApiError::unauthenticated)?;
+    let scope = RunnerScope::Account {
+        owner_id: user.id.clone(),
+    };
+    issue(&state, &ctx, &principal, scope).await
+}
+
+/// A one-time token that registers a runner for this repository only. Needs admin and step-up.
+#[utoipa::path(
+    post,
+    path = "/repos/{owner}/{repo}/runners/registration-token",
+    operation_id = "runners_repo_registration_token",
+    tag = "runners",
+    params(("owner" = String, Path), ("repo" = String, Path)),
+    responses(
+        (status = 201, body = RegistrationToken),
+        (status = 403, body = ErrorBody),
+        (status = 404, body = ErrorBody),
+    )
+)]
+pub async fn repo_registration_token(
+    State(state): State<AppState>,
+    ctx: RequestContext,
+    principal: Principal,
+    headers: HeaderMap,
+    Path((owner, name)): Path<(String, String)>,
+) -> ApiResult<(StatusCode, Json<RegistrationToken>)> {
+    let repo = load(&state, &principal, &owner, &name, Action::Admin).await?;
+    step_up::require(&state, &principal, &headers).await?;
+    let scope = RunnerScope::Repo {
+        owner_id: repo.owner_id.clone(),
+        repo_id: repo.id.clone(),
+    };
+    issue(&state, &ctx, &principal, scope).await
+}
+
+/// Your runners: your account's, and your repositories'. Newest first.
+#[utoipa::path(
+    get,
+    path = "/user/runners",
+    operation_id = "runners_list_mine",
+    tag = "runners",
+    responses((status = 200, body = RunnerList), (status = 401, body = ErrorBody))
+)]
+pub async fn list_mine(
+    State(state): State<AppState>,
+    principal: Principal,
+) -> ApiResult<Json<RunnerList>> {
+    let user = principal.user().ok_or_else(ApiError::unauthenticated)?;
+    let items = state
+        .store
+        .runners_of_owner(&user.id)
+        .await?
+        .into_iter()
+        .map(runner_out)
+        .collect();
+    Ok(Json(RunnerList { items }))
+}
+
+/// The runners that can take this repository's jobs: its own and its owner's account runners.
+#[utoipa::path(
+    get,
+    path = "/repos/{owner}/{repo}/runners",
+    operation_id = "runners_list_for_repo",
+    tag = "runners",
+    params(("owner" = String, Path), ("repo" = String, Path)),
+    responses((status = 200, body = RunnerList), (status = 404, body = ErrorBody))
+)]
+pub async fn list_for_repo(
+    State(state): State<AppState>,
+    principal: Principal,
+    Path((owner, name)): Path<(String, String)>,
+) -> ApiResult<Json<RunnerList>> {
+    let repo = load(&state, &principal, &owner, &name, Action::Admin).await?;
+    let items = state
+        .store
+        .runners_for_repo(&repo.id, &repo.owner_id)
+        .await?
+        .into_iter()
+        .map(runner_out)
+        .collect();
+    Ok(Json(RunnerList { items }))
+}
+
+async fn my_runner(state: &AppState, principal: &Principal, id: &str) -> ApiResult<Runner> {
+    let user = principal.user().ok_or_else(ApiError::unauthenticated)?;
+    state
+        .store
+        .runner_by_id(id)
+        .await?
+        .filter(|r| r.scope.owner_id() == user.id)
+        .ok_or_else(|| ApiError::not_found("Runner not found."))
+}
+
+/// Removes a runner: its credential stops working at once, and a job it holds goes back in the
+/// queue for another runner.
+#[utoipa::path(
+    delete,
+    path = "/user/runners/{id}",
+    operation_id = "runners_remove",
+    tag = "runners",
+    params(("id" = String, Path)),
+    responses((status = 204), (status = 404, body = ErrorBody))
+)]
+pub async fn remove(
+    State(state): State<AppState>,
+    ctx: RequestContext,
+    principal: Principal,
+    Path(id): Path<String>,
+) -> ApiResult<StatusCode> {
+    let r = my_runner(&state, &principal, &id).await?;
+    state.store.delete_runner(&r.id).await?;
+    audit::record_after(
+        &state,
+        &ctx,
+        Actor::User {
+            id: r.scope.owner_id().to_owned(),
+        },
+        "runner.remove",
+        Some(r.scope.owner_id()),
+        serde_json::json!({ "runner": r.id, "name": r.name }),
+    )
+    .await;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize, ToSchema)]
+pub struct DrainRequest {
+    /// True: finish the job it holds and take no more. False: take jobs again.
+    pub draining: bool,
+}
+
+/// Drains a runner (it finishes its job and takes no more), or undrains it.
+#[utoipa::path(
+    post,
+    path = "/user/runners/{id}/drain",
+    operation_id = "runners_drain",
+    tag = "runners",
+    params(("id" = String, Path)),
+    request_body = DrainRequest,
+    responses((status = 200, body = RunnerOut), (status = 404, body = ErrorBody))
+)]
+pub async fn drain(
+    State(state): State<AppState>,
+    principal: Principal,
+    Path(id): Path<String>,
+    Json(req): Json<DrainRequest>,
+) -> ApiResult<Json<RunnerOut>> {
+    let r = my_runner(&state, &principal, &id).await?;
+    state.store.set_runner_draining(&r.id, req.draining).await?;
+    let r = my_runner(&state, &principal, &id).await?;
+    Ok(Json(runner_out(r)))
+}
+
+// ---- runners -------------------------------------------------------------------------------
+
+fn bearer(headers: &HeaderMap) -> Option<&str> {
+    headers
+        .get(header::AUTHORIZATION)?
+        .to_str()
+        .ok()?
+        .strip_prefix("Bearer ")
+        .map(str::trim)
+}
+
+fn bad_credential() -> ApiError {
+    ApiError::new(
+        StatusCode::UNAUTHORIZED,
+        "invalid_runner_credential",
+        "This runner isn't registered (or was removed): register it again with a new token.",
+    )
+}
+
+/// The runner a request comes from, by its credential.
+async fn runner_from(state: &AppState, headers: &HeaderMap) -> ApiResult<Runner> {
+    let secret = bearer(headers).ok_or_else(bad_credential)?;
+    if parse_secret(secret) != Some(SecretKind::Runner) {
+        return Err(bad_credential());
+    }
+    state
+        .store
+        .runner_by_credential_hash(&sha256_hex(secret))
+        .await?
+        .ok_or_else(bad_credential)
+}
+
+fn clean_labels(labels: &[String]) -> ApiResult<Vec<String>> {
+    let mut out: Vec<String> = Vec::new();
+    for l in labels {
+        let l = l.trim().to_lowercase();
+        if l.is_empty() {
+            continue;
+        }
+        if l.len() > 64
+            || !l
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+        {
+            return Err(ApiError::field(
+                "labels",
+                &format!("{l:?}: a label is letters, digits, -, _ and ., up to 64."),
+            ));
+        }
+        if !out.contains(&l) {
+            out.push(l);
+        }
+    }
+    if out.len() > 32 {
+        return Err(ApiError::field("labels", "At most 32 labels."));
+    }
+    Ok(out)
+}
+
+fn short(s: &str, max: usize) -> String {
+    s.chars().filter(|c| !c.is_control()).take(max).collect()
+}
+
+#[derive(Deserialize, ToSchema)]
+pub struct RegisterRequest {
+    /// The `lorx_rr_…` registration token.
+    pub token: String,
+    /// What to call it: the machine's name, say.
+    pub name: String,
+    /// Labels it offers, besides its os and arch (added for it).
+    #[serde(default)]
+    pub labels: Vec<String>,
+    pub os: String,
+    pub arch: String,
+    pub version: String,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct Registered {
+    pub id: String,
+    /// `lorx_rc_…`: the runner's own credential, shown once. Keep it private (0600).
+    pub credential: String,
+    pub runner: RunnerOut,
+}
+
+/// Registers a runner: trades a registration token (once, within the hour) for its credential.
+#[utoipa::path(
+    post,
+    path = "/runner/register",
+    operation_id = "runners_register",
+    tag = "runners",
+    request_body = RegisterRequest,
+    responses(
+        (status = 201, body = Registered),
+        (status = 401, description = "`invalid_registration_token`: unknown, used or expired", body = ErrorBody),
+        (status = 422, body = ErrorBody),
+    )
+)]
+pub async fn register(
+    State(state): State<AppState>,
+    ctx: RequestContext,
+    Json(req): Json<RegisterRequest>,
+) -> ApiResult<(StatusCode, Json<Registered>)> {
+    let invalid = || {
+        ApiError::new(
+            StatusCode::UNAUTHORIZED,
+            "invalid_registration_token",
+            "That registration token is unknown, already used or expired: make a new one.",
+        )
+    };
+    if parse_secret(req.token.trim()) != Some(SecretKind::RunnerRegistration) {
+        return Err(invalid());
+    }
+    let name = short(req.name.trim(), 100);
+    if name.is_empty() {
+        return Err(ApiError::field("name", "Name the runner."));
+    }
+    let os = short(req.os.trim(), 32).to_lowercase();
+    let arch = short(req.arch.trim(), 32).to_lowercase();
+    let mut labels = clean_labels(&req.labels)?;
+    for implied in [&os, &arch] {
+        if !implied.is_empty() && !labels.contains(implied) {
+            labels.push(implied.clone());
+        }
+    }
+    let credential = new_secret(SecretKind::Runner);
+    let runner = state
+        .store
+        .redeem_runner_registration(
+            &sha256_hex(req.token.trim()),
+            NewRunner {
+                name,
+                labels,
+                os,
+                arch,
+                version: short(req.version.trim(), 64),
+                credential_hash: sha256_hex(&credential),
+            },
+        )
+        .await?
+        .ok_or_else(invalid)?;
+    audit::record_after(
+        &state,
+        &ctx,
+        Actor::System,
+        "runner.register",
+        Some(runner.scope.owner_id()),
+        serde_json::json!({ "runner": runner.id, "name": runner.name, "repo": runner.scope.repo_id() }),
+    )
+    .await;
+    Ok((
+        StatusCode::CREATED,
+        Json(Registered {
+            id: runner.id.clone(),
+            credential,
+            runner: runner_out(runner),
+        }),
+    ))
+}
+
+#[derive(Deserialize, ToSchema)]
+pub struct LeaseRequest {
+    /// Its labels now (its os and arch are always among them).
+    #[serde(default)]
+    pub labels: Vec<String>,
+    pub os: String,
+    pub arch: String,
+    pub version: String,
+    /// How long to wait for a job, up to 30 seconds (0: answer at once).
+    #[serde(default)]
+    pub wait_secs: u64,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct LeasedRun {
+    pub id: String,
+    pub number: i64,
+    pub workflow: String,
+    /// `owner/name`.
+    pub repo: String,
+    pub commit: String,
+    pub branch: Option<String>,
+    pub trigger: String,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct CloneAccess {
+    /// Fetch the commit from here, over HTTPS.
+    pub url: String,
+    /// `lorx_jt_…`: read access to this repository's code while the job runs. Send it as
+    /// `Authorization: Bearer`, never in the URL.
+    pub token: String,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct LeasedJob {
+    pub id: String,
+    /// Which attempt this is (a job whose runner stopped answering is tried again).
+    pub attempt: i32,
+    /// The job instance: `test (os=linux)`.
+    pub key: String,
+    /// What to run: steps, env, image, timeout (lorx-actions' `JobSpec`).
+    #[schema(value_type = Object)]
+    pub spec: serde_json::Value,
+    pub run: LeasedRun,
+    pub clone: CloneAccess,
+    pub lease_until: DateTime<Utc>,
+    pub heartbeat_every_secs: u64,
+}
+
+/// Asks for a job: the oldest queued one it can take (its labels include the job's) from the
+/// repositories it serves. Waits up to `wait_secs` for one. 204 when there is none.
+#[utoipa::path(
+    post,
+    path = "/runner/lease",
+    operation_id = "runners_lease",
+    tag = "runners",
+    request_body = LeaseRequest,
+    responses(
+        (status = 200, body = LeasedJob),
+        (status = 204, description = "No job for it (or it is draining)"),
+        (status = 401, body = ErrorBody),
+    )
+)]
+pub async fn lease(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(req): Json<LeaseRequest>,
+) -> ApiResult<axum::response::Response> {
+    use axum::response::IntoResponse;
+    let runner = runner_from(&state, &headers).await?;
+    let os = short(req.os.trim(), 32).to_lowercase();
+    let arch = short(req.arch.trim(), 32).to_lowercase();
+    let mut labels = clean_labels(&req.labels)?;
+    for implied in [&os, &arch] {
+        if !implied.is_empty() && !labels.contains(implied) {
+            labels.push(implied.clone());
+        }
+    }
+    state
+        .store
+        .touch_runner(
+            &runner.id,
+            &labels,
+            &os,
+            &arch,
+            &short(req.version.trim(), 64),
+        )
+        .await?;
+    if runner.draining {
+        return Ok(StatusCode::NO_CONTENT.into_response());
+    }
+    let deadline =
+        std::time::Instant::now() + StdDuration::from_secs(req.wait_secs.min(MAX_WAIT_SECS));
+    loop {
+        // Asked afresh each time: a repository created or deleted meanwhile counts.
+        let repos = state.store.runner_repos(&runner.scope).await?;
+        let token = new_secret(SecretKind::Job);
+        if let Some(l) = state
+            .store
+            .lease_job(&runner.id, &labels, &repos, LEASE, &sha256_hex(&token))
+            .await?
+        {
+            let repo = state
+                .store
+                .repo_by_id(&l.run.repo_id)
+                .await?
+                .ok_or_else(|| {
+                    ApiError::internal(anyhow::anyhow!("a leased job's repository is gone"))
+                })?;
+            let full_name = format!("{}/{}", repo.owner_username, repo.name);
+            let spec: serde_json::Value =
+                serde_json::from_str(&l.job.spec).unwrap_or(serde_json::Value::Null);
+            return Ok(Json(LeasedJob {
+                id: l.job.id,
+                attempt: l.job.attempt,
+                key: l.job.key,
+                spec,
+                run: LeasedRun {
+                    id: l.run.id,
+                    number: l.run.number,
+                    workflow: l.run.workflow,
+                    repo: full_name.clone(),
+                    commit: l.run.commit_sha,
+                    branch: l.run.branch,
+                    trigger: l.run.trigger,
+                },
+                clone: CloneAccess {
+                    url: format!("{}/{full_name}.git", state.config.public_base()),
+                    token,
+                },
+                lease_until: l.job.lease_until.unwrap_or_else(|| Utc::now() + LEASE),
+                heartbeat_every_secs: HEARTBEAT_EVERY_SECS,
+            })
+            .into_response());
+        }
+        if std::time::Instant::now() >= deadline {
+            return Ok(StatusCode::NO_CONTENT.into_response());
+        }
+        tokio::time::sleep(StdDuration::from_millis(500)).await;
+    }
+}
+
+/// The job, if this runner holds it.
+async fn held_job(state: &AppState, runner: &Runner, job_id: &str) -> ApiResult<lorx_db::RunJob> {
+    state
+        .store
+        .run_job(job_id)
+        .await?
+        .filter(|j| j.runner_id.as_deref() == Some(runner.id.as_str()))
+        .ok_or_else(|| ApiError::not_found("This runner doesn't hold that job."))
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct Heartbeat {
+    /// False: the job was cancelled or given to another runner. Stop it now.
+    #[serde(rename = "continue")]
+    pub keep_going: bool,
+    pub lease_until: Option<DateTime<Utc>>,
+}
+
+/// Keeps the lease on a job. `continue: false` means stop: it was cancelled, or given away.
+#[utoipa::path(
+    post,
+    path = "/runner/jobs/{id}/heartbeat",
+    operation_id = "runners_heartbeat",
+    tag = "runners",
+    params(("id" = String, Path)),
+    responses((status = 200, body = Heartbeat), (status = 401, body = ErrorBody))
+)]
+pub async fn heartbeat(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> ApiResult<Json<Heartbeat>> {
+    let runner = runner_from(&state, &headers).await?;
+    let keep_going = state.store.heartbeat_job(&id, &runner.id, LEASE).await?;
+    let lease_until = if keep_going {
+        state.store.run_job(&id).await?.and_then(|j| j.lease_until)
+    } else {
+        None
+    };
+    Ok(Json(Heartbeat {
+        keep_going,
+        lease_until,
+    }))
+}
+
+#[derive(Deserialize, ToSchema)]
+pub struct LogLines {
+    pub lines: Vec<String>,
+}
+
+/// Adds lines to a job's log, in order.
+#[utoipa::path(
+    post,
+    path = "/runner/jobs/{id}/logs",
+    operation_id = "runners_logs",
+    tag = "runners",
+    params(("id" = String, Path)),
+    request_body = LogLines,
+    responses((status = 204), (status = 404, body = ErrorBody), (status = 422, body = ErrorBody))
+)]
+pub async fn logs(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Json(req): Json<LogLines>,
+) -> ApiResult<StatusCode> {
+    let runner = runner_from(&state, &headers).await?;
+    let job = held_job(&state, &runner, &id).await?;
+    if job.status != JobStatus::Running {
+        return Err(ApiError::new(
+            StatusCode::CONFLICT,
+            "job_not_running",
+            "That job isn't running any more.",
+        ));
+    }
+    if req.lines.len() > MAX_LINES_PER_CALL {
+        return Err(ApiError::field(
+            "lines",
+            &format!("At most {MAX_LINES_PER_CALL} lines a call."),
+        ));
+    }
+    let lines: Vec<String> = req
+        .lines
+        .iter()
+        .map(|l| l.chars().take(MAX_LINE_CHARS).collect())
+        .collect();
+    state
+        .store
+        .append_runner_log(&id, &lines, MAX_LOG_LINES)
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize, ToSchema)]
+pub struct FinishRequest {
+    /// `passed`, `cached`, `failed` or `cancelled`.
+    pub outcome: String,
+    /// The steps' outcomes and any error (lorx-actions' `JobResult`), stored as it is.
+    #[schema(value_type = Object)]
+    pub result: serde_json::Value,
+}
+
+/// Reports how a job went. 409 when the job is no longer this runner's to finish.
+#[utoipa::path(
+    post,
+    path = "/runner/jobs/{id}/finish",
+    operation_id = "runners_finish",
+    tag = "runners",
+    params(("id" = String, Path)),
+    request_body = FinishRequest,
+    responses((status = 204), (status = 409, description = "`job_not_held`", body = ErrorBody), (status = 422, body = ErrorBody))
+)]
+pub async fn finish(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Json(req): Json<FinishRequest>,
+) -> ApiResult<StatusCode> {
+    let runner = runner_from(&state, &headers).await?;
+    let status = match req.outcome.as_str() {
+        "passed" => JobStatus::Passed,
+        "cached" => JobStatus::Cached,
+        "failed" => JobStatus::Failed,
+        "cancelled" => JobStatus::Cancelled,
+        _ => {
+            return Err(ApiError::field(
+                "outcome",
+                "passed, cached, failed or cancelled",
+            ));
+        }
+    };
+    let result = serde_json::to_string(&req.result).unwrap_or_else(|_| "{}".to_owned());
+    if result.len() > 1_000_000 {
+        return Err(ApiError::field("result", "The result is too large."));
+    }
+    if !state
+        .store
+        .finish_job(&id, &runner.id, status, &result)
+        .await?
+    {
+        return Err(ApiError::new(
+            StatusCode::CONFLICT,
+            "job_not_held",
+            "That job isn't this runner's any more (cancelled, or given to another runner).",
+        ));
+    }
+    Ok(StatusCode::NO_CONTENT)
+}

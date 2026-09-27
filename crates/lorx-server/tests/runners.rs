@@ -1,0 +1,569 @@
+//! HAL-1612: runners on the server. A one-time registration token becomes a runner's own
+//! credential; a runner leases only jobs from repositories it serves; heartbeats keep a lease
+//! and say when to stop; logs and results land on the job; a job's token fetches its
+//! repository's code while the job runs and does nothing else; removing a runner puts its job
+//! back in the queue.
+
+use std::time::Duration;
+
+use lorx_testkit::{Git, TestServer, WebClient, require_git};
+use reqwest::{Method, StatusCode};
+use serde_json::{Value, json};
+
+struct Account {
+    web: WebClient,
+    work: Git,
+}
+
+async fn account(server: &TestServer, name: &str) -> Account {
+    let web = server.sign_up(name).await;
+    let res = web
+        .post(
+            "/api/v1/repos",
+            json!({ "name": "app", "visibility": "private" }),
+        )
+        .await;
+    assert_eq!(res.status(), 201);
+    let res = web
+        .post("/api/v1/user/tokens", json!({ "name": "git", "expires_in_days": 7, "repo_scope": "all_mine", "permissions": { "code": "write" } }))
+        .await;
+    let secret = res.json::<Value>().await.unwrap()["secret"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let work = Git::new(server.scratch().join(format!("{name}-app")));
+    work.run(&["init", "-qb", "main"]);
+    let url = server
+        .base_url()
+        .replacen("http://", &format!("http://x:{secret}@"), 1)
+        + &format!("/{name}/app.git");
+    work.run(&["remote", "add", "origin", &url]);
+    Account { web, work }
+}
+
+impl Account {
+    fn push(&self, files: &[(&str, &str)]) {
+        for (path, text) in files {
+            let p = self.work.dir().join(path);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, text).unwrap();
+        }
+        self.work.run(&["add", "-A"]);
+        self.work.run(&[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@lorx.test",
+            "commit",
+            "-qm",
+            "c",
+        ]);
+        self.work.run(&["push", "-q", "origin", "HEAD:main"]);
+    }
+
+    async fn registration_token(&self, path: &str) -> String {
+        let res = self.web.post(path, json!({})).await;
+        assert_eq!(res.status(), 201, "{}", res.text().await.unwrap());
+        let body: Value = res.json().await.unwrap();
+        assert!(
+            body["command"]
+                .as_str()
+                .unwrap()
+                .contains("bit runner register")
+        );
+        body["token"].as_str().unwrap().to_owned()
+    }
+}
+
+/// A runner's side of the API: plain HTTP with its credential, no cookies.
+struct RunnerClient {
+    http: reqwest::Client,
+    base: String,
+    credential: String,
+}
+
+impl RunnerClient {
+    async fn register(server: &TestServer, token: &str, name: &str) -> (StatusCode, Value) {
+        let res = reqwest::Client::new()
+            .post(format!("{}/api/v1/runner/register", server.base_url()))
+            .json(&json!({ "token": token, "name": name, "labels": ["fast"], "os": "linux", "arch": "x64", "version": "t" }))
+            .send()
+            .await
+            .unwrap();
+        let s = res.status();
+        (s, res.json().await.unwrap_or(Value::Null))
+    }
+
+    async fn new(server: &TestServer, token: &str, name: &str) -> RunnerClient {
+        let (s, body) = Self::register(server, token, name).await;
+        assert_eq!(s, StatusCode::CREATED, "{body}");
+        RunnerClient {
+            http: reqwest::Client::new(),
+            base: server.base_url(),
+            credential: body["credential"].as_str().unwrap().to_owned(),
+        }
+    }
+
+    async fn post(&self, path: &str, body: Value) -> (StatusCode, Value) {
+        let res = self
+            .http
+            .post(format!("{}/api/v1{path}", self.base))
+            .bearer_auth(&self.credential)
+            .json(&body)
+            .send()
+            .await
+            .unwrap();
+        let s = res.status();
+        (s, res.json().await.unwrap_or(Value::Null))
+    }
+
+    /// Leases a job, waiting a little for the push's run to be planned.
+    async fn lease(&self, wait: u64) -> Option<Value> {
+        let (s, body) = self
+            .post("/runner/lease", json!({ "labels": [], "os": "linux", "arch": "x64", "version": "t", "wait_secs": wait }))
+            .await;
+        match s {
+            StatusCode::OK => Some(body),
+            StatusCode::NO_CONTENT => None,
+            other => panic!("lease answered {other}: {body}"),
+        }
+    }
+}
+
+const CI: &str = "hello: echo hi\n";
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_registration_token_registers_one_runner_once() {
+    require_git();
+    let server = TestServer::start().await;
+    let anna = account(&server, "anna").await;
+    let token = anna
+        .registration_token("/api/v1/user/runners/registration-token")
+        .await;
+    assert!(token.starts_with("lorx_rr_"));
+    let (s, body) = RunnerClient::register(&server, &token, "laptop").await;
+    assert_eq!(s, StatusCode::CREATED, "{body}");
+    assert!(body["credential"].as_str().unwrap().starts_with("lorx_rc_"));
+    // os and arch are labels too.
+    assert_eq!(body["runner"]["labels"], json!(["fast", "linux", "x64"]));
+    // Once only.
+    let (s, body) = RunnerClient::register(&server, &token, "again").await;
+    assert_eq!(
+        (s, body["error"]["code"].as_str()),
+        (StatusCode::UNAUTHORIZED, Some("invalid_registration_token"))
+    );
+    // Something that isn't a registration token at all.
+    let (s, _) = RunnerClient::register(&server, "lorx_pat_nope", "x").await;
+    assert_eq!(s, StatusCode::UNAUTHORIZED);
+
+    let list: Value = anna
+        .web
+        .get("/api/v1/user/runners")
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(list["items"].as_array().unwrap().len(), 1);
+    assert_eq!(list["items"][0]["name"], "laptop");
+    assert_eq!(list["items"][0]["state"], "idle");
+    assert_eq!(list["items"][0]["scope"], "account");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_runner_takes_only_jobs_from_the_repositories_it_serves() {
+    require_git();
+    let server = TestServer::start().await;
+    let anna = account(&server, "anna").await;
+    let bob = account(&server, "bob").await;
+    let bobs = RunnerClient::new(
+        &server,
+        &bob.registration_token("/api/v1/user/runners/registration-token")
+            .await,
+        "bobs",
+    )
+    .await;
+    anna.push(&[(".lorx/actions/ci.yml", CI)]);
+    // anna's job is queued, and bob's runner never sees it.
+    assert!(
+        bobs.lease(2).await.is_none(),
+        "bob's runner leased anna's job"
+    );
+    // A runner for anna's repository alone takes it.
+    let annas = RunnerClient::new(
+        &server,
+        &anna
+            .registration_token("/api/v1/repos/anna/app/runners/registration-token")
+            .await,
+        "app-only",
+    )
+    .await;
+    let job = annas
+        .lease(10)
+        .await
+        .expect("anna's repo runner gets her job");
+    assert_eq!(job["run"]["repo"], "anna/app");
+    assert_eq!(job["key"], "hello");
+    assert_eq!(job["spec"]["steps"][0]["run"], "echo hi");
+    assert!(
+        job["clone"]["token"]
+            .as_str()
+            .unwrap()
+            .starts_with("lorx_jt_")
+    );
+    let list: Value = anna
+        .web
+        .get("/api/v1/repos/anna/app/runners")
+        .await
+        .json()
+        .await
+        .unwrap();
+    let app_only = list["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["name"] == "app-only")
+        .unwrap();
+    assert_eq!(app_only["state"], "busy");
+    assert_eq!(app_only["scope"], "repo");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_leased_job_logs_heartbeats_and_finishes() {
+    require_git();
+    let server = TestServer::start().await;
+    let anna = account(&server, "anna").await;
+    let runner = RunnerClient::new(
+        &server,
+        &anna
+            .registration_token("/api/v1/user/runners/registration-token")
+            .await,
+        "r",
+    )
+    .await;
+    anna.push(&[(".lorx/actions/ci.yml", CI)]);
+    let job = runner.lease(10).await.expect("a job");
+    let id = job["id"].as_str().unwrap();
+
+    let (s, beat) = runner
+        .post(&format!("/runner/jobs/{id}/heartbeat"), json!({}))
+        .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(beat["continue"], true);
+    let (s, _) = runner
+        .post(
+            &format!("/runner/jobs/{id}/logs"),
+            json!({ "lines": ["▶ hello", "hi"] }),
+        )
+        .await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+    let (s, _) = runner
+        .post(&format!("/runner/jobs/{id}/finish"), json!({ "outcome": "passed", "result": { "steps": [{ "name": "hello", "outcome": "passed", "seconds": 0.1 }] } }))
+        .await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+    // Finishing twice: not ours any more.
+    let (s, body) = runner
+        .post(
+            &format!("/runner/jobs/{id}/finish"),
+            json!({ "outcome": "passed", "result": {} }),
+        )
+        .await;
+    assert_eq!(
+        (s, body["error"]["code"].as_str()),
+        (StatusCode::CONFLICT, Some("job_not_held"))
+    );
+
+    // The run passed, and its log reads back.
+    for _ in 0..50 {
+        let run: Value = anna
+            .web
+            .get("/api/v1/repos/anna/app/runs/1")
+            .await
+            .json()
+            .await
+            .unwrap();
+        if run["status"] == "passed" {
+            let log: Value = anna
+                .web
+                .get(&format!("/api/v1/repos/anna/app/runs/1/jobs/{id}/log"))
+                .await
+                .json()
+                .await
+                .unwrap();
+            let text = log.to_string();
+            assert!(text.contains("hi"), "{text}");
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!("the run never passed");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_job_token_fetches_its_repository_while_the_job_runs_and_nothing_more() {
+    require_git();
+    let server = TestServer::start().await;
+    let anna = account(&server, "anna").await;
+    let runner = RunnerClient::new(
+        &server,
+        &anna
+            .registration_token("/api/v1/user/runners/registration-token")
+            .await,
+        "r",
+    )
+    .await;
+    anna.push(&[(".lorx/actions/ci.yml", CI)]);
+    let job = runner.lease(10).await.expect("a job");
+    let id = job["id"].as_str().unwrap();
+    let token = job["clone"]["token"].as_str().unwrap();
+    let url = job["clone"]["url"].as_str().unwrap();
+    let commit = job["run"]["commit"].as_str().unwrap();
+
+    let git_with = |dir: &str, args: &[&str]| {
+        let d = server.scratch().join(dir);
+        std::fs::create_dir_all(&d).unwrap();
+        std::process::Command::new("git")
+            .arg("-C")
+            .arg(&d)
+            .args(args)
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .env("GIT_CONFIG_COUNT", "1")
+            .env("GIT_CONFIG_KEY_0", "http.extraHeader")
+            .env(
+                "GIT_CONFIG_VALUE_0",
+                format!("Authorization: Bearer {token}"),
+            )
+            .output()
+            .unwrap()
+    };
+    assert!(git_with("fetch1", &["init", "-q"]).status.success());
+    let fetched = git_with("fetch1", &["fetch", "-q", "--depth=1", url, commit]);
+    assert!(
+        fetched.status.success(),
+        "{}",
+        String::from_utf8_lossy(&fetched.stderr)
+    );
+    // Never a push.
+    assert!(
+        git_with("fetch1", &["checkout", "-q", "FETCH_HEAD"])
+            .status
+            .success()
+    );
+    let pushed = git_with("fetch1", &["push", "-q", url, "HEAD:refs/heads/sneaky"]);
+    assert!(!pushed.status.success(), "a job token pushed");
+    // Nor the API: it isn't anyone.
+    let me = reqwest::Client::new()
+        .get(format!("{}/api/v1/me", server.base_url()))
+        .bearer_auth(token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(me.status(), StatusCode::UNAUTHORIZED);
+
+    // Once the job is done, the token is dead.
+    let (s, _) = runner
+        .post(
+            &format!("/runner/jobs/{id}/finish"),
+            json!({ "outcome": "passed", "result": {} }),
+        )
+        .await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+    assert!(git_with("fetch2", &["init", "-q"]).status.success());
+    let after = git_with("fetch2", &["fetch", "-q", "--depth=1", url, commit]);
+    assert!(
+        !after.status.success(),
+        "a finished job's token still fetched"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn removing_a_runner_puts_its_job_back_and_its_credential_stops_working() {
+    require_git();
+    let server = TestServer::start().await;
+    let anna = account(&server, "anna").await;
+    let first = RunnerClient::new(
+        &server,
+        &anna
+            .registration_token("/api/v1/user/runners/registration-token")
+            .await,
+        "first",
+    )
+    .await;
+    let second = RunnerClient::new(
+        &server,
+        &anna
+            .registration_token("/api/v1/user/runners/registration-token")
+            .await,
+        "second",
+    )
+    .await;
+    anna.push(&[(".lorx/actions/ci.yml", CI)]);
+    let job = first.lease(10).await.expect("a job");
+    let list: Value = anna
+        .web
+        .get("/api/v1/user/runners")
+        .await
+        .json()
+        .await
+        .unwrap();
+    let first_id = list["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["name"] == "first")
+        .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    let res = anna
+        .web
+        .send(
+            Method::DELETE,
+            &format!("/api/v1/user/runners/{first_id}"),
+            None,
+        )
+        .await;
+    assert_eq!(res.status(), StatusCode::NO_CONTENT);
+    // Its credential is gone.
+    let (s, body) = first
+        .post(
+            "/runner/lease",
+            json!({ "os": "linux", "arch": "x64", "version": "t" }),
+        )
+        .await;
+    assert_eq!(
+        (s, body["error"]["code"].as_str()),
+        (StatusCode::UNAUTHORIZED, Some("invalid_runner_credential"))
+    );
+    // And its job goes to the other runner.
+    let again = second.lease(10).await.expect("the job, requeued");
+    assert_eq!(again["id"], job["id"]);
+    assert_eq!(again["attempt"], 2);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_cancelled_job_tells_its_runner_to_stop() {
+    require_git();
+    let server = TestServer::start().await;
+    let anna = account(&server, "anna").await;
+    let runner = RunnerClient::new(
+        &server,
+        &anna
+            .registration_token("/api/v1/user/runners/registration-token")
+            .await,
+        "r",
+    )
+    .await;
+    anna.push(&[(".lorx/actions/ci.yml", "slow: sleep 60\n")]);
+    let job = runner.lease(10).await.expect("a job");
+    let id = job["id"].as_str().unwrap();
+    let res = anna
+        .web
+        .post("/api/v1/repos/anna/app/runs/1/cancel", json!({}))
+        .await;
+    assert_eq!(res.status(), StatusCode::OK);
+    let (_, beat) = runner
+        .post(&format!("/runner/jobs/{id}/heartbeat"), json!({}))
+        .await;
+    assert_eq!(beat["continue"], false);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_draining_runner_takes_nothing_new() {
+    require_git();
+    let server = TestServer::start().await;
+    let anna = account(&server, "anna").await;
+    let runner = RunnerClient::new(
+        &server,
+        &anna
+            .registration_token("/api/v1/user/runners/registration-token")
+            .await,
+        "r",
+    )
+    .await;
+    let list: Value = anna
+        .web
+        .get("/api/v1/user/runners")
+        .await
+        .json()
+        .await
+        .unwrap();
+    let id = list["items"][0]["id"].as_str().unwrap().to_owned();
+    let res = anna
+        .web
+        .post(
+            &format!("/api/v1/user/runners/{id}/drain"),
+            json!({ "draining": true }),
+        )
+        .await;
+    assert_eq!(res.status(), StatusCode::OK);
+    anna.push(&[(".lorx/actions/ci.yml", CI)]);
+    assert!(runner.lease(2).await.is_none());
+    let res = anna
+        .web
+        .post(
+            &format!("/api/v1/user/runners/{id}/drain"),
+            json!({ "draining": false }),
+        )
+        .await;
+    assert_eq!(res.status(), StatusCode::OK);
+    assert!(runner.lease(10).await.is_some());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_jobs_log_stops_at_its_cap_and_says_so() {
+    require_git();
+    let server = TestServer::start().await;
+    let anna = account(&server, "anna").await;
+    let runner = RunnerClient::new(
+        &server,
+        &anna
+            .registration_token("/api/v1/user/runners/registration-token")
+            .await,
+        "r",
+    )
+    .await;
+    anna.push(&[(".lorx/actions/ci.yml", CI)]);
+    let job = runner.lease(10).await.expect("a job");
+    let id = job["id"].as_str().unwrap();
+    let store = &server.state.store;
+    let lines = |n: usize, tag: &str| (0..n).map(|i| format!("{tag}{i}")).collect::<Vec<_>>();
+    assert_eq!(
+        store
+            .append_runner_log(id, &lines(3, "a"), 5)
+            .await
+            .unwrap(),
+        3
+    );
+    // Two lines of room: one line kept, and the note that the log stops.
+    assert_eq!(
+        store
+            .append_runner_log(id, &lines(4, "b"), 5)
+            .await
+            .unwrap(),
+        2
+    );
+    assert_eq!(
+        store
+            .append_runner_log(id, &lines(4, "c"), 5)
+            .await
+            .unwrap(),
+        0
+    );
+    let kept: Vec<String> = store
+        .log_lines(id, 0, 100)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|(_, l, _)| l)
+        .collect();
+    assert_eq!(kept.len(), 5);
+    assert_eq!(kept[..4], ["a0", "a1", "a2", "b0"]);
+    assert!(kept[4].contains("at most 5 lines"), "{kept:?}");
+    // Over HTTP, too many lines in one call is refused outright.
+    let many: Vec<String> = lines(2_001, "x");
+    let (s, _) = runner
+        .post(&format!("/runner/jobs/{id}/logs"), json!({ "lines": many }))
+        .await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
+}

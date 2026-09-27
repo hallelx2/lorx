@@ -98,6 +98,7 @@ export function startStubApi(port) {
   let repos = [];
   let tokens = designTokens();
   let keys = designKeys();
+  let runners = designRunners();
   let events = designEvents();
   let seq = 0;
   const stepUpRequired = (res) =>
@@ -261,6 +262,29 @@ export function startStubApi(port) {
         return send(204);
       }
     }
+    // ── runners (HAL-1612) ──
+    if (route === "GET /user/runners") return send(200, { items: runners });
+    if (route === "POST /user/runners/registration-token") {
+      if (!stepped) return stepUpRequired(res);
+      return send(201, {
+        token: "lorx_rr_stubtoken",
+        expires_at: new Date(Date.now() + 3_600_000).toISOString(),
+        command: `bit runner register http://127.0.0.1:${port} --token lorx_rr_stubtoken`,
+      });
+    }
+    const rn = /^\/user\/runners\/([^/]+)(\/drain)?$/.exec(path);
+    if (rn) {
+      const r = runners.find((x) => x.id === rn[1]);
+      if (!r) return error(res, 404, "not_found", "Runner not found.");
+      if (req.method === "POST" && rn[2]) {
+        r.state = payload.draining ? "draining" : r.job_id ? "busy" : "idle";
+        return send(200, r);
+      }
+      if (req.method === "DELETE" && !rn[2]) {
+        runners = runners.filter((x) => x.id !== r.id);
+        return send(204);
+      }
+    }
     if (route === "GET /user/keys") return send(200, { items: keys });
     if (route === "POST /user/keys") {
       if (!stepped) return stepUpRequired(res);
@@ -345,12 +369,25 @@ export function startStubApi(port) {
       repos = [];
       tokens = designTokens();
       keys = designKeys();
+      runners = designRunners();
       events = designEvents();
       mode = {};
       csrfToken = "verify";
     },
+    /** A runner checking in with the registration token, as `bit runner register` would. */
+    addRunner: (r) => runners.push({ ...designRunners()[0], id: `rn_stub_${runners.length + 10}`, state: "idle", job_id: null, ...r }),
     close: () => server.close(),
   };
+}
+
+/** Runners in each state the page draws: busy, offline with a routing label, and draining. */
+function designRunners() {
+  const base = { scope: "account", repo_id: null, os: "linux", arch: "x64", version: "bit 0.1.4", created_at: "2026-09-20T10:00:00Z" };
+  return [
+    { ...base, id: "rn_stub_1", name: "laptop", labels: ["fast", "linux", "x64"], state: "busy", job_id: "job_stub_1", last_seen_at: new Date().toISOString() },
+    { ...base, id: "rn_stub_2", name: "gpu-box", labels: ["gpu", "linux", "x64"], state: "offline", job_id: null, last_seen_at: "2026-09-27T08:00:00Z" },
+    { ...base, id: "rn_stub_3", name: "mac-mini", labels: ["macos", "arm64"], os: "macos", arch: "arm64", state: "draining", job_id: null, last_seen_at: new Date().toISOString() },
+  ];
 }
 
 /** The session cookie the checks' browser carries, so the sign-in gate lets it through. */

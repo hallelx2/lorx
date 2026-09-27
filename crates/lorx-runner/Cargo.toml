@@ -4,4 +4,23 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+lorx-actions.workspace = true
+anyhow.workspace = true
+clap.workspace = true
+dirs.workspace = true
+reqwest = { workspace = true, features = ["blocking"] }
+serde.workspace = true
+serde_json.workspace = true
+signal-hook = "0.3"
+
+[dev-dependencies]
 lorx-core.workspace = true
+lorx-testkit.workspace = true
+lorx-server.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true
+tokio.workspace = true
+reqwest.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,565 @@
+//! A machine that runs Lorx CI jobs (HAL-1612), as `bit runner` and as the `lorx-runner` binary.
+//!
+//! `register <host> --token lorx_rr_…` trades a one-time registration token for this runner's
+//! own credential (kept in a 0600 file). `run` then loops: lease a
+//! job, fetch its commit into a fresh directory with the job's own token, run it with the same
+//! engine as `bit run` (lorx-actions), send its log as it goes, keep the lease with heartbeats
+//! (stopping at once if the job is cancelled), and report how it went.
+//!
+//! Ctrl-C once: finish the job in hand and stop taking new ones. Twice: stop now (the server
+//! gives the job to another runner when the lease runs out).
+
+use std::{
+    path::{Path, PathBuf},
+    process::Command,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+        mpsc,
+    },
+    time::{Duration, Instant},
+};
+
+use anyhow::{Context, Result, bail};
+use lorx_actions::{
+    cache::Store,
+    local::{Event, JobOutcome, JobResult, LocalRunner, StepOutcome, container_tool},
+    spec::JobSpec,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+/// How the program embedding the runner names itself: its command (`bit runner`,
+/// `lorx-runner`) in what the runner tells people, and its version in what it tells the server.
+#[derive(Debug, Clone)]
+pub struct Identity {
+    pub command: String,
+    pub version: String,
+}
+
+static IDENTITY: std::sync::OnceLock<Identity> = std::sync::OnceLock::new();
+
+/// Sets the identity once, before anything else is called.
+pub fn identify(identity: Identity) {
+    let _ = IDENTITY.set(identity);
+}
+
+fn identity() -> &'static Identity {
+    IDENTITY.get_or_init(|| Identity {
+        command: "lorx-runner".to_owned(),
+        version: env!("CARGO_PKG_VERSION").to_owned(),
+    })
+}
+
+#[derive(Serialize, Deserialize)]
+struct Config {
+    host: String,
+    id: String,
+    credential: String,
+    name: String,
+    labels: Vec<String>,
+}
+
+fn config_path() -> Result<PathBuf> {
+    if let Some(p) = std::env::var_os("LORX_RUNNER_CONFIG") {
+        return Ok(PathBuf::from(p));
+    }
+    Ok(dirs::config_dir()
+        .context("no config directory on this system")?
+        .join("lorx-runner")
+        .join("runner.json"))
+}
+
+fn data_dir() -> Result<PathBuf> {
+    if let Some(p) = std::env::var_os("LORX_RUNNER_DATA") {
+        return Ok(PathBuf::from(p));
+    }
+    Ok(dirs::data_local_dir()
+        .context("no data directory on this system")?
+        .join("lorx-runner"))
+}
+
+fn load_config() -> Result<Config> {
+    let path = config_path()?;
+    let text = std::fs::read_to_string(&path).with_context(|| {
+        format!(
+            "this runner isn't registered ({} is missing): run {} register <host> --token lorx_rr_…",
+            path.display(),
+            identity().command
+        )
+    })?;
+    serde_json::from_str(&text).with_context(|| format!("reading {}", path.display()))
+}
+
+/// Written only readable by this user: the credential lets its holder take jobs (and code).
+fn save_config(c: &Config) -> Result<()> {
+    let path = config_path()?;
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let tmp = path.with_extension("tmp");
+    std::fs::write(&tmp, serde_json::to_vec_pretty(c)?)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600))?;
+    }
+    std::fs::rename(&tmp, &path)?;
+    Ok(())
+}
+
+fn os() -> String {
+    std::env::consts::OS.to_owned()
+}
+
+fn arch() -> String {
+    match std::env::consts::ARCH {
+        "x86_64" => "x64".to_owned(),
+        "aarch64" => "arm64".to_owned(),
+        a => a.to_owned(),
+    }
+}
+
+fn machine_name() -> String {
+    std::env::var("HOSTNAME")
+        .ok()
+        .filter(|h| !h.is_empty())
+        .or_else(|| {
+            std::fs::read_to_string("/etc/hostname")
+                .ok()
+                .map(|s| s.trim().to_owned())
+        })
+        .filter(|h| !h.is_empty())
+        .unwrap_or_else(|| "runner".to_owned())
+}
+
+fn client() -> Result<reqwest::blocking::Client> {
+    Ok(reqwest::blocking::Client::builder()
+        .user_agent(format!("lorx-runner/{}", identity().version))
+        .timeout(Duration::from_secs(60))
+        .build()?)
+}
+
+/// The server's words for a refusal: `message (code)`.
+fn refusal(res: reqwest::blocking::Response) -> anyhow::Error {
+    let status = res.status();
+    let body: Value = res.json().unwrap_or(Value::Null);
+    match (
+        body["error"]["message"].as_str(),
+        body["error"]["code"].as_str(),
+    ) {
+        (Some(m), Some(c)) => anyhow::anyhow!("{m} ({c})"),
+        _ => anyhow::anyhow!("the server answered {status}"),
+    }
+}
+
+pub fn register(host: &str, token: &str, name: Option<String>, labels: Vec<String>) -> Result<()> {
+    let host = host.trim_end_matches('/').to_owned();
+    let name = name.unwrap_or_else(machine_name);
+    let res = client()?
+        .post(format!("{host}/api/v1/runner/register"))
+        .json(&json!({
+            "token": token.trim(),
+            "name": name,
+            "labels": labels,
+            "os": os(),
+            "arch": arch(),
+            "version": identity().version,
+        }))
+        .send()
+        .with_context(|| format!("could not reach {host}"))?;
+    if !res.status().is_success() {
+        return Err(refusal(res));
+    }
+    let body: Value = res.json()?;
+    let config = Config {
+        host: host.clone(),
+        id: body["id"].as_str().unwrap_or_default().to_owned(),
+        credential: body["credential"]
+            .as_str()
+            .context("the server sent no credential")?
+            .to_owned(),
+        name: name.clone(),
+        labels: body["runner"]["labels"]
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .filter_map(|l| l.as_str().map(str::to_owned))
+                    .collect()
+            })
+            .unwrap_or(labels),
+    };
+    save_config(&config)?;
+    println!(
+        "Registered {name} with {host} (labels: {}). Start it with: {} run",
+        config.labels.join(", "),
+        identity().command
+    );
+    Ok(())
+}
+
+/// Talks to the server as this runner.
+struct Api {
+    http: reqwest::blocking::Client,
+    config: Config,
+}
+
+impl Api {
+    fn post(&self, path: &str, body: Value) -> Result<reqwest::blocking::Response> {
+        self.http
+            .post(format!("{}/api/v1{path}", self.config.host))
+            .bearer_auth(&self.config.credential)
+            .json(&body)
+            .send()
+            .with_context(|| format!("could not reach {}", self.config.host))
+    }
+
+    /// A job, or `None` when there was none within the wait.
+    fn lease(&self) -> Result<Option<Value>> {
+        let res = self
+            .http
+            .post(format!("{}/api/v1/runner/lease", self.config.host))
+            .bearer_auth(&self.config.credential)
+            .timeout(Duration::from_secs(90))
+            .json(&json!({
+                "labels": self.config.labels,
+                "os": os(),
+                "arch": arch(),
+                "version": identity().version,
+                "wait_secs": 30,
+            }))
+            .send()
+            .with_context(|| format!("could not reach {}", self.config.host))?;
+        match res.status() {
+            reqwest::StatusCode::NO_CONTENT => Ok(None),
+            s if s.is_success() => Ok(Some(res.json()?)),
+            _ => Err(refusal(res)),
+        }
+    }
+}
+
+/// Fetches `commit` into `dir` with the job's token (sent as a header from the environment:
+/// never on the command line, in a URL or on disk).
+fn checkout(dir: &Path, url: &str, token: &str, commit: &str) -> Result<()> {
+    let git = |args: &[&str]| -> Result<std::process::Output> {
+        Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args(args)
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .env("GIT_CONFIG_COUNT", "1")
+            .env("GIT_CONFIG_KEY_0", "http.extraHeader")
+            .env(
+                "GIT_CONFIG_VALUE_0",
+                format!("Authorization: Bearer {token}"),
+            )
+            .output()
+            .context("running git (is it installed?)")
+    };
+    let ok = |o: std::process::Output, what: &str| -> Result<()> {
+        if o.status.success() {
+            Ok(())
+        } else {
+            bail!("{what}: {}", String::from_utf8_lossy(&o.stderr).trim())
+        }
+    };
+    ok(git(&["init", "-q"])?, "git init")?;
+    ok(git(&["remote", "add", "origin", url])?, "git remote add")?;
+    // The commit itself, shallow; a server that won't serve a bare commit gets every branch
+    // and tag instead, and the commit is checked out from those.
+    let direct = git(&["fetch", "-q", "--depth=1", "origin", commit])?;
+    if !direct.status.success() {
+        ok(
+            git(&[
+                "fetch",
+                "-q",
+                "origin",
+                "+refs/heads/*:refs/remotes/origin/*",
+                "+refs/tags/*:refs/tags/*",
+            ])?,
+            "git fetch",
+        )?;
+    }
+    ok(
+        git(&["checkout", "-q", "--detach", commit])?,
+        "git checkout",
+    )
+}
+
+/// Log lines waiting to be sent, and how many have gone.
+struct Outbox {
+    lines: Vec<String>,
+    last_sent: Instant,
+}
+
+fn outcome_word(o: JobOutcome) -> &'static str {
+    match o {
+        JobOutcome::Passed => "passed",
+        JobOutcome::Cached => "cached",
+        JobOutcome::Cancelled => "cancelled",
+        JobOutcome::Failed | JobOutcome::NotRun => "failed",
+    }
+}
+
+fn step_word(o: &StepOutcome) -> String {
+    match o {
+        StepOutcome::Passed { seconds } => format!("passed in {seconds:.1}s"),
+        StepOutcome::Cached => "skipped: passed before with the same inputs".to_owned(),
+        StepOutcome::Failed {
+            code: Some(c),
+            seconds,
+        } => format!("failed (exit {c}) after {seconds:.1}s"),
+        StepOutcome::Failed { seconds, .. } => format!("failed after {seconds:.1}s"),
+        StepOutcome::TimedOut { seconds } => format!("timed out after {seconds:.1}s"),
+        StepOutcome::Cancelled { seconds } => format!("cancelled after {seconds:.1}s"),
+        StepOutcome::NotRun => "not run".to_owned(),
+    }
+}
+
+/// Runs one leased job to the end and reports it.
+fn run_job(api: &Api, job: &Value, stop_now: &AtomicBool) -> Result<()> {
+    let id = job["id"]
+        .as_str()
+        .context("a job without an id")?
+        .to_owned();
+    let key = job["key"].as_str().unwrap_or(&id).to_owned();
+    let run = &job["run"];
+    let spec: JobSpec =
+        serde_json::from_value(job["spec"].clone()).context("reading the job's spec")?;
+    let beat_every = Duration::from_secs(job["heartbeat_every_secs"].as_u64().unwrap_or(15).max(1));
+    println!(
+        "Running {key} of {} #{} ({} @ {})",
+        run["repo"].as_str().unwrap_or("?"),
+        run["number"],
+        run["workflow"].as_str().unwrap_or("?"),
+        run["commit"]
+            .as_str()
+            .unwrap_or("?")
+            .get(..10)
+            .unwrap_or("?"),
+    );
+
+    let work = data_dir()?.join("work").join(&id);
+    let _ = std::fs::remove_dir_all(&work);
+    std::fs::create_dir_all(&work)?;
+    let cleanup = scopeguard(work.clone());
+
+    let send_lines = |lines: &[String]| -> Result<()> {
+        for chunk in lines.chunks(1_000) {
+            let res = api.post(
+                &format!("/runner/jobs/{id}/logs"),
+                json!({ "lines": chunk }),
+            )?;
+            if !res.status().is_success() {
+                return Err(refusal(res));
+            }
+        }
+        Ok(())
+    };
+    let finish = |outcome: &str, result: Value| -> Result<()> {
+        let res = api.post(
+            &format!("/runner/jobs/{id}/finish"),
+            json!({ "outcome": outcome, "result": result }),
+        )?;
+        match res.status() {
+            s if s.is_success() => Ok(()),
+            reqwest::StatusCode::CONFLICT => {
+                println!("  {key}: no longer ours to finish (cancelled or given away)");
+                Ok(())
+            }
+            _ => Err(refusal(res)),
+        }
+    };
+
+    // 1. The code.
+    let url = job["clone"]["url"].as_str().context("no clone url")?;
+    let token = job["clone"]["token"].as_str().context("no clone token")?;
+    let commit = run["commit"].as_str().context("no commit")?;
+    if let Err(e) = checkout(&work, url, token, commit) {
+        let line = format!("(lorx-runner: could not fetch {commit}: {e:#})");
+        let _ = send_lines(std::slice::from_ref(&line));
+        return finish(
+            "failed",
+            json!({ "id": key, "outcome": "failed", "steps": [], "seconds": 0.0, "error": line }),
+        );
+    }
+
+    // 2. The job, on its own thread; this one sends the log and keeps the lease.
+    let cancel = Arc::new(AtomicBool::new(false));
+    let cache = Some(Store::new(data_dir()?.join("cache")));
+    let runner = LocalRunner {
+        root: work.clone(),
+        cache,
+        reuse: true,
+        container: container_tool(),
+        cancel: Some(cancel.clone()),
+    };
+    let workflow = run["workflow"].as_str().map(str::to_owned);
+    let (tx, rx) = mpsc::channel::<Event>();
+    let handle = std::thread::spawn({
+        let spec = spec.clone();
+        move || runner.run_spec(&spec, workflow.as_deref(), &tx)
+    });
+    let mut out = Outbox {
+        lines: Vec::new(),
+        last_sent: Instant::now(),
+    };
+    let mut last_beat = Instant::now();
+    let mut lost = false;
+    let result: JobResult = loop {
+        match rx.recv_timeout(Duration::from_millis(250)) {
+            Ok(Event::StepStarted { step, .. }) => out.lines.push(format!("▶ {step}")),
+            Ok(Event::StepCached { step, .. }) => out.lines.push(format!(
+                "▶ {step}: skipped, it passed before with the same inputs"
+            )),
+            Ok(Event::Line { line, .. }) => out.lines.push(line),
+            Ok(Event::JobFinished { result }) => {
+                for s in &result.steps {
+                    if !matches!(s.outcome, StepOutcome::Cached) {
+                        out.lines
+                            .push(format!("■ {}: {}", s.name, step_word(&s.outcome)));
+                    }
+                }
+                if let Some(e) = &result.error {
+                    out.lines.push(format!("(lorx-runner: {e})"));
+                }
+            }
+            Ok(_) => {}
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                break handle
+                    .join()
+                    .map_err(|_| anyhow::anyhow!("the job's thread panicked"))?;
+            }
+        }
+        if stop_now.load(Ordering::Relaxed) {
+            cancel.store(true, Ordering::Relaxed);
+        }
+        if !out.lines.is_empty()
+            && (out.lines.len() >= 200 || out.last_sent.elapsed() >= Duration::from_millis(500))
+        {
+            // A failed send is retried with the next batch rather than lost.
+            if send_lines(&out.lines).is_ok() {
+                out.lines.clear();
+            }
+            out.last_sent = Instant::now();
+        }
+        if last_beat.elapsed() >= beat_every {
+            last_beat = Instant::now();
+            match api.post(&format!("/runner/jobs/{id}/heartbeat"), json!({})) {
+                Ok(res) if res.status().is_success() => {
+                    let body: Value = res.json().unwrap_or(Value::Null);
+                    if body["continue"] == Value::Bool(false) {
+                        println!("  {key}: cancelled on the server, stopping it");
+                        lost = true;
+                        cancel.store(true, Ordering::Relaxed);
+                    }
+                }
+                Ok(res) => eprintln!("  heartbeat refused: {}", refusal(res)),
+                Err(e) => eprintln!("  heartbeat failed: {e:#}"),
+            }
+        }
+    };
+    if !out.lines.is_empty() && !lost {
+        let _ = send_lines(&out.lines);
+    }
+    let word = outcome_word(result.outcome);
+    println!("  {key}: {word} in {:.1}s", result.seconds);
+    drop(cleanup);
+    if lost {
+        return Ok(());
+    }
+    finish(word, serde_json::to_value(&result)?)
+}
+
+/// Removes the job's directory when dropped.
+struct Cleanup(PathBuf);
+
+impl Drop for Cleanup {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn scopeguard(p: PathBuf) -> Cleanup {
+    Cleanup(p)
+}
+
+pub fn run(once: bool) -> Result<()> {
+    let config = load_config()?;
+    let api = Api {
+        http: client()?,
+        config,
+    };
+    // First Ctrl-C: finish the job in hand, take no more. Second: stop now.
+    let presses = Arc::new(AtomicUsize::new(0));
+    let stop_now = Arc::new(AtomicBool::new(false));
+    {
+        let presses = presses.clone();
+        let stop_now = stop_now.clone();
+        let flag = Arc::new(AtomicBool::new(false));
+        signal_hook::flag::register(signal_hook::consts::SIGINT, flag.clone())?;
+        signal_hook::flag::register(signal_hook::consts::SIGTERM, flag.clone())?;
+        std::thread::spawn(move || {
+            loop {
+                if flag.swap(false, Ordering::Relaxed) {
+                    let n = presses.fetch_add(1, Ordering::Relaxed) + 1;
+                    if n == 1 {
+                        eprintln!(
+                            "Finishing the job in hand, then stopping (Ctrl-C again to stop now)."
+                        );
+                    } else {
+                        stop_now.store(true, Ordering::Relaxed);
+                    }
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
+        });
+    }
+    println!(
+        "{} is taking jobs from {} (labels: {}). Ctrl-C to stop.",
+        api.config.name,
+        api.config.host,
+        api.config.labels.join(", ")
+    );
+    let mut backoff = Duration::from_secs(1);
+    loop {
+        if presses.load(Ordering::Relaxed) > 0 {
+            return Ok(());
+        }
+        match api.lease() {
+            Ok(Some(job)) => {
+                backoff = Duration::from_secs(1);
+                if let Err(e) = run_job(&api, &job, &stop_now) {
+                    eprintln!("  job failed to report: {e:#}");
+                }
+                if once || stop_now.load(Ordering::Relaxed) {
+                    return Ok(());
+                }
+            }
+            Ok(None) => {}
+            Err(e) => {
+                let msg = format!("{e:#}");
+                eprintln!("  {msg}");
+                if msg.contains("invalid_runner_credential") {
+                    bail!("this runner was removed on the server: register it again");
+                }
+                std::thread::sleep(backoff);
+                backoff = (backoff * 2).min(Duration::from_secs(60));
+            }
+        }
+    }
+}
+
+/// Which host this runner is registered with, and as what.
+pub fn status() -> Result<()> {
+    let c = load_config()?;
+    println!(
+        "{} ({}) on {}, labels: {}",
+        c.name,
+        c.id,
+        c.host,
+        c.labels.join(", ")
+    );
+    Ok(())
+}

@@ -126,16 +126,31 @@ deploy:
   run: echo deploy
 ";
 
+/// Leases the next job from anna/app for `runner`, as a runner serving her account would, under
+/// a fresh job token.
+async fn lease(
+    store: &lorx_db::Store,
+    runner: &str,
+    labels: &[String],
+    lease_for: chrono::Duration,
+) -> Result<Option<lorx_db::Leased>, lorx_db::Error> {
+    let repo = store.repo_by_slug("anna", "app").await?.expect("anna/app");
+    store
+        .lease_job(runner, labels, &[repo.id], lease_for, &lorx_db::new_id())
+        .await
+}
+
 /// Leases whatever is queued for a runner with `labels`, and finishes it `status`.
 async fn take(f: &Fixture, runner: &str, labels: &[&str], status: JobStatus) -> Option<String> {
     let labels: Vec<String> = labels.iter().map(|l| l.to_string()).collect();
-    let leased = f
-        .server
-        .state
-        .store
-        .lease_job(runner, &labels, chrono::Duration::seconds(60))
-        .await
-        .unwrap()?;
+    let leased = lease(
+        &f.server.state.store,
+        runner,
+        &labels,
+        chrono::Duration::seconds(60),
+    )
+    .await
+    .unwrap()?;
     assert!(
         f.server
             .state
@@ -314,8 +329,7 @@ async fn a_lease_that_runs_out_goes_back_to_the_queue_three_times_then_fails() {
     let store = &f.server.state.store;
     let short = chrono::Duration::milliseconds(-1);
     for attempt in 1..=3 {
-        let leased = store
-            .lease_job(&format!("r{attempt}"), &[], short)
+        let leased = lease(store, &format!("r{attempt}"), &[], short)
             .await
             .unwrap()
             .expect("queued again");
@@ -399,8 +413,7 @@ async fn by_hand_cancel_and_logs() {
 
     // Logs, from a point on.
     let store = &f.server.state.store;
-    let leased = store
-        .lease_job("r1", &[], chrono::Duration::seconds(60))
+    let leased = lease(store, "r1", &[], chrono::Duration::seconds(60))
         .await
         .unwrap()
         .unwrap();
@@ -532,13 +545,11 @@ async fn what_happens_at_once_is_neither_lost_nor_stuck() {
             ))
             .await
             .unwrap();
-        let x = store
-            .lease_job("r1", &[], chrono::Duration::seconds(60))
+        let x = lease(&store, "r1", &[], chrono::Duration::seconds(60))
             .await
             .unwrap()
             .unwrap();
-        let y = store
-            .lease_job("r2", &[], chrono::Duration::seconds(60))
+        let y = lease(&store, "r2", &[], chrono::Duration::seconds(60))
             .await
             .unwrap()
             .unwrap();
@@ -560,8 +571,7 @@ async fn what_happens_at_once_is_neither_lost_nor_stuck() {
             JobStatus::Queued,
             "round {round}: c must be queued"
         );
-        let c = store
-            .lease_job("r1", &[], chrono::Duration::seconds(60))
+        let c = lease(&store, "r1", &[], chrono::Duration::seconds(60))
             .await
             .unwrap()
             .unwrap();
@@ -590,8 +600,7 @@ async fn what_happens_at_once_is_neither_lost_nor_stuck() {
     assert_eq!(numbers.len(), 8, "{numbers:?}");
 
     // Log lines written at once: every one kept, numbered in order.
-    let leased = store
-        .lease_job("r9", &[], chrono::Duration::seconds(60))
+    let leased = lease(&store, "r9", &[], chrono::Duration::seconds(60))
         .await
         .unwrap()
         .unwrap();
@@ -624,8 +633,7 @@ async fn jobs_for_a_missing_label_never_starve_the_rest() {
         .create_run(new_run(&repo, vec![job("plain", 1, &[], &[])]))
         .await
         .unwrap();
-    let leased = store
-        .lease_job("r1", &[], chrono::Duration::seconds(60))
+    let leased = lease(store, "r1", &[], chrono::Duration::seconds(60))
         .await
         .unwrap();
     assert_eq!(leased.map(|l| l.job.key).as_deref(), Some("plain"));

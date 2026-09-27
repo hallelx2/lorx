@@ -340,6 +340,7 @@ pub fn run(opts: RunOptions) -> Result<()> {
         cache: store,
         reuse: !opts.no_cache,
         container: container_tool(),
+        cancel: None,
     };
     let (tx, rx) = mpsc::channel();
     let report = std::thread::scope(|s| {
@@ -413,6 +414,7 @@ fn summary(plan: &Plan, report: &Report, style: Style) {
             JobOutcome::Cached => (style.green("✓"), style.dim("cached")),
             JobOutcome::Failed => (style.red("✗"), style.red("failed")),
             JobOutcome::NotRun => (style.dim("·"), style.dim("not run")),
+            JobOutcome::Cancelled => (style.yellow("■"), style.yellow("cancelled")),
         };
         let cached = j
             .steps

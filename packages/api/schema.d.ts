@@ -1028,6 +1028,40 @@ export interface paths {
         patch: operations["update_rule"];
         trace?: never;
     };
+    "/api/v1/repos/{owner}/{repo}/runners": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The runners that can take this repository's jobs: its own and its owner's account runners. */
+        get: operations["runners_list_for_repo"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/repos/{owner}/{repo}/runners/registration-token": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** A one-time token that registers a runner for this repository only. Needs admin and step-up. */
+        post: operations["runners_repo_registration_token"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/repos/{owner}/{repo}/runs": {
         parameters: {
             query?: never;
@@ -1151,6 +1185,94 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/runner/jobs/{id}/finish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Reports how a job went. 409 when the job is no longer this runner's to finish. */
+        post: operations["runners_finish"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/runner/jobs/{id}/heartbeat": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Keeps the lease on a job. `continue: false` means stop: it was cancelled, or given away. */
+        post: operations["runners_heartbeat"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/runner/jobs/{id}/logs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Adds lines to a job's log, in order. */
+        post: operations["runners_logs"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/runner/lease": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Asks for a job: the oldest queued one it can take (its labels include the job's) from the
+         *     repositories it serves. Waits up to `wait_secs` for one. 204 when there is none.
+         */
+        post: operations["runners_lease"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/runner/register": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Registers a runner: trades a registration token (once, within the hour) for its credential. */
+        post: operations["runners_register"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/user/identities": {
         parameters: {
             query?: never;
@@ -1228,6 +1350,77 @@ export interface paths {
          *     it needs step-up, as adding a key does.
          */
         patch: operations["keys_update"];
+        trace?: never;
+    };
+    "/api/v1/user/runners": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Your runners: your account's, and your repositories'. Newest first. */
+        get: operations["runners_list_mine"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/user/runners/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Removes a runner: its credential stops working at once, and a job it holds goes back in the
+         *     queue for another runner.
+         */
+        delete: operations["runners_remove"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/user/runners/{id}/drain": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Drains a runner (it finishes its job and takes no more), or undrains it. */
+        post: operations["runners_drain"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/user/runners/registration-token": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** A one-time token that registers a runner for every repository you own. Needs step-up. */
+        post: operations["runners_account_registration_token"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/v1/user/security-events": {
@@ -1577,6 +1770,15 @@ export interface components {
             host?: string;
             os?: string;
             version?: string;
+        };
+        CloneAccess: {
+            /**
+             * @description `lorx_jt_…`: read access to this repository's code while the job runs. Send it as
+             *     `Authorization: Bearer`, never in the URL.
+             */
+            token: string;
+            /** @description Fetch the commit from here, over HTTPS. */
+            url: string;
         };
         CloneUrls: {
             /** @description `https://<host>/{owner}/{repo}.git` */
@@ -1964,6 +2166,10 @@ export interface components {
             /** @description The line's text, without its line ending (a carriage return before it is kept). */
             text: string;
         };
+        DrainRequest: {
+            /** @description True: finish the job it holds and take no more. False: take jobs again. */
+            draining: boolean;
+        };
         EditCommentRequest: {
             body: string;
         };
@@ -2012,6 +2218,12 @@ export interface components {
             /** @description The file's blob; absent when it was deleted. */
             sha?: string | null;
         };
+        FinishRequest: {
+            /** @description `passed`, `cached`, `failed` or `cancelled`. */
+            outcome: string;
+            /** @description The steps' outcomes and any error (lorx-actions' `JobResult`), stored as it is. */
+            result: Record<string, never>;
+        };
         HeadSide: {
             /** @description The branch was deleted; the request keeps its last state. */
             deleted: boolean;
@@ -2035,6 +2247,12 @@ export interface components {
              * @example 0.0.1
              */
             version: string;
+        };
+        Heartbeat: {
+            /** @description False: the job was cancelled or given to another runner. Stop it now. */
+            continue: boolean;
+            /** Format: date-time */
+            lease_until?: string | null;
         };
         IdentityList: {
             items: components["schemas"]["IdentityOut"][];
@@ -2157,6 +2375,9 @@ export interface components {
             needs: string[];
             /** Format: date-time */
             queued_at?: string | null;
+            /** @description The name of the runner that took it (its last attempt's), while that runner exists. */
+            ran_on?: string | null;
+            /** @description The `runner:` labels the job asks for. */
             runner?: string | null;
             /** Format: date-time */
             started_at?: string | null;
@@ -2204,6 +2425,47 @@ export interface components {
             sha: string;
             summary: string;
         };
+        LeasedJob: {
+            /**
+             * Format: int32
+             * @description Which attempt this is (a job whose runner stopped answering is tried again).
+             */
+            attempt: number;
+            clone: components["schemas"]["CloneAccess"];
+            /** Format: int64 */
+            heartbeat_every_secs: number;
+            id: string;
+            /** @description The job instance: `test (os=linux)`. */
+            key: string;
+            /** Format: date-time */
+            lease_until: string;
+            run: components["schemas"]["LeasedRun"];
+            /** @description What to run: steps, env, image, timeout (lorx-actions' `JobSpec`). */
+            spec: Record<string, never>;
+        };
+        LeasedRun: {
+            branch?: string | null;
+            commit: string;
+            id: string;
+            /** Format: int64 */
+            number: number;
+            /** @description `owner/name`. */
+            repo: string;
+            trigger: string;
+            workflow: string;
+        };
+        LeaseRequest: {
+            arch: string;
+            /** @description Its labels now (its os and arch are always among them). */
+            labels?: string[];
+            os: string;
+            version: string;
+            /**
+             * Format: int64
+             * @description How long to wait for a job, up to 30 seconds (0: answer at once).
+             */
+            wait_secs?: number;
+        };
         License: {
             /** @description For display: `MIT License`, `Apache License 2.0`, or `Other` when it is not one we know. */
             name: string;
@@ -2232,6 +2494,9 @@ export interface components {
             line: string;
             /** Format: int64 */
             seq: number;
+        };
+        LogLines: {
+            lines: string[];
         };
         /** @description The signed-in account. */
         Me: {
@@ -2441,6 +2706,31 @@ export interface components {
             /** @description `pending`, `applied` or `failed`. */
             status: string;
         };
+        Registered: {
+            /** @description `lorx_rc_…`: the runner's own credential, shown once. Keep it private (0600). */
+            credential: string;
+            id: string;
+            runner: components["schemas"]["RunnerOut"];
+        };
+        RegisterRequest: {
+            arch: string;
+            /** @description Labels it offers, besides its os and arch (added for it). */
+            labels?: string[];
+            /** @description What to call it: the machine's name, say. */
+            name: string;
+            os: string;
+            /** @description The `lorx_rr_…` registration token. */
+            token: string;
+            version: string;
+        };
+        RegistrationToken: {
+            /** @description The command that registers a runner with it. */
+            command: string;
+            /** Format: date-time */
+            expires_at: string;
+            /** @description `lorx_rr_…`: shown once. Give it to `bit runner register` within the hour. */
+            token: string;
+        };
         ReplyRequest: {
             body: string;
         };
@@ -2596,6 +2886,29 @@ export interface components {
              * @description Pass as `before` for the next page.
              */
             next_before?: number | null;
+        };
+        RunnerList: {
+            items: components["schemas"]["RunnerOut"][];
+        };
+        RunnerOut: {
+            arch: string;
+            /** Format: date-time */
+            created_at: string;
+            id: string;
+            /** @description The job it is running. */
+            job_id?: string | null;
+            labels: string[];
+            /** Format: date-time */
+            last_seen_at?: string | null;
+            name: string;
+            os: string;
+            /** @description The repository a repo runner serves. */
+            repo_id?: string | null;
+            /** @description `account`, or `repo` for one repository's runner. */
+            scope: string;
+            /** @description `busy`, `idle`, `draining` or `offline`. */
+            state: string;
+            version: string;
         };
         RunOut: {
             /** @description Who set it off, when anyone did. */
@@ -5652,6 +5965,74 @@ export interface operations {
             };
         };
     };
+    runners_list_for_repo: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                owner: string;
+                repo: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunnerList"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    runners_repo_registration_token: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                owner: string;
+                repo: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RegistrationToken"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     runs_list: {
         parameters: {
             query?: {
@@ -5965,6 +6346,192 @@ export interface operations {
             };
         };
     };
+    runners_finish: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FinishRequest"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description `job_not_held` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    runners_heartbeat: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Heartbeat"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    runners_logs: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LogLines"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    runners_lease: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LeaseRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LeasedJob"];
+                };
+            };
+            /** @description No job for it (or it is draining) */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    runners_register: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RegisterRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Registered"];
+                };
+            };
+            /** @description `invalid_registration_token`: unknown, used or expired */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     identities: {
         parameters: {
             query?: never;
@@ -6216,6 +6783,129 @@ export interface operations {
                 };
             };
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    runners_list_mine: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunnerList"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    runners_remove: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    runners_drain: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DrainRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunnerOut"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    runners_account_registration_token: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RegistrationToken"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description `step_up_required`, or a token rather than a session */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };

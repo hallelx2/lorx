@@ -18,6 +18,7 @@ mod keys;
 pub mod me;
 mod pushes;
 pub(crate) mod repos;
+mod runners;
 mod runs;
 mod step_up;
 mod tokens;
@@ -108,6 +109,17 @@ pub fn api_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(code::blame))
         .routes(routes!(code::stats))
         .routes(routes!(contents::put, contents::delete))
+        .routes(routes!(runners::account_registration_token))
+        .routes(routes!(runners::repo_registration_token))
+        .routes(routes!(runners::list_mine))
+        .routes(routes!(runners::list_for_repo))
+        .routes(routes!(runners::remove))
+        .routes(routes!(runners::drain))
+        .routes(routes!(runners::register))
+        .routes(routes!(runners::lease))
+        .routes(routes!(runners::heartbeat))
+        .routes(routes!(runners::logs))
+        .routes(routes!(runners::finish))
         .routes(routes!(runs::list, runs::create))
         .routes(routes!(runs::get))
         .routes(routes!(runs::cancel))

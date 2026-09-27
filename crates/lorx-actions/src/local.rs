@@ -139,7 +139,11 @@ pub enum StepOutcome {
     TimedOut {
         seconds: f64,
     },
-    /// An earlier step of the job failed.
+    /// Stopped because the job was cancelled while it ran.
+    Cancelled {
+        seconds: f64,
+    },
+    /// An earlier step of the job failed, or the job was cancelled before it.
     NotRun,
 }
 
@@ -160,6 +164,8 @@ pub enum JobOutcome {
     Failed,
     /// A level before it failed.
     NotRun,
+    /// Cancelled while it ran (or before it started).
+    Cancelled,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -236,9 +242,44 @@ pub struct LocalRunner {
     /// remembers them).
     pub reuse: bool,
     pub container: Option<String>,
+    /// Set to stop: the running step's processes are stopped and later steps don't run (a
+    /// runner sets it when its job is cancelled). `None` for runs nobody cancels.
+    pub cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
 }
 
 impl LocalRunner {
+    fn cancelled(&self) -> bool {
+        self.cancel
+            .as_ref()
+            .is_some_and(|c| c.load(std::sync::atomic::Ordering::Relaxed))
+    }
+
+    /// Runs one job as the server planned it (what a runner leases), telling `events` as it
+    /// goes: the same engine, step by step, as [`LocalRunner::run`] uses for a whole plan.
+    /// `workflow` is the workflow it belongs to (for `LORX_WORKFLOW`).
+    pub fn run_spec(
+        &self,
+        spec: &crate::spec::JobSpec,
+        workflow: Option<&str>,
+        events: &mpsc::Sender<Event>,
+    ) -> JobResult {
+        let job = spec.to_job();
+        let inst = Instance {
+            id: spec.id.clone(),
+            job: match workflow {
+                Some(w) => format!("{w}{}{}", crate::workflows::SEP, spec.job),
+                None => spec.job.clone(),
+            },
+            matrix: spec.matrix.clone(),
+            needs: Vec::new(),
+        };
+        let digest = self
+            .cache
+            .as_ref()
+            .map(|_| cache::files_digest(&self.root, None).map_err(|e| e.to_string()));
+        self.run_job(&job, &inst, digest, events, &Flights::default())
+    }
+
     /// Runs `plan` (made from `workflow`), telling `events` as it goes.
     pub fn run(&self, workflow: &Workflow, plan: &Plan, events: &mpsc::Sender<Event>) -> Report {
         let started = Instant::now();
@@ -355,6 +396,7 @@ impl LocalRunner {
         let mut steps = Vec::new();
         let mut broken = false;
         let mut all_cached = true;
+        let mut cancelled = false;
         let mut previous = String::new();
         for step in &job.steps {
             // No key without a cache: nothing is looked up or remembered.
@@ -371,6 +413,10 @@ impl LocalRunner {
                 })
                 .unwrap_or_default();
             previous = key.clone();
+            if !broken && self.cancelled() {
+                broken = true;
+                cancelled = true;
+            }
             if broken {
                 steps.push(StepResult {
                     name: step.name.clone(),
@@ -472,6 +518,9 @@ impl LocalRunner {
                     line: format!("(could not remember that this step passed: {e})"),
                 });
             }
+            if matches!(outcome, StepOutcome::Cancelled { .. }) {
+                cancelled = true;
+            }
             if !matches!(outcome, StepOutcome::Passed { .. }) {
                 broken = true;
             }
@@ -481,7 +530,9 @@ impl LocalRunner {
                 outcome,
             });
         }
-        let outcome = if broken {
+        let outcome = if cancelled {
+            JobOutcome::Cancelled
+        } else if broken {
             JobOutcome::Failed
         } else if all_cached {
             JobOutcome::Cached
@@ -586,7 +637,8 @@ impl LocalRunner {
                 Ok(None) => {}
                 Err(_) => break None,
             }
-            if deadline.is_some_and(|d| Instant::now() >= d) {
+            let cancelled = self.cancelled();
+            if cancelled || deadline.is_some_and(|d| Instant::now() >= d) {
                 if let (Some(_), Some(tool)) = (&job.image, &self.container) {
                     let _ = Command::new(tool)
                         .args(["kill", &container_name])
@@ -599,8 +651,11 @@ impl LocalRunner {
                 for r in readers {
                     let _ = r.join();
                 }
-                return StepOutcome::TimedOut {
-                    seconds: started.elapsed().as_secs_f64(),
+                let seconds = started.elapsed().as_secs_f64();
+                return if cancelled {
+                    StepOutcome::Cancelled { seconds }
+                } else {
+                    StepOutcome::TimedOut { seconds }
                 };
             }
             std::thread::sleep(Duration::from_millis(20));

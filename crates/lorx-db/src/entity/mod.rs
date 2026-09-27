@@ -23,6 +23,8 @@ pub mod repo_scans;
 pub mod repos;
 pub mod run_jobs;
 pub mod run_log_lines;
+pub mod runner_registrations;
+pub mod runners;
 pub mod runs;
 pub mod sessions;
 pub mod ssh_keys;

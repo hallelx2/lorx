@@ -22,6 +22,7 @@ use crate::error::{ErrorBody, ErrorDetail};
         (name = "code", description = "A repository's code: refs, trees, files, history, diffs, compare and blame. `?ref=` takes a branch, tag or commit sha; answers name the commit it resolved to."),
         (name = "events", description = "Live events as Server-Sent Events: what changed in the repositories and change requests a screen shows, as it happens, resumable with `Last-Event-ID`."),
         (name = "change_requests", description = "Change requests: a branch proposed for merging into another, with a revision per push to it, compared against the merge base as `git diff base...head` is."),
+        (name = "runners", description = "Runners: machines that lease CI jobs and run them. People issue one-time registration tokens and manage their runners; runners register, lease, heartbeat, send logs and finish jobs with their own `lorx_rc_` credential."),
     )
 )]
 pub struct ApiDoc;
