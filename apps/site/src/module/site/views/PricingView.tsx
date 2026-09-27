@@ -107,7 +107,7 @@ export function PricingView() {
                   <svg>
                     <use href="#i-check"></use>
                   </svg>
-                  {"The bit command line, with CI on your own machine"}
+                  {"The bit command line, which keeps itself up to date"}
                 </li>
               </ul>
               {"\n        "}
@@ -309,7 +309,7 @@ export function PricingView() {
                   </svg>
                 </button>
                 <p className="a">
-                  {"Soon. Sign up on Free now and you can move to Pro the day it opens, without moving anything."}
+                  {"Soon, together. How many CI minutes each plan gets is published first, then hosted runs open for every plan. Sign up on Free now and your repositories and workflows are ready the day they do; move to Pro whenever you like, without moving anything."}
                 </p>
               </div>
               {"\n        "}

@@ -384,7 +384,7 @@ export function HomeView() {
               {"\n      "}
             </Link>
             {"\n      "}
-            <Link href="/product#review" className="feature reveal" data-od-id="feature-card-review">
+            <Link href="/product#requests" className="feature reveal" data-od-id="feature-card-review">
               {"\n        "}
               <span className="f-ico">
                 <svg>
