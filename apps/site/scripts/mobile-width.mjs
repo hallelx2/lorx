@@ -1,4 +1,4 @@
-// No page is wider than the phone (HAL-1637). A page whose content overflows the viewport makes
+// No page is wider than the phone or tablet (HAL-1637). A page whose content overflows the viewport makes
 // mobile browsers lay it out wider and zoom out, so it fills only part of the screen. At each
 // width, every route must have documentElement.scrollWidth === innerWidth; a failure names the
 // elements that stick out and are not clipped by an ancestor.
@@ -14,7 +14,8 @@ const ROOT = new URL("..", import.meta.url).pathname;
 const PORT = Number(process.env.SITE_PORT ?? 4047);
 const live = process.env.BASE;
 const BASE = live ?? `http://localhost:${PORT}`;
-const WIDTHS = (process.env.WIDTHS ?? "320,360,390,430").split(",").map(Number);
+// Phones, then tablets in portrait and landscape.
+const WIDTHS = (process.env.WIDTHS ?? "320,360,390,430,768,820,1024,1180").split(",").map(Number);
 
 // Signed out: the marketing site and the pages a visitor can reach.
 const PUBLIC = ["/", "/pricing", "/product", "/about", "/company", "/docs", "/register", "/reset-password", "/login", "/explore"];
@@ -109,5 +110,5 @@ try {
 } finally {
   await stop();
 }
-console.log(failures ? `\n${failures} page widths overflow` : "\nEvery page fits the phone.");
+console.log(failures ? `\n${failures} page widths overflow` : "\nEvery page fits the phone and the tablet.");
 process.exit(failures ? 1 : 0);
