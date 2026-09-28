@@ -394,6 +394,8 @@ fn run_job(api: &Api, job: &Value, stop_now: &AtomicBool) -> Result<()> {
         reuse: true,
         container: container_tool(),
         cancel: Some(cancel.clone()),
+        // run_spec names the job `workflow:job` itself.
+        workflow: None,
     };
     let workflow = run["workflow"].as_str().map(str::to_owned);
     let (tx, rx) = mpsc::channel::<Event>();

@@ -28,8 +28,9 @@ pub fn is_cached(store: &Store, key: &str) -> bool {
 
 /// The keys of a job instance's steps, as a run would compute them (`digest`: the job's
 /// [`cache::files_digest`]).
-pub fn step_keys(job: &Job, inst: &Instance, digest: &str) -> Vec<String> {
-    let env = job_env(job, inst);
+/// `workflow` names the workflow when the plan is of one (its jobs are then not `workflow:job`).
+pub fn step_keys(job: &Job, inst: &Instance, digest: &str, workflow: Option<&str>) -> Vec<String> {
+    let env = job_env(job, inst, workflow);
     let mut previous = String::new();
     job.steps
         .iter()
@@ -245,6 +246,9 @@ pub struct LocalRunner {
     /// Set to stop: the running step's processes are stopped and later steps don't run (a
     /// runner sets it when its job is cancelled). `None` for runs nobody cancels.
     pub cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    /// The workflow every job belongs to, when the plan is of one: its jobs are not written
+    /// `workflow:job` then, and steps still get `LORX_WORKFLOW` as on a runner.
+    pub workflow: Option<String>,
 }
 
 impl LocalRunner {
@@ -391,7 +395,7 @@ impl LocalRunner {
                 )),
             );
         }
-        let env = job_env(job, inst);
+        let env = job_env(job, inst, self.workflow.as_deref());
         let deadline = job.timeout_secs.map(|s| started + Duration::from_secs(s));
         let mut steps = Vec::new();
         let mut broken = false;
@@ -709,14 +713,20 @@ fn shell(script: &str) -> Command {
 }
 
 /// The job's environment: what it sets, the matrix as MATRIX_<AXIS>, and the CI markers.
-fn job_env(job: &Job, inst: &Instance) -> BTreeMap<String, String> {
+fn job_env(job: &Job, inst: &Instance, workflow: Option<&str>) -> BTreeMap<String, String> {
     let mut env = BTreeMap::new();
     env.insert("CI".to_owned(), "true".to_owned());
     env.insert("LORX".to_owned(), "true".to_owned());
     env.insert("LORX_JOB".to_owned(), inst.id.clone());
-    // In a plan of several workflows a job is `workflow:job`.
-    if let Some((workflow, _)) = inst.job.split_once(crate::workflows::SEP) {
-        env.insert("LORX_WORKFLOW".to_owned(), workflow.to_owned());
+    // In a plan of several workflows a job is `workflow:job`; in one of a single workflow, the
+    // runner is told which.
+    if let Some(w) = inst
+        .job
+        .split_once(crate::workflows::SEP)
+        .map(|(w, _)| w)
+        .or(workflow)
+    {
+        env.insert("LORX_WORKFLOW".to_owned(), w.to_owned());
     }
     for (axis, value) in &inst.matrix {
         let name: String = axis

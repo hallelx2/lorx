@@ -226,6 +226,7 @@ async fn tick(
     stop_pending(state, pool, gce, memory, &owner.id).await?;
     let usable = |m: &str, job: &WaitingJob| {
         !memory.started.contains_key(m)
+            && !memory.pending_stop.contains(m)
             && memory.backoff.get(m).is_none_or(|(_, until)| *until <= now)
             && machines
                 .get(m)

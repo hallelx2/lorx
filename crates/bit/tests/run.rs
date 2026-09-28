@@ -554,3 +554,18 @@ fn a_file_given_by_name_keeps_its_name_and_its_place() {
         "{err}"
     );
 }
+
+#[test]
+fn a_step_knows_its_workflow_even_when_there_is_only_one() {
+    // As on a runner: LORX_WORKFLOW is set whether or not the repository has other workflows.
+    let r = Repo::new("");
+    r.write(
+        ".lorx/actions/ci.yml",
+        "wf: echo \"wf=$LORX_WORKFLOW job=$LORX_JOB\"\n",
+    );
+    r.git(&["add", "-A"]);
+    r.git(&["commit", "-qm", "one workflow"]);
+    let (code, out, err) = r.bit(&["run", "wf", "--no-cache"]);
+    assert_eq!(code, 0, "{out}{err}");
+    assert!(format!("{out}{err}").contains("wf=ci job=wf"), "{out}{err}");
+}
