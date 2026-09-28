@@ -57,4 +57,18 @@ check(/1 repository has no runs yet/.test(t), "and is not counted among reposito
 t = text(renderToStaticMarkup(<ActionsHomeView repos={[quiet]} query={{ repo: "me/nope" }} now={now} />));
 check(t.includes("No runs for me/nope") && !t.includes("ci #5"), "an unmatched ?repo= shows that it matched nothing, and no runs");
 
+// 4. The sparklines: one bar per day for the last 7, today last and highlighted (HAL-1751).
+// Today (2026-09-28, noon) has 3 runs (2 passed, 1 failed), yesterday none, 2 days ago 1.
+const spark = repo("spark", [run(40, 1), run(39, 2), run(38, 3, "failed"), run(37, 50)]);
+const html = renderToStaticMarkup(<ActionsHomeView repos={[spark]} query={{}} now={now} />);
+const sparks = [...html.matchAll(/<div class="spark"[^>]*>(.*?)<\/div>/g)].map((m) => m[1]);
+check(sparks.length === 4, `each of the four tiles has a sparkline (${sparks.length})`);
+const bars = (i: number) => [...sparks[i].matchAll(/<i([^>]*)>/g)].map((m) => ({ cls: /class="([^"]*)"/.exec(m[1])?.[1] ?? "", value: /data-value="([^"]*)"/.exec(m[1])?.[1] ?? "" }));
+const runsPerDay = bars(0).map((b) => b.value).join(",");
+check(runsPerDay === "0,0,0,0,1,0,3", `runs per day, oldest first, today last (${runsPerDay})`);
+check(bars(0).length === 7 && bars(0)[6].cls.includes("hi"), "seven bars, today's highlighted");
+const passPerDay = bars(3).map((b) => b.value).join(",");
+check(passPerDay === ",,,,100,,67", `pass rate per day, empty where nothing finished (${passPerDay})`);
+check(bars(3)[5].cls.includes("none") && !bars(0)[5].cls.includes("none"), "a day with nothing to measure is an empty slot; a day with 0 runs is a bar");
+
 process.exit(bad ? 1 : 0);

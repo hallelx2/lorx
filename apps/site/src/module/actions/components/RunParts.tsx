@@ -35,6 +35,72 @@ export function StatusTabs({ current, hrefFor }: { current?: StatusFilter; hrefF
   );
 }
 
+const DAY = 86400_000;
+
+/** The last 7 days (UTC), oldest first: each day's start, and a label for its bar. */
+function lastSevenDays(now: number): { start: number; label: string }[] {
+  const today = Math.floor(now / DAY) * DAY;
+  return Array.from({ length: 7 }, (_, i) => {
+    const start = today - (6 - i) * DAY;
+    const label = i === 6 ? "Today" : new Date(start).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
+    return { start, label };
+  });
+}
+
+/** Runs grouped by the day they were created, over the last 7 days. */
+function byDay(runs: Run[], now: number): { label: string; runs: Run[] }[] {
+  return lastSevenDays(now).map(({ start, label }) => ({
+    label,
+    runs: runs.filter((r) => {
+      const t = Date.parse(r.created_at);
+      return t >= start && t < start + DAY;
+    }),
+  }));
+}
+
+type Bar = { label: string; value: number | null; text: string };
+
+/**
+ * The design's sparkline: 7 bars, today's highlighted. A day with no data is an empty slot, a
+ * day whose value is 0 a sliver, so "nothing to measure" never reads as "zero".
+ */
+function Spark({ bars, bad }: { bars: Bar[]; bad?: (v: number) => boolean }) {
+  const max = Math.max(0, ...bars.map((b) => b.value ?? 0));
+  return (
+    <div className="spark" role="img" aria-label={bars.map((b) => `${b.label}: ${b.text}`).join("; ")}>
+      {bars.map((b, i) => {
+        const cls = [i === bars.length - 1 ? "hi" : "", b.value != null && bad?.(b.value) ? "bad" : "", b.value == null ? "none" : ""].filter(Boolean).join(" ");
+        const height = b.value == null ? "100%" : max > 0 ? `${Math.max(6, Math.round((b.value / max) * 100))}%` : "6%";
+        return <i key={b.label} className={cls || undefined} style={{ height }} title={`${b.label}: ${b.text}`} data-value={b.value ?? ""} />;
+      })}
+    </div>
+  );
+}
+
+/** The four series the tiles draw, one bar per day. */
+export function dailySeries(runs: Run[], now: number) {
+  const days = byDay(runs, now);
+  const took = (r: Run) => elapsed(r.started_at, r.finished_at, now);
+  const wait = (r: Run) => elapsed(r.created_at, r.started_at, now);
+  const nums = (xs: (number | null)[]) => xs.filter((x): x is number => x != null);
+  return {
+    runs: days.map(({ label, runs: d }) => ({ label, value: d.length, text: `${d.length} run${d.length === 1 ? "" : "s"}` })),
+    median: days.map(({ label, runs: d }) => {
+      const m = median(nums(d.filter((r) => ["passed", "failed"].includes(r.status)).map(took)));
+      return { label, value: m, text: m == null ? "no finished runs" : duration(m) };
+    }),
+    start: days.map(({ label, runs: d }) => {
+      const m = median(nums(d.filter((r) => r.started_at).map(wait)));
+      return { label, value: m, text: m == null ? "no run started" : duration(m) };
+    }),
+    pass: days.map(({ label, runs: d }) => {
+      const done = d.filter((r) => ["passed", "failed"].includes(r.status));
+      const v = done.length ? Math.round((done.filter((r) => r.status === "passed").length / done.length) * 100) : null;
+      return { label, value: v, text: v == null ? "none finished" : `${v}% of ${done.length}` };
+    }),
+  };
+}
+
 /**
  * Whether one repository's latest runs (as the API returned them, up to 100) were cut off within
  * the last two weeks: then counts over that window are lower bounds.
@@ -190,27 +256,33 @@ export function Stats({ recent, now, capped }: { recent: Run[]; now: number; cap
     trend = `${pct >= 0 ? "+" : ""}${pct}% on last week`;
   } else trend = week.length === recent.length ? "all recent runs" : `of the latest ${recent.length}`;
 
+  const series = dailySeries(recent, now);
+
   return (
     <section className="box kpis" data-od-id="actions-stats">
       <div className="kpi">
         <span>Runs this week</span>
         <b>{weekCount}</b>
         <small>{trend}</small>
+        <Spark bars={series.runs} />
       </div>
       <div className="kpi">
         <span>Median run</span>
         <b>{duration(median(times))}</b>
         <small>{p95 != null ? `p95 ${duration(p95)}` : "no finished runs yet"}</small>
+        <Spark bars={series.median} />
       </div>
       <div className="kpi">
         <span>Median start</span>
         <b>{duration(median(waits))}</b>
         <small>{waits.length ? "from push to a runner" : "no run has started yet"}</small>
+        <Spark bars={series.start} />
       </div>
       <div className="kpi">
         <span>Pass rate</span>
         <b>{passRate == null ? "—" : `${passRate}%`}</b>
         <small>{done.length ? `of ${done.length} finished run${done.length === 1 ? "" : "s"}` : "none finished yet"}</small>
+        <Spark bars={series.pass} bad={(v) => v < 50} />
       </div>
     </section>
   );
