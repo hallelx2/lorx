@@ -142,8 +142,6 @@ impl Set {
         self.workflows.iter().all(|w| w.parsed.is_valid())
     }
 
-    /// Every workflow as one: jobs named `workflow:job` (just `job` when there is only one
-    /// workflow), each workflow's `needs` pointing at its own jobs.
     /// The one workflow's name, when there is exactly one.
     pub fn only_name(&self) -> Option<&str> {
         match self.workflows.as_slice() {
@@ -152,6 +150,8 @@ impl Set {
         }
     }
 
+    /// Every workflow as one: jobs named `workflow:job` (just `job` when there is only one
+    /// workflow), each workflow's `needs` pointing at its own jobs.
     pub fn combined(&self) -> Workflow {
         if let [only] = self.workflows.as_slice() {
             return only.parsed.workflow.clone();
