@@ -40,6 +40,9 @@ const extra = String.raw`
   .seg2 a { height: 30px; padding: 0 12px; border-radius: 999px; font-size: 13px; color: var(--muted); display: inline-flex; align-items: center; gap: 6px; }
   .seg2 a:hover { color: var(--fg); }
   a.job { color: inherit; }
+  /* A day with nothing to measure: a faint dotted baseline, not a bar (a zero is a solid sliver). */
+  .spark i.none { background: transparent; border-bottom: 2px dotted var(--line); border-radius: 0; }
+  .spark i.hi.none { border-bottom-color: var(--muted); }
   .rrow .t .sub a { font-size: inherit; font-weight: inherit; color: inherit; }
   .rrow .t .sub a:hover { color: var(--fg); }
   .no-runs { margin-top: 18px; padding: 0; }
