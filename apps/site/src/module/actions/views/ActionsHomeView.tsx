@@ -13,7 +13,7 @@ import { finished, type Run } from "../format";
 import css from "../styles";
 import { PollWhileActive, RowFilter } from "../client/Live";
 import { RunNow } from "../client/RunActions";
-import { cutOffRecently, RunRow, Stats, StatusTabs, StuckNotice, stuckRuns } from "../components/RunParts";
+import { completeSince, cutOffRecently, RunRow, Stats, StatusTabs, StuckNotice, stuckRuns } from "../components/RunParts";
 
 export type ActionsHomeQuery = { repo?: string; status?: StatusFilter };
 
@@ -140,7 +140,15 @@ export function ActionsHomeView({ repos, query, now }: Props) {
               </div>
             ) : null}
 
-            {allRuns.length ? <Stats recent={allRuns} now={now} capped={scope.some((r) => cutOffRecently(r.runs, now))} /> : null}
+            {allRuns.length ? (
+              <Stats
+                recent={allRuns}
+                now={now}
+                capped={scope.some((r) => cutOffRecently(r.runs, now))}
+                // Complete only from the latest point any repository was cut off at.
+                since={Math.max(-Infinity, ...scope.map((r) => completeSince(r.runs) ?? -Infinity))}
+              />
+            ) : null}
 
             {allRuns.length ? (
               <div className="toolbar">

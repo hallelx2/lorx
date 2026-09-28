@@ -109,6 +109,7 @@ await page.goto(`${SITE}/actions`);
 let text = await mainText();
 check(!text.includes("lorx/lorx") && !text.includes("1,902"), "/actions shows none of the design's sample data");
 check((await page.locator(".kpis .kpi").count()) === 4, "/actions has the four numbers");
+check((await page.locator(".kpis .kpi .spark i").count()) === 28 && (await page.locator(".kpis .kpi .spark i.hi").count()) === 4, "each number has a 7-day sparkline, today highlighted");
 check((await page.locator(".toolbar .seg2 [role=tab]").count()) === 5, "/actions has the status tabs");
 check((await page.locator(".snav a", { hasText: NAME }).count()) === 1, `the sidebar lists ${NAME}`);
 const homeRows = await page.locator("[data-run-row]").count();
