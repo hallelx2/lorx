@@ -488,12 +488,15 @@ fn send_log(api: &Api, id: &str, lines: &mut Vec<String>) {
         }
     }
     while !lines.is_empty() {
+        // Measured as sent: JSON escapes control bytes (up to six times as long), quotes and
+        // backslashes, so the raw length would undercount.
+        let sent = |l: &String| serde_json::to_string(l).map_or(l.len() * 6, |j| j.len()) + 1;
         let (mut n, mut bytes) = (0, 0);
         while n < lines.len()
             && n < LOG_BATCH_LINES
-            && (n == 0 || bytes + lines[n].len() <= LOG_BATCH_BYTES)
+            && (n == 0 || bytes + sent(&lines[n]) <= LOG_BATCH_BYTES)
         {
-            bytes += lines[n].len();
+            bytes += sent(&lines[n]);
             n += 1;
         }
         match api.post(
@@ -503,7 +506,11 @@ fn send_log(api: &Api, id: &str, lines: &mut Vec<String>) {
             Ok(res) if res.status().is_success() => {
                 lines.drain(..n);
             }
-            Ok(res) if res.status().is_client_error() => {
+            // Timeouts and rate limits (often a proxy's) are for trying again.
+            Ok(res)
+                if res.status().is_client_error()
+                    && !matches!(res.status().as_u16(), 408 | 429) =>
+            {
                 let why = refusal(res);
                 eprintln!("  the server refused {n} log lines ({why}); leaving them out");
                 lines.drain(..n);
