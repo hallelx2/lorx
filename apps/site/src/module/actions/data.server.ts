@@ -49,9 +49,13 @@ export async function listRuns(owner: string, repo: string, q: RunsQuery, pageSi
         },
       }),
     );
-    for (const r of data.items) {
+    for (const [i, r] of data.items.entries()) {
       if (keep(r)) runs.push(r);
-      if (runs.length === pageSize) return { runs, nextBefore: r.number };
+      if (runs.length === pageSize) {
+        // Full on this API page's last run: only the API knows whether older runs exist.
+        const last = i === data.items.length - 1;
+        return { runs, nextBefore: last ? (data.next_before ?? null) : r.number };
+      }
     }
     before = data.next_before ?? undefined;
     if (before === undefined) break;

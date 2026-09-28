@@ -27,6 +27,9 @@ export function JobLog({ owner, repo, run, job }: Props) {
   const [q, setQ] = useState("");
   const [open, setOpen] = useState<Record<string, boolean>>({});
   const lastSeq = useRef<number | undefined>(undefined);
+  // Which job the reads belong to: bumped on every switch, so a read still in flight for the
+  // previous job is dropped instead of landing in this one's log.
+  const gen = useRef(0);
   const box = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
   const key = `${run}/${job.id}/${job.attempt}`;
@@ -39,12 +42,15 @@ export function JobLog({ owner, repo, run, job }: Props) {
     setOpen({});
     lastSeq.current = undefined;
     stick.current = true;
+    gen.current++;
   }, [key]);
 
   const jobFinished = !["waiting", "queued", "running"].includes(job.status);
 
   const fetchMore = useCallback(async (): Promise<boolean> => {
-    // Read pages until the log is caught up; true when the job's log is complete.
+    // Read pages until the log is caught up; true when the job's log is complete (or the job
+    // changed while reading, which ends this read).
+    const mine = gen.current;
     for (let i = 0; i < 20; i++) {
       const page = unwrap(
         await api().GET("/api/v1/repos/{owner}/{repo}/runs/{number}/jobs/{job}/log", {
@@ -52,6 +58,7 @@ export function JobLog({ owner, repo, run, job }: Props) {
           params: { path: { owner, repo, number: run, job: job.id }, query: { after: lastSeq.current, limit: 5000 } },
         }),
       );
+      if (mine !== gen.current) return true;
       if (page.lines.length) {
         const last = page.lines[page.lines.length - 1].seq;
         if (lastSeq.current === undefined || last > lastSeq.current) lastSeq.current = last;

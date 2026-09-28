@@ -123,6 +123,15 @@ const rows = await page.locator("[data-run-row]").count();
 check(rows === Math.min(all.length, 30), `the list shows the API's runs (${rows} rows for ${all.length})`);
 for (const r of all.slice(0, 5)) check(text.includes(`${r.workflow} #${r.number}`), `row for ${r.workflow} #${r.number}`);
 check(!text.includes("feat/dag-limit") && !text.includes("Runs this week\n214"), "no sample runs or sample numbers");
+const older = await page.getByRole("link", { name: "Older runs" }).count();
+check(older === (all.length > 30 ? 1 : 0), `"Older runs" shows only when there are more (${all.length} runs)`);
+if (older) {
+  await page.getByRole("link", { name: "Older runs" }).click();
+  await page.waitForURL(/before=/);
+  const rest = await page.locator("[data-run-row]").count();
+  check(rest === Math.min(30, all.length - 30), `the older page has the next ${rest} runs`);
+  await page.goto(base);
+}
 // Runs queued for over two minutes with no runner: the page says so, and what to do.
 const stuck = all.filter((r) => r.status === "queued" && Date.now() - Date.parse(r.created_at) > 120_000);
 check(!stuck.length || /waiting for a runner/.test(text), `the list explains runs stuck in the queue (${stuck.length})`);
@@ -194,6 +203,12 @@ if (RUNNER_TOKEN) {
   await waitFor("log lines of build while it runs", async () => (await page.locator(".log .lline").allInnerTexts()).some((t) => t.includes("Compiling crate-")), 60);
   check(true, "the build log streams while the job runs");
   await shot("run-live");
+  // Switching jobs while build's log is being read must show only the new job's lines.
+  await page.locator(".graph .job[data-job='lint']").click();
+  await waitFor("lint's log", async () => (await page.locator(".log").innerText()).includes("lint passed"), 20);
+  await page.waitForTimeout(3500);
+  check(!(await page.locator(".log").innerText()).includes("Compiling crate-"), "switching jobs mid-read keeps the other job's lines out");
+  await page.goto(`${base}/runs/${ci.number}?job=build`);
   await waitFor("the run to finish", async () => /Failed|Passed/.test(await page.locator(".summary").innerText()), 120);
   text = await mainText();
   check(text.includes("Failed"), "the run finishes Failed (test fails)");
