@@ -20,3 +20,7 @@ export const crsPath = (owner: string, repo: string) => `${repoPath(owner, repo)
 export const repoRulesPath = (owner: string, repo: string) => `${repoPath(owner, repo)}/settings/rules`;
 export const repoRunnersPath = (owner: string, repo: string) => `${repoPath(owner, repo)}/settings/runners`;
 export const crPath = (owner: string, repo: string, n: number | string) => `${repoPath(owner, repo)}/cr/${seg(String(n))}`;
+export const actionsPath = (owner: string, repo: string) => `${repoPath(owner, repo)}/actions`;
+export const runPath = (owner: string, repo: string, n: number | string, job?: string) =>
+  `${actionsPath(owner, repo)}/runs/${seg(String(n))}${job ? `?job=${seg(job)}` : ""}`;
+export const workflowsPath = (owner: string, repo: string) => `${actionsPath(owner, repo)}/workflows`;
