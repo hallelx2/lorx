@@ -1,9 +1,15 @@
 //! Cloud runners that cost only when used (HAL-1707). A pool is a set of stopped cloud machines,
-//! each registered as a runner (named as its machine) that powers itself off after some idle
-//! time (`bit runner run --idle-exit`). Every few seconds this looks for work no runner has
-//! taken: jobs of the pool's owner that have waited past `start_after_secs`. A job starts a
-//! machine only if that machine's runner could lease it (registered, not draining, serving the
-//! job's repository, with the labels it asks for) and no runner that could is already up.
+//! each a runner (named as its machine) that powers itself off after some idle time
+//! (`bit runner run --idle-exit`). Every few seconds this looks for work no runner has taken:
+//! jobs of the pool's owner that have waited past `start_after_secs`. A job starts a machine
+//! only if that machine's runner could lease it (not draining, serving the job's repository,
+//! with the labels it asks for) and no runner that could is already up.
+//!
+//! Machines register themselves (HAL-1714). One with no runner yet could take any of the
+//! owner's jobs whose labels the pool offers; before starting it, this mints a one-time
+//! registration token for the owner and writes it into the machine's metadata, where its boot
+//! script (deploy/gcp/runner/startup.sh) redeems it. Once its runner exists, or the token has
+//! expired, the token is taken back out.
 //!
 //! What keeps it from costing money for nothing:
 //! - a job starts a machine at most once per attempt: if the machine boots and still does not
@@ -25,7 +31,12 @@ use chrono::{DateTime, Utc};
 use lorx_db::{Runner, RunnerScope, WaitingJob};
 use serde::{Deserialize, Serialize};
 
+use lorx_core::Actor;
+use lorx_db::NewAuditEvent;
+
 use crate::{
+    api::runners::REGISTRATION_TTL,
+    auth::tokens::{SecretKind, new_secret, sha256_hex},
     config::{GcePoolConfig, RunnerPoolConfig},
     state::AppState,
 };
@@ -50,6 +61,10 @@ struct Memory {
     /// Machines to stop, kept until they are: a failed stop is tried again next time.
     #[serde(default)]
     pending_stop: HashSet<String>,
+    /// Machines given a registration token in their metadata (HAL-1714), and when: the token is
+    /// taken back out once the machine's runner has registered, or once it has expired.
+    #[serde(default)]
+    seeded: HashMap<String, DateTime<Utc>>,
 }
 
 /// A job that started a machine: the same job, queued the same way, starts no other.
@@ -157,6 +172,12 @@ fn can_take(runner: &Runner, job: &WaitingJob) -> bool {
     serves && !runner.draining && job.labels.iter().all(|l| runner.labels.contains(l))
 }
 
+/// Whether a pool machine with no runner yet could take `job` once it registers: it registers
+/// for the pool's owner (every repository of theirs) with the pool's labels.
+fn offers(pool: &RunnerPoolConfig, job: &WaitingJob) -> bool {
+    job.labels.iter().all(|l| pool.labels.contains(l))
+}
+
 fn online(runner: &Runner) -> bool {
     runner.last_seen_at.is_some_and(|t| Utc::now() - t < ONLINE)
 }
@@ -179,6 +200,7 @@ async fn tick(
         .retain(|_, (_, until)| now - *until < BACKOFF_MAX);
     // The owner's runners: the pool's machines' (by name), and any other that could take a job.
     let runners = state.store.runners_of_owner(&owner.id).await?;
+    unseed(pool, gce, memory, &runners, now).await;
 
     let machines: HashMap<&str, &Runner> = pool
         .gce
@@ -228,9 +250,11 @@ async fn tick(
         !memory.started.contains_key(m)
             && !memory.pending_stop.contains(m)
             && memory.backoff.get(m).is_none_or(|(_, until)| *until <= now)
-            && machines
-                .get(m)
-                .is_some_and(|r| can_take(r, job) && !online(r))
+            && match machines.get(m) {
+                Some(r) => can_take(r, job) && !online(r),
+                // No runner yet: started, it registers itself (HAL-1714).
+                None => offers(pool, job),
+            }
     };
     // Each waiting job that needs a machine, with the stopped machines that could serve it.
     let mut want: Vec<(WaitingJob, Vec<String>)> = Vec::new();
@@ -271,25 +295,35 @@ async fn tick(
                 continue;
             }
             match gce.status(&machine).await {
-                Ok(s) if s == "TERMINATED" => match gce.start(&machine).await {
-                    Ok(()) => {
-                        tracing::info!(pool = %pool.name, %machine, job = %job.id, "started a runner machine for a waiting job");
-                        memory.started.insert(machine.clone(), Utc::now());
-                        memory.served.insert(
-                            job.id.clone(),
-                            Served {
-                                attempt: job.attempt,
-                                queued_at: job.queued_at,
-                                machine,
-                                at: Utc::now(),
-                            },
-                        );
-                        break;
+                Ok(s) if s == "TERMINATED" => {
+                    // A machine with no runner gets a registration token first, which its boot
+                    // script redeems: nobody registers Lorx's own machines by hand (HAL-1714).
+                    if !machines.contains_key(machine.as_str())
+                        && let Err(e) = seed(state, pool, gce, memory, &owner.id, &machine).await
+                    {
+                        tracing::warn!(pool = %pool.name, %machine, error = %format!("{e:#}"), "giving a runner machine its registration token failed");
+                        continue;
                     }
-                    Err(e) => {
-                        tracing::warn!(pool = %pool.name, %machine, error = %format!("{e:#}"), "starting a runner machine failed");
+                    match gce.start(&machine).await {
+                        Ok(()) => {
+                            tracing::info!(pool = %pool.name, %machine, job = %job.id, "started a runner machine for a waiting job");
+                            memory.started.insert(machine.clone(), Utc::now());
+                            memory.served.insert(
+                                job.id.clone(),
+                                Served {
+                                    attempt: job.attempt,
+                                    queued_at: job.queued_at,
+                                    machine,
+                                    at: Utc::now(),
+                                },
+                            );
+                            break;
+                        }
+                        Err(e) => {
+                            tracing::warn!(pool = %pool.name, %machine, error = %format!("{e:#}"), "starting a runner machine failed");
+                        }
                     }
-                },
+                }
                 // Running, or on its way up or down: not one to start now.
                 Ok(_) => {}
                 Err(e) => {
@@ -299,6 +333,92 @@ async fn tick(
         }
     }
     Ok(())
+}
+
+/// The instance metadata a machine's boot script reads to register itself (deploy/gcp/runner/
+/// startup.sh): a one-time `lorx_rr_` token, the host to register with, and the labels to offer.
+pub const META_TOKEN: &str = "lorx-registration-token";
+pub const META_HOST: &str = "lorx-host";
+pub const META_LABELS: &str = "lorx-runner-labels";
+
+/// Gives a machine with no runner what it needs to register itself when it boots: a one-time
+/// registration token for the pool's owner (every repository of theirs, as the account's
+/// Settings → Runners would issue), written into the instance's metadata. It is the server's
+/// own act, so no step-up; it is audited as the system.
+async fn seed(
+    state: &AppState,
+    pool: &RunnerPoolConfig,
+    gce: &mut Gce,
+    memory: &mut Memory,
+    owner_id: &str,
+    machine: &str,
+) -> Result<()> {
+    let token = new_secret(SecretKind::RunnerRegistration);
+    let scope = RunnerScope::Account {
+        owner_id: owner_id.to_owned(),
+    };
+    state
+        .store
+        .create_runner_registration(
+            &scope,
+            owner_id,
+            &sha256_hex(&token),
+            Utc::now() + REGISTRATION_TTL,
+        )
+        .await?;
+    if let Err(e) = state
+        .store
+        .record_audit(NewAuditEvent {
+            actor: Actor::System,
+            action: "runner.registration_token",
+            subject_user_id: Some(owner_id),
+            ip: None,
+            user_agent: None,
+            request_id: "runner-pool",
+            details: serde_json::json!({ "pool": pool.name, "machine": machine }),
+        })
+        .await
+    {
+        tracing::error!(error = ?e, %machine, "could not record an audit event for a pool machine's registration token");
+    }
+    gce.set_metadata(
+        machine,
+        &[
+            (META_TOKEN, Some(token)),
+            (META_HOST, Some(state.config.public_base())),
+            (META_LABELS, Some(pool.labels.join(","))),
+        ],
+    )
+    .await?;
+    memory.seeded.insert(machine.to_owned(), Utc::now());
+    tracing::info!(pool = %pool.name, %machine, "gave a runner machine a registration token for its first boot");
+    Ok(())
+}
+
+/// Takes a registration token back out of a machine's metadata once its runner has registered
+/// (the token is spent) or the token has expired. A failure is tried again next time.
+async fn unseed(
+    pool: &RunnerPoolConfig,
+    gce: &mut Gce,
+    memory: &mut Memory,
+    runners: &[Runner],
+    now: DateTime<Utc>,
+) {
+    for (machine, at) in memory.seeded.clone() {
+        let registered = runners.iter().any(|r| r.name == machine);
+        if !registered && now - at < REGISTRATION_TTL {
+            continue;
+        }
+        match gce.set_metadata(&machine, &[(META_TOKEN, None)]).await {
+            Ok(()) => {
+                memory.seeded.remove(&machine);
+                tracing::info!(pool = %pool.name, %machine, registered, "took a runner machine's registration token out of its metadata");
+            }
+            Err(e) => {
+                tracing::warn!(pool = %pool.name, %machine, error = %format!("{e:#}"), "removing a runner machine's registration token failed: trying again");
+            }
+        }
+    }
 }
 
 /// Stops the machines marked to be stopped, unless their runner turned out to be working after
@@ -438,6 +558,64 @@ impl Gce {
             .with_context(|| format!("stopping {name}"))?;
         if !res.status().is_success() {
             bail!("stopping {name}: {}", res.status());
+        }
+        Ok(())
+    }
+
+    /// Sets (`Some`) or removes (`None`) metadata keys on a machine, keeping every other key (its
+    /// startup script among them). Compute Engine takes the whole set with the fingerprint it
+    /// was read at, so a concurrent change fails rather than being lost.
+    async fn set_metadata(&mut self, name: &str, changes: &[(&str, Option<String>)]) -> Result<()> {
+        #[derive(Deserialize, Serialize, Clone)]
+        struct Item {
+            key: String,
+            value: String,
+        }
+        #[derive(Deserialize)]
+        struct Metadata {
+            fingerprint: String,
+            #[serde(default)]
+            items: Vec<Item>,
+        }
+        #[derive(Deserialize)]
+        struct Instance {
+            metadata: Metadata,
+        }
+        let token = self.token().await?;
+        let res = self
+            .http
+            .get(self.instance_url(name))
+            .bearer_auth(&token)
+            .send()
+            .await
+            .with_context(|| format!("reading {name}'s metadata"))?;
+        if !res.status().is_success() {
+            bail!("reading {name}'s metadata: {}", res.status());
+        }
+        let meta = res.json::<Instance>().await?.metadata;
+        let mut items: Vec<Item> = meta
+            .items
+            .into_iter()
+            .filter(|i| !changes.iter().any(|(k, _)| *k == i.key))
+            .collect();
+        for (key, value) in changes {
+            if let Some(value) = value {
+                items.push(Item {
+                    key: (*key).to_owned(),
+                    value: value.clone(),
+                });
+            }
+        }
+        let res = self
+            .http
+            .post(format!("{}/setMetadata", self.instance_url(name)))
+            .bearer_auth(token)
+            .json(&serde_json::json!({ "fingerprint": meta.fingerprint, "items": items }))
+            .send()
+            .await
+            .with_context(|| format!("setting {name}'s metadata"))?;
+        if !res.status().is_success() {
+            bail!("setting {name}'s metadata: {}", res.status());
         }
         Ok(())
     }

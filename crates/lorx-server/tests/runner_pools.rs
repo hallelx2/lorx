@@ -17,13 +17,19 @@ use lorx_server::config::{GcePoolConfig, RunnerPoolConfig};
 use lorx_testkit::{Git, TestServer, WebClient, require_git};
 use serde_json::{Value, json};
 
-/// Compute Engine as far as a pool uses it: machine states, and the starts asked for.
+/// Compute Engine as far as a pool uses it: machine states and metadata, and the starts asked
+/// for. Metadata carries a fingerprint that every write must quote, as the real API's does.
 #[derive(Clone, Default)]
 struct Cloud {
     status: Arc<Mutex<BTreeMap<String, String>>>,
     starts: Arc<Mutex<Vec<String>>>,
     stops: Arc<Mutex<Vec<String>>>,
+    /// Each machine's metadata items and fingerprint (a counter).
+    metadata: Arc<Mutex<BTreeMap<String, Metadata>>>,
 }
+
+/// A machine's metadata: its fingerprint (a counter) and its items.
+type Metadata = (u64, BTreeMap<String, String>);
 
 impl Cloud {
     async fn serve(machines: &[&str]) -> (Cloud, String) {
@@ -34,6 +40,14 @@ impl Cloud {
                 .lock()
                 .unwrap()
                 .insert((*m).to_owned(), "TERMINATED".into());
+            // Every machine has its startup script, which a metadata write must keep.
+            cloud.metadata.lock().unwrap().insert(
+                (*m).to_owned(),
+                (
+                    1,
+                    BTreeMap::from([("startup-script".to_owned(), "#!/bin/bash".to_owned())]),
+                ),
+            );
         }
         let app = Router::new()
             .route(
@@ -45,10 +59,40 @@ impl Cloud {
                 get(
                     |State(c): State<Cloud>, Path(name): Path<String>| async move {
                         let s = c.status.lock().unwrap().get(&name).cloned();
-                        match s {
-                            Some(s) => Ok(Json(json!({ "status": s }))),
-                            None => Err(axum::http::StatusCode::NOT_FOUND),
+                        let meta = c.metadata.lock().unwrap().get(&name).cloned();
+                        match (s, meta) {
+                            (Some(s), Some((fp, items))) => Ok(Json(json!({
+                                "status": s,
+                                "metadata": {
+                                    "fingerprint": fp.to_string(),
+                                    "items": items.iter().map(|(k, v)| json!({ "key": k, "value": v })).collect::<Vec<_>>(),
+                                },
+                            }))),
+                            _ => Err(axum::http::StatusCode::NOT_FOUND),
                         }
+                    },
+                ),
+            )
+            .route(
+                "/compute/projects/p/zones/z/instances/{name}/setMetadata",
+                post(
+                    |State(c): State<Cloud>, Path(name): Path<String>, Json(body): Json<Value>| async move {
+                        let mut all = c.metadata.lock().unwrap();
+                        let Some((fp, items)) = all.get_mut(&name) else {
+                            return Err(axum::http::StatusCode::NOT_FOUND);
+                        };
+                        // A write from a stale read is refused, as Compute Engine does.
+                        if body["fingerprint"].as_str() != Some(fp.to_string().as_str()) {
+                            return Err(axum::http::StatusCode::PRECONDITION_FAILED);
+                        }
+                        *items = body["items"]
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .map(|i| (i["key"].as_str().unwrap().to_owned(), i["value"].as_str().unwrap().to_owned()))
+                            .collect();
+                        *fp += 1;
+                        Ok(Json(json!({ "status": "DONE" })))
                     },
                 ),
             )
@@ -91,6 +135,17 @@ impl Cloud {
 
     fn stops(&self) -> Vec<String> {
         self.stops.lock().unwrap().clone()
+    }
+
+    /// A machine's metadata value for `key`.
+    fn meta(&self, machine: &str, key: &str) -> Option<String> {
+        self.metadata
+            .lock()
+            .unwrap()
+            .get(machine)?
+            .1
+            .get(key)
+            .cloned()
     }
 
     /// As when the machine powers itself off.
@@ -266,11 +321,12 @@ async fn a_waiting_job_starts_one_machine_not_all() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn nothing_starts_for_jobs_no_machine_s_runner_could_take() {
     require_git();
-    let machines = ["lorx-runner-a", "lorx-runner-b", "lorx-runner-c"];
+    // (A machine never registered does start: it registers itself. See the HAL-1714 tests.)
+    let machines = ["lorx-runner-a", "lorx-runner-b"];
     let (cloud, base) = Cloud::serve(&machines).await;
     let server = server_with(pool(&base, "anna", &machines)).await;
     let anna = server.sign_up("anna").await;
-    // a serves another repository only; b is draining; c was never registered.
+    // a serves another repository only; b is draining.
     let res = anna
         .post(
             "/api/v1/repos",
@@ -507,4 +563,145 @@ async fn a_later_boot_is_judged_on_its_own_work_not_an_earlier_one() {
     }
     assert_eq!(cloud.starts(), ["lorx-runner-a", "lorx-runner-a"]);
     assert_eq!(cloud.stops(), ["lorx-runner-a"]);
+}
+
+// HAL-1714: Lorx's own machines register themselves. A machine with no runner is given a
+// one-time registration token in its metadata before it is started; its boot script redeems it;
+// once its runner exists the token is taken back out.
+
+/// Registers a runner as a machine's boot script would, with the token from its metadata.
+async fn register_from_metadata(server: &TestServer, cloud: &Cloud, machine: &str) -> Value {
+    let token = cloud
+        .meta(machine, "lorx-registration-token")
+        .expect("a registration token in the metadata");
+    let labels: Vec<String> = cloud
+        .meta(machine, "lorx-runner-labels")
+        .unwrap_or_default()
+        .split(',')
+        .filter(|l| !l.is_empty())
+        .map(str::to_owned)
+        .collect();
+    let res = reqwest::Client::new()
+        .post(format!("{}/api/v1/runner/register", server.base_url()))
+        .json(&json!({ "token": token, "name": machine, "labels": labels, "os": "linux", "arch": "x64", "version": "t" }))
+        .send()
+        .await
+        .unwrap();
+    assert!(
+        res.status().is_success(),
+        "register answered {}",
+        res.status()
+    );
+    let body: Value = res.json().await.unwrap();
+    CREDENTIALS.lock().unwrap().insert(
+        format!("{}/{machine}", server.base_url()),
+        body["credential"].as_str().unwrap().to_owned(),
+    );
+    body
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_machine_with_no_runner_is_started_with_a_token_to_register_itself() {
+    require_git();
+    let (cloud, base) = Cloud::serve(&["lorx-runner-new"]).await;
+    let mut config = pool(&base, "anna", &["lorx-runner-new"]);
+    config.boot_secs = 600;
+    let server = server_with(config).await;
+    let anna = server.sign_up("anna").await;
+    push_workflow(&server, &anna, "anna", "check: echo hi\n").await;
+    wait_for_start(&cloud).await;
+    assert_eq!(
+        cloud.starts(),
+        ["lorx-runner-new"],
+        "the unregistered machine starts for the waiting job"
+    );
+
+    // Before it started, it was given what its boot script needs; its startup script is kept.
+    let token = cloud
+        .meta("lorx-runner-new", "lorx-registration-token")
+        .unwrap();
+    assert!(
+        token.starts_with("lorx_rr_"),
+        "a registration token, not {token:?}"
+    );
+    assert_eq!(
+        cloud.meta("lorx-runner-new", "lorx-host").as_deref(),
+        Some(server.base_url().trim_end_matches('/'))
+    );
+    assert_eq!(
+        cloud
+            .meta("lorx-runner-new", "lorx-runner-labels")
+            .as_deref(),
+        Some("linux,x64")
+    );
+    assert_eq!(
+        cloud.meta("lorx-runner-new", "startup-script").as_deref(),
+        Some("#!/bin/bash")
+    );
+
+    // The token registers a runner for anna's account, named as the machine...
+    let runner = register_from_metadata(&server, &cloud, "lorx-runner-new").await;
+    assert_eq!(runner["runner"]["name"], "lorx-runner-new");
+    // ...which takes anna's waiting job.
+    let lease = lease_as(&server, "lorx-runner-new").await;
+    assert_eq!(
+        (lease["key"].as_str(), lease["run"]["repo"].as_str()),
+        (Some("check"), Some("anna/app")),
+        "the self-registered runner leases anna's job: {lease}"
+    );
+
+    // Spent, the token is taken back out of the metadata (the startup script stays).
+    for _ in 0..30 {
+        if cloud
+            .meta("lorx-runner-new", "lorx-registration-token")
+            .is_none()
+        {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+    assert_eq!(
+        cloud.meta("lorx-runner-new", "lorx-registration-token"),
+        None,
+        "the spent token is removed"
+    );
+    assert_eq!(
+        cloud.meta("lorx-runner-new", "startup-script").as_deref(),
+        Some("#!/bin/bash")
+    );
+
+    // The token was one-time: registering again with it is refused.
+    let again = reqwest::Client::new()
+        .post(format!("{}/api/v1/runner/register", server.base_url()))
+        .json(&json!({ "token": token, "name": "someone-else", "labels": [], "os": "linux", "arch": "x64", "version": "t" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(again.status(), 401);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_unregistered_machine_starts_only_for_its_owner_s_jobs_its_labels_cover() {
+    require_git();
+    let (cloud, base) = Cloud::serve(&["lorx-runner-new"]).await;
+    let server = server_with(pool(&base, "anna", &["lorx-runner-new"])).await;
+    let anna = server.sign_up("anna").await;
+    // A job asking for a label the pool does not offer (the pool offers linux and x64).
+    push_workflow(
+        &server,
+        &anna,
+        "anna",
+        "train:\n  run: echo hi\n  runner: gpu\n",
+    )
+    .await;
+    // bob's job could run anywhere, but the machine is anna's.
+    let bob = server.sign_up("bob").await;
+    push_workflow(&server, &bob, "bob", "check: echo hi\n").await;
+    tokio::time::sleep(Duration::from_secs(12)).await;
+    assert!(cloud.starts().is_empty(), "started {:?}", cloud.starts());
+    assert_eq!(
+        cloud.meta("lorx-runner-new", "lorx-registration-token"),
+        None,
+        "and no token was minted for it"
+    );
 }

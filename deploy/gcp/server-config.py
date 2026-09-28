@@ -64,6 +64,9 @@ config["runner_pools"] = [
         "owner": "hallelx2",
         "labels": ["linux", "x64"],
         "start_after_secs": 20,
+        # A first boot installs the toolchain and registers the machine (HAL-1714, HAL-1736): a
+        # boot that has not taken a job within 10 minutes is judged to have failed.
+        "boot_secs": 600,
         "gce": {
             "project": "hallelx2",
             "zone": "europe-west1-b",
