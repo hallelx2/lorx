@@ -33,7 +33,7 @@ An error has a status code and a body like this:
 
 ## Paging
 
-Lists answer a page at a time. Most say `next_cursor`: pass it back as `?cursor=` for the next page, and stop when it is `null`. Lists newest first by number (runs, and an account's activity) say `next_before` instead: pass it back as `?before=`. Each list's parameters are in the OpenAPI document.
+Lists answer a page at a time. Most say `next_cursor`: pass it back as `?cursor=` for the next page, and stop when it is `null`. Runs (newest first by number) and an account's activity (newest first by time) say `next_before` instead: pass it back as `?before=`. Each list's parameters are in the OpenAPI document.
 
 ## A few calls to start with
 
