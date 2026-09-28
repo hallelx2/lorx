@@ -36,6 +36,10 @@ enum Cmd {
         /// Run one job, then stop (waits for it).
         #[arg(long)]
         once: bool,
+        /// Stop after this long with no job (90s, 15m, 2h): for a cloud machine that powers off
+        /// when idle, so it costs nothing until Lorx starts it again.
+        #[arg(long, value_parser = lorx_runner::parse_duration)]
+        idle_exit: Option<std::time::Duration>,
     },
     /// Show which host this runner is registered with.
     Status,
@@ -49,7 +53,7 @@ fn main() -> Result<()> {
             name,
             labels,
         } => lorx_runner::register(&host, &token, name, labels),
-        Cmd::Run { once } => lorx_runner::run(once),
+        Cmd::Run { once, idle_exit } => lorx_runner::run(once, idle_exit),
         Cmd::Status => lorx_runner::status(),
     }
 }

@@ -226,7 +226,8 @@ impl Api {
     }
 
     /// A job, or `None` when there was none within the wait.
-    fn lease(&self) -> Result<Option<Value>> {
+    /// Waits up to `wait` (at most 30 s, the server's limit) for a job.
+    fn lease(&self, wait: Duration) -> Result<Option<Value>> {
         let res = self
             .http
             .post(format!("{}/api/v1/runner/lease", self.config.host))
@@ -237,7 +238,7 @@ impl Api {
                 "os": os(),
                 "arch": arch(),
                 "version": identity().version,
-                "wait_secs": 30,
+                "wait_secs": wait.as_secs().clamp(1, 30),
             }))
             .send()
             .with_context(|| format!("could not reach {}", self.config.host))?;
@@ -548,7 +549,10 @@ fn scopeguard(p: PathBuf) -> Cleanup {
     Cleanup(p)
 }
 
-pub fn run(once: bool) -> Result<()> {
+/// Takes jobs until Ctrl-C, or (`once`) after one job, or (`idle_exit`) once that long has
+/// passed with no job: a cloud runner's service then powers the machine off, so it costs nothing
+/// until Lorx starts it again.
+pub fn run(once: bool, idle_exit: Option<Duration>) -> Result<()> {
     let config = load_config()?;
     let api = Api {
         http: client()?,
@@ -585,12 +589,36 @@ pub fn run(once: bool) -> Result<()> {
         api.config.host,
         api.config.labels.join(", ")
     );
+    if let Some(d) = idle_exit {
+        println!("It stops after {} with no job.", say_duration(d));
+    }
+    // A mark from an earlier idle stop is not about this run.
+    let _ = std::fs::remove_file(data_dir()?.join("idle-exited"));
     let mut backoff = Duration::from_secs(1);
+    let mut idle_since = Instant::now();
     loop {
         if presses.load(Ordering::Relaxed) > 0 {
             return Ok(());
         }
-        match api.lease() {
+        if let Some(d) = idle_exit
+            && idle_since.elapsed() >= d
+        {
+            println!("No job for {}: stopping.", say_duration(d));
+            // Tells what runs this (a cloud machine's service) that it stopped for want of
+            // work, so the machine can power off; any other stop leaves no mark.
+            let mark = data_dir()?.join("idle-exited");
+            if let Some(dir) = mark.parent() {
+                std::fs::create_dir_all(dir)?;
+            }
+            std::fs::write(&mark, format!("{}\n", chrono_free_now()))?;
+            return Ok(());
+        }
+        // Never wait past the idle deadline.
+        let wait = idle_exit.map_or(Duration::from_secs(30), |d| {
+            d.saturating_sub(idle_since.elapsed())
+                .max(Duration::from_secs(1))
+        });
+        match api.lease(wait) {
             Ok(Some(job)) => {
                 backoff = Duration::from_secs(1);
                 if let Err(e) = run_job(&api, &job, &stop_now) {
@@ -599,6 +627,7 @@ pub fn run(once: bool) -> Result<()> {
                 if once || stop_now.load(Ordering::Relaxed) {
                     return Ok(());
                 }
+                idle_since = Instant::now();
             }
             Ok(None) => {}
             Err(e) => {
@@ -612,6 +641,41 @@ pub fn run(once: bool) -> Result<()> {
             }
         }
     }
+}
+
+/// Seconds since the Unix epoch, for the idle mark.
+fn chrono_free_now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
+fn say_duration(d: Duration) -> String {
+    let s = d.as_secs();
+    match s {
+        s if s % 3600 == 0 && s > 0 => format!("{}h", s / 3600),
+        s if s % 60 == 0 && s > 0 => format!("{}m", s / 60),
+        s => format!("{s}s"),
+    }
+}
+
+/// Reads `90s`, `15m`, `2h` (or plain seconds).
+pub fn parse_duration(text: &str) -> Result<Duration, String> {
+    let t = text.trim();
+    let (n, unit) = t.split_at(t.find(|c: char| !c.is_ascii_digit()).unwrap_or(t.len()));
+    let n: u64 = n
+        .parse()
+        .map_err(|_| format!("{text:?}: expected a number with s, m or h, like 15m"))?;
+    let secs = match unit {
+        "" | "s" => n,
+        "m" => n * 60,
+        "h" => n * 3600,
+        _ => return Err(format!("{text:?}: expected s, m or h, like 15m")),
+    };
+    if secs == 0 {
+        return Err("it must be more than zero".into());
+    }
+    Ok(Duration::from_secs(secs))
 }
 
 /// Which host this runner is registered with, and as what.

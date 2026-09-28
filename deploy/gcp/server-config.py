@@ -56,6 +56,22 @@ config["mail"] = {
 if "github" in laptop:
     config["github"] = laptop["github"]
 
+# Cloud runner machines the server starts when hallelx2's jobs wait (HAL-1707): each stops itself
+# after 15 idle minutes, so it costs only its disk until then. Made with deploy/gcp/runner/create.sh.
+config["runner_pools"] = [
+    {
+        "name": "hallelx2-cloud",
+        "owner": "hallelx2",
+        "labels": ["linux", "x64"],
+        "start_after_secs": 20,
+        "gce": {
+            "project": "hallelx2",
+            "zone": "europe-west1-b",
+            "instances": ["lorx-runner-1"],
+        },
+    }
+]
+
 
 def value(v):
     if isinstance(v, bool):
@@ -69,12 +85,23 @@ def value(v):
     raise TypeError(f"cannot write {type(v).__name__}")
 
 
+def tables(v):
+    return isinstance(v, list) and v and all(isinstance(x, dict) for x in v)
+
+
 def emit(table, prefix=""):
-    lines = [f"{k} = {value(v)}" for k, v in table.items() if not isinstance(v, dict)]
+    lines = [
+        f"{k} = {value(v)}"
+        for k, v in table.items()
+        if not isinstance(v, dict) and not tables(v)
+    ]
     for k, v in table.items():
+        name = f"{prefix}.{k}" if prefix else k
         if isinstance(v, dict):
-            name = f"{prefix}.{k}" if prefix else k
             lines += ["", f"[{name}]"] + emit(v, name)
+        elif tables(v):
+            for item in v:
+                lines += ["", f"[[{name}]]"] + emit(item, name)
     return lines
 
 

@@ -256,6 +256,40 @@ impl Store {
         }
     }
 
+    /// The labels of jobs in `owner_id`'s live repositories that have been queued since before
+    /// `queued_before` and are still waiting: work no online runner has taken. The oldest
+    /// first, at most `limit`.
+    pub async fn waiting_job_labels(
+        &self,
+        owner_id: &str,
+        queued_before: DateTime<Utc>,
+        limit: u64,
+    ) -> Result<Vec<Vec<String>>, Error> {
+        use sea_orm::{QuerySelect, sea_query::Query};
+        let live = Query::select()
+            .column(repos::Column::Id)
+            .from(repos::Entity)
+            .and_where(repos::Column::OwnerId.eq(owner_id))
+            .and_where(repos::Column::DeletedAt.is_null())
+            .to_owned();
+        let runs_of = Query::select()
+            .column(crate::entity::runs::Column::Id)
+            .from(crate::entity::runs::Entity)
+            .and_where(crate::entity::runs::Column::RepoId.in_subquery(live))
+            .to_owned();
+        Ok(run_jobs::Entity::find()
+            .filter(run_jobs::Column::Status.eq(JobStatus::Queued.as_str()))
+            .filter(run_jobs::Column::QueuedAt.lt(queued_before))
+            .filter(run_jobs::Column::RunId.in_subquery(runs_of))
+            .order_by_asc(run_jobs::Column::QueuedAt)
+            .limit(limit)
+            .all(&self.db)
+            .await?
+            .into_iter()
+            .map(|j| serde_json::from_str(&j.labels).unwrap_or_default())
+            .collect())
+    }
+
     /// Records that the runner checked in, and what it says it is now.
     pub async fn touch_runner(
         &self,

@@ -61,6 +61,53 @@ pub struct Config {
     pub live: LiveConfig,
     /// Sign in with GitHub. Absent: the option is not offered.
     pub github: Option<GitHubConfig>,
+    /// Cloud machines Lorx starts when jobs wait (HAL-1707). Each stops itself when idle, so
+    /// it costs nothing between runs.
+    pub runner_pools: Vec<RunnerPoolConfig>,
+}
+
+/// A set of stopped cloud machines, each registered as a runner, that Lorx starts when an
+/// owner's jobs wait with no runner to take them.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RunnerPoolConfig {
+    /// For logs.
+    pub name: String,
+    /// The account whose repositories' waiting jobs start these machines.
+    pub owner: String,
+    /// The labels its runners offer: a job starts a machine only if it could run there.
+    pub labels: Vec<String>,
+    /// How long a job waits before a machine is started for it, in seconds. Short, but long
+    /// enough for a runner that is already online to take it.
+    #[serde(default = "default_start_after_secs")]
+    pub start_after_secs: u64,
+    pub gce: GcePoolConfig,
+}
+
+fn default_start_after_secs() -> u64 {
+    20
+}
+
+/// Google Compute Engine instances. The server authenticates as the machine it runs on (the
+/// metadata server's token), so its service account needs `compute.instances.get` and `start`
+/// on them, and nothing else.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GcePoolConfig {
+    pub project: String,
+    pub zone: String,
+    pub instances: Vec<String>,
+    /// For tests: where the Compute API and the metadata server are.
+    #[serde(default = "default_compute_api")]
+    pub compute_api: String,
+    #[serde(default = "default_metadata_url")]
+    pub metadata_url: String,
+}
+
+fn default_compute_api() -> String {
+    "https://compute.googleapis.com/compute/v1".into()
+}
+
+fn default_metadata_url() -> String {
+    "http://metadata.google.internal/computeMetadata/v1".into()
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -406,6 +453,7 @@ impl Default for Config {
             ssh: SshConfig::default(),
             live: LiveConfig::default(),
             github: None,
+            runner_pools: Vec::new(),
         }
     }
 }
