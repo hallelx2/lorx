@@ -48,7 +48,7 @@ pub use pushes::{
     BranchRuleFlags, NewEvent, NewRefUpdate, RefUpdate, RefUpdateStatus, Settlement, StoredEvent,
 };
 pub use repos::NewRepo;
-pub use runners::{NewRunner, Runner, RunnerScope};
+pub use runners::{NewRunner, Runner, RunnerScope, WaitingJob};
 pub use runs::{JobStatus, Leased, MAX_ATTEMPTS, NewRun, NewRunJob, Run, RunFilter, RunJob};
 pub use ssh_keys::{AddKeyError, KeyUse, NewSshKey, SshKey};
 pub use store::{Backend, Error, Store};

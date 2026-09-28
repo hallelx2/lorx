@@ -319,7 +319,15 @@ pub fn run(opts: RunOptions) -> Result<()> {
     let store = store();
 
     if opts.list {
-        return list(&root, &combined, &plan, store.as_ref(), opts.json, style);
+        return list(
+            &root,
+            &combined,
+            set.only_name(),
+            &plan,
+            store.as_ref(),
+            opts.json,
+            style,
+        );
     }
     if plan.levels.is_empty() {
         if opts.json {
@@ -341,6 +349,7 @@ pub fn run(opts: RunOptions) -> Result<()> {
         reuse: !opts.no_cache,
         container: container_tool(),
         cancel: None,
+        workflow: set.only_name().map(str::to_owned),
     };
     let (tx, rx) = mpsc::channel();
     let report = std::thread::scope(|s| {
@@ -478,6 +487,8 @@ fn summary(plan: &Plan, report: &Report, style: Style) {
 fn list(
     root: &Path,
     workflow: &Workflow,
+    // The workflow's name when there is only one (steps' LORX_WORKFLOW, so their cache keys).
+    single: Option<&str>,
     plan: &Plan,
     store: Option<&Store>,
     json: bool,
@@ -492,7 +503,7 @@ fn list(
     for (n, level) in plan.levels.iter().enumerate() {
         for inst in level {
             let job = &workflow.jobs[&inst.job];
-            let keys = step_keys(job, inst, &digest);
+            let keys = step_keys(job, inst, &digest, single);
             let cached: Vec<bool> = keys
                 .iter()
                 .map(|k| store.is_some_and(|s| is_cached(s, k)))
@@ -592,7 +603,7 @@ pub fn graph(opts: GraphOptions) -> Result<()> {
         let Some(inst) = plan.instances().find(|i| i.id == key) else {
             return NodeState::Runs;
         };
-        let keys = step_keys(&combined.jobs[&inst.job], inst, digest);
+        let keys = step_keys(&combined.jobs[&inst.job], inst, digest, set.only_name());
         let cached = keys.iter().filter(|k| is_cached(store, k)).count();
         match cached {
             0 => NodeState::Runs,

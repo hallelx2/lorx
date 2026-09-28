@@ -25,6 +25,7 @@ pub mod middleware;
 pub mod openapi;
 pub mod reaper;
 pub mod repos;
+pub mod runner_pools;
 pub mod signatures;
 pub mod ssh;
 pub mod ssh_keys;
@@ -139,6 +140,8 @@ pub async fn build(config: Config, opts: BuildOptions) -> anyhow::Result<App> {
     change_requests::spawn(state.clone());
     contributions::spawn(state.clone());
     actions::spawn(state.clone());
+    // Cloud runner machines started when jobs wait (HAL-1707).
+    runner_pools::spawn(state.clone());
     // Armed change requests whose moment came while the server was down (HAL-1499).
     auto_merge::resume(&state);
     // New events, fanned out to live streams (HAL-1495).

@@ -328,3 +328,33 @@ async fn a_runner_killed_mid_job_leaves_the_job_for_another() {
     assert_eq!(run["jobs"][0]["attempt"], 2, "{run}");
     assert!(f.log(1, &job).await.contains("done-working"));
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn with_idle_exit_it_stops_on_its_own_when_there_is_no_work() {
+    let f = Fixture::new().await;
+    let r = f.runner("cloud").await;
+    let started = Instant::now();
+    let out = tokio::task::spawn_blocking(move || {
+        r.command()
+            .args(["run", "--idle-exit", "3s"])
+            .output()
+            .unwrap()
+    })
+    .await
+    .unwrap();
+    let took = started.elapsed();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(String::from_utf8_lossy(&out.stdout).contains("No job for 3s: stopping."));
+    // It leaves the mark a cloud machine's service powers off on.
+    let home = f.server.scratch().join("runner-cloud");
+    assert!(home.join("data").join("idle-exited").exists());
+    // Near the deadline, not a whole long-poll past it.
+    assert!(
+        took >= Duration::from_secs(3) && took < Duration::from_secs(10),
+        "took {took:?}"
+    );
+}
