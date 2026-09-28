@@ -46,6 +46,8 @@ const EVERY: Duration = Duration::from_secs(5);
 /// The first wait after a start that led nowhere; it doubles each time, up to `BACKOFF_MAX`.
 const BACKOFF_FIRST: chrono::Duration = chrono::Duration::minutes(5);
 const BACKOFF_MAX: chrono::Duration = chrono::Duration::hours(6);
+/// What `Gce::status` answers for a machine that does not exist (Compute Engine's 404).
+const NOT_FOUND: &str = "NOT_FOUND";
 /// A runner seen this recently is up.
 const ONLINE: chrono::Duration = chrono::Duration::seconds(60);
 
@@ -105,6 +107,15 @@ impl Memory {
         Ok(())
     }
 
+    /// Leaves `machine` alone for a while that doubles with each failure in a row, from
+    /// `BACKOFF_FIRST` to `BACKOFF_MAX`; answers how long.
+    fn back_off(&mut self, machine: &str, now: DateTime<Utc>) -> chrono::Duration {
+        let n = self.backoff.get(machine).map_or(0, |(n, _)| *n) + 1;
+        let wait = (BACKOFF_FIRST * 2i32.pow(n.min(8) - 1)).min(BACKOFF_MAX);
+        self.backoff.insert(machine.to_owned(), (n, now + wait));
+        wait
+    }
+
     /// Whether `job` already started a machine, as it is queued now.
     fn has_served(&self, job: &WaitingJob) -> bool {
         self.served
@@ -129,9 +140,8 @@ impl Memory {
                 self.backoff.remove(machine);
                 continue;
             }
-            let n = self.backoff.get(machine).map_or(0, |(n, _)| *n) + 1;
-            let wait = (BACKOFF_FIRST * 2i32.pow(n.min(8) - 1)).min(BACKOFF_MAX);
-            self.backoff.insert(machine.clone(), (n, now + wait));
+            let wait = self.back_off(machine, now);
+            let n = self.backoff.get(machine).map_or(0, |(n, _)| *n);
             self.served.retain(|_, s| s.machine != *machine);
             self.pending_stop.insert(machine.clone());
             tracing::warn!(pool, %machine, times = n, minutes = wait.num_minutes(), "a runner machine was started but took no work: stopping it, and leaving it alone for a while");
@@ -301,7 +311,10 @@ async fn tick(
                     if !machines.contains_key(machine.as_str())
                         && let Err(e) = seed(state, pool, gce, memory, &owner.id, &machine).await
                     {
-                        tracing::warn!(pool = %pool.name, %machine, error = %format!("{e:#}"), "giving a runner machine its registration token failed");
+                        // Left alone for a while, as after a boot that led nowhere: a failure
+                        // here (a missing permission, say) would otherwise be retried every tick.
+                        let wait = memory.back_off(&machine, Utc::now());
+                        tracing::warn!(pool = %pool.name, %machine, minutes = wait.num_minutes(), error = %format!("{e:#}"), "giving a runner machine its registration token failed: leaving it alone for a while");
                         continue;
                     }
                     match gce.start(&machine).await {
@@ -354,6 +367,19 @@ async fn seed(
     machine: &str,
 ) -> Result<()> {
     let token = new_secret(SecretKind::RunnerRegistration);
+    // The metadata first: a write that fails (no permission, the machine gone) mints nothing.
+    // A token in the metadata that is not yet recorded is refused if a boot races ahead, and that
+    // boot is then judged like any that took no work.
+    gce.set_metadata(
+        machine,
+        &[
+            (META_TOKEN, Some(token.clone())),
+            (META_HOST, Some(state.config.public_base())),
+            (META_LABELS, Some(pool.labels.join(","))),
+        ],
+    )
+    .await?;
+    memory.seeded.insert(machine.to_owned(), Utc::now());
     let scope = RunnerScope::Account {
         owner_id: owner_id.to_owned(),
     };
@@ -381,16 +407,6 @@ async fn seed(
     {
         tracing::error!(error = ?e, %machine, "could not record an audit event for a pool machine's registration token");
     }
-    gce.set_metadata(
-        machine,
-        &[
-            (META_TOKEN, Some(token)),
-            (META_HOST, Some(state.config.public_base())),
-            (META_LABELS, Some(pool.labels.join(","))),
-        ],
-    )
-    .await?;
-    memory.seeded.insert(machine.to_owned(), Utc::now());
     tracing::info!(pool = %pool.name, %machine, "gave a runner machine a registration token for its first boot");
     Ok(())
 }
@@ -405,6 +421,11 @@ async fn unseed(
     now: DateTime<Utc>,
 ) {
     for (machine, at) in memory.seeded.clone() {
+        // Taken out of the pool: no longer this pool's to tidy.
+        if !pool.gce.instances.contains(&machine) {
+            memory.seeded.remove(&machine);
+            continue;
+        }
         let registered = runners.iter().any(|r| r.name == machine);
         if !registered && now - at < REGISTRATION_TTL {
             continue;
@@ -413,6 +434,10 @@ async fn unseed(
             Ok(()) => {
                 memory.seeded.remove(&machine);
                 tracing::info!(pool = %pool.name, %machine, registered, "took a runner machine's registration token out of its metadata");
+            }
+            // The machine is gone: nothing left to take the token out of.
+            Err(_) if gce.status(&machine).await.is_ok_and(|s| s == NOT_FOUND) => {
+                memory.seeded.remove(&machine);
             }
             Err(e) => {
                 tracing::warn!(pool = %pool.name, %machine, error = %format!("{e:#}"), "removing a runner machine's registration token failed: trying again");
@@ -444,7 +469,8 @@ async fn stop_pending(
             continue;
         }
         match gce.status(&machine).await {
-            Ok(s) if s == "TERMINATED" => {
+            // Stopped already, or gone: nothing to stop.
+            Ok(s) if s == "TERMINATED" || s == NOT_FOUND => {
                 memory.pending_stop.remove(&machine);
             }
             Ok(s) if s == "RUNNING" || s == "STAGING" || s == "PROVISIONING" => {
@@ -540,6 +566,9 @@ impl Gce {
             .send()
             .await
             .with_context(|| format!("looking up {name}"))?;
+        if res.status() == reqwest::StatusCode::NOT_FOUND {
+            return Ok(NOT_FOUND.to_owned());
+        }
         if !res.status().is_success() {
             bail!("looking up {name}: {}", res.status());
         }

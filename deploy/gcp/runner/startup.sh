@@ -42,28 +42,29 @@ if [ ! -x "$RUNNER_HOME/.bun/bin/bun" ]; then
   as_runner 'curl -fsSL https://bun.sh/install | bash' >/dev/null
 fi
 
-# Register once, with the token lorx-server put in the metadata.
+# Register with the token lorx-server put in the metadata. A token there is always the newest
+# one: the server writes one only for a machine it has no runner for (it was never registered, or
+# its runner was deleted), so it is redeemed even over an existing registration, which bit replaces.
+# A token already spent (a reboot before the server removed it) is refused and changes nothing.
 meta() {
   curl -fsS -H 'Metadata-Flavor: Google' \
     "http://metadata.google.internal/computeMetadata/v1/instance/attributes/$1" 2>/dev/null || true
 }
-if [ ! -f "$RUNNER_HOME/.config/lorx-runner/runner.json" ]; then
-  host=$(meta lorx-host)
-  labels=$(meta lorx-runner-labels)
-  token=$(meta lorx-registration-token)
-  if [ -n "$token" ] && [ -n "$host" ]; then
-    name=$(hostname -s)
-    labels_arg=""
-    if [ -n "$labels" ]; then labels_arg="--labels $labels"; fi
-    if printf %s "$token" | su - runner -c \
-      "LORX_RUNNER_TOKEN=\$(cat) $RUNNER_HOME/.local/bin/bit runner register $host --name $name $labels_arg"; then
-      echo "Registered as the Lorx runner $name with $host."
-    else
-      echo "Registering as a Lorx runner failed; the next start brings a new token." >&2
-    fi
+host=$(meta lorx-host)
+labels=$(meta lorx-runner-labels)
+token=$(meta lorx-registration-token)
+if [ -n "$token" ] && [ -n "$host" ]; then
+  name=$(hostname -s)
+  labels_arg=""
+  if [ -n "$labels" ]; then labels_arg="--labels $labels"; fi
+  if printf %s "$token" | su - runner -c \
+    "LORX_RUNNER_TOKEN=\$(cat) $RUNNER_HOME/.local/bin/bit runner register $host --name $name $labels_arg"; then
+    echo "Registered as the Lorx runner $name with $host."
+  else
+    echo "Registering as a Lorx runner failed; the next start brings a new token." >&2
   fi
-  unset token
 fi
+unset token
 
 cat > /etc/systemd/system/lorx-runner.service <<'UNIT'
 # A cloud runner machine's runner (HAL-1707). It takes jobs until 15 minutes pass with none, then
@@ -105,10 +106,11 @@ ExecStopPost=+/bin/sh -c 'm=/home/runner/.local/share/lorx-runner/idle-exited; i
 WantedBy=multi-user.target
 UNIT
 systemctl daemon-reload
-# Start only once registered: an unregistered runner would fail and restart for nothing. An
-# unregistered machine powers off within the hour, so a missed registration costs an hour.
+# Start only once registered: an unregistered runner would fail and restart for nothing. A
+# machine with no registration and no token (its first boot from create.sh, before lorx-server has
+# seeded it) powers off in five minutes, so the pool can hand it a token and start it again.
 if [ -f "$RUNNER_HOME/.config/lorx-runner/runner.json" ]; then
   systemctl enable --now lorx-runner.service
 else
-  shutdown -h +60 "Not registered as a Lorx runner: powering off in an hour."
+  shutdown -h +5 "Not registered as a Lorx runner: powering off in five minutes."
 fi

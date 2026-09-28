@@ -26,6 +26,10 @@ struct Cloud {
     stops: Arc<Mutex<Vec<String>>>,
     /// Each machine's metadata items and fingerprint (a counter).
     metadata: Arc<Mutex<BTreeMap<String, Metadata>>>,
+    /// Machines whose metadata writes are refused, as when the role lacks setMetadata.
+    refuse_metadata: Arc<Mutex<Vec<String>>>,
+    /// The metadata writes refused, by machine.
+    refused: Arc<Mutex<Vec<String>>>,
 }
 
 /// A machine's metadata: its fingerprint (a counter) and its items.
@@ -77,6 +81,10 @@ impl Cloud {
                 "/compute/projects/p/zones/z/instances/{name}/setMetadata",
                 post(
                     |State(c): State<Cloud>, Path(name): Path<String>, Json(body): Json<Value>| async move {
+                        if c.refuse_metadata.lock().unwrap().contains(&name) {
+                            c.refused.lock().unwrap().push(name);
+                            return Err(axum::http::StatusCode::FORBIDDEN);
+                        }
                         let mut all = c.metadata.lock().unwrap();
                         let Some((fp, items)) = all.get_mut(&name) else {
                             return Err(axum::http::StatusCode::NOT_FOUND);
@@ -704,4 +712,33 @@ async fn an_unregistered_machine_starts_only_for_its_owner_s_jobs_its_labels_cov
         None,
         "and no token was minted for it"
     );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_machine_that_cannot_be_given_a_token_is_not_started_and_another_is() {
+    require_git();
+    let (cloud, base) = Cloud::serve(&["lorx-runner-a", "lorx-runner-b"]).await;
+    cloud
+        .refuse_metadata
+        .lock()
+        .unwrap()
+        .push("lorx-runner-a".into());
+    let server = server_with(pool(&base, "anna", &["lorx-runner-a", "lorx-runner-b"])).await;
+    let anna = server.sign_up("anna").await;
+    push_workflow(&server, &anna, "anna", "check: echo hi\n").await;
+    wait_for_start(&cloud).await;
+    // lorx-runner-a was tried first, and refused; a machine started without its token would
+    // boot, fail to register and bill for nothing, so it was not started.
+    assert_eq!(*cloud.refused.lock().unwrap(), ["lorx-runner-a"]);
+    assert_eq!(cloud.starts(), ["lorx-runner-b"]);
+    assert_eq!(cloud.meta("lorx-runner-a", "lorx-registration-token"), None);
+    assert!(
+        cloud
+            .meta("lorx-runner-b", "lorx-registration-token")
+            .is_some_and(|t| t.starts_with("lorx_rr_"))
+    );
+    // Backed off, the refused machine is not retried on every pass.
+    tokio::time::sleep(Duration::from_secs(8)).await;
+    assert_eq!(cloud.starts(), ["lorx-runner-b"]);
+    assert_eq!(cloud.refused.lock().unwrap().len(), 1);
 }

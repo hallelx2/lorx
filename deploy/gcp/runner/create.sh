@@ -6,7 +6,8 @@
 # lorx-server starts it afresh when jobs wait). Add it to a [[runner_pools]] entry: that is all.
 # The first time lorx-server starts it, it writes a one-time registration token into its
 # metadata, and startup.sh registers the machine with it (HAL-1714). Nobody registers it by hand.
-# Its first boot installs the toolchain (a few minutes); the pool's boot_secs must allow for it.
+# Its first boot, here, installs the toolchain (a few minutes) and, with no token yet, powers the
+# machine off five minutes later; lorx-server then seeds it and starts it when jobs wait.
 set -euo pipefail
 NAME="${1:?usage: create.sh NAME [MACHINE_TYPE]}"
 TYPE="${2:-e2-standard-2}"
