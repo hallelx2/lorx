@@ -24,6 +24,11 @@ const LIVE: ReadonlySet<Screen> = new Set<Screen>([
   "settings-account",
   // HAL-1612: Settings → Runners, the account's runners (and /{owner}/{repo}/settings/runners).
   "settings-runners",
+  // HAL-1727: /{owner}/{repo}/actions, /actions/runs/{n} and /actions/workflows. The flat /actions
+  // lists each repository's latest run; /run and /workflows redirect to it.
+  "actions",
+  "run",
+  "workflows",
 ]);
 
 /** Extra screens to switch on for local testing: NEXT_PUBLIC_LORX_API_SCREENS=repo,inbox */

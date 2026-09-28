@@ -4,7 +4,7 @@ import type { Repo } from "../data.server";
 import css from "../styles";
 import { CodeRepoHeader } from "./CodeRepoHeader";
 
-type Props = { repo: Repo; tab?: "code" | "crs" | "settings"; extraCss?: string; children: React.ReactNode };
+type Props = { repo: Repo; tab?: "code" | "crs" | "actions" | "settings"; extraCss?: string; children: React.ReactNode };
 
 /**
  * One repository page: the design's repo styles plus ours, the live header, and <main id="main">.
@@ -19,7 +19,7 @@ export function CodePage({ repo, tab = "code", extraCss, children }: Props) {
       <main id="main" className="wrap page">
         {children}
       </main>
-      <AppPageBehaviors page="code" body={{ nav: "", rtab: tab }} />
+      <AppPageBehaviors page="code" body={{ nav: tab === "actions" ? "actions" : "", rtab: tab }} />
     </>
   );
 }

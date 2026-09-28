@@ -1,0 +1,287 @@
+"use client";
+// One job's log, as the design's dark log panel: lines grouped into steps, the failing or
+// running step open, search that opens the steps it matches, expand all, and download.
+//
+// Lines come from GET /runs/{n}/jobs/{job}/log in order, `after` the last sequence number held,
+// so each poll fetches only what is new. While the job runs, it polls every 1.5s and keeps the
+// newest line in view unless the reader has scrolled up. The runner marks a step's start with
+// `▶ <step>` and, at the end, each step's outcome with `■ <step>: <outcome>`; those markers
+// structure the panel (the outcome lines stay in the download).
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { api, unwrap } from "@/lib/api";
+import { messageOf } from "@/module/cr/client/mutate";
+import { iconClass, iconOf, lookOf, stepTime, type Job, type LogLine, type Look } from "../format";
+
+type Props = { owner: string; repo: string; run: number; job: Job };
+
+type Group = { name: string; lines: { n: number; text: string }[]; look: Look; time: string; setup: boolean };
+
+const START = "▶ ";
+const END = "■ ";
+const CACHED_SUFFIX = ": skipped, it passed before with the same inputs";
+
+export function JobLog({ owner, repo, run, job }: Props) {
+  const [lines, setLines] = useState<LogLine[]>([]);
+  const [done, setDone] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [q, setQ] = useState("");
+  const [open, setOpen] = useState<Record<string, boolean>>({});
+  const lastSeq = useRef<number | undefined>(undefined);
+  // Which job the reads belong to: bumped on every switch, so a read still in flight for the
+  // previous job is dropped instead of landing in this one's log.
+  const gen = useRef(0);
+  const box = useRef<HTMLDivElement>(null);
+  const stick = useRef(true);
+  const key = `${run}/${job.id}/${job.attempt}`;
+
+  // A different job or attempt starts from nothing.
+  useEffect(() => {
+    setLines([]);
+    setDone(false);
+    setError(null);
+    setOpen({});
+    lastSeq.current = undefined;
+    stick.current = true;
+    gen.current++;
+  }, [key]);
+
+  const jobFinished = !["waiting", "queued", "running"].includes(job.status);
+
+  const fetchMore = useCallback(async (): Promise<boolean> => {
+    // Read pages until the log is caught up; true when the job's log is complete (or the job
+    // changed while reading, which ends this read).
+    const mine = gen.current;
+    for (let i = 0; i < 20; i++) {
+      const page = unwrap(
+        await api().GET("/api/v1/repos/{owner}/{repo}/runs/{number}/jobs/{job}/log", {
+          // The path takes the job's id (a key like `test (os=linux)` is not unique across attempts).
+          params: { path: { owner, repo, number: run, job: job.id }, query: { after: lastSeq.current, limit: 5000 } },
+        }),
+      );
+      if (mine !== gen.current) return true;
+      if (page.lines.length) {
+        const last = page.lines[page.lines.length - 1].seq;
+        if (lastSeq.current === undefined || last > lastSeq.current) lastSeq.current = last;
+        // Merge by sequence number: a poll from before a re-render can land after the next one
+        // started from the same point, and must not add its lines twice.
+        setLines((prev) => {
+          const top = prev.length ? prev[prev.length - 1].seq : -Infinity;
+          const fresh = page.lines.filter((l) => l.seq > top);
+          return fresh.length ? [...prev, ...fresh] : prev;
+        });
+      }
+      if (page.lines.length < 5000) return page.finished;
+    }
+    return false;
+  }, [owner, repo, run, job.id]);
+
+  useEffect(() => {
+    // No log exists until a runner has taken the job; the page re-renders when it moves on.
+    if (["waiting", "queued", "not_run"].includes(job.status) || (job.status === "cancelled" && !job.started_at)) return;
+    let stopped = false;
+    let timer: number | undefined;
+    const tick = async () => {
+      try {
+        const complete = await fetchMore();
+        if (stopped) return;
+        setError(null);
+        if (complete) {
+          setDone(true);
+          return;
+        }
+      } catch (e) {
+        if (stopped) return;
+        setError(messageOf(e));
+      }
+      if (!stopped) timer = window.setTimeout(tick, document.visibilityState === "visible" ? 1500 : 6000);
+    };
+    tick();
+    return () => {
+      stopped = true;
+      window.clearTimeout(timer);
+    };
+    // Re-poll when the job moves on (queued -> running -> finished), for the last lines.
+  }, [fetchMore, job.status, key]);
+
+  const groups = useMemo(() => group(lines, job), [lines, job]);
+
+  // Keep the newest line in view while following.
+  useEffect(() => {
+    const el = box.current;
+    if (el && stick.current && !jobFinished) el.scrollTop = el.scrollHeight;
+  }, [groups, jobFinished]);
+
+  const needle = q.trim().toLowerCase();
+  const isOpen = (g: Group, i: number) =>
+    open[g.name + i] ??
+    (g.look === "bad" || g.look === "run" || i === groups.length - 1 || (!!needle && g.lines.some((l) => l.text.toLowerCase().includes(needle))));
+
+  const allOpen = groups.length > 0 && groups.every((g, i) => isOpen(g, i));
+  const toggleAll = () => setOpen(Object.fromEntries(groups.map((g, i) => [g.name + i, !allOpen])));
+
+  const download = () => {
+    const blob = new Blob([lines.map((l) => l.line).join("\n") + "\n"], { type: "text/plain" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `${repo}-run-${run}-${job.key.replace(/[^\w.-]+/g, "_")}.log`;
+    a.click();
+    URL.revokeObjectURL(a.href);
+  };
+
+  return (
+    <section className="log" data-od-id="job-log">
+      <div className="log-h">
+        <b>{job.job}</b>
+        <span style={{ color: "var(--log-dim)", fontSize: "13px" }}>{subtitle(job)}</span>
+        <div className="r">
+          <input className="log-search" placeholder="Search log" aria-label="Search log" value={q} onChange={(e) => setQ(e.target.value)} />
+          <button className="icon-btn sm" aria-label={allOpen ? "Collapse all steps" : "Expand all steps"} onClick={toggleAll} disabled={!groups.length}>
+            <svg>
+              <use href="#d-list" />
+            </svg>
+          </button>
+          <button className="icon-btn sm" aria-label="Download log" onClick={download} disabled={!lines.length}>
+            <svg>
+              <use href="#d-download" />
+            </svg>
+          </button>
+        </div>
+      </div>
+      <div
+        ref={box}
+        className="log-body"
+        onScroll={(e) => {
+          const el = e.currentTarget;
+          stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+        }}
+      >
+        {error ? <div className="lline err log-note">{error} Retrying…</div> : null}
+        {!groups.length ? <div className="lline dim log-note">{emptyNote(job, done)}</div> : null}
+        {groups.map((g, i) => {
+          const o = isOpen(g, i);
+          return (
+            <div key={g.name + i} className={`lstep${o ? " open" : ""}`}>
+              <button
+                aria-expanded={o}
+                onClick={(e) => {
+                  // app.ts toggles `.lstep` on its own document listener; this panel owns its state.
+                  e.stopPropagation();
+                  setOpen((s) => ({ ...s, [g.name + i]: !o }));
+                }}
+              >
+                <svg className="cv">
+                  <use href="#d-chev-r" />
+                </svg>
+                <svg className={`ic ${iconClass(g.look)}`}>
+                  <use href={`#${iconOf(g.look)}`} />
+                </svg>
+                <span>{g.name}</span>
+                <span className="tm">{g.time}</span>
+              </button>
+              {o ? (
+                <div className="lines">
+                  {g.lines.map((l) => (
+                    <div key={l.n} className={`lline ${lineClass(l.text)}`}>
+                      <span className="n">{l.n}</span>
+                      <span>{mark(l.text, needle)}</span>
+                    </div>
+                  ))}
+                </div>
+              ) : null}
+            </div>
+          );
+        })}
+        {!jobFinished && groups.length ? (
+          <div className="lline dim log-note">
+            <span className="log-pulse" aria-hidden="true" /> Following the log…
+          </div>
+        ) : null}
+      </div>
+    </section>
+  );
+}
+
+function subtitle(job: Job): string {
+  const parts = [job.ran_on ?? job.runner ?? null, job.image ? `image ${job.image}` : null, job.attempt > 1 ? `attempt ${job.attempt}` : null];
+  return parts.filter(Boolean).join(" · ") || (job.status === "queued" ? "waiting for a runner" : "");
+}
+
+function emptyNote(job: Job, done: boolean): string {
+  switch (job.status) {
+    case "waiting":
+      return `Waiting for ${job.needs.length ? job.needs.join(", ") : "the jobs it needs"} to pass.`;
+    case "queued":
+      return "Queued: waiting for a runner that has every label this job asks for.";
+    case "not_run":
+      return job.error ?? "This job did not run: a job it needs did not pass.";
+    case "cancelled":
+      return "Cancelled before it started.";
+    default:
+      return done || !["running"].includes(job.status) ? (job.error ?? "This job wrote no log.") : "Starting…";
+  }
+}
+
+/** Splits the flat log into the runner's steps; lines before the first step are set-up. */
+function group(lines: LogLine[], job: Job): Group[] {
+  const out: Group[] = [];
+  const outcomes = new Map<string, string>();
+  let cur: Group | null = null;
+  lines.forEach((l, i) => {
+    const text = l.line;
+    if (text.startsWith(END)) {
+      const m = /^■ (.*): (\w+)/.exec(text);
+      if (m) outcomes.set(m[1], m[2]);
+      return;
+    }
+    if (text.startsWith(START)) {
+      let name = text.slice(START.length);
+      const cached = name.endsWith(CACHED_SUFFIX);
+      if (cached) name = name.slice(0, -CACHED_SUFFIX.length);
+      cur = { name, lines: [], look: cached ? "ok" : "run", time: cached ? "cached" : "", setup: false };
+      out.push(cur);
+      if (cached) cur.lines.push({ n: i + 1, text: "Skipped: it passed before with the same inputs." });
+      return;
+    }
+    if (!cur) {
+      cur = { name: "Set up job", lines: [], look: "ok", time: "", setup: true };
+      out.push(cur);
+    }
+    cur.lines.push({ n: i + 1, text });
+  });
+  const steps = new Map(job.steps.map((s) => [s.name, s]));
+  const running = !["passed", "cached", "failed", "cancelled", "not_run"].includes(job.status);
+  out.forEach((g, i) => {
+    if (g.time === "cached") return;
+    const s = steps.get(g.name);
+    const word = s?.outcome ?? outcomes.get(g.name);
+    if (word) {
+      g.look = lookOf(word === "timed" ? "timed_out" : word);
+      g.time = s ? stepTime(s) : word;
+    } else if (g.setup) {
+      g.look = out.length > 1 || !running ? "ok" : "run";
+    } else {
+      g.look = running && i === out.length - 1 ? "run" : job.status === "failed" && i === out.length - 1 ? "bad" : "ok";
+    }
+  });
+  return out;
+}
+
+function lineClass(text: string): string {
+  if (/^\$ /.test(text)) return "cmd";
+  if (/^(error|fatal|panicked|FAIL|✗)|\berror(\[E\d+\])?:/i.test(text)) return "err";
+  if (/^\(lorx-runner:/.test(text)) return "err";
+  return "";
+}
+
+function mark(text: string, needle: string): React.ReactNode {
+  if (!needle) return text;
+  const lower = text.toLowerCase();
+  const parts: React.ReactNode[] = [];
+  let at = 0;
+  for (let i = lower.indexOf(needle); i >= 0; i = lower.indexOf(needle, at)) {
+    parts.push(text.slice(at, i), <mark key={i}>{text.slice(i, i + needle.length)}</mark>);
+    at = i + needle.length;
+  }
+  parts.push(text.slice(at));
+  return parts;
+}
