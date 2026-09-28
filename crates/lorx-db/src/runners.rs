@@ -234,10 +234,17 @@ impl Store {
         Ok(out)
     }
 
-    /// The repositories a runner takes jobs from: one, or every live one its account owns.
+    /// The repositories a runner takes jobs from: its one (while it is not deleted), or every live
+    /// one its account owns.
     pub async fn runner_repos(&self, scope: &RunnerScope) -> Result<Vec<String>, Error> {
         match scope {
-            RunnerScope::Repo { repo_id, .. } => Ok(vec![repo_id.clone()]),
+            // Nothing once the repository is deleted: its queued jobs are not for running.
+            RunnerScope::Repo { repo_id, .. } => Ok(repos::Entity::find_by_id(repo_id.clone())
+                .filter(repos::Column::DeletedAt.is_null())
+                .one(&self.db)
+                .await?
+                .map(|r| vec![r.id])
+                .unwrap_or_default()),
             RunnerScope::Account { owner_id } => Ok(repos::Entity::find()
                 .filter(repos::Column::OwnerId.eq(owner_id.as_str()))
                 .filter(repos::Column::DeletedAt.is_null())

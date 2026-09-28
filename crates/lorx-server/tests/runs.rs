@@ -126,6 +126,61 @@ deploy:
   run: echo deploy
 ";
 
+/// The runners these tests lease as, by name: each is registered on anna's account the first
+/// time it leases (a lease needs a runner that exists).
+static RUNNERS: std::sync::Mutex<std::collections::BTreeMap<String, String>> =
+    std::sync::Mutex::new(std::collections::BTreeMap::new());
+
+/// The id of the runner the tests call `name`.
+fn rid(name: &str) -> String {
+    RUNNERS
+        .lock()
+        .unwrap()
+        .get(name)
+        .cloned()
+        .expect("that runner has leased before")
+}
+
+async fn runner_named(store: &lorx_db::Store, name: &str) -> String {
+    if let Some(id) = RUNNERS.lock().unwrap().get(name) {
+        return id.clone();
+    }
+    let anna = store.user_by_username("anna").await.unwrap().expect("anna");
+    let scope = lorx_db::RunnerScope::Account {
+        owner_id: anna.id.clone(),
+    };
+    let token = lorx_db::new_id();
+    store
+        .create_runner_registration(
+            &scope,
+            &anna.id,
+            &token,
+            Utc::now() + chrono::Duration::hours(1),
+        )
+        .await
+        .unwrap();
+    let r = store
+        .redeem_runner_registration(
+            &token,
+            lorx_db::NewRunner {
+                name: name.to_owned(),
+                labels: vec!["prod".into(), "linux".into()],
+                os: "linux".into(),
+                arch: "x64".into(),
+                version: "test".into(),
+                credential_hash: lorx_db::new_id(),
+            },
+        )
+        .await
+        .unwrap()
+        .expect("registered");
+    RUNNERS
+        .lock()
+        .unwrap()
+        .insert(name.to_owned(), r.id.clone());
+    r.id
+}
+
 /// Leases the next job from anna/app for `runner`, as a runner serving her account would, under
 /// a fresh job token.
 async fn lease(
@@ -134,9 +189,10 @@ async fn lease(
     labels: &[String],
     lease_for: chrono::Duration,
 ) -> Result<Option<lorx_db::Leased>, lorx_db::Error> {
+    let id = runner_named(store, runner).await;
     let repo = store.repo_by_slug("anna", "app").await?.expect("anna/app");
     store
-        .lease_job(runner, labels, &[repo.id], lease_for, &lorx_db::new_id())
+        .lease_job(&id, labels, &[repo.id], lease_for, &lorx_db::new_id())
         .await
 }
 
@@ -155,7 +211,7 @@ async fn take(f: &Fixture, runner: &str, labels: &[&str], status: JobStatus) -> 
         f.server
             .state
             .store
-            .finish_job(&leased.job.id, runner, status, r#"{"steps":[]}"#)
+            .finish_job(&leased.job.id, &rid(runner), status, r#"{"steps":[]}"#)
             .await
             .unwrap()
     );
@@ -340,7 +396,7 @@ async fn a_lease_that_runs_out_goes_back_to_the_queue_three_times_then_fails() {
             !store
                 .heartbeat_job(
                     &leased.job.id,
-                    &format!("r{attempt}"),
+                    &rid(&format!("r{attempt}")),
                     chrono::Duration::seconds(60)
                 )
                 .await
@@ -350,7 +406,7 @@ async fn a_lease_that_runs_out_goes_back_to_the_queue_three_times_then_fails() {
             !store
                 .finish_job(
                     &leased.job.id,
-                    &format!("r{attempt}"),
+                    &rid(&format!("r{attempt}")),
                     JobStatus::Passed,
                     "{}"
                 )
@@ -459,7 +515,7 @@ async fn by_hand_cancel_and_logs() {
     assert!(statuses(&run).iter().all(|(_, s)| s == "cancelled"));
     assert!(
         !store
-            .heartbeat_job(&leased.job.id, "r1", chrono::Duration::seconds(60))
+            .heartbeat_job(&leased.job.id, &rid("r1"), chrono::Duration::seconds(60))
             .await
             .unwrap()
     );
@@ -556,11 +612,11 @@ async fn what_happens_at_once_is_neither_lost_nor_stuck() {
         let (s1, s2) = (store.clone(), store.clone());
         let (a, b) = tokio::join!(
             async move {
-                s1.finish_job(&x.job.id, "r1", JobStatus::Passed, "{}")
+                s1.finish_job(&x.job.id, &rid("r1"), JobStatus::Passed, "{}")
                     .await
             },
             async move {
-                s2.finish_job(&y.job.id, "r2", JobStatus::Passed, "{}")
+                s2.finish_job(&y.job.id, &rid("r2"), JobStatus::Passed, "{}")
                     .await
             },
         );
@@ -577,7 +633,7 @@ async fn what_happens_at_once_is_neither_lost_nor_stuck() {
             .unwrap();
         assert!(
             store
-                .finish_job(&c.job.id, "r1", JobStatus::Passed, "{}")
+                .finish_job(&c.job.id, &rid("r1"), JobStatus::Passed, "{}")
                 .await
                 .unwrap()
         );

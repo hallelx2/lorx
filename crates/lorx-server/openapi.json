@@ -10358,6 +10358,7 @@
           "arch",
           "version",
           "state",
+          "draining",
           "created_at"
         ],
         "properties": {
@@ -10367,6 +10368,10 @@
           "created_at": {
             "type": "string",
             "format": "date-time"
+          },
+          "draining": {
+            "type": "boolean",
+            "description": "Finishing what it holds and taking nothing new, whether online or not."
           },
           "id": {
             "type": "string"

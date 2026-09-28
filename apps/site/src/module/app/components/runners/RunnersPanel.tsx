@@ -49,9 +49,13 @@ function status(r: Runner, now: number): { text: string; dot: string; off: boole
     case "idle":
       return { text: "Idle", dot: "ok", off: false };
     case "draining":
-      return { text: r.job_id ? "Draining: finishing its job" : "Draining", dot: "", off: false };
+      return { text: r.job_id ? "Draining: finishing its job" : "Draining", dot: r.job_id ? "run" : "", off: false };
     default:
-      return { text: r.last_seen_at ? `Offline, last seen ${relative(r.last_seen_at, now)}` : "Offline", dot: "", off: true };
+      return {
+        text: `${r.last_seen_at ? `Offline, last seen ${relative(r.last_seen_at, now)}` : "Offline"}${r.draining ? " · draining" : ""}`,
+        dot: "",
+        off: true,
+      };
   }
 }
 
@@ -148,7 +152,7 @@ export function RunnersPanel({
   };
 
   const drain = async (r: Runner) => {
-    const draining = r.state !== "draining";
+    const draining = !r.draining;
     try {
       const updated = unwrap(await api().POST("/api/v1/user/runners/{id}/drain", { params: { path: { id: r.id } }, body: { draining } }));
       setItems((xs) => xs.map((x) => (x.id === r.id ? updated : x)));
@@ -271,8 +275,8 @@ export function RunnersPanel({
                           <div className="menu" id={`rn-${r.id}`} hidden>
                             <button className="mi" data-drain={r.name} onClick={() => drain(r)}>
                               <Icon id="d-stop" />
-                              {r.state === "draining" ? "Resume" : "Drain"}
-                              <small style={{ marginLeft: "auto" }}>{r.state === "draining" ? "take jobs again" : "finish, take no more"}</small>
+                              {r.draining ? "Resume" : "Drain"}
+                              <small style={{ marginLeft: "auto" }}>{r.draining ? "take jobs again" : "finish, take no more"}</small>
                             </button>
                             <button className="mi" data-rm={r.name} onClick={() => remove(r)}>
                               <Icon id="d-trash" />

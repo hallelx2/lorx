@@ -58,6 +58,9 @@ pub enum Principal {
     Job {
         job_id: String,
         repo_id: String,
+        /// SHA-256 of the token: each lease has its own, so one attempt's token dies when the
+        /// job is leased again.
+        token_hash: String,
     },
 }
 
@@ -124,14 +127,14 @@ impl Principal {
             Some(SecretKind::Pat) => TokenKind::Pat,
             Some(SecretKind::Access) => TokenKind::Access,
             Some(SecretKind::Job) => {
-                return Ok(state
-                    .store
-                    .job_by_token_hash(&sha256_hex(secret))
-                    .await?
-                    .map(|l| Principal::Job {
+                let token_hash = sha256_hex(secret);
+                return Ok(state.store.job_by_token_hash(&token_hash).await?.map(|l| {
+                    Principal::Job {
                         job_id: l.job.id,
                         repo_id: l.run.repo_id,
-                    }));
+                        token_hash,
+                    }
+                }));
             }
             // Refresh tokens only ever go to the token endpoint.
             _ => return Ok(None),
@@ -198,10 +201,17 @@ pub async fn revalidate(
             }
         }
         // Good only while its job still runs: finished, cancelled or requeued, it is dead.
-        Principal::Job { job_id, repo_id } => match state.store.run_job(job_id).await? {
-            Some(j) if j.status == lorx_db::JobStatus::Running => Some(Principal::Job {
+        // Good only while its job still runs under this very lease: finished, cancelled,
+        // requeued or leased again (a new token), it is dead.
+        Principal::Job {
+            job_id,
+            repo_id,
+            token_hash,
+        } => match state.store.job_by_token_hash(token_hash).await? {
+            Some(l) if l.job.id == *job_id => Some(Principal::Job {
                 job_id: job_id.clone(),
                 repo_id: repo_id.clone(),
+                token_hash: token_hash.clone(),
             }),
             _ => None,
         },

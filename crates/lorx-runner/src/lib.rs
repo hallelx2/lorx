@@ -98,11 +98,22 @@ fn save_config(c: &Config) -> Result<()> {
         std::fs::create_dir_all(dir)?;
     }
     let tmp = path.with_extension("tmp");
-    std::fs::write(&tmp, serde_json::to_vec_pretty(c)?)?;
+    let _ = std::fs::remove_file(&tmp);
+    // Created readable by this user only, before a byte of the credential is in it.
+    let mut open = std::fs::OpenOptions::new();
+    open.write(true).create_new(true);
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600))?;
+        use std::os::unix::fs::OpenOptionsExt;
+        open.mode(0o600);
+    }
+    {
+        use std::io::Write;
+        let mut f = open
+            .open(&tmp)
+            .with_context(|| format!("writing {}", tmp.display()))?;
+        f.write_all(&serde_json::to_vec_pretty(c)?)?;
+        f.sync_all()?;
     }
     std::fs::rename(&tmp, &path)?;
     Ok(())
@@ -344,18 +355,7 @@ fn run_job(api: &Api, job: &Value, stop_now: &AtomicBool) -> Result<()> {
     std::fs::create_dir_all(&work)?;
     let cleanup = scopeguard(work.clone());
 
-    let send_lines = |lines: &[String]| -> Result<()> {
-        for chunk in lines.chunks(1_000) {
-            let res = api.post(
-                &format!("/runner/jobs/{id}/logs"),
-                json!({ "lines": chunk }),
-            )?;
-            if !res.status().is_success() {
-                return Err(refusal(res));
-            }
-        }
-        Ok(())
-    };
+    let send_lines = |lines: &mut Vec<String>| send_log(api, &id, lines);
     let finish = |outcome: &str, result: Value| -> Result<()> {
         let res = api.post(
             &format!("/runner/jobs/{id}/finish"),
@@ -377,7 +377,7 @@ fn run_job(api: &Api, job: &Value, stop_now: &AtomicBool) -> Result<()> {
     let commit = run["commit"].as_str().context("no commit")?;
     if let Err(e) = checkout(&work, url, token, commit) {
         let line = format!("(lorx-runner: could not fetch {commit}: {e:#})");
-        let _ = send_lines(std::slice::from_ref(&line));
+        send_lines(&mut vec![line.clone()]);
         return finish(
             "failed",
             json!({ "id": key, "outcome": "failed", "steps": [], "seconds": 0.0, "error": line }),
@@ -438,10 +438,7 @@ fn run_job(api: &Api, job: &Value, stop_now: &AtomicBool) -> Result<()> {
         if !out.lines.is_empty()
             && (out.lines.len() >= 200 || out.last_sent.elapsed() >= Duration::from_millis(500))
         {
-            // A failed send is retried with the next batch rather than lost.
-            if send_lines(&out.lines).is_ok() {
-                out.lines.clear();
-            }
+            send_lines(&mut out.lines);
             out.last_sent = Instant::now();
         }
         if last_beat.elapsed() >= beat_every {
@@ -461,7 +458,7 @@ fn run_job(api: &Api, job: &Value, stop_now: &AtomicBool) -> Result<()> {
         }
     };
     if !out.lines.is_empty() && !lost {
-        let _ = send_lines(&out.lines);
+        send_lines(&mut out.lines);
     }
     let word = outcome_word(result.outcome);
     println!("  {key}: {word} in {:.1}s", result.seconds);
@@ -470,6 +467,65 @@ fn run_job(api: &Api, job: &Value, stop_now: &AtomicBool) -> Result<()> {
         return Ok(());
     }
     finish(word, serde_json::to_value(&result)?)
+}
+
+/// The most a log call carries: well inside the server's 2 MB request limit.
+const LOG_BATCH_LINES: usize = 1_000;
+const LOG_BATCH_BYTES: usize = 1_000_000;
+/// The server keeps this much of a line; sending more is waste.
+const LOG_LINE_CHARS: usize = 8_192;
+/// Lines waiting while the server can't be reached. Past it the oldest go, with a note.
+const LOG_PENDING_MAX: usize = 20_000;
+
+/// Sends `lines` in batches, removing each batch once the server has it. A batch the server
+/// refuses (4xx) is dropped with a note rather than retried forever; one that couldn't be
+/// delivered (no answer, 5xx) stays, in front, for the next call.
+fn send_log(api: &Api, id: &str, lines: &mut Vec<String>) {
+    for l in lines.iter_mut() {
+        // Bytes are at least characters: only a line this long can be over.
+        if l.len() > LOG_LINE_CHARS {
+            *l = l.chars().take(LOG_LINE_CHARS).collect();
+        }
+    }
+    while !lines.is_empty() {
+        let (mut n, mut bytes) = (0, 0);
+        while n < lines.len()
+            && n < LOG_BATCH_LINES
+            && (n == 0 || bytes + lines[n].len() <= LOG_BATCH_BYTES)
+        {
+            bytes += lines[n].len();
+            n += 1;
+        }
+        match api.post(
+            &format!("/runner/jobs/{id}/logs"),
+            json!({ "lines": &lines[..n] }),
+        ) {
+            Ok(res) if res.status().is_success() => {
+                lines.drain(..n);
+            }
+            Ok(res) if res.status().is_client_error() => {
+                let why = refusal(res);
+                eprintln!("  the server refused {n} log lines ({why}); leaving them out");
+                lines.drain(..n);
+            }
+            Ok(res) => {
+                eprintln!("  sending the log failed: {}", refusal(res));
+                break;
+            }
+            Err(e) => {
+                eprintln!("  sending the log failed: {e:#}");
+                break;
+            }
+        }
+    }
+    if lines.len() > LOG_PENDING_MAX {
+        let gone = lines.len() - LOG_PENDING_MAX;
+        lines.drain(..gone);
+        lines.insert(
+            0,
+            format!("(lorx-runner: {gone} lines lost while the server couldn't be reached)"),
+        );
+    }
 }
 
 /// Removes the job's directory when dropped.

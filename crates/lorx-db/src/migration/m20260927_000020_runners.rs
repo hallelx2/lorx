@@ -43,6 +43,9 @@ enum Runners {
 enum RunJobs {
     Table,
     JobTokenHash,
+    LogLines,
+    LogBytes,
+    LogTruncated,
 }
 
 #[derive(DeriveIden)]
@@ -176,6 +179,35 @@ impl MigrationTrait for Migration {
                     .to_owned(),
             )
             .await?;
+        // What the current attempt has logged, against the caps (SQLite adds one column at a
+        // time).
+        for col in [
+            ColumnDef::new(RunJobs::LogLines)
+                .big_integer()
+                .not_null()
+                .default(0)
+                .to_owned(),
+            ColumnDef::new(RunJobs::LogBytes)
+                .big_integer()
+                .not_null()
+                .default(0)
+                .to_owned(),
+            ColumnDef::new(RunJobs::LogTruncated)
+                .boolean()
+                .not_null()
+                .default(false)
+                .to_owned(),
+        ] {
+            let mut col = col;
+            manager
+                .alter_table(
+                    Table::alter()
+                        .table(RunJobs::Table)
+                        .add_column(&mut col)
+                        .to_owned(),
+                )
+                .await?;
+        }
         manager
             .create_index(
                 Index::create()
@@ -205,6 +237,16 @@ impl MigrationTrait for Migration {
                     .to_owned(),
             )
             .await?;
+        for col in [RunJobs::LogLines, RunJobs::LogBytes, RunJobs::LogTruncated] {
+            manager
+                .alter_table(
+                    Table::alter()
+                        .table(RunJobs::Table)
+                        .drop_column(col)
+                        .to_owned(),
+                )
+                .await?;
+        }
         for t in [
             Runners::Table.into_iden(),
             RunnerRegistrations::Table.into_iden(),

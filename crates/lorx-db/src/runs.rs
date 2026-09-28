@@ -409,6 +409,9 @@ impl Store {
                     started_at: Set(None),
                     finished_at: Set(None),
                     job_token_hash: Set(None),
+                    log_lines: Set(0),
+                    log_bytes: Set(0),
+                    log_truncated: Set(false),
                 }
                 .insert(&txn)
                 .await?;
@@ -595,12 +598,29 @@ impl Store {
                     )
                     .col_expr(run_jobs::Column::StartedAt, Expr::value(now))
                     .col_expr(run_jobs::Column::JobTokenHash, Expr::value(job_token_hash))
+                    // Each attempt gets the whole log allowance.
+                    .col_expr(run_jobs::Column::LogLines, Expr::value(0i64))
+                    .col_expr(run_jobs::Column::LogBytes, Expr::value(0i64))
+                    .col_expr(run_jobs::Column::LogTruncated, Expr::value(false))
             })
             .await?;
             if !took {
                 // Another runner got there first.
                 txn.rollback().await?;
                 continue;
+            }
+            // The runner must still exist and be taking jobs as the lease commits: one removed
+            // or drained while it waited for work never gets a job (or its token). On Postgres
+            // the row is locked until commit, so removing it waits for this lease and then
+            // requeues it; SQLite's one writer at a time does the same.
+            let mut q = crate::entity::runners::Entity::find_by_id(runner_id.to_owned())
+                .filter(crate::entity::runners::Column::Draining.eq(false));
+            if self.backend() == crate::Backend::Postgres {
+                q = q.lock_shared();
+            }
+            if q.one(&txn).await?.is_none() {
+                txn.rollback().await?;
+                return Ok(None);
             }
             runs::Entity::update_many()
                 .col_expr(runs::Column::StartedAt, Expr::value(now))
@@ -922,35 +942,58 @@ impl Store {
         Ok(seq)
     }
 
-    /// Appends a runner's lines, keeping the job's log to `max` lines: past it, lines are
-    /// dropped, and the line that reaches it says so. Returns the lines kept.
+    /// Appends a runner's lines to the job's current attempt, which keeps at most `max_lines`
+    /// lines and `max_bytes` bytes. The line that would go past either is replaced by one saying
+    /// the log stops there, and nothing more is kept for this attempt. Returns the lines kept.
     pub async fn append_runner_log(
         &self,
         job_id: &str,
         lines: &[String],
-        max: i64,
+        max_lines: i64,
+        max_bytes: i64,
     ) -> Result<usize, Error> {
         let txn = self.begin_write().await?;
         self.lock(&txn, &format!("log:{job_id}")).await?;
-        let last = run_log_lines::Entity::find()
-            .filter(run_log_lines::Column::JobId.eq(job_id))
-            .order_by_desc(run_log_lines::Column::Seq)
+        let Some(j) = run_jobs::Entity::find_by_id(job_id.to_owned())
             .one(&txn)
             .await?
-            .map_or(0, |l| l.seq);
-        let room = usize::try_from(Ord::max(max - last, 0)).unwrap_or(0);
-        let kept: Vec<String> = if lines.len() < room {
-            lines.to_vec()
-        } else if room == 0 {
-            Vec::new()
-        } else {
-            let mut kept = lines[..room - 1].to_vec();
-            kept.push(format!(
-                "… the log stops here: a job keeps at most {max} lines"
-            ));
-            kept
+        else {
+            txn.rollback().await?;
+            return Ok(0);
         };
+        if j.log_truncated || lines.is_empty() {
+            txn.rollback().await?;
+            return Ok(0);
+        }
+        let (mut n, mut bytes) = (j.log_lines, j.log_bytes);
+        let mut kept: Vec<String> = Vec::with_capacity(lines.len());
+        let mut truncated = false;
+        for l in lines {
+            let size = l.len() as i64;
+            // Room is kept for the closing line.
+            if n + 2 > max_lines || bytes + size > max_bytes {
+                truncated = true;
+                break;
+            }
+            kept.push(l.clone());
+            n += 1;
+            bytes += size;
+        }
+        if truncated {
+            kept.push(format!(
+                "… the log stops here: an attempt keeps at most {max_lines} lines and {} MB",
+                max_bytes / 1_000_000
+            ));
+            n += 1;
+        }
         append_lines(&txn, job_id, &kept, Utc::now()).await?;
+        run_jobs::Entity::update_many()
+            .col_expr(run_jobs::Column::LogLines, Expr::value(n))
+            .col_expr(run_jobs::Column::LogBytes, Expr::value(bytes))
+            .col_expr(run_jobs::Column::LogTruncated, Expr::value(truncated))
+            .filter(run_jobs::Column::Id.eq(job_id))
+            .exec(&txn)
+            .await?;
         txn.commit().await?;
         Ok(kept.len())
     }

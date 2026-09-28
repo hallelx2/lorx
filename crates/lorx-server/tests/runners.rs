@@ -530,7 +530,7 @@ async fn a_jobs_log_stops_at_its_cap_and_says_so() {
     let lines = |n: usize, tag: &str| (0..n).map(|i| format!("{tag}{i}")).collect::<Vec<_>>();
     assert_eq!(
         store
-            .append_runner_log(id, &lines(3, "a"), 5)
+            .append_runner_log(id, &lines(3, "a"), 5, 1_000_000)
             .await
             .unwrap(),
         3
@@ -538,14 +538,14 @@ async fn a_jobs_log_stops_at_its_cap_and_says_so() {
     // Two lines of room: one line kept, and the note that the log stops.
     assert_eq!(
         store
-            .append_runner_log(id, &lines(4, "b"), 5)
+            .append_runner_log(id, &lines(4, "b"), 5, 1_000_000)
             .await
             .unwrap(),
         2
     );
     assert_eq!(
         store
-            .append_runner_log(id, &lines(4, "c"), 5)
+            .append_runner_log(id, &lines(4, "c"), 5, 1_000_000)
             .await
             .unwrap(),
         0
@@ -566,4 +566,195 @@ async fn a_jobs_log_stops_at_its_cap_and_says_so() {
         .post(&format!("/runner/jobs/{id}/logs"), json!({ "lines": many }))
         .await;
     assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_log_cap_counts_bytes_keeps_a_batch_that_fits_and_resets_each_attempt() {
+    require_git();
+    let server = TestServer::start().await;
+    let anna = account(&server, "anna").await;
+    let first = RunnerClient::new(
+        &server,
+        &anna
+            .registration_token("/api/v1/user/runners/registration-token")
+            .await,
+        "first",
+    )
+    .await;
+    anna.push(&[(".lorx/actions/ci.yml", CI)]);
+    let job = first.lease(10).await.expect("a job");
+    let id = job["id"].as_str().unwrap().to_owned();
+    let store = &server.state.store;
+    let log = || async {
+        store
+            .log_lines(&id, 0, 100)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|(_, l, _)| l)
+            .collect::<Vec<String>>()
+    };
+    // A batch that exactly fills the room left (4 of 5, with a line kept for the closing note)
+    // is kept whole.
+    let four: Vec<String> = (0..4).map(|i| format!("l{i}")).collect();
+    assert_eq!(
+        store
+            .append_runner_log(&id, &four, 5, 1_000_000)
+            .await
+            .unwrap(),
+        4
+    );
+    assert_eq!(
+        store
+            .append_runner_log(&id, &["more".into()], 5, 1_000_000)
+            .await
+            .unwrap(),
+        1
+    );
+    let kept = log().await;
+    assert_eq!(kept[..4], ["l0", "l1", "l2", "l3"]);
+    assert!(kept[4].starts_with("… the log stops here"), "{kept:?}");
+
+    // The next attempt starts with the whole allowance, after the line the requeue wrote.
+    let list: Value = anna
+        .web
+        .get("/api/v1/user/runners")
+        .await
+        .json()
+        .await
+        .unwrap();
+    let first_id = list["items"][0]["id"].as_str().unwrap().to_owned();
+    let res = anna
+        .web
+        .send(
+            Method::DELETE,
+            &format!("/api/v1/user/runners/{first_id}"),
+            None,
+        )
+        .await;
+    assert_eq!(res.status(), StatusCode::NO_CONTENT);
+    let second = RunnerClient::new(
+        &server,
+        &anna
+            .registration_token("/api/v1/user/runners/registration-token")
+            .await,
+        "second",
+    )
+    .await;
+    let again = second.lease(10).await.expect("the job, requeued");
+    assert_eq!(again["attempt"], 2);
+    // Bytes count too: 10 bytes of room keeps one 6-byte line, then stops.
+    let big: Vec<String> = vec!["abcdef".into(), "ghijkl".into()];
+    assert_eq!(
+        store.append_runner_log(&id, &big, 100, 10).await.unwrap(),
+        2
+    );
+    let kept = log().await;
+    let from = kept
+        .iter()
+        .position(|l| l.contains("during attempt 1"))
+        .expect("the requeue's line");
+    assert_eq!(kept[from + 1], "abcdef");
+    assert!(
+        kept[from + 2].starts_with("… the log stops here"),
+        "{kept:?}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn only_a_browser_session_manages_runners_not_a_token() {
+    require_git();
+    let server = TestServer::start().await;
+    let anna = account(&server, "anna").await;
+    let res = anna
+        .web
+        .post(
+            "/api/v1/user/tokens",
+            json!({ "name": "ci", "expires_in_days": 7, "repo_scope": "all_mine", "permissions": { "code": "write", "runs": "write" } }),
+        )
+        .await;
+    let token = res.json::<Value>().await.unwrap()["secret"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let http = reqwest::Client::new();
+    for (method, path) in [
+        (Method::GET, "/api/v1/user/runners"),
+        (Method::GET, "/api/v1/repos/anna/app/runners"),
+        (Method::POST, "/api/v1/user/runners/registration-token"),
+        (
+            Method::POST,
+            "/api/v1/repos/anna/app/runners/registration-token",
+        ),
+        (Method::DELETE, "/api/v1/user/runners/nope"),
+        (Method::POST, "/api/v1/user/runners/nope/drain"),
+    ] {
+        let res = http
+            .request(method.clone(), format!("{}{path}", server.base_url()))
+            .bearer_auth(&token)
+            .json(&json!({ "draining": true }))
+            .send()
+            .await
+            .unwrap();
+        let s = res.status();
+        let body: Value = res.json().await.unwrap_or(Value::Null);
+        assert_eq!(
+            (s, body["error"]["code"].as_str()),
+            (StatusCode::FORBIDDEN, Some("session_required")),
+            "{method} {path}"
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_runner_removed_while_it_waits_for_work_gets_none() {
+    require_git();
+    let server = TestServer::start().await;
+    let anna = account(&server, "anna").await;
+    let runner = RunnerClient::new(
+        &server,
+        &anna
+            .registration_token("/api/v1/user/runners/registration-token")
+            .await,
+        "doomed",
+    )
+    .await;
+    let list: Value = anna
+        .web
+        .get("/api/v1/user/runners")
+        .await
+        .json()
+        .await
+        .unwrap();
+    let id = list["items"][0]["id"].as_str().unwrap().to_owned();
+    // It starts waiting with nothing queued...
+    let waiting = tokio::spawn(async move {
+        runner
+            .post(
+                "/runner/lease",
+                json!({ "os": "linux", "arch": "x64", "version": "t", "wait_secs": 10 }),
+            )
+            .await
+    });
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    // ...is removed, and then work arrives.
+    let res = anna
+        .web
+        .send(Method::DELETE, &format!("/api/v1/user/runners/{id}"), None)
+        .await;
+    assert_eq!(res.status(), StatusCode::NO_CONTENT);
+    anna.push(&[(".lorx/actions/ci.yml", CI)]);
+    let (s, body) = waiting.await.unwrap();
+    assert_ne!(s, StatusCode::OK, "a removed runner leased {body}");
+    // The job is still there for a runner that exists.
+    let other = RunnerClient::new(
+        &server,
+        &anna
+            .registration_token("/api/v1/user/runners/registration-token")
+            .await,
+        "other",
+    )
+    .await;
+    let job = other.lease(10).await.expect("the job");
+    assert_eq!(job["attempt"], 1);
 }

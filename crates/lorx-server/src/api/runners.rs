@@ -46,8 +46,10 @@ pub const MAX_WAIT_SECS: u64 = 30;
 pub const MAX_LINES_PER_CALL: usize = 2_000;
 /// Most characters kept of one log line.
 pub const MAX_LINE_CHARS: usize = 8_192;
-/// A job's whole log, in lines. Past it the runner's lines are dropped.
+/// What one attempt of a job keeps of its log, in lines and bytes. Past either, the runner's
+/// lines are dropped (a line says so).
 pub const MAX_LOG_LINES: i64 = 100_000;
+pub const MAX_LOG_BYTES: i64 = 16_000_000;
 /// A runner not heard from for this long is offline.
 pub const OFFLINE_AFTER: Duration = Duration::seconds(60);
 
@@ -76,6 +78,8 @@ pub struct RunnerOut {
     pub version: String,
     /// `busy`, `idle`, `draining` or `offline`.
     pub state: String,
+    /// Finishing what it holds and taking nothing new, whether online or not.
+    pub draining: bool,
     /// The job it is running.
     pub job_id: Option<String>,
     pub created_at: DateTime<Utc>,
@@ -91,17 +95,18 @@ fn runner_out(r: Runner) -> RunnerOut {
     let offline = r
         .last_seen_at
         .is_none_or(|t| Utc::now() - t > OFFLINE_AFTER);
-    let state = if r.job_id.is_some() && !offline {
-        "busy"
-    } else if offline {
+    let state = if offline {
         "offline"
     } else if r.draining {
         "draining"
+    } else if r.job_id.is_some() {
+        "busy"
     } else {
         "idle"
     };
     RunnerOut {
         state: state.to_owned(),
+        draining: r.draining,
         scope: match r.scope {
             RunnerScope::Account { .. } => "account",
             RunnerScope::Repo { .. } => "repo",
@@ -176,8 +181,8 @@ pub async fn account_registration_token(
     principal: Principal,
     headers: HeaderMap,
 ) -> ApiResult<(StatusCode, Json<RegistrationToken>)> {
+    let user = person(&principal)?;
     step_up::require(&state, &principal, &headers).await?;
-    let user = principal.user().ok_or_else(ApiError::unauthenticated)?;
     let scope = RunnerScope::Account {
         owner_id: user.id.clone(),
     };
@@ -204,6 +209,7 @@ pub async fn repo_registration_token(
     headers: HeaderMap,
     Path((owner, name)): Path<(String, String)>,
 ) -> ApiResult<(StatusCode, Json<RegistrationToken>)> {
+    person(&principal)?;
     let repo = load(&state, &principal, &owner, &name, Action::Admin).await?;
     step_up::require(&state, &principal, &headers).await?;
     let scope = RunnerScope::Repo {
@@ -225,7 +231,7 @@ pub async fn list_mine(
     State(state): State<AppState>,
     principal: Principal,
 ) -> ApiResult<Json<RunnerList>> {
-    let user = principal.user().ok_or_else(ApiError::unauthenticated)?;
+    let user = person(&principal)?;
     let items = state
         .store
         .runners_of_owner(&user.id)
@@ -250,6 +256,7 @@ pub async fn list_for_repo(
     principal: Principal,
     Path((owner, name)): Path<(String, String)>,
 ) -> ApiResult<Json<RunnerList>> {
+    person(&principal)?;
     let repo = load(&state, &principal, &owner, &name, Action::Admin).await?;
     let items = state
         .store
@@ -261,8 +268,19 @@ pub async fn list_for_repo(
     Ok(Json(RunnerList { items }))
 }
 
+/// Runners are managed from a browser session, like keys and tokens: a personal access token or
+/// a device's, however scoped, could otherwise list, drain or remove every runner the account
+/// has and stop its CI.
+fn person(principal: &Principal) -> ApiResult<&lorx_core::User> {
+    match principal {
+        Principal::Session { user, .. } => Ok(user),
+        Principal::Anonymous => Err(ApiError::unauthenticated()),
+        _ => Err(crate::auth::session::session_required()),
+    }
+}
+
 async fn my_runner(state: &AppState, principal: &Principal, id: &str) -> ApiResult<Runner> {
-    let user = principal.user().ok_or_else(ApiError::unauthenticated)?;
+    let user = person(principal)?;
     state
         .store
         .runner_by_id(id)
@@ -586,7 +604,17 @@ pub async fn lease(
     let deadline =
         std::time::Instant::now() + StdDuration::from_secs(req.wait_secs.min(MAX_WAIT_SECS));
     loop {
-        // Asked afresh each time: a repository created or deleted meanwhile counts.
+        // Asked afresh each time: a runner removed or drained while it waits gets no job, and a
+        // repository created or deleted meanwhile counts. (The lease checks the runner again as
+        // it commits.)
+        let runner = state
+            .store
+            .runner_by_id(&runner.id)
+            .await?
+            .ok_or_else(bad_credential)?;
+        if runner.draining {
+            return Ok(StatusCode::NO_CONTENT.into_response());
+        }
         let repos = state.store.runner_repos(&runner.scope).await?;
         let token = new_secret(SecretKind::Job);
         if let Some(l) = state
@@ -722,7 +750,7 @@ pub async fn logs(
         .collect();
     state
         .store
-        .append_runner_log(&id, &lines, MAX_LOG_LINES)
+        .append_runner_log(&id, &lines, MAX_LOG_LINES, MAX_LOG_BYTES)
         .await?;
     Ok(StatusCode::NO_CONTENT)
 }

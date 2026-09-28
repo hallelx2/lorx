@@ -2894,6 +2894,8 @@ export interface components {
             arch: string;
             /** Format: date-time */
             created_at: string;
+            /** @description Finishing what it holds and taking nothing new, whether online or not. */
+            draining: boolean;
             id: string;
             /** @description The job it is running. */
             job_id?: string | null;

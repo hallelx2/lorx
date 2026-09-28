@@ -277,7 +277,8 @@ export function startStubApi(port) {
       const r = runners.find((x) => x.id === rn[1]);
       if (!r) return error(res, 404, "not_found", "Runner not found.");
       if (req.method === "POST" && rn[2]) {
-        r.state = payload.draining ? "draining" : r.job_id ? "busy" : "idle";
+        r.draining = payload.draining;
+        r.state = r.state === "offline" ? "offline" : payload.draining ? "draining" : r.job_id ? "busy" : "idle";
         return send(200, r);
       }
       if (req.method === "DELETE" && !rn[2]) {
@@ -382,11 +383,11 @@ export function startStubApi(port) {
 
 /** Runners in each state the page draws: busy, offline with a routing label, and draining. */
 function designRunners() {
-  const base = { scope: "account", repo_id: null, os: "linux", arch: "x64", version: "bit 0.1.4", created_at: "2026-09-20T10:00:00Z" };
+  const base = { scope: "account", repo_id: null, os: "linux", arch: "x64", version: "bit 0.1.4", created_at: "2026-09-20T10:00:00Z", draining: false };
   return [
     { ...base, id: "rn_stub_1", name: "laptop", labels: ["fast", "linux", "x64"], state: "busy", job_id: "job_stub_1", last_seen_at: new Date().toISOString() },
     { ...base, id: "rn_stub_2", name: "gpu-box", labels: ["gpu", "linux", "x64"], state: "offline", job_id: null, last_seen_at: "2026-09-27T08:00:00Z" },
-    { ...base, id: "rn_stub_3", name: "mac-mini", labels: ["macos", "arm64"], os: "macos", arch: "arm64", state: "draining", job_id: null, last_seen_at: new Date().toISOString() },
+    { ...base, id: "rn_stub_3", name: "mac-mini", labels: ["macos", "arm64"], os: "macos", arch: "arm64", state: "draining", draining: true, job_id: null, last_seen_at: new Date().toISOString() },
   ];
 }
 
