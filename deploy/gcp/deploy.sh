@@ -157,15 +157,18 @@ vm "sudo mkdir -p /etc/systemd/system/caddy.service.d"
 put "$HERE/caddy-override.conf" /etc/systemd/system/caddy.service.d/lorx.conf 0644
 
 # Each of these is safe to run again after a dropped connection: the swaps happen only while
-# their staged file is still there.
+# their staged file is still there. The checks run with sudo: /etc/lorx is readable by root and
+# lorx only, and a plain [ -f ] there is always false (the new config was never installed).
 vm "sudo chown root:lorx /etc/lorx/lorx.toml.new 2>/dev/null; \
-  if [ -f /etc/lorx/lorx.toml.new ]; then sudo mv /etc/lorx/lorx.toml.new /etc/lorx/lorx.toml; fi; \
+  if sudo test -f /etc/lorx/lorx.toml.new; then sudo mv /etc/lorx/lorx.toml.new /etc/lorx/lorx.toml; fi; \
   if [ -f /etc/caddy/Caddyfile.new ]; then sudo mv /etc/caddy/Caddyfile.new /etc/caddy/Caddyfile; fi; \
   if [ -f /tmp/lorx.new ]; then sudo install -m 0755 /tmp/lorx.new /usr/local/bin/lorx && rm -f /tmp/lorx.new; fi"
 vm "sudo systemctl daemon-reload && sudo systemctl enable lorx caddy >/dev/null 2>&1 \
   && sudo systemctl restart lorx && sudo systemctl restart caddy"
 
 # Up only when it answers: one minute, waited for on the VM itself.
+# The config that runs is the one just made: a swap that silently didn't happen stops here.
+vm "sudo test ! -e /etc/lorx/lorx.toml.new" || fail "the new lorx.toml was not installed"
 if VM_ONCE=1 vm "for i in \$(seq 1 30); do curl -fsS -o /dev/null http://127.0.0.1:4040/api/v1/health && exit 0; sleep 2; done; exit 1"; then
   echo "lorx serve is up on $VM"
   exit 0
