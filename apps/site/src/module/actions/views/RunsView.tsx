@@ -21,6 +21,13 @@ export type RunsViewProps = {
   now: number;
 };
 
+const TRIGGER_WORD: Record<NonNullable<RunsQuery["trigger"]>, string> = {
+  push: "a push",
+  manual: "hand",
+  schedule: "the schedule",
+  change_request: "a change request",
+};
+
 const TABS: [StatusFilter | undefined, string][] = [
   [undefined, "All"],
   ["failed", "Failed"],
@@ -42,6 +49,7 @@ export function RunsView({ repo, page, recent, query, now }: RunsViewProps) {
     if (next.workflow) sp.set("workflow", next.workflow);
     if (next.status) sp.set("status", next.status);
     if (next.branch) sp.set("branch", next.branch);
+    if (next.trigger) sp.set("trigger", next.trigger);
     const s = sp.toString();
     return `${actionsPath(owner, name)}${s ? `?${s}` : ""}`;
   };
@@ -50,6 +58,7 @@ export function RunsView({ repo, page, recent, query, now }: RunsViewProps) {
     if (query.workflow) sp.set("workflow", query.workflow);
     if (query.status) sp.set("status", query.status);
     if (query.branch) sp.set("branch", query.branch);
+    if (query.trigger) sp.set("trigger", query.trigger);
     if (page.nextBefore != null) sp.set("before", String(page.nextBefore));
     return `${actionsPath(owner, name)}?${sp}`;
   };
@@ -156,17 +165,38 @@ export function RunsView({ repo, page, recent, query, now }: RunsViewProps) {
             </div>
           ) : null}
 
-          {query.branch ? (
+          {query.branch || query.trigger ? (
             <p className="muted" style={{ fontSize: "13.5px", margin: "0 0 12px" }}>
-              On <code>{query.branch}</code> · <Link href={href({ branch: undefined })}>all branches</Link>
+              {query.branch ? (
+                <>
+                  On <code>{query.branch}</code> · <Link href={href({ branch: undefined })}>all branches</Link>
+                </>
+              ) : null}
+              {query.branch && query.trigger ? " · " : null}
+              {query.trigger ? (
+                <>
+                  Started by {TRIGGER_WORD[query.trigger]} · <Link href={href({ trigger: undefined })}>all triggers</Link>
+                </>
+              ) : null}
             </p>
           ) : null}
 
           <section className="box rows" data-od-id="run-list">
             {page.runs.length ? (
-              page.runs.map((r) => <RunRow key={r.number} run={r} owner={owner} repo={name} now={now} canRun={canRun} branchHref={r.branch ? href({ branch: r.branch }) : null} />)
+              page.runs.map((r) => (
+                <RunRow
+                  key={r.number}
+                  run={r}
+                  owner={owner}
+                  repo={name}
+                  now={now}
+                  canRun={canRun}
+                  branchHref={r.branch ? href({ branch: r.branch }) : null}
+                  triggerHref={href({ trigger: r.trigger as RunsQuery["trigger"] })}
+                />
+              ))
             ) : (
-              <Empty owner={owner} repo={name} filtered={!!(query.status || query.workflow || query.branch || query.before)} canRun={canRun} />
+              <Empty owner={owner} repo={name} filtered={!!(query.status || query.workflow || query.branch || query.trigger || query.before)} canRun={canRun} />
             )}
             <div className="empty" data-no-match="" hidden>
               <b>No runs on this page match</b>Change the filter, or look at older runs.
@@ -188,7 +218,23 @@ export function RunsView({ repo, page, recent, query, now }: RunsViewProps) {
   );
 }
 
-function RunRow({ run, owner, repo, now, canRun, branchHref }: { run: Run; owner: string; repo: string; now: number; canRun: boolean; branchHref: string | null }) {
+function RunRow({
+  run,
+  owner,
+  repo,
+  now,
+  canRun,
+  branchHref,
+  triggerHref,
+}: {
+  run: Run;
+  owner: string;
+  repo: string;
+  now: number;
+  canRun: boolean;
+  branchHref: string | null;
+  triggerHref: string;
+}) {
   const look = lookOf(run.status);
   const took = elapsed(run.started_at, run.finished_at, now);
   const text = [run.number, run.workflow, run.branch, run.commit, run.actor, run.trigger, run.status].filter(Boolean).join(" ").toLowerCase();
@@ -204,7 +250,9 @@ function RunRow({ run, owner, repo, now, canRun, branchHref }: { run: Run; owner
         </Link>
         <div className="sub">
           <b>{statusWord(run.status)}</b>
-          <span>{triggerWord(run)}</span>
+          <Link href={triggerHref} title="Only runs started this way">
+            {triggerWord(run)}
+          </Link>
           <Link href={commitPath(owner, repo, run.commit)}>
             <code>{shortSha(run.commit)}</code>
           </Link>

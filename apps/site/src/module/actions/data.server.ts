@@ -23,29 +23,34 @@ const pp = (owner: string, repo: string) => ({ path: { owner, repo } });
 export const STATUS_FILTERS = ["failed", "running", "queued", "passed", "cancelled", "error"] as const;
 export type StatusFilter = (typeof STATUS_FILTERS)[number];
 
-export type RunsQuery = { status?: StatusFilter; branch?: string; workflow?: string; before?: number };
+export const TRIGGERS = ["push", "manual", "schedule", "change_request"] as const;
+export type TriggerFilter = (typeof TRIGGERS)[number];
+
+export type RunsQuery = { status?: StatusFilter; branch?: string; workflow?: string; trigger?: TriggerFilter; before?: number };
 export type RunsPage = { runs: Run[]; nextBefore: number | null };
 
 /**
- * A page of runs, newest first. The API filters by status and branch; a workflow filter is
- * applied here, reading up to five pages so a rare workflow still fills the page.
+ * A page of runs, newest first. The API filters by status and branch; workflow and trigger
+ * filters are applied here, reading up to five pages so a rare one still fills the page.
  */
 export async function listRuns(owner: string, repo: string, q: RunsQuery, pageSize = 30): Promise<RunsPage> {
   const client = await createServerLorxClient();
   const runs: Run[] = [];
   let before = q.before;
-  for (let page = 0; page < (q.workflow ? 5 : 1); page++) {
+  const local = !!(q.workflow || q.trigger);
+  const keep = (r: Run) => (!q.workflow || r.workflow === q.workflow) && (!q.trigger || r.trigger === q.trigger);
+  for (let page = 0; page < (local ? 5 : 1); page++) {
     const data = take(
       "GET runs",
       await client.GET("/api/v1/repos/{owner}/{repo}/runs", {
         params: {
           ...pp(owner, repo),
-          query: { status: q.status, branch: q.branch, before, limit: q.workflow ? 100 : pageSize },
+          query: { status: q.status, branch: q.branch, before, limit: local ? 100 : pageSize },
         },
       }),
     );
     for (const r of data.items) {
-      if (!q.workflow || r.workflow === q.workflow) runs.push(r);
+      if (keep(r)) runs.push(r);
       if (runs.length === pageSize) return { runs, nextBefore: r.number };
     }
     before = data.next_before ?? undefined;

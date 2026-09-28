@@ -136,6 +136,11 @@ check(wfRows === all.filter((r) => r.workflow === wfs[0]).length, `?workflow=${w
 await page.goto(`${base}?status=error`);
 const errRows = await page.locator("[data-run-row]").count();
 check(errRows === all.filter((r) => r.status === "error").length, `?status=error shows ${errRows} runs`);
+for (const trig of [...new Set(all.map((r) => r.trigger))]) {
+  await page.goto(`${base}?trigger=${trig}`);
+  const n = await page.locator("[data-run-row]").count();
+  check(n === Math.min(30, all.filter((r) => r.trigger === trig).length), `?trigger=${trig} shows only those runs (${n})`);
+}
 // The text box filters the rows on the page.
 await page.goto(base);
 const pick = wfs[wfs.length - 1];
