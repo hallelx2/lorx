@@ -52,12 +52,15 @@ pub fn new_token() -> String {
 pub async fn enforce(State(state): State<AppState>, req: Request, next: Next) -> Response {
     let unsafe_method = !matches!(*req.method(), Method::GET | Method::HEAD | Method::OPTIONS);
     let bearer = crate::auth::session::bearer_token(req.headers()).is_some();
-    // These OAuth endpoints never read cookies (devices authenticate with codes and tokens in
-    // the body), so there is no ambient credential to forge. Named exactly, so a future
-    // cookie-authenticated OAuth page (a consent screen) is not exempted by accident.
+    // These endpoints never read cookies (devices and runners authenticate with codes and
+    // tokens in the body), so there is no ambient credential to forge. Named exactly, so a
+    // future cookie-authenticated page (a consent screen) is not exempted by accident.
     let oauth = matches!(
         req.uri().path(),
-        "/api/v1/oauth/device/code" | "/api/v1/oauth/token" | "/api/v1/oauth/revoke"
+        "/api/v1/oauth/device/code"
+            | "/api/v1/oauth/token"
+            | "/api/v1/oauth/revoke"
+            | "/api/v1/runner/register"
     );
     if unsafe_method && !bearer && !oauth {
         let jar = CookieJar::from_headers(req.headers());

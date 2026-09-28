@@ -28,7 +28,7 @@ export type AccountData = {
 
 type Answer<T> = { data?: T; error?: unknown; response: Response };
 
-function settle<T, U>(res: Answer<T>, pick: (d: T) => U): Loaded<U> {
+export function settle<T, U>(res: Answer<T>, pick: (d: T) => U): Loaded<U> {
   if (res.response.ok && res.data !== undefined) return { ok: true, data: pick(res.data) };
   const e = (res.error as Partial<S["ErrorBody"]> | undefined)?.error;
   return {
@@ -38,7 +38,7 @@ function settle<T, U>(res: Answer<T>, pick: (d: T) => U): Loaded<U> {
   };
 }
 
-const unreachable = <T,>(): Loaded<T> => ({ ok: false, message: "Lorx isn't answering right now. Reload to try again.", requestId: "" });
+export const unreachable = <T,>(): Loaded<T> => ({ ok: false, message: "Lorx isn't answering right now. Reload to try again.", requestId: "" });
 
 /** Every repository `username` administers, following the cursor to the end. */
 async function adminRepos(username: string): Promise<Loaded<ScopeRepo[]>> {

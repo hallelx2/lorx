@@ -408,6 +408,10 @@ impl Store {
                     queued_at: Set(None),
                     started_at: Set(None),
                     finished_at: Set(None),
+                    job_token_hash: Set(None),
+                    log_lines: Set(0),
+                    log_bytes: Set(0),
+                    log_truncated: Set(false),
                 }
                 .insert(&txn)
                 .await?;
@@ -500,14 +504,26 @@ impl Store {
             .map(job))
     }
 
-    /// Gives `runner_id` the oldest queued job it can take (its labels include the job's), for
-    /// `lease_for`. `None` when there is nothing for it.
+    /// Gives `runner_id` the oldest queued job it can take (its labels include the job's) from
+    /// one of `repos`, for `lease_for`, and records `job_token_hash` as that job's token. `None`
+    /// when there is nothing for it. A runner is only ever offered jobs from repositories it
+    /// serves: `repos` is never widened here.
     pub async fn lease_job(
         &self,
         runner_id: &str,
         labels: &[String],
+        repos: &[String],
         lease_for: Duration,
+        job_token_hash: &str,
     ) -> Result<Option<Leased>, Error> {
+        if repos.is_empty() {
+            return Ok(None);
+        }
+        let in_repos = sea_orm::sea_query::Query::select()
+            .column(runs::Column::Id)
+            .from(runs::Entity)
+            .and_where(runs::Column::RepoId.is_in(repos.iter().cloned()))
+            .to_owned();
         let now = Utc::now();
         // Oldest first, a page at a time: jobs this runner cannot take (a label it lacks) never
         // hide the ones behind them.
@@ -517,6 +533,7 @@ impl Store {
         loop {
             let mut q = run_jobs::Entity::find()
                 .filter(run_jobs::Column::Status.eq(JobStatus::Queued.as_str()))
+                .filter(run_jobs::Column::RunId.in_subquery(in_repos.clone()))
                 .order_by_asc(run_jobs::Column::QueuedAt)
                 .order_by_asc(run_jobs::Column::RunId)
                 .order_by_asc(run_jobs::Column::Position)
@@ -545,7 +562,7 @@ impl Store {
             };
             after = Some((last.queued_at, last.run_id.clone(), last.position));
             if let Some(leased) = self
-                .lease_from(&page, runner_id, labels, lease_for, now)
+                .lease_from(&page, runner_id, labels, lease_for, now, job_token_hash)
                 .await?
             {
                 return Ok(Some(leased));
@@ -563,6 +580,7 @@ impl Store {
         labels: &[String],
         lease_for: Duration,
         now: DateTime<Utc>,
+        job_token_hash: &str,
     ) -> Result<Option<Leased>, Error> {
         for c in candidates {
             let wanted: Vec<String> = json_list(&c.labels);
@@ -579,12 +597,30 @@ impl Store {
                         Expr::col(run_jobs::Column::Attempt).add(1),
                     )
                     .col_expr(run_jobs::Column::StartedAt, Expr::value(now))
+                    .col_expr(run_jobs::Column::JobTokenHash, Expr::value(job_token_hash))
+                    // Each attempt gets the whole log allowance.
+                    .col_expr(run_jobs::Column::LogLines, Expr::value(0i64))
+                    .col_expr(run_jobs::Column::LogBytes, Expr::value(0i64))
+                    .col_expr(run_jobs::Column::LogTruncated, Expr::value(false))
             })
             .await?;
             if !took {
                 // Another runner got there first.
                 txn.rollback().await?;
                 continue;
+            }
+            // The runner must still exist and be taking jobs as the lease commits: one removed
+            // or drained while it waited for work never gets a job (or its token). On Postgres
+            // the row is locked until commit, so removing it waits for this lease and then
+            // requeues it; SQLite's one writer at a time does the same.
+            let mut q = crate::entity::runners::Entity::find_by_id(runner_id.to_owned())
+                .filter(crate::entity::runners::Column::Draining.eq(false));
+            if self.backend() == crate::Backend::Postgres {
+                q = q.lock_shared();
+            }
+            if q.one(&txn).await?.is_none() {
+                txn.rollback().await?;
+                return Ok(None);
             }
             runs::Entity::update_many()
                 .col_expr(runs::Column::StartedAt, Expr::value(now))
@@ -656,6 +692,10 @@ impl Store {
                 run_jobs::Column::LeaseUntil,
                 Expr::value(Option::<DateTime<Utc>>::None),
             )
+            .col_expr(
+                run_jobs::Column::JobTokenHash,
+                Expr::value(Option::<String>::None),
+            )
             .filter(run_jobs::Column::Id.eq(job_id))
             .filter(run_jobs::Column::RunnerId.eq(runner_id))
             .filter(run_jobs::Column::Status.eq(JobStatus::Running.as_str()))
@@ -692,6 +732,10 @@ impl Store {
                     .col_expr(
                         run_jobs::Column::LeaseUntil,
                         Expr::value(Option::<DateTime<Utc>>::None),
+                    )
+                    .col_expr(
+                        run_jobs::Column::JobTokenHash,
+                        Expr::value(Option::<String>::None),
                     )
             };
             let moved = if j.attempt < MAX_ATTEMPTS {
@@ -736,6 +780,44 @@ impl Store {
         touched.sort();
         touched.dedup();
         Ok(touched)
+    }
+
+    /// Ends every lease `runner_id` holds now (a runner revoked or gone for good) and puts its
+    /// jobs back in the queue, as a lapsed lease would be. Returns the ids of the runs changed.
+    pub async fn release_runner(&self, runner_id: &str) -> Result<Vec<String>, Error> {
+        let now = Utc::now();
+        run_jobs::Entity::update_many()
+            .col_expr(
+                run_jobs::Column::LeaseUntil,
+                Expr::value(now - Duration::seconds(1)),
+            )
+            .filter(run_jobs::Column::RunnerId.eq(runner_id))
+            .filter(run_jobs::Column::Status.eq(JobStatus::Running.as_str()))
+            .exec(&self.db)
+            .await?;
+        self.requeue_expired(now).await
+    }
+
+    /// The running job a job token belongs to, with its run, while it runs.
+    pub async fn job_by_token_hash(&self, hash: &str) -> Result<Option<Leased>, Error> {
+        let Some(j) = run_jobs::Entity::find()
+            .filter(run_jobs::Column::JobTokenHash.eq(hash))
+            .filter(run_jobs::Column::Status.eq(JobStatus::Running.as_str()))
+            .one(&self.db)
+            .await?
+        else {
+            return Ok(None);
+        };
+        let Some(r) = runs::Entity::find_by_id(j.run_id.clone())
+            .one(&self.db)
+            .await?
+        else {
+            return Ok(None);
+        };
+        Ok(Some(Leased {
+            job: job(j),
+            run: run(r),
+        }))
     }
 
     /// Cancels what of a run has not finished: waiting and queued jobs at once, running ones
@@ -858,6 +940,62 @@ impl Store {
         let seq = append_lines(&txn, job_id, lines, Utc::now()).await?;
         txn.commit().await?;
         Ok(seq)
+    }
+
+    /// Appends a runner's lines to the job's current attempt, which keeps at most `max_lines`
+    /// lines and `max_bytes` bytes. The line that would go past either is replaced by one saying
+    /// the log stops there, and nothing more is kept for this attempt. Returns the lines kept.
+    pub async fn append_runner_log(
+        &self,
+        job_id: &str,
+        lines: &[String],
+        max_lines: i64,
+        max_bytes: i64,
+    ) -> Result<usize, Error> {
+        let txn = self.begin_write().await?;
+        self.lock(&txn, &format!("log:{job_id}")).await?;
+        let Some(j) = run_jobs::Entity::find_by_id(job_id.to_owned())
+            .one(&txn)
+            .await?
+        else {
+            txn.rollback().await?;
+            return Ok(0);
+        };
+        if j.log_truncated || lines.is_empty() {
+            txn.rollback().await?;
+            return Ok(0);
+        }
+        let (mut n, mut bytes) = (j.log_lines, j.log_bytes);
+        let mut kept: Vec<String> = Vec::with_capacity(lines.len());
+        let mut truncated = false;
+        for l in lines {
+            let size = l.len() as i64;
+            // Room is kept for the closing line.
+            if n + 2 > max_lines || bytes + size > max_bytes {
+                truncated = true;
+                break;
+            }
+            kept.push(l.clone());
+            n += 1;
+            bytes += size;
+        }
+        if truncated {
+            kept.push(format!(
+                "… the log stops here: an attempt keeps at most {max_lines} lines and {} MB",
+                max_bytes / 1_000_000
+            ));
+            n += 1;
+        }
+        append_lines(&txn, job_id, &kept, Utc::now()).await?;
+        run_jobs::Entity::update_many()
+            .col_expr(run_jobs::Column::LogLines, Expr::value(n))
+            .col_expr(run_jobs::Column::LogBytes, Expr::value(bytes))
+            .col_expr(run_jobs::Column::LogTruncated, Expr::value(truncated))
+            .filter(run_jobs::Column::Id.eq(job_id))
+            .exec(&txn)
+            .await?;
+        txn.commit().await?;
+        Ok(kept.len())
     }
 
     /// A job's log lines after `after` (a sequence number; 0 for the start), `limit` at a time.

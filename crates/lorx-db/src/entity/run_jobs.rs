@@ -22,6 +22,11 @@ pub struct Model {
     pub queued_at: Option<DateTimeUtc>,
     pub started_at: Option<DateTimeUtc>,
     pub finished_at: Option<DateTimeUtc>,
+    /// SHA-256 of the job token while the job runs (HAL-1612).
+    pub job_token_hash: Option<String>,
+    pub log_lines: i64,
+    pub log_bytes: i64,
+    pub log_truncated: bool,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

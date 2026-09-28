@@ -63,7 +63,10 @@ pub struct JobOut {
     /// `waiting`, `queued`, `running`, `passed`, `cached`, `failed`, `cancelled` or `not_run`
     pub status: String,
     pub image: Option<String>,
+    /// The `runner:` labels the job asks for.
     pub runner: Option<String>,
+    /// The name of the runner that took it (its last attempt's), while that runner exists.
+    pub ran_on: Option<String>,
     pub attempt: i32,
     pub steps: Vec<StepOut>,
     /// Why it failed or did not run.
@@ -114,7 +117,7 @@ async fn run_out(state: &AppState, r: Run) -> RunOut {
     }
 }
 
-fn job_out(j: RunJob) -> JobOut {
+fn job_out(j: RunJob, ran_on: Option<String>) -> JobOut {
     let spec: Option<JobSpec> = serde_json::from_str(&j.spec).ok();
     let result: serde_json::Value = serde_json::from_str(&j.result).unwrap_or_default();
     let outcomes = result["steps"].as_array().cloned().unwrap_or_default();
@@ -145,6 +148,7 @@ fn job_out(j: RunJob) -> JobOut {
         status: j.status.as_str().to_owned(),
         image: spec.as_ref().and_then(|s| s.image.clone()),
         runner: spec.and_then(|s| s.runner),
+        ran_on,
         attempt: j.attempt,
         steps,
         error: result["error"].as_str().map(str::to_owned),
@@ -156,9 +160,26 @@ fn job_out(j: RunJob) -> JobOut {
 
 async fn detail(state: &AppState, r: Run) -> ApiResult<RunDetail> {
     let jobs = state.store.run_jobs(&r.id).await?;
+    // Each runner's name, once: a run's jobs mostly share a few.
+    let mut names = std::collections::HashMap::<String, Option<String>>::new();
+    for id in jobs.iter().filter_map(|j| j.runner_id.as_deref()) {
+        if !names.contains_key(id) {
+            let name = state.store.runner_by_id(id).await?.map(|r| r.name);
+            names.insert(id.to_owned(), name);
+        }
+    }
     Ok(RunDetail {
         run: run_out(state, r).await,
-        jobs: jobs.into_iter().map(job_out).collect(),
+        jobs: jobs
+            .into_iter()
+            .map(|j| {
+                let ran_on = j
+                    .runner_id
+                    .as_ref()
+                    .and_then(|id| names.get(id).cloned().flatten());
+                job_out(j, ran_on)
+            })
+            .collect(),
     })
 }
 

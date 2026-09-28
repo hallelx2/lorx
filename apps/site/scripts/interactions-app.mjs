@@ -76,7 +76,7 @@ const SCENARIOS = {
   "error 404: search from the error page": ["error.html?code=404", [["fill", "[data-s]", "queue"], ["press", "Enter"]]],
   "error 403: ask for access": ["error.html?code=403", [["click", "[data-request]"]]],
   "error 500: try again": ["error.html?code=500", [["click", "[data-retry]"]]],
-  "settings-runners: drain and register": ["settings-runners", [["click", '[data-dd^="rn-"]'], ["click", "[data-drain]"], ["click", "[data-reg-open]"]]],
+  // settings-runners is live on the API: its checks are the "runners (wired)" ones below.
 };
 
 const TYPES = { ".html": "text/html", ".css": "text/css", ".js": "text/javascript", ".svg": "image/svg+xml", ".woff2": "font/woff2", ".jpg": "image/jpeg", ".png": "image/png" };
@@ -395,6 +395,61 @@ const confirmPassword = async (page, password = STUB_PASSWORD) => {
   await page.locator("#su-pw").fill(password);
   await page.getByRole("button", { name: "Confirm", exact: true }).click();
 };
+const openRunners = async (page) => {
+  await page.goto(`${SITE_ORIGIN}/settings/runners`);
+  await page.locator("[data-runners]").waitFor({ timeout: 10000 });
+};
+const confirmStepUp = async (page, password = STUB_PASSWORD) => {
+  await page.locator("#stepup-pw").waitFor({ timeout: 5000 });
+  await page.locator("#stepup-pw").fill(password);
+  await page.locator("#stepup-pw").press("Enter");
+};
+await wired("runners (wired): the account's runners, their states and the routing they make", async (page) => {
+  await openRunners(page);
+  is(await page.locator("[data-runners] tr").count(), 3, "runners from the API");
+  is(await page.locator('[data-runner="laptop"] [data-state]').innerText(), "Running a job", "busy");
+  is((await page.locator('[data-runner="gpu-box"] [data-state]').innerText()).startsWith("Offline, last seen"), true, "offline says when it was seen");
+  is(await page.locator('[data-runner="mac-mini"] [data-state]').innerText(), "Draining", "draining");
+  const routing = await page.locator('[data-od-id="routing"]').innerText();
+  is(routing.includes("runner: gpu"), true, "a label routes");
+  is(routing.includes("gpu-box · offline, jobs will wait"), true, "an offline-only label says jobs wait");
+  is(routing.includes("runner: linux"), false, "os and arch labels are not routes");
+  is((await page.content()).includes("Hosted pool"), false, "no made-up hosted pool");
+});
+await wired("runners (wired): register asks for the password, shows the command, and sees the runner connect", async (page) => {
+  await openRunners(page);
+  await page.locator("[data-reg-open]").click();
+  await confirmStepUp(page);
+  await page.locator("#reg[open]").waitFor({ timeout: 5000 });
+  is((await page.locator('[data-c="2"]').innerText()).includes("bit runner register") && (await page.locator('[data-c="2"]').innerText()).includes("lorx_rr_stubtoken"), true, "the register command carries the token");
+  is(await page.locator('[data-c="3"]').innerText(), "bit runner run", "start command");
+  await page.locator('[data-o="windows"]').click();
+  is(await page.locator('[data-c="1"]').innerText(), "irm https://lorx.space/install.ps1 | iex", "Windows installs with PowerShell");
+  is(await page.locator("[data-wait-t]").innerText(), "Waiting for the runner to connect…", "waiting");
+  stubApi.addRunner({ name: "new-box", labels: ["linux", "x64"] });
+  await page.locator("[data-wait].ok").waitFor({ timeout: 10000 });
+  is((await page.locator("[data-wait-t]").innerText()).startsWith("Connected: new-box"), true, "connected");
+  await page.locator("#reg").getByRole("button", { name: "Done" }).click();
+  is((await page.content()).includes("lorx_rr_stubtoken"), false, "the token is gone with the dialog");
+  is(await page.locator('[data-runner="new-box"]').count(), 1, "the new runner is listed");
+});
+await wired("runners (wired): drain, resume and remove", async (page) => {
+  await openRunners(page);
+  await page.locator('[data-runner="laptop"] [data-dd]').click();
+  await page.locator('[data-drain="laptop"]').click();
+  is(await toast(page), "laptop will finish its job and take no more.", "drain toast");
+  is(stubApi.bodies["POST /user/runners/rn_stub_1/drain"]?.draining, true, "drain sent");
+  is(await page.locator('[data-runner="laptop"] [data-state]').innerText(), "Draining: finishing its job", "draining with its job");
+  await page.locator('[data-runner="mac-mini"] [data-dd]').click();
+  await page.locator('[data-drain="mac-mini"]').click();
+  await page.locator('[data-runner="mac-mini"] [data-state="idle"]').waitFor({ timeout: 5000 });
+  is(stubApi.bodies["POST /user/runners/rn_stub_3/drain"]?.draining, false, "resume sent");
+  await page.locator('[data-runner="gpu-box"] [data-dd]').click();
+  await page.locator('[data-rm="gpu-box"]').click();
+  await page.getByRole("button", { name: "Remove runner" }).click();
+  await page.locator('[data-runner="gpu-box"]').waitFor({ state: "detached", timeout: 5000 });
+  is(stubApi.calls.includes("DELETE /user/runners/rn_stub_2"), true, "remove sent");
+});
 await wired("account (wired): sections follow the hash, and show the API's account", async (page) => {
   await openAccount(page, "#tokens");
   is(await page.locator("section#tokens").isHidden(), false, "#tokens shown");

@@ -646,7 +646,8 @@ async fn pre_receive(
         Principal::Session { user, .. }
         | Principal::SshKey { user, .. }
         | Principal::OnBehalf { user } => (Some(user.id.as_str()), None),
-        Principal::Anonymous => (None, None),
+        // A job token only reads; permit never lets it this far. Nobody, if it did.
+        Principal::Anonymous | Principal::Job { .. } => (None, None),
     };
     let new: Vec<NewRefUpdate<'_>> = updates
         .iter()
@@ -756,7 +757,8 @@ pub async fn server_move_branch(
         Principal::Session { user, .. }
         | Principal::SshKey { user, .. }
         | Principal::OnBehalf { user } => (Some(user.id.as_str()), None),
-        Principal::Anonymous => (None, None),
+        // A job token only reads; permit never lets it this far. Nobody, if it did.
+        Principal::Anonymous | Principal::Job { .. } => (None, None),
     };
     let push_id = lorx_db::new_id();
     state

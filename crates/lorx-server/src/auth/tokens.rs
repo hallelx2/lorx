@@ -32,6 +32,12 @@ pub enum SecretKind {
     Access,
     /// Refresh token from the device flow (HAL-1480).
     Refresh,
+    /// One-time token that registers a runner, for an hour (HAL-1612).
+    RunnerRegistration,
+    /// A runner's own credential (HAL-1612).
+    Runner,
+    /// A leased job's read access to its repository's code, while it runs (HAL-1612).
+    Job,
 }
 
 impl SecretKind {
@@ -40,11 +46,21 @@ impl SecretKind {
             SecretKind::Pat => "lorx_pat_",
             SecretKind::Access => "lorx_at_",
             SecretKind::Refresh => "lorx_rt_",
+            SecretKind::RunnerRegistration => "lorx_rr_",
+            SecretKind::Runner => "lorx_rc_",
+            SecretKind::Job => "lorx_jt_",
         }
     }
 
-    fn all() -> [SecretKind; 3] {
-        [SecretKind::Pat, SecretKind::Access, SecretKind::Refresh]
+    fn all() -> [SecretKind; 6] {
+        [
+            SecretKind::Pat,
+            SecretKind::Access,
+            SecretKind::Refresh,
+            SecretKind::RunnerRegistration,
+            SecretKind::Runner,
+            SecretKind::Job,
+        ]
     }
 }
 

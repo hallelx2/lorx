@@ -22,6 +22,7 @@ mod identities;
 mod migration;
 mod pushes;
 mod repos;
+mod runners;
 mod runs;
 mod ssh_keys;
 mod store;
@@ -47,6 +48,7 @@ pub use pushes::{
     BranchRuleFlags, NewEvent, NewRefUpdate, RefUpdate, RefUpdateStatus, Settlement, StoredEvent,
 };
 pub use repos::NewRepo;
+pub use runners::{NewRunner, Runner, RunnerScope};
 pub use runs::{JobStatus, Leased, MAX_ATTEMPTS, NewRun, NewRunJob, Run, RunFilter, RunJob};
 pub use ssh_keys::{AddKeyError, KeyUse, NewSshKey, SshKey};
 pub use store::{Backend, Error, Store};

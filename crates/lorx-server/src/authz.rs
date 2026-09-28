@@ -53,6 +53,15 @@ pub enum Principal {
     OnBehalf {
         user: User,
     },
+    /// A leased job's token (HAL-1612): read access to its one repository's code while the
+    /// job runs, so a runner can fetch the commit. No account, no writes, nothing else.
+    Job {
+        job_id: String,
+        repo_id: String,
+        /// SHA-256 of the token: each lease has its own, so one attempt's token dies when the
+        /// job is leased again.
+        token_hash: String,
+    },
 }
 
 impl Principal {
@@ -63,6 +72,7 @@ impl Principal {
             | Principal::Token { user, .. }
             | Principal::SshKey { user, .. }
             | Principal::OnBehalf { user } => Some(user),
+            Principal::Job { .. } => None,
         }
     }
 
@@ -116,6 +126,16 @@ impl Principal {
         let kind = match parse_secret(secret) {
             Some(SecretKind::Pat) => TokenKind::Pat,
             Some(SecretKind::Access) => TokenKind::Access,
+            Some(SecretKind::Job) => {
+                let token_hash = sha256_hex(secret);
+                return Ok(state.store.job_by_token_hash(&token_hash).await?.map(|l| {
+                    Principal::Job {
+                        job_id: l.job.id,
+                        repo_id: l.run.repo_id,
+                        token_hash,
+                    }
+                }));
+            }
             // Refresh tokens only ever go to the token endpoint.
             _ => return Ok(None),
         };
@@ -180,6 +200,21 @@ pub async fn revalidate(
                 _ => None,
             }
         }
+        // Good only while its job still runs: finished, cancelled or requeued, it is dead.
+        // Good only while its job still runs under this very lease: finished, cancelled,
+        // requeued or leased again (a new token), it is dead.
+        Principal::Job {
+            job_id,
+            repo_id,
+            token_hash,
+        } => match state.store.job_by_token_hash(token_hash).await? {
+            Some(l) if l.job.id == *job_id => Some(Principal::Job {
+                job_id: job_id.clone(),
+                repo_id: repo_id.clone(),
+                token_hash: token_hash.clone(),
+            }),
+            _ => None,
+        },
     })
 }
 
@@ -297,6 +332,18 @@ pub fn permit(
 ) -> Result<(), Denied> {
     if let Principal::Token { user, token } = principal {
         return permit_token(user, token, action, resource);
+    }
+    // A job token reads its own repository's code, and that is all it ever does.
+    if let Principal::Job { repo_id, .. } = principal {
+        return match resource {
+            Resource::Repo(repo) if repo.id == *repo_id && repo.deleted_at.is_none() => {
+                match action {
+                    Action::View | Action::Read(Area::Code) => Ok(()),
+                    _ => Err(Denied::Forbidden),
+                }
+            }
+            _ => Err(Denied::NotFound),
+        };
     }
     // An SSH key reaches code as its user does, and nothing else: no settings, no accounts,
     // and (as for tokens) nothing of a deleted repository, which only the web app restores.

@@ -1,0 +1,330 @@
+//! HAL-1612, end to end: the real `lorx-runner` binary, registered against a real server, takes
+//! the job a push queued, fetches the commit with the job's token, runs it and reports back.
+//! A passing workflow passes with its output in the log; a failing step fails the run; a
+//! cancelled run stops mid-step; a runner killed mid-job leaves the job for the next one.
+
+use std::{
+    path::{Path, PathBuf},
+    process::{Child, Command, Stdio},
+    time::{Duration, Instant},
+};
+
+use lorx_testkit::{Git, TestServer, WebClient, require_git};
+use serde_json::{Value, json};
+
+const RUNNER: &str = env!("CARGO_BIN_EXE_lorx-runner");
+
+struct Fixture {
+    server: TestServer,
+    web: WebClient,
+    work: Git,
+}
+
+impl Fixture {
+    async fn new() -> Fixture {
+        require_git();
+        let server = TestServer::start().await;
+        let web = server.sign_up("anna").await;
+        let res = web
+            .post(
+                "/api/v1/repos",
+                json!({ "name": "app", "visibility": "private" }),
+            )
+            .await;
+        assert_eq!(res.status(), 201);
+        let res = web
+            .post("/api/v1/user/tokens", json!({ "name": "git", "expires_in_days": 7, "repo_scope": "all_mine", "permissions": { "code": "write" } }))
+            .await;
+        let secret = res.json::<Value>().await.unwrap()["secret"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let work = Git::new(server.scratch().join("app"));
+        work.run(&["init", "-qb", "main"]);
+        let url = server
+            .base_url()
+            .replacen("http://", &format!("http://x:{secret}@"), 1)
+            + "/anna/app.git";
+        work.run(&["remote", "add", "origin", &url]);
+        Fixture { server, web, work }
+    }
+
+    fn push(&self, files: &[(&str, &str)]) {
+        for (path, text) in files {
+            let p = self.work.dir().join(path);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, text).unwrap();
+        }
+        self.work.run(&["add", "-A"]);
+        self.work.run(&[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@lorx.test",
+            "commit",
+            "-qm",
+            "c",
+        ]);
+        self.work.run(&["push", "-q", "origin", "HEAD:main"]);
+    }
+
+    /// A registered runner of its own: config and work directories under the scratch dir.
+    async fn runner(&self, name: &str) -> Runner {
+        let res = self
+            .web
+            .post("/api/v1/user/runners/registration-token", json!({}))
+            .await;
+        assert_eq!(res.status(), 201);
+        let token = res.json::<Value>().await.unwrap()["token"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let home = self.server.scratch().join(format!("runner-{name}"));
+        std::fs::create_dir_all(&home).unwrap();
+        let r = Runner { home };
+        let out = r
+            .command()
+            .args([
+                "register",
+                &self.server.base_url(),
+                "--name",
+                name,
+                "--labels",
+                "e2e",
+            ])
+            .env("LORX_RUNNER_TOKEN", &token)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "register: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        r
+    }
+
+    async fn run(&self, number: i64) -> Value {
+        self.web
+            .get(&format!("/api/v1/repos/anna/app/runs/{number}"))
+            .await
+            .json()
+            .await
+            .unwrap()
+    }
+
+    /// Waits until the run's status is one of `want`.
+    async fn wait_for(&self, number: i64, want: &[&str], limit: Duration) -> Value {
+        let start = Instant::now();
+        loop {
+            let run = self.run(number).await;
+            if want.iter().any(|w| run["status"] == *w) {
+                return run;
+            }
+            assert!(
+                start.elapsed() < limit,
+                "run {number} never reached {want:?}: {run}"
+            );
+            tokio::time::sleep(Duration::from_millis(150)).await;
+        }
+    }
+
+    async fn log(&self, number: i64, job: &str) -> String {
+        let log: Value = self
+            .web
+            .get(&format!(
+                "/api/v1/repos/anna/app/runs/{number}/jobs/{job}/log"
+            ))
+            .await
+            .json()
+            .await
+            .unwrap();
+        log["lines"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|l| l["line"].as_str().unwrap_or_default())
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+}
+
+struct Runner {
+    home: PathBuf,
+}
+
+impl Runner {
+    fn command(&self) -> Command {
+        let mut c = Command::new(RUNNER);
+        c.env("LORX_RUNNER_CONFIG", self.home.join("runner.json"))
+            .env("LORX_RUNNER_DATA", self.home.join("data"))
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .stdin(Stdio::null());
+        c
+    }
+
+    fn once(&self) -> std::process::Output {
+        self.command().args(["run", "--once"]).output().unwrap()
+    }
+
+    fn spawn(&self, log: &Path) -> Child {
+        let f = std::fs::File::create(log).unwrap();
+        self.command()
+            .args(["run"])
+            .stdout(f.try_clone().unwrap())
+            .stderr(f)
+            .spawn()
+            .unwrap()
+    }
+}
+
+fn only_job(run: &Value) -> String {
+    let jobs = run["jobs"].as_array().unwrap();
+    assert_eq!(jobs.len(), 1, "{run}");
+    jobs[0]["id"].as_str().unwrap().to_owned()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_pushed_workflow_runs_on_the_runner_and_passes_with_its_log() {
+    let f = Fixture::new().await;
+    let r = f.runner("laptop").await;
+    f.push(&[
+        ("README.md", "hello from the repo\n"),
+        (
+            ".lorx/actions/ci.yml",
+            "check: cat README.md && echo ran-on-the-runner\n",
+        ),
+    ]);
+    f.wait_for(1, &["queued"], Duration::from_secs(10)).await;
+    let out = tokio::task::spawn_blocking(move || r.once()).await.unwrap();
+    assert!(
+        out.status.success(),
+        "runner: {}\n{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let run = f.wait_for(1, &["passed"], Duration::from_secs(10)).await;
+    let job = only_job(&run);
+    assert_eq!(run["jobs"][0]["ran_on"], "laptop", "{run}");
+    assert_eq!(run["jobs"][0]["steps"][0]["outcome"], "passed", "{run}");
+    let log = f.log(1, &job).await;
+    // The checkout is the pushed commit, and the step's output reached the server.
+    assert!(log.contains("hello from the repo"), "{log}");
+    assert!(log.contains("ran-on-the-runner"), "{log}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_failing_step_fails_the_run() {
+    let f = Fixture::new().await;
+    let r = f.runner("laptop").await;
+    f.push(&[(
+        ".lorx/actions/ci.yml",
+        "check:\n  steps:\n    - echo before\n    - exit 3\n    - echo never\n",
+    )]);
+    f.wait_for(1, &["queued"], Duration::from_secs(10)).await;
+    let out = tokio::task::spawn_blocking(move || r.once()).await.unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let run = f.wait_for(1, &["failed"], Duration::from_secs(10)).await;
+    let job = only_job(&run);
+    let log = f.log(1, &job).await;
+    assert!(log.contains("before"), "{log}");
+    assert!(!log.lines().any(|l| l.trim() == "never"), "{log}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn cancelling_a_run_stops_the_step_in_progress() {
+    let f = Fixture::new().await;
+    let r = f.runner("laptop").await;
+    f.push(&[(".lorx/actions/ci.yml", "slow: echo started && sleep 120\n")]);
+    let started = Instant::now();
+    let handle = tokio::task::spawn_blocking(move || r.once());
+    f.wait_for(1, &["running"], Duration::from_secs(20)).await;
+    // Wait until the step is under way, then cancel.
+    let job = only_job(&f.run(1).await);
+    let t = Instant::now();
+    while !f.log(1, &job).await.contains("started") {
+        assert!(
+            t.elapsed() < Duration::from_secs(20),
+            "the step never started"
+        );
+        tokio::time::sleep(Duration::from_millis(150)).await;
+    }
+    let res = f
+        .web
+        .post("/api/v1/repos/anna/app/runs/1/cancel", json!({}))
+        .await;
+    assert_eq!(res.status(), 200);
+    let out = handle.await.unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    // Far short of the 120 seconds the step would have taken.
+    assert!(
+        started.elapsed() < Duration::from_secs(60),
+        "took {:?}",
+        started.elapsed()
+    );
+    let run = f.wait_for(1, &["cancelled"], Duration::from_secs(10)).await;
+    assert_eq!(run["status"], "cancelled");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_runner_killed_mid_job_leaves_the_job_for_another() {
+    let f = Fixture::new().await;
+    let first = f.runner("first").await;
+    let second = f.runner("second").await;
+    // Long enough to kill it mid-step; short enough for the second runner to finish.
+    f.push(&[(
+        ".lorx/actions/ci.yml",
+        "work: echo working && sleep 4 && echo done-working\n",
+    )]);
+    let mut child = first.spawn(&f.server.scratch().join("first.log"));
+    f.wait_for(1, &["running"], Duration::from_secs(20)).await;
+    let job = only_job(&f.run(1).await);
+    child.kill().unwrap();
+    child.wait().unwrap();
+    // Removing the dead runner hands its job back at once (rather than at lease expiry).
+    let list: Value = f
+        .web
+        .get("/api/v1/user/runners")
+        .await
+        .json()
+        .await
+        .unwrap();
+    let id = list["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["name"] == "first")
+        .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let res = f
+        .web
+        .send(
+            reqwest::Method::DELETE,
+            &format!("/api/v1/user/runners/{id}"),
+            None,
+        )
+        .await;
+    assert_eq!(res.status(), 204);
+    let out = tokio::task::spawn_blocking(move || second.once())
+        .await
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let run = f.wait_for(1, &["passed"], Duration::from_secs(10)).await;
+    assert_eq!(run["jobs"][0]["id"], job.as_str());
+    assert_eq!(run["jobs"][0]["ran_on"], "second", "{run}");
+    assert_eq!(run["jobs"][0]["attempt"], 2, "{run}");
+    assert!(f.log(1, &job).await.contains("done-working"));
+}
