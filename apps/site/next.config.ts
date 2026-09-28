@@ -4,10 +4,11 @@ import { ROUTES } from "./src/module/app/routes";
 const nextConfig: NextConfig = {
   // Two root layouts (marketing and app) need the global 404 to render unmatched URLs.
   experimental: { globalNotFound: true },
-  // The installers as text, whatever the extension's default type: Windows PowerShell 5.1's
-  // `irm | iex` wants a string, and a browser should show the script rather than download it.
+  // The installers and the agent skill as text, whatever the extension's default type: Windows
+  // PowerShell 5.1's `irm | iex` wants a string, and a browser should show the file rather than
+  // download it.
   async headers() {
-    return ["/install.sh", "/install.ps1"].map((source) => ({
+    return ["/install.sh", "/install.ps1", "/skills/lorx/SKILL.md"].map((source) => ({
       source,
       headers: [
         { key: "Content-Type", value: "text/plain; charset=utf-8" },
@@ -15,6 +16,11 @@ const nextConfig: NextConfig = {
         { key: "X-Content-Type-Options", value: "nosniff" },
       ],
     }));
+  },
+  // Each docs page as Markdown, for agents (HAL-1715): /docs/<section>/<page>.md. As an array,
+  // these are checked before dynamic routes, so the page route never sees the ".md".
+  async rewrites() {
+    return [{ source: "/docs/:section/:page.md", destination: "/docs/md/:section/:page" }];
   },
   // The handoff used page.html URLs; keep old links working for every page.
   async redirects() {

@@ -18,7 +18,7 @@ const BASE = live ?? `http://localhost:${PORT}`;
 const WIDTHS = (process.env.WIDTHS ?? "320,360,390,430,768,820,1024,1180").split(",").map(Number);
 
 // Signed out: the marketing site and the pages a visitor can reach.
-const PUBLIC = ["/", "/pricing", "/product", "/about", "/company", "/docs", "/register", "/reset-password", "/login", "/explore"];
+const PUBLIC = ["/", "/pricing", "/product", "/about", "/company", "/docs", "/docs/ci/workflows", "/docs/bit/reference", "/register", "/reset-password", "/login", "/explore"];
 // Signed in (the stub's session): the app's screens.
 const APP = [
   "/dashboard", "/inbox", "/actions", "/run", "/workflows", "/change-requests", "/change-request", "/issues", "/issue",

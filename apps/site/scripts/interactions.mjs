@@ -130,19 +130,32 @@ await check("product: tabs, approve and toasts", async (page) => {
   await page.locator(".approve[data-state='approved']").first().waitFor({ timeout: 2000 });
 });
 
-await check("docs: search filters, reader opens, / focuses search", async (page) => {
+await check("docs: search finds pages, a page has its sections, contents and copy, / focuses search", async (page) => {
   await page.goto(`${BASE}/docs`);
   await ready(page);
-  const all = await page.locator("[data-articles] .article").count();
+  expectEq(await page.locator(".cats .cat").count(), 6, "topic cards");
   await page.fill("#q", "mirror");
-  const some = await page.locator("[data-articles] .article").count();
-  if (!(some > 0 && some < all)) throw new Error(`filter: ${all} -> ${some}`);
-  await page.locator("[data-articles] .article").first().click();
-  expectEq(await page.locator("#reader").evaluate((d) => d.open), true, "reader open");
-  await page.click("#reader [data-close]");
+  const hits = await page.locator("[data-results] .article b").allInnerTexts();
+  if (!hits.includes("Move from GitHub")) throw new Error(`search "mirror" found ${JSON.stringify(hits)}`);
+  await page.fill("#q", "zzzqqq");
+  expectEq(await page.locator("[data-none]").isVisible(), true, "nothing-matches message");
+  await page.fill("#q", "workflow");
+  await page.locator("[data-results] .article", { hasText: "Workflow files" }).click();
+  await page.waitForURL(`${BASE}/docs/ci/workflows`);
+  expectEq(await page.locator(".docs-side [aria-current=page]").first().innerText(), "Workflow files", "current page in the sidebar");
+  if ((await page.locator(".docs-toc a").count()) < 3) throw new Error("no contents");
+  if ((await page.locator(".doc-code .copy").count()) < 1) throw new Error("no copy buttons");
+  expectEq(await page.locator(".doc-pager .next b").innerText(), "Run CI on your machine", "next page");
+  await page.goto(`${BASE}/docs`);
+  await ready(page);
   await page.locator("body").click({ position: { x: 5, y: 400 } });
   await page.keyboard.press("/");
   expectEq(await page.evaluate(() => document.activeElement?.id), "q", "focused search");
+  for (const [url, type] of [["/docs/ci/workflows.md", "text/markdown"], ["/llms.txt", "text/plain"], ["/skills/lorx/SKILL.md", "text/plain"]]) {
+    const res = await page.request.get(`${BASE}${url}`);
+    expectEq(res.status(), 200, url);
+    if (!res.headers()["content-type"].startsWith(type)) throw new Error(`${url}: ${res.headers()["content-type"]}`);
+  }
 });
 
 await check("register: validation, stepper and deep links", async (page) => {
