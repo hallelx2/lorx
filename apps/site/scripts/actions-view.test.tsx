@@ -71,4 +71,25 @@ const passPerDay = bars(3).map((b) => b.value).join(",");
 check(passPerDay === ",,,,100,,67", `pass rate per day, empty where nothing finished (${passPerDay})`);
 check(bars(3)[5].cls.includes("none") && !bars(0)[5].cls.includes("none"), "a day with nothing to measure is an empty slot; a day with 0 runs is a bar");
 
+// 5. Review of #77. A busy repository whose latest 100 runs span only the last ~2 days: the
+// older days have no data (unread), not zero runs.
+const burst = repo("burst", Array.from({ length: 100 }, (_, i) => run(500 - i, i * 0.45)));
+const bh = renderToStaticMarkup(<ActionsHomeView repos={[burst]} query={{}} now={now} />);
+const bs = [...bh.matchAll(/<div class="spark"[^>]*>(.*?)<\/div>/g)].map((m) => m[1]);
+const bb = [...bs[0].matchAll(/<i([^>]*)>/g)].map((m) => ({ cls: /class="([^"]*)"/.exec(m[1])?.[1] ?? "", value: /data-value="([^"]*)"/.exec(m[1])?.[1] ?? "" }));
+check(bb.slice(0, 5).every((b) => b.cls.includes("none") && b.value === ""), `days older than the runs read show no data, not 0 (${bb.map((b) => b.value || "·").join(",")})`);
+
+// Pass rate is drawn against 100%, not against the week's best day: a 60% day is 60% tall.
+const sixty = repo("sixty", [run(10, 1), run(9, 2), run(8, 3), run(7, 4, "failed"), run(6, 5, "failed")]);
+const sh = renderToStaticMarkup(<ActionsHomeView repos={[sixty]} query={{}} now={now} />);
+const passBar = [...[...sh.matchAll(/<div class="spark"[^>]*>(.*?)<\/div>/g)][3][1].matchAll(/<i([^>]*)>/g)].at(-1)?.[1] ?? "";
+check(/height:60%/.test(passBar), `a 60% day draws 60% tall (${/height:([^;"]+)/.exec(passBar)?.[1]})`);
+
+// The bars are rolling 24-hour windows, so they add up to "Runs this week" (7×24 hours): a run
+// 6.9 days old is in the first bar and in the count.
+const edge = repo("edge", [run(3, 1), run(2, 24 * 6.9)]);
+const eh = renderToStaticMarkup(<ActionsHomeView repos={[edge]} query={{}} now={now} />);
+const eb = [...[...eh.matchAll(/<div class="spark"[^>]*>(.*?)<\/div>/g)][0][1].matchAll(/data-value="([^"]*)"/g)].map((m) => Number(m[1] || 0));
+check(eb.reduce((a, b) => a + b, 0) === 2 && /Runs this week\s+2/.test(text(eh)), `the bars add up to the week's count (${eb.join(",")})`);
+
 process.exit(bad ? 1 : 0);
