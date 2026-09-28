@@ -117,31 +117,45 @@ async function read(owner: string, repo: string, ref: string, path: string, name
   return { name, path, lines, legacy };
 }
 
+/** One of the account's repositories, with its latest runs (up to 100, newest first). */
+export type RepoRuns = {
+  owner: string;
+  name: string;
+  defaultBranch: string;
+  canRun: boolean;
+  runs: Run[];
+  /** Its runs could not be read (a transient error): shown, not hidden. */
+  failed: boolean;
+};
+
 /**
- * Each repository's latest run, six requests at a time, newest activity first. A repository
- * whose runs cannot be read (a transient error) shows as having none rather than failing the page.
+ * The latest 100 runs of each repository, six requests at a time. Repositories come back in
+ * the order of their newest run; those with none at the end. The API lists runs per repository
+ * only, so the account's dashboard is assembled from these.
  */
-export async function latestRuns(
-  repos: { owner: { username: string }; name: string; visibility: string; empty: boolean }[],
-): Promise<{ owner: string; name: string; visibility: string; latest: Run | null; failed: boolean }[]> {
+export async function accountRuns(
+  repos: { owner: { username: string }; name: string; default_branch: string; empty: boolean; viewer: { can: string[] } }[],
+): Promise<RepoRuns[]> {
   const client = await createServerLorxClient();
-  const out = new Array<{ owner: string; name: string; visibility: string; latest: Run | null; failed: boolean }>(repos.length);
+  const out = new Array<RepoRuns>(repos.length);
   let next = 0;
   const worker = async () => {
     while (next < repos.length) {
       const i = next++;
       const r = repos[i];
-      const base = { owner: r.owner.username, name: r.name, visibility: r.visibility };
+      const base = { owner: r.owner.username, name: r.name, defaultBranch: r.default_branch, canRun: r.viewer.can.includes("push") };
       if (r.empty) {
-        out[i] = { ...base, latest: null, failed: false };
+        out[i] = { ...base, runs: [], failed: false };
         continue;
       }
       const res = await client.GET("/api/v1/repos/{owner}/{repo}/runs", {
-        params: { path: { owner: base.owner, repo: base.name }, query: { limit: 1 } },
+        params: { path: { owner: base.owner, repo: base.name }, query: { limit: 100 } },
       });
-      out[i] = { ...base, latest: res.response.ok && res.data ? (res.data.items[0] ?? null) : null, failed: !res.response.ok };
+      out[i] = { ...base, runs: res.response.ok && res.data ? res.data.items : [], failed: !res.response.ok };
     }
   };
   await Promise.all(Array.from({ length: Math.min(6, repos.length) }, worker));
-  return out.sort((a, b) => Date.parse(b.latest?.created_at ?? "0") - Date.parse(a.latest?.created_at ?? "0"));
+  const newest = (x: RepoRuns) => (x.runs.length ? Date.parse(x.runs[0].created_at) : -Infinity);
+  return out.sort((a, b) => newest(b) - newest(a) || a.name.localeCompare(b.name));
 }
+

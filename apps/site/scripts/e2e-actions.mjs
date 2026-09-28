@@ -102,12 +102,28 @@ check(signin.status === 200, `signed in as ${USER}`);
 const base = `${SITE}/${OWNER}/${NAME}/actions`;
 const runs = async () => (await call("GET", `/repos/${OWNER}/${NAME}/runs?limit=100`)).json.items;
 
-// 1. The flat /actions: this repository with its latest run.
+// 1. /actions: the design's dashboard across the account's repositories (HAL-1749).
+const mine = (await call("GET", `/users/${USER}/repos?limit=100`)).json.items;
+const homeRuns = (await runs()).slice(0, 50);
 await page.goto(`${SITE}/actions`);
 let text = await mainText();
-check(text.includes(`${OWNER}/${NAME}`), "/actions lists the repository");
 check(!text.includes("lorx/lorx") && !text.includes("1,902"), "/actions shows none of the design's sample data");
+check((await page.locator(".kpis .kpi").count()) === 4, "/actions has the four numbers");
+check((await page.locator(".toolbar .seg2 [role=tab]").count()) === 5, "/actions has the status tabs");
+check((await page.locator(".snav a", { hasText: NAME }).count()) === 1, `the sidebar lists ${NAME}`);
+const homeRows = await page.locator("[data-run-row]").count();
+check(homeRows === homeRuns.length, `/actions shows the latest runs (${homeRows})`);
+check(text.includes(`${OWNER}/${NAME} · ${homeRuns[0].workflow} #${homeRuns[0].number}`), "each row names its repository");
+const noRunRepos = mine.filter((r) => r.name !== NAME).length;
+if (noRunRepos) {
+  const summary = await page.locator("details.no-runs summary").innerText();
+  check(summary.startsWith(`${noRunRepos} `) && !(await page.locator("details.no-runs").getAttribute("open")), `repositories without runs sit behind one collapsed line (${summary})`);
+}
 await shot("home");
+await page.goto(`${SITE}/actions?status=error`);
+check((await page.locator("[data-run-row]").count()) === homeRuns.filter((r) => r.status === "error").length, "/actions?status=error filters the rows");
+await page.goto(`${SITE}/actions?repo=${OWNER}/${NAME}`);
+check((await page.locator(".ph h1").innerText()) === NAME && !(await mainText()).includes(`${OWNER}/${NAME} · `), "?repo= narrows the page to one repository");
 
 // 2. /run and /workflows redirect to /actions.
 for (const flat of ["/run", "/workflows"]) {

@@ -1,0 +1,203 @@
+// The pieces both Actions dashboards draw: a repository's (/{owner}/{repo}/actions) and the
+// account's (/actions). One run row, the four numbers, the status tabs and the stuck-queue
+// notice, so the two pages cannot drift apart.
+import Link from "next/link";
+import { commitPath, runPath } from "@/lib/paths";
+import type { RunsQuery, StatusFilter } from "../data.server";
+import { ago, duration, elapsed, iconClass, iconOf, lookOf, median, shortSha, statusWord, triggerWord, type Run } from "../format";
+import { RowMenuActions } from "../client/RunActions";
+
+export const TABS: [StatusFilter | undefined, string][] = [
+  [undefined, "All"],
+  ["failed", "Failed"],
+  ["running", "Running"],
+  ["queued", "Queued"],
+  ["passed", "Passed"],
+];
+
+export const TRIGGER_WORD: Record<NonNullable<RunsQuery["trigger"]>, string> = {
+  push: "a push",
+  manual: "hand",
+  schedule: "the schedule",
+  change_request: "a change request",
+};
+
+/** Status tabs as links: `hrefFor(status)` builds each tab's URL. */
+export function StatusTabs({ current, hrefFor }: { current?: StatusFilter; hrefFor: (s: StatusFilter | undefined) => string }) {
+  return (
+    <div className="seg2" role="tablist" aria-label="Status">
+      {TABS.map(([s, label]) => (
+        <Link key={label} role="tab" aria-selected={current === s} href={hrefFor(s)}>
+          {label}
+        </Link>
+      ))}
+    </div>
+  );
+}
+
+/** Runs queued for over two minutes: no runner with the labels their jobs ask for has taken them. */
+export function stuckRuns(runs: Run[], now: number): Run[] {
+  return runs.filter((r) => r.status === "queued" && now - Date.parse(r.created_at) > 120_000);
+}
+
+export function StuckNotice({ count, children }: { count: number; children: React.ReactNode }) {
+  if (!count) return null;
+  return (
+    <div className="notice warn" role="status">
+      <svg>
+        <use href="#d-clock" />
+      </svg>
+      <div>
+        <b>{count === 1 ? "1 run is" : `${count} runs are`} waiting for a runner.</b> No runner with the labels these jobs ask for has
+        taken them. {children}
+      </div>
+    </div>
+  );
+}
+
+export function RunRow({
+  run,
+  owner,
+  repo,
+  now,
+  canRun,
+  branchHref,
+  triggerHref,
+  showRepo = false,
+}: {
+  run: Run;
+  owner: string;
+  repo: string;
+  now: number;
+  canRun: boolean;
+  branchHref: string | null;
+  triggerHref: string | null;
+  /** On the account's dashboard, each row names its repository. */
+  showRepo?: boolean;
+}) {
+  const look = lookOf(run.status);
+  const took = elapsed(run.started_at, run.finished_at, now);
+  const text = [showRepo ? `${owner}/${repo}` : null, run.number, run.workflow, run.branch, run.commit, run.actor, run.trigger, run.status]
+    .filter(Boolean)
+    .join(" ")
+    .toLowerCase();
+  const menuId = `rm-${owner}-${repo}-${run.number}`.replace(/[^\w-]/g, "_");
+  return (
+    <div className="rrow" data-run-row="" data-text={text}>
+      <svg className={iconClass(look)} aria-label={statusWord(run.status)}>
+        <use href={`#${iconOf(look)}`} />
+      </svg>
+      <div className="t">
+        <Link href={runPath(owner, repo, run.number)}>
+          {showRepo ? (
+            <span className="muted" style={{ fontWeight: 500 }}>
+              {owner}/{repo} ·{" "}
+            </span>
+          ) : null}
+          {run.workflow} #{run.number}
+          {run.attempt > 1 ? <span className="muted" style={{ fontWeight: 400 }}> · attempt {run.attempt}</span> : null}
+        </Link>
+        <div className="sub">
+          <b>{statusWord(run.status)}</b>
+          {triggerHref ? (
+            <Link href={triggerHref} title="Only runs started this way">
+              {triggerWord(run)}
+            </Link>
+          ) : (
+            <span>{triggerWord(run)}</span>
+          )}
+          <Link href={commitPath(owner, repo, run.commit)}>
+            <code>{shortSha(run.commit)}</code>
+          </Link>
+          {run.actor ? <span>by {run.actor}</span> : null}
+          {run.status === "error" && run.problems.length ? (
+            <span>
+              {run.problems.length} problem{run.problems.length === 1 ? "" : "s"} in the workflow
+            </span>
+          ) : null}
+        </div>
+      </div>
+      <div className="br">
+        {run.branch ? (
+          branchHref ? (
+            <Link href={branchHref}>
+              <code>{run.branch}</code>
+            </Link>
+          ) : (
+            <code>{run.branch}</code>
+          )
+        ) : null}
+      </div>
+      <div className="when">
+        <b>{run.status === "queued" ? "queued" : duration(took)}</b>
+        {ago(run.created_at, now)}
+      </div>
+      <div className="dd">
+        <button className="icon-btn sm" data-dd={menuId} aria-label="Run actions" aria-expanded="false">
+          <svg>
+            <use href="#d-dots" />
+          </svg>
+        </button>
+        <div className="menu" id={menuId} hidden>
+          {canRun ? <RowMenuActions owner={owner} repo={repo} run={run.number} status={run.status} /> : null}
+          <Link href={runPath(owner, repo, run.number)}>
+            <svg>
+              <use href="#d-file" />
+            </svg>
+            View logs
+          </Link>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** The four numbers, read from `recent` (the latest runs; `cap` is how many the source returns at most). */
+export function Stats({ recent, now, cap = 100 }: { recent: Run[]; now: number; cap?: number }) {
+  const week = recent.filter((r) => now - Date.parse(r.created_at) < 7 * 86400_000);
+  const lastWeek = recent.filter((r) => {
+    const age = now - Date.parse(r.created_at);
+    return age >= 7 * 86400_000 && age < 14 * 86400_000;
+  });
+  const done = recent.filter((r) => ["passed", "failed"].includes(r.status));
+  const times = done.map((r) => elapsed(r.started_at, r.finished_at, now)).filter((x): x is number => x != null);
+  const waits = recent
+    .filter((r) => r.started_at)
+    .map((r) => elapsed(r.created_at, r.started_at, now))
+    .filter((x): x is number => x != null);
+  const passRate = done.length ? Math.round((done.filter((r) => r.status === "passed").length / done.length) * 100) : null;
+  const sorted = [...times].sort((a, b) => a - b);
+  const p95 = sorted.length ? sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.95))] : null;
+  const capped = recent.length >= cap;
+  const weekCount = capped && week.length === recent.length ? `${recent.length}+` : String(week.length);
+  let trend: string;
+  if (lastWeek.length && !capped) {
+    const pct = Math.round(((week.length - lastWeek.length) / lastWeek.length) * 100);
+    trend = `${pct >= 0 ? "+" : ""}${pct}% on last week`;
+  } else trend = week.length === recent.length ? "all recent runs" : `of the latest ${recent.length}`;
+
+  return (
+    <section className="box kpis" data-od-id="actions-stats">
+      <div className="kpi">
+        <span>Runs this week</span>
+        <b>{weekCount}</b>
+        <small>{trend}</small>
+      </div>
+      <div className="kpi">
+        <span>Median run</span>
+        <b>{duration(median(times))}</b>
+        <small>{p95 != null ? `p95 ${duration(p95)}` : "no finished runs yet"}</small>
+      </div>
+      <div className="kpi">
+        <span>Median start</span>
+        <b>{duration(median(waits))}</b>
+        <small>{waits.length ? "from push to a runner" : "no run has started yet"}</small>
+      </div>
+      <div className="kpi">
+        <span>Pass rate</span>
+        <b>{passRate == null ? "—" : `${passRate}%`}</b>
+        <small>{done.length ? `of ${done.length} finished run${done.length === 1 ? "" : "s"}` : "none finished yet"}</small>
+      </div>
+    </section>
+  );
+}

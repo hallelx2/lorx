@@ -1,92 +1,203 @@
-// /actions: the latest run of each of your repositories, newest activity first. The API has runs
-// per repository only, so this reads each repository's latest run (a few at a time) and links to
-// its Actions page.
+// /actions?repo=owner/name&status=: the Actions dashboard across every repository of the account,
+// in the design's layout (sidebar, numbers, status tabs, filter, run rows). The API lists runs
+// per repository, so this reads each repository's latest 100 runs and merges them; each row
+// names its repository. A repository's own page (/{owner}/{repo}/actions) has the rest: its
+// workflows, branch and trigger filters, and paging past the latest 100.
 import Link from "next/link";
 import repoCss from "@/module/app/styles/repo";
 import { AppPageBehaviors } from "@/module/app/behaviors/AppPageBehaviors";
-import { actionsPath, newRepoPath, runPath } from "@/lib/paths";
-import { ago, duration, elapsed, finished, iconClass, iconOf, lookOf, shortSha, statusWord, triggerWord, type Run } from "../format";
+import { StepUpDialog } from "@/module/cr/client/StepUpDialog";
+import { actionsPath, newRepoPath } from "@/lib/paths";
+import type { RepoRuns, StatusFilter } from "../data.server";
+import { finished, type Run } from "../format";
 import css from "../styles";
-import { PollWhileActive } from "../client/Live";
+import { PollWhileActive, RowFilter } from "../client/Live";
+import { RunNow } from "../client/RunActions";
+import { RunRow, Stats, StatusTabs, StuckNotice, stuckRuns } from "../components/RunParts";
 
-export type RepoLatest = { owner: string; name: string; visibility: string; latest: Run | null; failed: boolean };
+export type ActionsHomeQuery = { repo?: string; status?: StatusFilter };
 
-export function ActionsHomeView({ repos, now }: { repos: RepoLatest[]; now: number }) {
-  const withRuns = repos.filter((r) => r.latest);
-  const without = repos.filter((r) => !r.latest);
+type Props = { repos: RepoRuns[]; query: ActionsHomeQuery; now: number };
+
+/** How many rows the page shows; a repository's own page pages through the rest. */
+const SHOW = 50;
+
+const STATUS_OF: Record<StatusFilter, (r: Run) => boolean> = {
+  failed: (r) => r.status === "failed",
+  running: (r) => r.status === "running",
+  queued: (r) => r.status === "queued",
+  passed: (r) => r.status === "passed",
+  cancelled: (r) => r.status === "cancelled",
+  error: (r) => r.status === "error",
+};
+
+export function ActionsHomeView({ repos, query, now }: Props) {
+  const withRuns = repos.filter((r) => r.runs.length);
+  const without = repos.filter((r) => !r.runs.length);
+  const chosen = query.repo ? withRuns.find((r) => `${r.owner}/${r.name}` === query.repo) : undefined;
+  const scope = chosen ? [chosen] : withRuns;
+  type Tagged = { run: Run; repo: RepoRuns };
+  const all: Tagged[] = scope
+    .flatMap((repo) => repo.runs.map((run) => ({ run, repo })))
+    .sort((a, b) => Date.parse(b.run.created_at) - Date.parse(a.run.created_at));
+  const shown = (query.status ? all.filter((t) => STATUS_OF[query.status as StatusFilter](t.run)) : all).slice(0, SHOW);
+  const allRuns = all.map((t) => t.run);
+  const stuck = stuckRuns(allRuns, now);
+  const canRunAny = scope.some((r) => r.canRun);
+  const href = (q: Partial<ActionsHomeQuery>) => {
+    const next = { ...query, ...q };
+    const sp = new URLSearchParams();
+    if (next.repo) sp.set("repo", next.repo);
+    if (next.status) sp.set("status", next.status);
+    const s = sp.toString();
+    return `/actions${s ? `?${s}` : ""}`;
+  };
+  const total = withRuns.reduce((n, r) => n + r.runs.length, 0);
+
   return (
     <>
       <style dangerouslySetInnerHTML={{ __html: repoCss + css }} />
       <main id="main" className="wrap page">
-        <div className="ph">
-          <div>
-            <h1>Actions</h1>
-            <p>The latest run in each of your repositories. Open one to see all its runs, jobs and logs.</p>
+        <div className="split-l">
+          <nav className="snav sticky" aria-label="Repositories" data-od-id="actions-nav">
+            <div className="grp">Runs</div>
+            <Link href={href({ repo: undefined })} aria-current={!chosen ? "page" : undefined}>
+              <svg>
+                <use href="#i-actions" />
+              </svg>
+              All runs
+              {total ? <span className="n">{total}</span> : null}
+            </Link>
+            {withRuns.map((r) => (
+              <Link key={`${r.owner}/${r.name}`} href={href({ repo: `${r.owner}/${r.name}` })} aria-current={chosen === r ? "page" : undefined}>
+                <svg>
+                  <use href="#i-repo" />
+                </svg>
+                {r.name}
+                <span className="n">{r.runs.length === 100 ? "100+" : r.runs.length}</span>
+              </Link>
+            ))}
+            <div className="grp">Manage</div>
+            {chosen ? (
+              <Link href={actionsPath(chosen.owner, chosen.name)}>
+                <svg>
+                  <use href="#d-template" />
+                </svg>
+                Workflows and all runs
+              </Link>
+            ) : null}
+            <Link href="/settings/runners">
+              <svg>
+                <use href="#i-runner" />
+              </svg>
+              Runners
+            </Link>
+          </nav>
+
+          <div style={{ minWidth: 0 }}>
+            <div className="ph">
+              <div>
+                <h1>{chosen ? chosen.name : "All runs"}</h1>
+                <p>
+                  {chosen
+                    ? `Every push and hand-started run of ${chosen.owner}/${chosen.name}.`
+                    : `Every push and hand-started run across your ${withRuns.length === 1 ? "repository" : `${withRuns.length} repositories`} with workflows.`}
+                </p>
+              </div>
+              <div className="acts">
+                {chosen && chosen.canRun ? <RunNow owner={chosen.owner} repo={chosen.name} branch={chosen.defaultBranch} /> : null}
+                {chosen ? (
+                  <Link href={actionsPath(chosen.owner, chosen.name)} className="btn btn-dark btn-s">
+                    <svg>
+                      <use href="#d-template" />
+                    </svg>
+                    Open repository actions
+                  </Link>
+                ) : null}
+              </div>
+            </div>
+
+            <StuckNotice count={stuck.length}>
+              Register one under <Link href="/settings/runners">Settings → Runners</Link> (it serves all your repositories), then run{" "}
+              <code>bit runner run</code> on that machine.
+            </StuckNotice>
+
+            {allRuns.length ? <Stats recent={allRuns} now={now} cap={100 * scope.length} /> : null}
+
+            {allRuns.length ? (
+              <div className="toolbar">
+                <RowFilter placeholder="Filter by repository, run number, branch, commit or actor" />
+                <StatusTabs current={query.status} hrefFor={(s) => href({ status: s })} />
+              </div>
+            ) : null}
+
+            <section className="box rows" data-od-id="run-list">
+              {shown.length ? (
+                shown.map(({ run, repo }) => (
+                  <RunRow
+                    key={`${repo.owner}/${repo.name}#${run.number}`}
+                    run={run}
+                    owner={repo.owner}
+                    repo={repo.name}
+                    now={now}
+                    canRun={repo.canRun}
+                    branchHref={run.branch ? `${actionsPath(repo.owner, repo.name)}?branch=${encodeURIComponent(run.branch)}` : null}
+                    triggerHref={`${actionsPath(repo.owner, repo.name)}?trigger=${encodeURIComponent(run.trigger)}`}
+                    showRepo={!chosen}
+                  />
+                ))
+              ) : allRuns.length ? (
+                <div className="empty">
+                  <b>No runs match</b>
+                  <Link href={href({ status: undefined })}>Show all runs</Link>
+                </div>
+              ) : (
+                <div className="empty">
+                  <b>No runs yet</b>
+                  Add a workflow at <code>.lorx/actions/ci.yml</code> in a repository and push: every push runs it.{" "}
+                  {repos.length ? null : (
+                    <>
+                      <Link href={newRepoPath()}>Create a repository</Link> first.
+                    </>
+                  )}
+                </div>
+              )}
+              <div className="empty" data-no-match="" hidden>
+                <b>No runs on this page match</b>Change the filter.
+              </div>
+            </section>
+
+            {all.length > SHOW && !query.status ? (
+              <p className="muted" style={{ fontSize: "13.5px", marginTop: "12px" }}>
+                The latest {SHOW} of {all.length} runs. Open a repository for all of its runs.
+              </p>
+            ) : null}
+
+            {without.length && !chosen ? (
+              <details className="box no-runs">
+                <summary>
+                  {without.length} {without.length === 1 ? "repository has" : "repositories have"} no runs yet
+                </summary>
+                <p className="muted">
+                  Add <code>.lorx/actions/ci.yml</code> and push to run CI on every push. Try it first with <code>bit run</code>.
+                </p>
+                <ul>
+                  {without.map((r) => (
+                    <li key={`${r.owner}/${r.name}`}>
+                      <Link href={actionsPath(r.owner, r.name)}>
+                        {r.owner}/{r.name}
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            ) : null}
           </div>
         </div>
-        {withRuns.length ? (
-          <section className="box rows repo-runs" data-od-id="run-list">
-            {withRuns.map(({ owner, name, latest }) => {
-              const run = latest as Run;
-              const look = lookOf(run.status);
-              return (
-                <div className="rrow" key={`${owner}/${name}`}>
-                  <svg className={iconClass(look)} aria-label={statusWord(run.status)}>
-                    <use href={`#${iconOf(look)}`} />
-                  </svg>
-                  <div className="t">
-                    <Link href={actionsPath(owner, name)}>
-                      {owner}/{name}
-                    </Link>
-                    <div className="sub">
-                      <Link href={runPath(owner, name, run.number)}>
-                        <b>
-                          {run.workflow} #{run.number}
-                        </b>
-                      </Link>
-                      <span>{statusWord(run.status)}</span>
-                      <span>{triggerWord(run)}</span>
-                      <code>{shortSha(run.commit)}</code>
-                    </div>
-                  </div>
-                  <div className="br">{run.branch ? <code>{run.branch}</code> : null}</div>
-                  <div className="when">
-                    <b>{run.status === "queued" ? "queued" : duration(elapsed(run.started_at, run.finished_at, now))}</b>
-                    {ago(run.created_at, now)}
-                  </div>
-                </div>
-              );
-            })}
-          </section>
-        ) : (
-          <section className="box">
-            <div className="empty" style={{ padding: "32px" }}>
-              <b>No runs in your repositories yet</b>
-              Add <code>.lorx/actions/ci.yml</code> to a repository and push: every push runs it.
-              {repos.length ? null : (
-                <>
-                  {" "}
-                  <Link href={newRepoPath()}>Create a repository</Link> first.
-                </>
-              )}
-            </div>
-          </section>
-        )}
-        {without.length ? (
-          <p className="muted" style={{ fontSize: "13.5px", marginTop: "14px" }}>
-            No runs yet in{" "}
-            {without.map((r, i) => (
-              <span key={`${r.owner}/${r.name}`}>
-                {i ? ", " : ""}
-                <Link href={actionsPath(r.owner, r.name)}>{r.name}</Link>
-              </span>
-            ))}
-            .
-          </p>
-        ) : null}
       </main>
+      {canRunAny ? <StepUpDialog /> : null}
       <AppPageBehaviors page="code" body={{ nav: "actions", rtab: "" }} />
-      <PollWhileActive active={withRuns.some((r) => !finished((r.latest as Run).status))} every={5000} />
+      <PollWhileActive active={allRuns.some((r) => !finished(r.status))} every={5000} />
     </>
   );
 }
