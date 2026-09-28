@@ -111,14 +111,27 @@ function checkApi(file, method, path) {
 
 for (const file of files) {
   const text = readFileSync(file, "utf8");
-  // Commands: lines in code blocks, and inline `bit …` spans.
-  for (const block of text.matchAll(/```(?:sh|bash|console|powershell)?\n([\s\S]*?)```/g)) {
-    for (const line of block[1].split("\n")) {
-      const cmd = line.replace(/#.*$/, "").replace(/\s+\/.*$/, "").trim();
-      for (const part of cmd.split(/&&|\||;/)) if (part.trim().startsWith("bit ")) checkCommand(file, part.trim().replace(/\s[<(].*$/, ""));
+  // Commands: lines in shell code blocks, and inline `bit …` spans outside code blocks. Fences
+  // are followed line by line, whatever their language, so one never swallows the next.
+  const SHELL = new Set(["", "sh", "bash", "console", "powershell"]);
+  let fence = null; // the open block's language, or null outside one
+  const prose = [];
+  for (const line of text.split("\n")) {
+    const f = line.match(/^\s*```(\S*)/);
+    if (f) {
+      fence = fence === null ? f[1] : null;
+      continue;
     }
+    if (fence === null) {
+      prose.push(line);
+      continue;
+    }
+    if (!SHELL.has(fence)) continue;
+    const cmd = line.replace(/#.*$/, "").trim();
+    for (const part of cmd.split(/&&|\||;/)) if (part.trim().startsWith("bit ")) checkCommand(file, part.trim().replace(/\s[<(].*$/, ""));
   }
-  for (const span of text.matchAll(/`(bit [^`]+)`/g)) {
+  if (fence !== null) fail(file, "a code block is never closed");
+  for (const span of prose.join("\n").matchAll(/`(bit [^`]+)`/g)) {
     for (const part of span[1].split(/,\s*|&&|\|/)) if (part.trim().startsWith("bit ")) checkCommand(file, part.trim().replace(/\s[<(].*$/, ""));
   }
   // Links into the docs.

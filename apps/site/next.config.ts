@@ -20,7 +20,7 @@ const nextConfig: NextConfig = {
   // Each docs page as Markdown, for agents (HAL-1715): /docs/<section>/<page>.md. As an array,
   // these are checked before dynamic routes, so the page route never sees the ".md".
   async rewrites() {
-    return [{ source: "/docs/:section/:page.md", destination: "/docs-md/:section/:page" }];
+    return [{ source: "/docs/:section/:page.md", destination: "/docs/md/:section/:page" }];
   },
   // The handoff used page.html URLs; keep old links working for every page.
   async redirects() {

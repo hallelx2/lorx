@@ -90,6 +90,7 @@ const RESERVED: &[&str] = &[
     "inbox",
     "issue",
     "issues",
+    "llms.txt",
     "lorx",
     "login",
     "logout",

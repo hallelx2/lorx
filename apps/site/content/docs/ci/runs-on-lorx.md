@@ -21,7 +21,7 @@ These are API calls today (see [API](/docs/api/overview)), made with a token tha
 | | Call |
 |---|---|
 | Start a run by hand | `POST /api/v1/repos/{owner}/{repo}/runs` with `{ "ref": "main" }` |
-| List runs | `GET /api/v1/repos/{owner}/{repo}/runs` (filter with `?status=`, `?branch=`, `?commit=`) |
+| List runs | `GET /api/v1/repos/{owner}/{repo}/runs` (filter with `?status=`, `?branch=`, `?commit=`; older pages with `?before=` from `next_before`) |
 | One run, with its jobs | `GET /api/v1/repos/{owner}/{repo}/runs/{number}` |
 | A job's log | `GET /api/v1/repos/{owner}/{repo}/runs/{number}/jobs/{job}/log` |
 | Cancel | `POST /api/v1/repos/{owner}/{repo}/runs/{number}/cancel` |

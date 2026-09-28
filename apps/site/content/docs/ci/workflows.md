@@ -3,7 +3,7 @@ title: Workflow files
 description: The format of .lorx/actions/*.yml, every key a job takes, and what each does.
 ---
 
-A workflow is a YAML file in `.lorx/actions/` in your repository, such as `.lorx/actions/ci.yml`. The file's name is the workflow's name. You can have as many workflows as you like, and a job two of them share runs once.
+A workflow is a YAML file in `.lorx/actions/` in your repository, such as `.lorx/actions/ci.yml`. The file's name is the workflow's name. You can have as many workflows as you like: each plans its own jobs, and `needs` names jobs in the same file.
 
 Each top-level key is a job. The shortest job is a name and a command:
 
@@ -33,7 +33,7 @@ On a push, Lorx runs the jobs whose `paths` the push touched (every job without 
 |---|---|---|
 | `run` | a command | The job's one step. Use `run` or `steps`, not both. |
 | `steps` | a list | Each item is a command, or `name:` plus `run:`. Steps run in order in the same directory, and the job stops at the first that fails. |
-| `needs` | job names | Jobs that must pass first. Name a job in another workflow as `workflow:job`. |
+| `needs` | job names | Jobs in the same file that must pass first. |
 | `paths` | globs | Run on a push only when a changed file matches one of them. Globs are relative to the repository root. |
 | `branches` | globs | Run on pushes to matching branches only. |
 | `matrix` | axes and values | Run the job once per combination: `matrix: { os: [linux, macos], node: [20, 22] }` makes four instances. Each gets its values as environment variables named `MATRIX_<AXIS>`, such as `MATRIX_OS`. |

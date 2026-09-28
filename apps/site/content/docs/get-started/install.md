@@ -19,7 +19,7 @@ On Windows, in PowerShell:
 irm https://lorx.space/install.ps1 | iex
 ```
 
-The installer puts `bit` in `~/.local/bin` and checks it against the release's `SHA256SUMS`. It also looks for git, and if git is missing it prints the command that installs it on your system.
+The installer puts `bit` in `~/.local/bin` (on Windows, `%LOCALAPPDATA%\Programs\bit`, added to your path) and checks it against the release's `SHA256SUMS`. It also looks for git, and if git is missing it prints the command that installs it on your system.
 
 ## Set up your machine
 

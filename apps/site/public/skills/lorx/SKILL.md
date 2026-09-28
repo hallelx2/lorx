@@ -83,6 +83,7 @@ Pushes run CI on runners registered to the account. Read a run through the API:
 ```sh
 curl -s -H "Authorization: Bearer $LORX_TOKEN" \
   "https://git.lorx.space/api/v1/repos/<owner>/<repo>/runs?commit=$(git rev-parse HEAD)"
+# (older runs: pass `next_before` back as ?before=)
 # then: GET …/runs/<number>  (jobs, steps, outcomes; each job's `ran_on`)
 #       GET …/runs/<number>/jobs/<job id>/log
 #       POST …/runs/<number>/rerun   |   POST …/runs/<number>/cancel
@@ -95,7 +96,7 @@ curl -s -H "Authorization: Bearer $LORX_TOKEN" \
 
 - Base: `https://git.lorx.space/api/v1`. Every endpoint: `https://git.lorx.space/api/v1/openapi.json`.
 - Errors are `{"error":{"code","message","request_id","fields"}}`; match on `code`.
-- Lists page with `next_cursor` (pass it back as `?cursor=`).
+- Paging: most lists say `next_cursor` (pass it back as `?cursor=`); runs and activity say `next_before` (pass it back as `?before=`). Stop when it is null.
 
 ## Limits to respect
 

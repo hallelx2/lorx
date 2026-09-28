@@ -1,5 +1,6 @@
-// A docs page as Markdown (HAL-1715), reached as /docs/<section>/<page>.md (next.config.ts
-// rewrites it here). The title and description head it, as on the page.
+// A docs page as Markdown (HAL-1715), reached as /docs/<section>/<page>.md: next.config.ts
+// rewrites that to /docs/md/<section>/<page>, which is here (under /docs, so no new top-level
+// name for sign-up to reserve). The title and description head it, as on the page.
 import { ALL } from "@/module/docs/nav";
 import { getDoc } from "@/module/docs/content.server";
 
