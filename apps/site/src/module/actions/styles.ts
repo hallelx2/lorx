@@ -40,6 +40,16 @@ const extra = String.raw`
   .seg2 a { height: 30px; padding: 0 12px; border-radius: 999px; font-size: 13px; color: var(--muted); display: inline-flex; align-items: center; gap: 6px; }
   .seg2 a:hover { color: var(--fg); }
   a.job { color: inherit; }
+  .rrow .t .sub a { font-size: inherit; font-weight: inherit; color: inherit; }
+  .rrow .t .sub a:hover { color: var(--fg); }
+  .no-runs { margin-top: 18px; padding: 0; }
+  .no-runs > summary { cursor: pointer; padding: 14px 20px; font-size: 14px; color: var(--muted); list-style: none; }
+  .no-runs > summary::-webkit-details-marker { display: none; }
+  .no-runs > summary::before { content: "▸"; display: inline-block; width: 16px; transition: transform .15s; }
+  .no-runs[open] > summary::before { transform: rotate(90deg); }
+  .no-runs > p { padding: 0 20px 10px; font-size: 13.5px; }
+  .no-runs ul { display: flex; flex-wrap: wrap; gap: 6px 16px; padding: 4px 20px 18px; margin: 0; list-style: none; font-size: 13.5px; }
+  .no-runs li a:hover { text-decoration: underline; text-underline-offset: 3px; }
   .toolbar .seg2 { max-width: 100%; overflow-x: auto; scrollbar-width: none; }
   .toolbar .seg2::-webkit-scrollbar { display: none; }
   .toolbar .seg2 a { flex: none; }
