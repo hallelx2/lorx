@@ -43,14 +43,11 @@ impl Cloud {
                 "/compute/projects/p/zones/z/instances/{name}",
                 get(
                     |State(c): State<Cloud>, Path(name): Path<String>| async move {
-                        let s = c
-                            .status
-                            .lock()
-                            .unwrap()
-                            .get(&name)
-                            .cloned()
-                            .unwrap_or_default();
-                        Json(json!({ "status": s }))
+                        let s = c.status.lock().unwrap().get(&name).cloned();
+                        match s {
+                            Some(s) => Ok(Json(json!({ "status": s }))),
+                            None => Err(axum::http::StatusCode::NOT_FOUND),
+                        }
                     },
                 ),
             )
@@ -77,6 +74,14 @@ impl Cloud {
     fn starts(&self) -> Vec<String> {
         self.starts.lock().unwrap().clone()
     }
+
+    /// As when the machine powers itself off.
+    fn stopped(&self, machine: &str) {
+        self.status
+            .lock()
+            .unwrap()
+            .insert(machine.to_owned(), "TERMINATED".into());
+    }
 }
 
 fn pool(base: &str, owner: &str, machines: &[&str]) -> RunnerPoolConfig {
@@ -85,6 +90,7 @@ fn pool(base: &str, owner: &str, machines: &[&str]) -> RunnerPoolConfig {
         owner: owner.into(),
         labels: vec!["linux".into(), "x64".into()],
         start_after_secs: 1,
+        max_wait_secs: 3600,
         gce: GcePoolConfig {
             project: "p".into(),
             zone: "z".into(),
@@ -134,55 +140,149 @@ async fn push_workflow(server: &TestServer, web: &WebClient, name: &str, ci: &st
     work.run(&["push", "-q", &url, "HEAD:main"]);
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_waiting_job_starts_one_stopped_machine_once() {
-    require_git();
-    let (cloud, base) = Cloud::serve(&["lorx-runner-a", "lorx-runner-b"]).await;
-    let server = TestServer::builder()
-        .configure({
-            let p = pool(&base, "anna", &["lorx-runner-a", "lorx-runner-b"]);
-            move |c| c.runner_pools = vec![p]
-        })
-        .start()
-        .await;
-    let anna = server.sign_up("anna").await;
-    push_workflow(&server, &anna, "anna", "check: echo hi\n").await;
-    // Within a couple of checks, one machine is started for the one waiting job...
+/// Registers a runner named as a pool machine, for the account or one repository, and makes it
+/// look as if its machine is off (not seen for five minutes).
+async fn machine_runner(
+    server: &TestServer,
+    web: &WebClient,
+    name: &str,
+    repo: Option<&str>,
+) -> String {
+    let path = match repo {
+        Some(r) => format!("/api/v1/repos/{r}/runners/registration-token"),
+        None => "/api/v1/user/runners/registration-token".to_owned(),
+    };
+    let token = web
+        .post(&path, json!({}))
+        .await
+        .json::<Value>()
+        .await
+        .unwrap()["token"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let body: Value = reqwest::Client::new()
+        .post(format!("{}/api/v1/runner/register", server.base_url()))
+        .json(&json!({ "token": token, "name": name, "labels": [], "os": "linux", "arch": "x64", "version": "t" }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let id = body["id"].as_str().unwrap().to_owned();
+    server
+        .state
+        .store
+        .set_runner_last_seen(&id, chrono::Utc::now() - chrono::Duration::minutes(5))
+        .await
+        .unwrap();
+    id
+}
+
+async fn wait_for_start(cloud: &Cloud) {
     for _ in 0..40 {
         if !cloud.starts().is_empty() {
-            break;
+            return;
         }
         tokio::time::sleep(Duration::from_millis(500)).await;
     }
+}
+
+async fn server_with(pool: RunnerPoolConfig) -> TestServer {
+    TestServer::builder()
+        .configure(move |c| c.runner_pools = vec![pool])
+        .start()
+        .await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_waiting_job_starts_its_machine_once_and_never_again() {
+    require_git();
+    let (cloud, base) = Cloud::serve(&["lorx-runner-a", "lorx-runner-b"]).await;
+    let server = server_with(pool(&base, "anna", &["lorx-runner-a", "lorx-runner-b"])).await;
+    let anna = server.sign_up("anna").await;
+    machine_runner(&server, &anna, "lorx-runner-a", None).await;
+    machine_runner(&server, &anna, "lorx-runner-b", None).await;
+    push_workflow(&server, &anna, "anna", "check: echo hi\n").await;
+    // One machine for the one waiting job...
+    wait_for_start(&cloud).await;
     assert_eq!(cloud.starts(), ["lorx-runner-a"]);
-    // ...and while the job still waits (the machine is booting), nothing more is started.
+    // ...and if it goes off again with the job still waiting, the job starts nothing more:
+    // another start would not fix whatever kept it from being taken.
+    cloud.stopped("lorx-runner-a");
     tokio::time::sleep(Duration::from_secs(12)).await;
     assert_eq!(cloud.starts(), ["lorx-runner-a"]);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn jobs_the_pool_cannot_run_or_that_are_not_its_owners_start_nothing() {
+async fn nothing_starts_for_jobs_no_machine_s_runner_could_take() {
     require_git();
-    let (cloud, base) = Cloud::serve(&["lorx-runner-a"]).await;
-    let server = TestServer::builder()
-        .configure({
-            let p = pool(&base, "anna", &["lorx-runner-a"]);
-            move |c| c.runner_pools = vec![p]
-        })
-        .start()
-        .await;
-    // anna's job wants a label the pool's runners don't have.
+    let machines = ["lorx-runner-a", "lorx-runner-b", "lorx-runner-c"];
+    let (cloud, base) = Cloud::serve(&machines).await;
+    let server = server_with(pool(&base, "anna", &machines)).await;
     let anna = server.sign_up("anna").await;
+    // a serves another repository only; b is draining; c was never registered.
+    let res = anna
+        .post(
+            "/api/v1/repos",
+            json!({ "name": "other", "visibility": "private" }),
+        )
+        .await;
+    assert_eq!(res.status(), 201);
+    machine_runner(&server, &anna, "lorx-runner-a", Some("anna/other")).await;
+    let b = machine_runner(&server, &anna, "lorx-runner-b", None).await;
+    let res = anna
+        .post(
+            &format!("/api/v1/user/runners/{b}/drain"),
+            json!({ "draining": true }),
+        )
+        .await;
+    assert_eq!(res.status(), 200);
+    // anna/app's jobs: one any runner could take, one wanting a label none has.
     push_workflow(
         &server,
         &anna,
         "anna",
-        "train:\n  run: echo hi\n  runner: gpu\n",
+        "check: echo hi\ntrain:\n  run: echo hi\n  runner: gpu\n",
     )
     .await;
     // bob's job could run there, but the machines are anna's.
     let bob = server.sign_up("bob").await;
     push_workflow(&server, &bob, "bob", "check: echo hi\n").await;
     tokio::time::sleep(Duration::from_secs(12)).await;
+    assert!(cloud.starts().is_empty(), "started {:?}", cloud.starts());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_broken_machine_does_not_keep_the_others_from_starting() {
+    require_git();
+    // lorx-runner-gone is in the pool and registered, but no longer exists in the cloud.
+    let (cloud, base) = Cloud::serve(&["lorx-runner-a"]).await;
+    let server = server_with(pool(&base, "anna", &["lorx-runner-gone", "lorx-runner-a"])).await;
+    let anna = server.sign_up("anna").await;
+    machine_runner(&server, &anna, "lorx-runner-gone", None).await;
+    machine_runner(&server, &anna, "lorx-runner-a", None).await;
+    push_workflow(&server, &anna, "anna", "check: echo hi\n").await;
+    wait_for_start(&cloud).await;
+    assert_eq!(cloud.starts(), ["lorx-runner-a"]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_runner_that_is_up_takes_the_job_and_nothing_starts() {
+    require_git();
+    let (cloud, base) = Cloud::serve(&["lorx-runner-a"]).await;
+    let server = server_with(pool(&base, "anna", &["lorx-runner-a"])).await;
+    let anna = server.sign_up("anna").await;
+    let id = machine_runner(&server, &anna, "lorx-runner-a", None).await;
+    // Seen just now: it is up, and would take the job itself.
+    server
+        .state
+        .store
+        .set_runner_last_seen(&id, chrono::Utc::now())
+        .await
+        .unwrap();
+    push_workflow(&server, &anna, "anna", "check: echo hi\n").await;
+    tokio::time::sleep(Duration::from_secs(8)).await;
     assert!(cloud.starts().is_empty(), "started {:?}", cloud.starts());
 }

@@ -53,6 +53,15 @@ pub struct Runner {
     pub job_id: Option<String>,
 }
 
+/// A job no runner has taken yet.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WaitingJob {
+    pub id: String,
+    pub repo_id: String,
+    pub labels: Vec<String>,
+    pub queued_at: DateTime<Utc>,
+}
+
 /// What a runner says about itself when it registers.
 #[derive(Debug, Clone)]
 pub struct NewRunner {
@@ -256,16 +265,19 @@ impl Store {
         }
     }
 
-    /// The labels of jobs in `owner_id`'s live repositories that have been queued since before
-    /// `queued_before` and are still waiting: work no online runner has taken. The oldest
-    /// first, at most `limit`.
-    pub async fn waiting_job_labels(
+    /// Jobs in `owner_id`'s live repositories that were queued between `from` and `to` and still
+    /// wait: work no runner has taken. Oldest first, a page of at most `limit` after `after`
+    /// (the last page's final `(queued_at, id)`), so any number of them can be gone through.
+    pub async fn waiting_jobs(
         &self,
         owner_id: &str,
-        queued_before: DateTime<Utc>,
+        from: DateTime<Utc>,
+        to: DateTime<Utc>,
+        after: Option<&(DateTime<Utc>, String)>,
         limit: u64,
-    ) -> Result<Vec<Vec<String>>, Error> {
-        use sea_orm::{QuerySelect, sea_query::Query};
+    ) -> Result<Vec<WaitingJob>, Error> {
+        use crate::entity::runs;
+        use sea_orm::{Condition, QuerySelect, sea_query::Query};
         let live = Query::select()
             .column(repos::Column::Id)
             .from(repos::Entity)
@@ -273,20 +285,48 @@ impl Store {
             .and_where(repos::Column::DeletedAt.is_null())
             .to_owned();
         let runs_of = Query::select()
-            .column(crate::entity::runs::Column::Id)
-            .from(crate::entity::runs::Entity)
-            .and_where(crate::entity::runs::Column::RepoId.in_subquery(live))
+            .column(runs::Column::Id)
+            .from(runs::Entity)
+            .and_where(runs::Column::RepoId.in_subquery(live))
             .to_owned();
-        Ok(run_jobs::Entity::find()
+        let mut q = run_jobs::Entity::find()
             .filter(run_jobs::Column::Status.eq(JobStatus::Queued.as_str()))
-            .filter(run_jobs::Column::QueuedAt.lt(queued_before))
+            .filter(run_jobs::Column::QueuedAt.gte(from))
+            .filter(run_jobs::Column::QueuedAt.lt(to))
             .filter(run_jobs::Column::RunId.in_subquery(runs_of))
             .order_by_asc(run_jobs::Column::QueuedAt)
-            .limit(limit)
+            .order_by_asc(run_jobs::Column::Id)
+            .limit(limit);
+        if let Some((at, id)) = after {
+            q = q.filter(
+                Condition::any()
+                    .add(run_jobs::Column::QueuedAt.gt(*at))
+                    .add(
+                        Condition::all()
+                            .add(run_jobs::Column::QueuedAt.eq(*at))
+                            .add(run_jobs::Column::Id.gt(id.as_str())),
+                    ),
+            );
+        }
+        let jobs = q.all(&self.db).await?;
+        let run_ids: Vec<String> = jobs.iter().map(|j| j.run_id.clone()).collect();
+        let repo_of: std::collections::HashMap<String, String> = runs::Entity::find()
+            .filter(runs::Column::Id.is_in(run_ids))
             .all(&self.db)
             .await?
             .into_iter()
-            .map(|j| serde_json::from_str(&j.labels).unwrap_or_default())
+            .map(|r| (r.id, r.repo_id))
+            .collect();
+        Ok(jobs
+            .into_iter()
+            .filter_map(|j| {
+                Some(WaitingJob {
+                    repo_id: repo_of.get(&j.run_id)?.clone(),
+                    labels: serde_json::from_str(&j.labels).unwrap_or_default(),
+                    queued_at: j.queued_at?,
+                    id: j.id,
+                })
+            })
             .collect())
     }
 
@@ -308,6 +348,16 @@ impl Store {
             .col_expr(runners::Column::Os, Expr::value(os))
             .col_expr(runners::Column::Arch, Expr::value(arch))
             .col_expr(runners::Column::Version, Expr::value(version))
+            .filter(runners::Column::Id.eq(id))
+            .exec(&self.db)
+            .await?;
+        Ok(())
+    }
+
+    /// Sets when a runner was last seen: for tests of what happens when one goes quiet.
+    pub async fn set_runner_last_seen(&self, id: &str, at: DateTime<Utc>) -> Result<(), Error> {
+        runners::Entity::update_many()
+            .col_expr(runners::Column::LastSeenAt, Expr::value(at))
             .filter(runners::Column::Id.eq(id))
             .exec(&self.db)
             .await?;

@@ -21,6 +21,11 @@ cat > /etc/systemd/system/lorx-runner.service <<'UNIT'
 Description=Lorx runner (bit runner run)
 Wants=network-online.target
 After=network-online.target docker.service
+# A runner that keeps failing (removed on the server, a broken upgrade) never idles out: after
+# four failed starts in 15 minutes, give up and power off rather than bill for nothing.
+StartLimitIntervalSec=15min
+StartLimitBurst=4
+OnFailure=poweroff.target
 
 [Service]
 User=runner
@@ -36,7 +41,10 @@ ExecStopPost=+/bin/sh -c 'm=/home/runner/.local/share/lorx-runner/idle-exited; i
 WantedBy=multi-user.target
 UNIT
 systemctl daemon-reload
-# Start only once registered: an unregistered runner would fail and restart for nothing.
+# Start only once registered: an unregistered runner would fail and restart for nothing. An
+# unregistered machine powers off within the hour, so a skipped registration costs an hour.
 if [ -f /home/runner/.config/lorx-runner/runner.json ]; then
   systemctl enable --now lorx-runner.service
+else
+  shutdown -h +60 "Not registered as a Lorx runner: powering off in an hour."
 fi
