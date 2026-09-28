@@ -1,6 +1,6 @@
 [package]
 name = "bit"
-version = "0.1.4"
+version = "0.1.5"
 edition.workspace = true
 description = "The Lorx command line: git-compatible, forge-aware"
 
