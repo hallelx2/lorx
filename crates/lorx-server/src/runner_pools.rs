@@ -6,10 +6,12 @@
 //! job's repository, with the labels it asks for) and no runner that could is already up.
 //!
 //! What keeps it from costing money for nothing:
-//! - a job starts a machine at most once, ever: if the machine boots and still does not take
-//!   it, something is wrong that another start would not fix;
+//! - a job starts a machine at most once per attempt: if the machine boots and still does not
+//!   take it, something is wrong that another start would not fix;
+//! - a machine whose start led nowhere (its runner never checked in) is left alone for a while
+//!   that doubles each time, from 5 minutes to 6 hours;
 //! - jobs that have waited longer than `max_wait_secs` start nothing;
-//! - a machine started in the last few minutes is left alone (it is booting);
+//! - all of that is kept on disk, so a restarted server does not forget it;
 //! - each machine is created with a hard run-time limit (deploy/gcp/runner/create.sh), so even
 //!   a runner that never idles out is stopped.
 
@@ -19,8 +21,9 @@ use std::{
 };
 
 use anyhow::{Context, Result, bail};
+use chrono::{DateTime, Utc};
 use lorx_db::{Runner, RunnerScope, WaitingJob};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::{
     config::{GcePoolConfig, RunnerPoolConfig},
@@ -29,18 +32,80 @@ use crate::{
 
 /// How often waiting work is looked for.
 const EVERY: Duration = Duration::from_secs(5);
-/// A machine just started is left alone this long: it is booting.
-const RESTART_AFTER: Duration = Duration::from_secs(180);
+/// The first wait after a start that led nowhere; it doubles each time, up to `BACKOFF_MAX`.
+const BACKOFF_FIRST: chrono::Duration = chrono::Duration::minutes(5);
+const BACKOFF_MAX: chrono::Duration = chrono::Duration::hours(6);
 /// A runner seen this recently is up.
 const ONLINE: chrono::Duration = chrono::Duration::seconds(60);
 
-/// What a pool remembers between looks.
-#[derive(Default)]
+/// What a pool remembers between looks, and across restarts (`<data_dir>/runner-pools/`).
+#[derive(Default, Serialize, Deserialize)]
 struct Memory {
-    /// Machines started, and when.
-    started: HashMap<String, Instant>,
-    /// Jobs that have started a machine: none starts another.
-    served: HashMap<String, Instant>,
+    /// Machines started, and when, until their boot is judged.
+    started: HashMap<String, DateTime<Utc>>,
+    /// Jobs that have started a machine, and on which attempt.
+    served: HashMap<String, (i32, DateTime<Utc>)>,
+    /// Machines whose starts led nowhere: how many in a row, and until when to leave them.
+    backoff: HashMap<String, (u32, DateTime<Utc>)>,
+}
+
+impl Memory {
+    fn path(state: &AppState, pool: &str) -> std::path::PathBuf {
+        state
+            .config
+            .data_dir
+            .join("runner-pools")
+            .join(format!("{pool}.json"))
+    }
+
+    fn load(state: &AppState, pool: &str) -> Memory {
+        std::fs::read(Self::path(state, pool))
+            .ok()
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_default()
+    }
+
+    fn save(&self, state: &AppState, pool: &str) -> Result<()> {
+        let path = Self::path(state, pool);
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        let tmp = path.with_extension("tmp");
+        std::fs::write(&tmp, serde_json::to_vec(self)?)?;
+        std::fs::rename(&tmp, &path)?;
+        Ok(())
+    }
+
+    /// Judges the boots that are done: a runner that checked in since means the start worked;
+    /// otherwise the machine waits longer each time before it is started again.
+    fn judge_boots(
+        &mut self,
+        pool: &str,
+        boot: chrono::Duration,
+        runners: &[Runner],
+        now: DateTime<Utc>,
+    ) {
+        let booted: Vec<(String, DateTime<Utc>)> = self
+            .started
+            .iter()
+            .filter(|(_, at)| now - **at >= boot)
+            .map(|(m, at)| (m.clone(), *at))
+            .collect();
+        for (machine, at) in booted {
+            self.started.remove(&machine);
+            let checked_in = runners
+                .iter()
+                .any(|r| r.name == machine && r.last_seen_at.is_some_and(|t| t > at));
+            if checked_in {
+                self.backoff.remove(&machine);
+                continue;
+            }
+            let n = self.backoff.get(&machine).map_or(0, |(n, _)| *n) + 1;
+            let wait = (BACKOFF_FIRST * 2i32.pow(n.min(8) - 1)).min(BACKOFF_MAX);
+            self.backoff.insert(machine.clone(), (n, now + wait));
+            tracing::warn!(pool, %machine, times = n, minutes = wait.num_minutes(), "a runner machine was started but its runner never checked in: leaving it alone for a while");
+        }
+    }
 }
 
 /// Starts one background task per configured pool.
@@ -49,7 +114,7 @@ pub fn spawn(state: AppState) {
         let state = state.clone();
         tokio::spawn(async move {
             let mut gce = Gce::new(pool.gce.clone());
-            let mut memory = Memory::default();
+            let mut memory = Memory::load(&state, &pool.name);
             tracing::info!(pool = %pool.name, machines = pool.gce.instances.len(), "runner pool watching for waiting jobs");
             loop {
                 tokio::select! {
@@ -58,6 +123,9 @@ pub fn spawn(state: AppState) {
                 }
                 if let Err(e) = tick(&state, &pool, &mut gce, &mut memory).await {
                     tracing::warn!(pool = %pool.name, error = %format!("{e:#}"), "runner pool check failed");
+                }
+                if let Err(e) = memory.save(&state, &pool.name) {
+                    tracing::warn!(pool = %pool.name, error = %format!("{e:#}"), "saving the runner pool's memory failed");
                 }
             }
         });
@@ -74,9 +142,7 @@ fn can_take(runner: &Runner, job: &WaitingJob) -> bool {
 }
 
 fn online(runner: &Runner) -> bool {
-    runner
-        .last_seen_at
-        .is_some_and(|t| chrono::Utc::now() - t < ONLINE)
+    runner.last_seen_at.is_some_and(|t| Utc::now() - t < ONLINE)
 }
 
 /// One look: which stopped machines the waiting jobs need, and start them.
@@ -89,23 +155,35 @@ async fn tick(
     let Some(owner) = state.store.user_by_username(&pool.owner).await? else {
         bail!("the pool's owner {:?} has no account here", pool.owner);
     };
-    let max_wait = Duration::from_secs(pool.max_wait_secs);
-    memory.started.retain(|_, at| at.elapsed() < RESTART_AFTER);
-    memory.served.retain(|_, at| at.elapsed() < max_wait);
+    let now = Utc::now();
+    let max_wait = chrono::Duration::from_std(Duration::from_secs(pool.max_wait_secs))?;
+    memory.served.retain(|_, (_, at)| now - *at < max_wait);
+    memory
+        .backoff
+        .retain(|_, (_, until)| now - *until < BACKOFF_MAX);
     // The owner's runners: the pool's machines' (by name), and any other that could take a job.
     let runners = state.store.runners_of_owner(&owner.id).await?;
+    let boot = chrono::Duration::seconds(pool.boot_secs as i64);
+    memory.judge_boots(&pool.name, boot, &runners, now);
     let machines: HashMap<&str, &Runner> = pool
         .gce
         .instances
         .iter()
         .filter_map(|m| Some((m.as_str(), runners.iter().find(|r| r.name == *m)?)))
         .collect();
-    let now = chrono::Utc::now();
-    let from = now - chrono::Duration::from_std(max_wait)?;
+    let usable = |m: &str, job: &WaitingJob| {
+        !memory.started.contains_key(m)
+            && memory.backoff.get(m).is_none_or(|(_, until)| *until <= now)
+            && machines
+                .get(m)
+                .is_some_and(|r| can_take(r, job) && !online(r))
+    };
+    let from = now - max_wait;
     let to = now - chrono::Duration::seconds(pool.start_after_secs as i64);
     // Each waiting job that needs a machine, with the stopped machines that could serve it.
-    let mut want: Vec<(String, Vec<String>)> = Vec::new();
-    let mut after: Option<(chrono::DateTime<chrono::Utc>, String)> = None;
+    let mut want: Vec<(WaitingJob, Vec<String>)> = Vec::new();
+    let mut covered: HashSet<String> = HashSet::new();
+    let mut after: Option<(DateTime<Utc>, String)> = None;
     'pages: loop {
         let page = state
             .store
@@ -114,7 +192,12 @@ async fn tick(
         let Some(last) = page.last() else { break };
         after = Some((last.queued_at, last.id.clone()));
         for job in &page {
-            if memory.served.contains_key(&job.id) {
+            // One start per attempt: a requeued job may start a machine again.
+            if memory
+                .served
+                .get(&job.id)
+                .is_some_and(|(a, _)| *a >= job.attempt)
+            {
                 continue;
             }
             // A runner that is up and could take it will: nothing to start.
@@ -128,17 +211,14 @@ async fn tick(
                 .gce
                 .instances
                 .iter()
-                .filter(|m| {
-                    !memory.started.contains_key(m.as_str())
-                        && machines
-                            .get(m.as_str())
-                            .is_some_and(|r| can_take(r, job) && !online(r))
-                })
+                .filter(|m| usable(m, job))
                 .cloned()
                 .collect();
             if !candidates.is_empty() {
-                want.push((job.id.clone(), candidates));
-                if want.len() >= pool.gce.instances.len() {
+                covered.extend(candidates.iter().cloned());
+                want.push((job.clone(), candidates));
+                // Enough once every machine that could start is wanted by some job.
+                if covered.len() >= pool.gce.instances.len() {
                     break 'pages;
                 }
             }
@@ -158,19 +238,21 @@ async fn tick(
             match gce.status(&machine).await {
                 Ok(s) if s == "TERMINATED" => match gce.start(&machine).await {
                     Ok(()) => {
-                        tracing::info!(pool = %pool.name, %machine, %job, "started a runner machine for a waiting job");
-                        memory.started.insert(machine, Instant::now());
-                        memory.served.insert(job, Instant::now());
+                        tracing::info!(pool = %pool.name, %machine, job = %job.id, "started a runner machine for a waiting job");
+                        memory.started.insert(machine, Utc::now());
+                        memory
+                            .served
+                            .insert(job.id.clone(), (job.attempt, Utc::now()));
                         break;
                     }
                     Err(e) => {
-                        tracing::warn!(pool = %pool.name, %machine, error = %format!("{e:#}"), "starting a runner machine failed")
+                        tracing::warn!(pool = %pool.name, %machine, error = %format!("{e:#}"), "starting a runner machine failed");
                     }
                 },
                 // Running, or on its way up or down: not one to start now.
                 Ok(_) => {}
                 Err(e) => {
-                    tracing::warn!(pool = %pool.name, %machine, error = %format!("{e:#}"), "looking up a runner machine failed")
+                    tracing::warn!(pool = %pool.name, %machine, error = %format!("{e:#}"), "looking up a runner machine failed");
                 }
             }
         }

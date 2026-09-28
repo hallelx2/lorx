@@ -84,6 +84,10 @@ pub struct RunnerPoolConfig {
     /// work nothing has taken in that time should not keep machines running. Seconds.
     #[serde(default = "default_max_wait_secs")]
     pub max_wait_secs: u64,
+    /// How long a started machine has to boot and its runner to check in, in seconds. A start
+    /// that led nowhere by then makes the machine wait longer before the next.
+    #[serde(default = "default_boot_secs")]
+    pub boot_secs: u64,
     pub gce: GcePoolConfig,
 }
 
@@ -93,6 +97,10 @@ fn default_start_after_secs() -> u64 {
 
 fn default_max_wait_secs() -> u64 {
     6 * 3600
+}
+
+fn default_boot_secs() -> u64 {
+    180
 }
 
 /// Google Compute Engine instances. The server authenticates as the machine it runs on (the

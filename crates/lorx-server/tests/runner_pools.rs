@@ -91,6 +91,7 @@ fn pool(base: &str, owner: &str, machines: &[&str]) -> RunnerPoolConfig {
         labels: vec!["linux".into(), "x64".into()],
         start_after_secs: 1,
         max_wait_secs: 3600,
+        boot_secs: 2,
         gce: GcePoolConfig {
             project: "p".into(),
             zone: "z".into(),
@@ -285,4 +286,49 @@ async fn a_runner_that_is_up_takes_the_job_and_nothing_starts() {
     push_workflow(&server, &anna, "anna", "check: echo hi\n").await;
     tokio::time::sleep(Duration::from_secs(8)).await;
     assert!(cloud.starts().is_empty(), "started {:?}", cloud.starts());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_machine_whose_start_led_nowhere_is_left_alone_for_later_jobs() {
+    require_git();
+    let (cloud, base) = Cloud::serve(&["lorx-runner-a"]).await;
+    let server = server_with(pool(&base, "anna", &["lorx-runner-a"])).await;
+    let anna = server.sign_up("anna").await;
+    machine_runner(&server, &anna, "lorx-runner-a", None).await;
+    push_workflow(&server, &anna, "anna", "one: echo 1\n").await;
+    wait_for_start(&cloud).await;
+    assert_eq!(cloud.starts(), ["lorx-runner-a"]);
+    // It powers off without its runner ever checking in (a broken upgrade, say)...
+    cloud.stopped("lorx-runner-a");
+    // ...and a new job comes. It is another job, but the machine waits out its backoff.
+    let res = anna
+        .post("/api/v1/repos/anna/app/runs", json!({ "ref": "main" }))
+        .await;
+    assert_eq!(res.status(), 201, "{}", res.text().await.unwrap());
+    tokio::time::sleep(Duration::from_secs(12)).await;
+    assert_eq!(cloud.starts(), ["lorx-runner-a"]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_restarted_server_remembers_what_it_started() {
+    require_git();
+    let (cloud, base) = Cloud::serve(&["lorx-runner-a"]).await;
+    let mut config = pool(&base, "anna", &["lorx-runner-a"]);
+    // Long enough that the boot is still being waited for across the restart.
+    config.boot_secs = 600;
+    let server = server_with(config).await;
+    let anna = server.sign_up("anna").await;
+    machine_runner(&server, &anna, "lorx-runner-a", None).await;
+    push_workflow(&server, &anna, "anna", "check: echo hi\n").await;
+    wait_for_start(&cloud).await;
+    assert_eq!(cloud.starts(), ["lorx-runner-a"]);
+    let server = server.restart().await;
+    cloud.stopped("lorx-runner-a");
+    tokio::time::sleep(Duration::from_secs(12)).await;
+    assert_eq!(
+        cloud.starts(),
+        ["lorx-runner-a"],
+        "the restarted server started it again"
+    );
+    drop(server);
 }

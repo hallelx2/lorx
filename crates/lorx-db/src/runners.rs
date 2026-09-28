@@ -57,6 +57,8 @@ pub struct Runner {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WaitingJob {
     pub id: String,
+    /// Attempts so far (a requeued job has had one).
+    pub attempt: i32,
     pub repo_id: String,
     pub labels: Vec<String>,
     pub queued_at: DateTime<Utc>,
@@ -321,6 +323,7 @@ impl Store {
             .into_iter()
             .filter_map(|j| {
                 Some(WaitingJob {
+                    attempt: j.attempt,
                     repo_id: repo_of.get(&j.run_id)?.clone(),
                     labels: serde_json::from_str(&j.labels).unwrap_or_default(),
                     queued_at: j.queued_at?,

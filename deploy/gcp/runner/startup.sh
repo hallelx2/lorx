@@ -30,6 +30,8 @@ OnFailure=poweroff.target
 [Service]
 User=runner
 Environment=LORX_RUNNER_DATA=/home/runner/.local/share/lorx-runner
+# Registered and starting: the power-off first boot scheduled for an unregistered machine is off.
+ExecStartPre=+-/sbin/shutdown -c
 ExecStart=/home/runner/.local/bin/bit runner run --idle-exit 15m
 Restart=on-failure
 RestartSec=15
