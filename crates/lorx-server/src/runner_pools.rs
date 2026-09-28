@@ -47,6 +47,9 @@ struct Memory {
     served: HashMap<String, Served>,
     /// Machines whose starts led nowhere: how many in a row, and until when to leave them.
     backoff: HashMap<String, (u32, DateTime<Utc>)>,
+    /// Machines to stop, kept until they are: a failed stop is tried again next time.
+    #[serde(default)]
+    pending_stop: HashSet<String>,
 }
 
 /// A job that started a machine: the same job, queued the same way, starts no other.
@@ -94,46 +97,30 @@ impl Memory {
             .is_some_and(|s| s.attempt >= job.attempt && s.queued_at == job.queued_at)
     }
 
-    /// Judges the boots that are done. A start worked if the machine's runner took work: it is
-    /// running a job, or a job it was started for no longer waits. Otherwise the machine waits
-    /// longer each time before it is started again, the jobs it was started for may try other
-    /// machines, and it is returned to be stopped (it may be up, billing, doing nothing).
+    /// Judges the boots that are done, given whether each machine's runner started a job since
+    /// its boot began (`took`). One that did worked. Otherwise the machine waits longer each time
+    /// before it is started again, the jobs it was started for may try other machines, and it
+    /// is marked to be stopped (it may be up, billing, doing nothing).
     fn judge_boots(
         &mut self,
         pool: &str,
-        boot: chrono::Duration,
-        runners: &[Runner],
-        waiting: &HashSet<String>,
+        due: &[(String, DateTime<Utc>)],
+        took: &HashMap<String, bool>,
         now: DateTime<Utc>,
-    ) -> Vec<String> {
-        let booted: Vec<String> = self
-            .started
-            .iter()
-            .filter(|(_, at)| now - **at >= boot)
-            .map(|(m, _)| m.clone())
-            .collect();
-        let mut failed = Vec::new();
-        for machine in booted {
-            self.started.remove(&machine);
-            let busy = runners
-                .iter()
-                .any(|r| r.name == machine && r.job_id.is_some());
-            let took = self
-                .served
-                .iter()
-                .any(|(job, s)| s.machine == machine && !waiting.contains(job));
-            if busy || took {
-                self.backoff.remove(&machine);
+    ) {
+        for (machine, _) in due {
+            self.started.remove(machine);
+            if took.get(machine).copied().unwrap_or(false) {
+                self.backoff.remove(machine);
                 continue;
             }
-            let n = self.backoff.get(&machine).map_or(0, |(n, _)| *n) + 1;
+            let n = self.backoff.get(machine).map_or(0, |(n, _)| *n) + 1;
             let wait = (BACKOFF_FIRST * 2i32.pow(n.min(8) - 1)).min(BACKOFF_MAX);
             self.backoff.insert(machine.clone(), (n, now + wait));
-            self.served.retain(|_, s| s.machine != machine);
+            self.served.retain(|_, s| s.machine != *machine);
+            self.pending_stop.insert(machine.clone());
             tracing::warn!(pool, %machine, times = n, minutes = wait.num_minutes(), "a runner machine was started but took no work: stopping it, and leaving it alone for a while");
-            failed.push(machine);
         }
-        failed
     }
 }
 
@@ -217,22 +204,26 @@ async fn tick(
             break;
         }
     }
-    // Judge the boots that are done, and stop machines whose start led nowhere.
-    let ids: HashSet<String> = waiting.iter().map(|j| j.id.clone()).collect();
+    // Judge the boots that are done: did the machine's runner start a job since its boot began?
     let boot = chrono::Duration::seconds(pool.boot_secs as i64);
-    for machine in memory.judge_boots(&pool.name, boot, &runners, &ids, now) {
-        match gce.status(&machine).await {
-            Ok(s) if s == "RUNNING" || s == "STAGING" || s == "PROVISIONING" => {
-                if let Err(e) = gce.stop(&machine).await {
-                    tracing::warn!(pool = %pool.name, %machine, error = %format!("{e:#}"), "stopping a runner machine that took no work failed");
-                }
+    let due: Vec<(String, DateTime<Utc>)> = memory
+        .started
+        .iter()
+        .filter(|(_, at)| now - **at >= boot)
+        .map(|(m, at)| (m.clone(), *at))
+        .collect();
+    let mut took: HashMap<String, bool> = HashMap::new();
+    for (machine, at) in &due {
+        let did = match runners.iter().find(|r| r.name == *machine) {
+            Some(r) => {
+                r.job_id.is_some() || state.store.runner_started_job_since(&r.id, *at).await?
             }
-            Ok(_) => {}
-            Err(e) => {
-                tracing::warn!(pool = %pool.name, %machine, error = %format!("{e:#}"), "looking up a runner machine failed");
-            }
-        }
+            None => false,
+        };
+        took.insert(machine.clone(), did);
     }
+    memory.judge_boots(&pool.name, &due, &took, now);
+    stop_pending(state, pool, gce, memory, &owner.id).await?;
     let usable = |m: &str, job: &WaitingJob| {
         !memory.started.contains_key(m)
             && memory.backoff.get(m).is_none_or(|(_, until)| *until <= now)
@@ -303,6 +294,53 @@ async fn tick(
                 Err(e) => {
                     tracing::warn!(pool = %pool.name, %machine, error = %format!("{e:#}"), "looking up a runner machine failed");
                 }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Stops the machines marked to be stopped, unless their runner turned out to be working after
+/// all (it is looked at afresh, just before). A stop that fails is tried again next time.
+async fn stop_pending(
+    state: &AppState,
+    pool: &RunnerPoolConfig,
+    gce: &mut Gce,
+    memory: &mut Memory,
+    owner_id: &str,
+) -> Result<()> {
+    if memory.pending_stop.is_empty() {
+        return Ok(());
+    }
+    let runners = state.store.runners_of_owner(owner_id).await?;
+    for machine in memory.pending_stop.clone() {
+        if runners
+            .iter()
+            .any(|r| r.name == machine && (r.job_id.is_some() || online(r)))
+        {
+            // Up and taking work (or about to): leave it; it stops itself when idle.
+            memory.pending_stop.remove(&machine);
+            continue;
+        }
+        match gce.status(&machine).await {
+            Ok(s) if s == "TERMINATED" => {
+                memory.pending_stop.remove(&machine);
+            }
+            Ok(s) if s == "RUNNING" || s == "STAGING" || s == "PROVISIONING" => {
+                match gce.stop(&machine).await {
+                    Ok(()) => {
+                        tracing::info!(pool = %pool.name, %machine, "stopped a runner machine that took no work");
+                        memory.pending_stop.remove(&machine);
+                    }
+                    Err(e) => {
+                        tracing::warn!(pool = %pool.name, %machine, error = %format!("{e:#}"), "stopping a runner machine failed: trying again");
+                    }
+                }
+            }
+            // Stopping, suspending, …: look again next time.
+            Ok(_) => {}
+            Err(e) => {
+                tracing::warn!(pool = %pool.name, %machine, error = %format!("{e:#}"), "looking up a runner machine failed: trying again");
             }
         }
     }

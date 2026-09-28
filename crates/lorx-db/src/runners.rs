@@ -357,6 +357,20 @@ impl Store {
         Ok(())
     }
 
+    /// Whether the runner has started a job since `since`: proof a machine it runs on did work.
+    pub async fn runner_started_job_since(
+        &self,
+        runner_id: &str,
+        since: DateTime<Utc>,
+    ) -> Result<bool, Error> {
+        Ok(run_jobs::Entity::find()
+            .filter(run_jobs::Column::RunnerId.eq(runner_id))
+            .filter(run_jobs::Column::StartedAt.gte(since))
+            .one(&self.db)
+            .await?
+            .is_some())
+    }
+
     /// Sets when a runner was last seen: for tests of what happens when one goes quiet.
     pub async fn set_runner_last_seen(&self, id: &str, at: DateTime<Utc>) -> Result<(), Error> {
         runners::Entity::update_many()

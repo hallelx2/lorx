@@ -159,12 +159,18 @@ async fn push_workflow(server: &TestServer, web: &WebClient, name: &str, ci: &st
     work.run(&["push", "-q", &url, "HEAD:main"]);
 }
 
-/// Each machine's runner credential, by name, for the tests that lease as it.
+/// Each machine's runner credential, by server and name (the tests run side by side), for the
+/// tests that lease as it.
 static CREDENTIALS: Mutex<BTreeMap<String, String>> = Mutex::new(BTreeMap::new());
 
 /// Leases the next job as the runner named `name` (as its machine would once booted).
 async fn lease_as(server: &TestServer, name: &str) -> Value {
-    let credential = CREDENTIALS.lock().unwrap().get(name).cloned().unwrap();
+    let credential = CREDENTIALS
+        .lock()
+        .unwrap()
+        .get(&format!("{}/{name}", server.base_url()))
+        .cloned()
+        .unwrap();
     let res = reqwest::Client::new()
         .post(format!("{}/api/v1/runner/lease", server.base_url()))
         .bearer_auth(&credential)
@@ -211,7 +217,7 @@ async fn machine_runner(
     CREDENTIALS
         .lock()
         .unwrap()
-        .insert(name.to_owned(), credential);
+        .insert(format!("{}/{name}", server.base_url()), credential);
     server
         .state
         .store
@@ -408,7 +414,7 @@ async fn a_rerun_of_a_job_its_machine_took_starts_the_machine_again() {
     let credential = CREDENTIALS
         .lock()
         .unwrap()
-        .get("lorx-runner-a")
+        .get(&format!("{}/lorx-runner-a", server.base_url()))
         .cloned()
         .unwrap();
     let id = job["id"].as_str().unwrap();
@@ -448,4 +454,57 @@ async fn a_rerun_of_a_job_its_machine_took_starts_the_machine_again() {
         tokio::time::sleep(Duration::from_millis(500)).await;
     }
     assert_eq!(cloud.starts(), ["lorx-runner-a", "lorx-runner-a"]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_later_boot_is_judged_on_its_own_work_not_an_earlier_one() {
+    require_git();
+    let (cloud, base) = Cloud::serve(&["lorx-runner-a"]).await;
+    let server = server_with(pool(&base, "anna", &["lorx-runner-a"])).await;
+    let anna = server.sign_up("anna").await;
+    let runner = machine_runner(&server, &anna, "lorx-runner-a", None).await;
+    push_workflow(&server, &anna, "anna", "check: echo hi\n").await;
+    wait_for_start(&cloud).await;
+    // The first boot takes its job and finishes it: a good boot.
+    let job = lease_as(&server, "lorx-runner-a").await;
+    let credential = CREDENTIALS
+        .lock()
+        .unwrap()
+        .get(&format!("{}/lorx-runner-a", server.base_url()))
+        .cloned()
+        .unwrap();
+    let res = reqwest::Client::new()
+        .post(format!(
+            "{}/api/v1/runner/jobs/{}/finish",
+            server.base_url(),
+            job["id"].as_str().unwrap()
+        ))
+        .bearer_auth(&credential)
+        .json(&json!({ "outcome": "passed", "result": {} }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 204);
+    tokio::time::sleep(Duration::from_secs(6)).await;
+    cloud.stopped("lorx-runner-a");
+    server
+        .state
+        .store
+        .set_runner_last_seen(&runner, chrono::Utc::now() - chrono::Duration::minutes(5))
+        .await
+        .unwrap();
+    // A new job starts it again, and this time its runner never takes anything: that boot is
+    // stopped, whatever the first one did.
+    let res = anna
+        .post("/api/v1/repos/anna/app/runs", json!({ "ref": "main" }))
+        .await;
+    assert_eq!(res.status(), 201);
+    for _ in 0..60 {
+        if !cloud.stops().is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+    assert_eq!(cloud.starts(), ["lorx-runner-a", "lorx-runner-a"]);
+    assert_eq!(cloud.stops(), ["lorx-runner-a"]);
 }
