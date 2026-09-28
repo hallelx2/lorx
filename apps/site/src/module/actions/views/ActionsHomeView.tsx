@@ -13,7 +13,7 @@ import { finished, type Run } from "../format";
 import css from "../styles";
 import { PollWhileActive, RowFilter } from "../client/Live";
 import { RunNow } from "../client/RunActions";
-import { RunRow, Stats, StatusTabs, StuckNotice, stuckRuns } from "../components/RunParts";
+import { cutOffRecently, RunRow, Stats, StatusTabs, StuckNotice, stuckRuns } from "../components/RunParts";
 
 export type ActionsHomeQuery = { repo?: string; status?: StatusFilter };
 
@@ -33,9 +33,13 @@ const STATUS_OF: Record<StatusFilter, (r: Run) => boolean> = {
 
 export function ActionsHomeView({ repos, query, now }: Props) {
   const withRuns = repos.filter((r) => r.runs.length);
-  const without = repos.filter((r) => !r.runs.length);
+  // Repositories whose runs could not be read are named, not filed under "no runs yet".
+  const unreadable = repos.filter((r) => r.failed);
+  const without = repos.filter((r) => !r.runs.length && !r.failed);
   const chosen = query.repo ? withRuns.find((r) => `${r.owner}/${r.name}` === query.repo) : undefined;
-  const scope = chosen ? [chosen] : withRuns;
+  // A ?repo= that names no repository with runs here shows that, not everything under its URL.
+  const unmatched = !!query.repo && !chosen;
+  const scope = chosen ? [chosen] : unmatched ? [] : withRuns;
   type Tagged = { run: Run; repo: RepoRuns };
   const all: Tagged[] = scope
     .flatMap((repo) => repo.runs.map((run) => ({ run, repo })))
@@ -97,7 +101,7 @@ export function ActionsHomeView({ repos, query, now }: Props) {
           <div style={{ minWidth: 0 }}>
             <div className="ph">
               <div>
-                <h1>{chosen ? chosen.name : "All runs"}</h1>
+                <h1>{chosen ? chosen.name : unmatched ? query.repo : "All runs"}</h1>
                 <p>
                   {chosen
                     ? `Every push and hand-started run of ${chosen.owner}/${chosen.name}.`
@@ -122,7 +126,21 @@ export function ActionsHomeView({ repos, query, now }: Props) {
               <code>bit runner run</code> on that machine.
             </StuckNotice>
 
-            {allRuns.length ? <Stats recent={allRuns} now={now} cap={100 * scope.length} /> : null}
+            {unreadable.length ? (
+              <div className="notice warn" role="status">
+                <svg>
+                  <use href="#d-fail" />
+                </svg>
+                <div>
+                  <b>
+                    Couldn&apos;t read the runs of {unreadable.map((r) => `${r.owner}/${r.name}`).join(", ")}.
+                  </b>{" "}
+                  They are left out of the numbers and the list below. Reload to try again.
+                </div>
+              </div>
+            ) : null}
+
+            {allRuns.length ? <Stats recent={allRuns} now={now} capped={scope.some((r) => cutOffRecently(r.runs, now))} /> : null}
 
             {allRuns.length ? (
               <div className="toolbar">
@@ -146,6 +164,11 @@ export function ActionsHomeView({ repos, query, now }: Props) {
                     showRepo={!chosen}
                   />
                 ))
+              ) : unmatched ? (
+                <div className="empty">
+                  <b>No runs for {query.repo}</b>
+                  It has no runs yet, or it isn&apos;t one of your repositories. <Link href={href({ repo: undefined })}>Show all runs</Link>
+                </div>
               ) : allRuns.length ? (
                 <div className="empty">
                   <b>No runs match</b>

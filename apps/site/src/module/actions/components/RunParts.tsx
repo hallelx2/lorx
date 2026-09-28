@@ -35,6 +35,16 @@ export function StatusTabs({ current, hrefFor }: { current?: StatusFilter; hrefF
   );
 }
 
+/**
+ * Whether one repository's latest runs (as the API returned them, up to 100) were cut off within
+ * the last two weeks: then counts over that window are lower bounds.
+ */
+export function cutOffRecently(runs: Run[], now: number, limit = 100): boolean {
+  if (runs.length < limit) return false;
+  const oldest = Math.min(...runs.map((r) => Date.parse(r.created_at)));
+  return now - oldest < 14 * 86400_000;
+}
+
 /** Runs queued for over two minutes: no runner with the labels their jobs ask for has taken them. */
 export function stuckRuns(runs: Run[], now: number): Run[] {
   return runs.filter((r) => r.status === "queued" && now - Date.parse(r.created_at) > 120_000);
@@ -152,8 +162,13 @@ export function RunRow({
   );
 }
 
-/** The four numbers, read from `recent` (the latest runs; `cap` is how many the source returns at most). */
-export function Stats({ recent, now, cap = 100 }: { recent: Run[]; now: number; cap?: number }) {
+/**
+ * The four numbers, read from `recent`, the latest runs. `capped`: the source was cut off inside
+ * the last two weeks (a repository returned its limit of 100, the oldest of them that recent), so
+ * the week's count is a lower bound and no trend is drawn.
+ */
+export function Stats({ recent, now, capped }: { recent: Run[]; now: number; capped?: boolean }) {
+  if (capped === undefined) capped = cutOffRecently(recent, now);
   const week = recent.filter((r) => now - Date.parse(r.created_at) < 7 * 86400_000);
   const lastWeek = recent.filter((r) => {
     const age = now - Date.parse(r.created_at);
@@ -168,8 +183,7 @@ export function Stats({ recent, now, cap = 100 }: { recent: Run[]; now: number; 
   const passRate = done.length ? Math.round((done.filter((r) => r.status === "passed").length / done.length) * 100) : null;
   const sorted = [...times].sort((a, b) => a - b);
   const p95 = sorted.length ? sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.95))] : null;
-  const capped = recent.length >= cap;
-  const weekCount = capped && week.length === recent.length ? `${recent.length}+` : String(week.length);
+  const weekCount = capped ? `${week.length}+` : String(week.length);
   let trend: string;
   if (lastWeek.length && !capped) {
     const pct = Math.round(((week.length - lastWeek.length) / lastWeek.length) * 100);

@@ -124,6 +124,8 @@ await page.goto(`${SITE}/actions?status=error`);
 check((await page.locator("[data-run-row]").count()) === homeRuns.filter((r) => r.status === "error").length, "/actions?status=error filters the rows");
 await page.goto(`${SITE}/actions?repo=${OWNER}/${NAME}`);
 check((await page.locator(".ph h1").innerText()) === NAME && !(await mainText()).includes(`${OWNER}/${NAME} · `), "?repo= narrows the page to one repository");
+await page.goto(`${SITE}/actions?repo=${OWNER}/no-such-repository`);
+check((await page.locator("[data-run-row]").count()) === 0 && (await mainText()).includes(`No runs for ${OWNER}/no-such-repository`), "a ?repo= that matches nothing says so, and shows no runs");
 
 // 2. /run and /workflows redirect to /actions.
 for (const flat of ["/run", "/workflows"]) {
