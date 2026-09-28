@@ -22,6 +22,7 @@ use serde_json::{Value, json};
 struct Cloud {
     status: Arc<Mutex<BTreeMap<String, String>>>,
     starts: Arc<Mutex<Vec<String>>>,
+    stops: Arc<Mutex<Vec<String>>>,
 }
 
 impl Cloud {
@@ -64,6 +65,19 @@ impl Cloud {
                     },
                 ),
             )
+            .route(
+                "/compute/projects/p/zones/z/instances/{name}/stop",
+                post(
+                    |State(c): State<Cloud>, Path(name): Path<String>| async move {
+                        c.status
+                            .lock()
+                            .unwrap()
+                            .insert(name.clone(), "TERMINATED".into());
+                        c.stops.lock().unwrap().push(name);
+                        Json(json!({ "status": "TERMINATED" }))
+                    },
+                ),
+            )
             .with_state(cloud.clone());
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());
@@ -73,6 +87,10 @@ impl Cloud {
 
     fn starts(&self) -> Vec<String> {
         self.starts.lock().unwrap().clone()
+    }
+
+    fn stops(&self) -> Vec<String> {
+        self.stops.lock().unwrap().clone()
     }
 
     /// As when the machine powers itself off.
@@ -141,6 +159,23 @@ async fn push_workflow(server: &TestServer, web: &WebClient, name: &str, ci: &st
     work.run(&["push", "-q", &url, "HEAD:main"]);
 }
 
+/// Each machine's runner credential, by name, for the tests that lease as it.
+static CREDENTIALS: Mutex<BTreeMap<String, String>> = Mutex::new(BTreeMap::new());
+
+/// Leases the next job as the runner named `name` (as its machine would once booted).
+async fn lease_as(server: &TestServer, name: &str) -> Value {
+    let credential = CREDENTIALS.lock().unwrap().get(name).cloned().unwrap();
+    let res = reqwest::Client::new()
+        .post(format!("{}/api/v1/runner/lease", server.base_url()))
+        .bearer_auth(&credential)
+        .json(&json!({ "os": "linux", "arch": "x64", "version": "t", "wait_secs": 5 }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200);
+    res.json().await.unwrap()
+}
+
 /// Registers a runner named as a pool machine, for the account or one repository, and makes it
 /// look as if its machine is off (not seen for five minutes).
 async fn machine_runner(
@@ -172,6 +207,11 @@ async fn machine_runner(
         .await
         .unwrap();
     let id = body["id"].as_str().unwrap().to_owned();
+    let credential = body["credential"].as_str().unwrap().to_owned();
+    CREDENTIALS
+        .lock()
+        .unwrap()
+        .insert(name.to_owned(), credential);
     server
         .state
         .store
@@ -198,10 +238,13 @@ async fn server_with(pool: RunnerPoolConfig) -> TestServer {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_waiting_job_starts_its_machine_once_and_never_again() {
+async fn a_waiting_job_starts_one_machine_not_all() {
     require_git();
     let (cloud, base) = Cloud::serve(&["lorx-runner-a", "lorx-runner-b"]).await;
-    let server = server_with(pool(&base, "anna", &["lorx-runner-a", "lorx-runner-b"])).await;
+    let mut config = pool(&base, "anna", &["lorx-runner-a", "lorx-runner-b"]);
+    // Still booting throughout: this is about one job starting one machine.
+    config.boot_secs = 600;
+    let server = server_with(config).await;
     let anna = server.sign_up("anna").await;
     machine_runner(&server, &anna, "lorx-runner-a", None).await;
     machine_runner(&server, &anna, "lorx-runner-b", None).await;
@@ -209,9 +252,7 @@ async fn a_waiting_job_starts_its_machine_once_and_never_again() {
     // One machine for the one waiting job...
     wait_for_start(&cloud).await;
     assert_eq!(cloud.starts(), ["lorx-runner-a"]);
-    // ...and if it goes off again with the job still waiting, the job starts nothing more:
-    // another start would not fix whatever kept it from being taken.
-    cloud.stopped("lorx-runner-a");
+    // ...and while it boots the job starts nothing more, not even the other machine.
     tokio::time::sleep(Duration::from_secs(12)).await;
     assert_eq!(cloud.starts(), ["lorx-runner-a"]);
 }
@@ -331,4 +372,80 @@ async fn a_restarted_server_remembers_what_it_started() {
         "the restarted server started it again"
     );
     drop(server);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_boot_that_took_no_work_is_stopped_and_its_job_tries_another_machine() {
+    require_git();
+    let (cloud, base) = Cloud::serve(&["lorx-runner-a", "lorx-runner-b"]).await;
+    let server = server_with(pool(&base, "anna", &["lorx-runner-a", "lorx-runner-b"])).await;
+    let anna = server.sign_up("anna").await;
+    machine_runner(&server, &anna, "lorx-runner-a", None).await;
+    machine_runner(&server, &anna, "lorx-runner-b", None).await;
+    push_workflow(&server, &anna, "anna", "check: echo hi\n").await;
+    // a starts, boots (2 s here), and takes nothing: it is stopped, and the job gets b.
+    for _ in 0..60 {
+        if cloud.starts().len() == 2 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+    assert_eq!(cloud.starts(), ["lorx-runner-a", "lorx-runner-b"]);
+    assert_eq!(cloud.stops()[0], "lorx-runner-a");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_rerun_of_a_job_its_machine_took_starts_the_machine_again() {
+    require_git();
+    let (cloud, base) = Cloud::serve(&["lorx-runner-a"]).await;
+    let server = server_with(pool(&base, "anna", &["lorx-runner-a"])).await;
+    let anna = server.sign_up("anna").await;
+    let runner = machine_runner(&server, &anna, "lorx-runner-a", None).await;
+    push_workflow(&server, &anna, "anna", "check: echo hi\n").await;
+    wait_for_start(&cloud).await;
+    // The machine's runner takes the job and it fails; the machine goes off again.
+    let job = lease_as(&server, "lorx-runner-a").await;
+    let credential = CREDENTIALS
+        .lock()
+        .unwrap()
+        .get("lorx-runner-a")
+        .cloned()
+        .unwrap();
+    let id = job["id"].as_str().unwrap();
+    let res = reqwest::Client::new()
+        .post(format!(
+            "{}/api/v1/runner/jobs/{id}/finish",
+            server.base_url()
+        ))
+        .bearer_auth(&credential)
+        .json(&json!({ "outcome": "failed", "result": {} }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 204);
+    // Its boot is judged a success (it took the job), and it powers off: quiet since.
+    tokio::time::sleep(Duration::from_secs(8)).await;
+    assert!(
+        cloud.stops().is_empty(),
+        "a machine that took work was stopped"
+    );
+    cloud.stopped("lorx-runner-a");
+    server
+        .state
+        .store
+        .set_runner_last_seen(&runner, chrono::Utc::now() - chrono::Duration::minutes(5))
+        .await
+        .unwrap();
+    // Rerun: the same job, queued afresh, starts the machine again.
+    let res = anna
+        .post("/api/v1/repos/anna/app/runs/1/rerun", json!({}))
+        .await;
+    assert!(res.status().is_success(), "{}", res.text().await.unwrap());
+    for _ in 0..40 {
+        if cloud.starts().len() == 2 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+    assert_eq!(cloud.starts(), ["lorx-runner-a", "lorx-runner-a"]);
 }

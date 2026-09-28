@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # One-time, idempotent project setup for Lorx cloud runners (HAL-1707):
-# - a custom role that can only look up and start instances, granted to lorx-server's service
+# - a custom role that can only look up, start and stop instances, granted to lorx-server's service
 #   account on instances named lorx-runner-* and nothing else;
 # - firewall rules for machines tagged lorx-runner: no inbound traffic but SSH through IAP
 #   (the default network otherwise lets SSH in from anywhere).
@@ -13,9 +13,12 @@ ROLE="projects/$PROJECT/roles/lorxRunnerStarter"
 if ! gcloud iam roles describe lorxRunnerStarter --project "$PROJECT" >/dev/null 2>&1; then
   gcloud iam roles create lorxRunnerStarter --project "$PROJECT" \
     --title "Lorx runner starter" \
-    --description "Lets lorx-server look up and start its runner machines (HAL-1707)" \
-    --permissions compute.instances.get,compute.instances.start --stage GA
+    --description "Lets lorx-server look up, start and stop its runner machines (HAL-1707)" \
+    --permissions compute.instances.get,compute.instances.start,compute.instances.stop --stage GA
 fi
+# Keep the role's permissions as above when it already exists (older versions lacked stop).
+gcloud iam roles update lorxRunnerStarter --project "$PROJECT" --quiet \
+  --permissions compute.instances.get,compute.instances.start,compute.instances.stop >/dev/null
 gcloud projects add-iam-policy-binding "$PROJECT" --quiet \
   --member "serviceAccount:$SERVER_SA" --role "$ROLE" \
   --condition "expression=resource.name.startsWith(\"projects/$PROJECT/zones/$ZONE/instances/lorx-runner-\"),title=lorx-runner machines only" \

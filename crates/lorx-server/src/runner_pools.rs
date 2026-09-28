@@ -43,10 +43,21 @@ const ONLINE: chrono::Duration = chrono::Duration::seconds(60);
 struct Memory {
     /// Machines started, and when, until their boot is judged.
     started: HashMap<String, DateTime<Utc>>,
-    /// Jobs that have started a machine, and on which attempt.
-    served: HashMap<String, (i32, DateTime<Utc>)>,
+    /// Jobs that have started a machine.
+    served: HashMap<String, Served>,
     /// Machines whose starts led nowhere: how many in a row, and until when to leave them.
     backoff: HashMap<String, (u32, DateTime<Utc>)>,
+}
+
+/// A job that started a machine: the same job, queued the same way, starts no other.
+#[derive(Serialize, Deserialize)]
+struct Served {
+    /// The attempt it was on, and when it was queued: a requeue raises one and a rerun resets
+    /// the other, and either may start a machine again.
+    attempt: i32,
+    queued_at: DateTime<Utc>,
+    machine: String,
+    at: DateTime<Utc>,
 }
 
 impl Memory {
@@ -76,35 +87,53 @@ impl Memory {
         Ok(())
     }
 
-    /// Judges the boots that are done: a runner that checked in since means the start worked;
-    /// otherwise the machine waits longer each time before it is started again.
+    /// Whether `job` already started a machine, as it is queued now.
+    fn has_served(&self, job: &WaitingJob) -> bool {
+        self.served
+            .get(&job.id)
+            .is_some_and(|s| s.attempt >= job.attempt && s.queued_at == job.queued_at)
+    }
+
+    /// Judges the boots that are done. A start worked if the machine's runner took work: it is
+    /// running a job, or a job it was started for no longer waits. Otherwise the machine waits
+    /// longer each time before it is started again, the jobs it was started for may try other
+    /// machines, and it is returned to be stopped (it may be up, billing, doing nothing).
     fn judge_boots(
         &mut self,
         pool: &str,
         boot: chrono::Duration,
         runners: &[Runner],
+        waiting: &HashSet<String>,
         now: DateTime<Utc>,
-    ) {
-        let booted: Vec<(String, DateTime<Utc>)> = self
+    ) -> Vec<String> {
+        let booted: Vec<String> = self
             .started
             .iter()
             .filter(|(_, at)| now - **at >= boot)
-            .map(|(m, at)| (m.clone(), *at))
+            .map(|(m, _)| m.clone())
             .collect();
-        for (machine, at) in booted {
+        let mut failed = Vec::new();
+        for machine in booted {
             self.started.remove(&machine);
-            let checked_in = runners
+            let busy = runners
                 .iter()
-                .any(|r| r.name == machine && r.last_seen_at.is_some_and(|t| t > at));
-            if checked_in {
+                .any(|r| r.name == machine && r.job_id.is_some());
+            let took = self
+                .served
+                .iter()
+                .any(|(job, s)| s.machine == machine && !waiting.contains(job));
+            if busy || took {
                 self.backoff.remove(&machine);
                 continue;
             }
             let n = self.backoff.get(&machine).map_or(0, |(n, _)| *n) + 1;
             let wait = (BACKOFF_FIRST * 2i32.pow(n.min(8) - 1)).min(BACKOFF_MAX);
             self.backoff.insert(machine.clone(), (n, now + wait));
-            tracing::warn!(pool, %machine, times = n, minutes = wait.num_minutes(), "a runner machine was started but its runner never checked in: leaving it alone for a while");
+            self.served.retain(|_, s| s.machine != machine);
+            tracing::warn!(pool, %machine, times = n, minutes = wait.num_minutes(), "a runner machine was started but took no work: stopping it, and leaving it alone for a while");
+            failed.push(machine);
         }
+        failed
     }
 }
 
@@ -157,20 +186,53 @@ async fn tick(
     };
     let now = Utc::now();
     let max_wait = chrono::Duration::from_std(Duration::from_secs(pool.max_wait_secs))?;
-    memory.served.retain(|_, (_, at)| now - *at < max_wait);
+    memory.served.retain(|_, s| now - s.at < max_wait);
     memory
         .backoff
         .retain(|_, (_, until)| now - *until < BACKOFF_MAX);
     // The owner's runners: the pool's machines' (by name), and any other that could take a job.
     let runners = state.store.runners_of_owner(&owner.id).await?;
-    let boot = chrono::Duration::seconds(pool.boot_secs as i64);
-    memory.judge_boots(&pool.name, boot, &runners, now);
+
     let machines: HashMap<&str, &Runner> = pool
         .gce
         .instances
         .iter()
         .filter_map(|m| Some((m.as_str(), runners.iter().find(|r| r.name == *m)?)))
         .collect();
+    let from = now - max_wait;
+    let to = now - chrono::Duration::seconds(pool.start_after_secs as i64);
+    // Every job waiting in the window, oldest first (a page at a time, so none hides another).
+    let mut waiting: Vec<WaitingJob> = Vec::new();
+    let mut after: Option<(DateTime<Utc>, String)> = None;
+    for _ in 0..50 {
+        let page = state
+            .store
+            .waiting_jobs(&owner.id, from, to, after.as_ref(), 200)
+            .await?;
+        let Some(last) = page.last() else { break };
+        after = Some((last.queued_at, last.id.clone()));
+        let full = page.len() == 200;
+        waiting.extend(page);
+        if !full {
+            break;
+        }
+    }
+    // Judge the boots that are done, and stop machines whose start led nowhere.
+    let ids: HashSet<String> = waiting.iter().map(|j| j.id.clone()).collect();
+    let boot = chrono::Duration::seconds(pool.boot_secs as i64);
+    for machine in memory.judge_boots(&pool.name, boot, &runners, &ids, now) {
+        match gce.status(&machine).await {
+            Ok(s) if s == "RUNNING" || s == "STAGING" || s == "PROVISIONING" => {
+                if let Err(e) = gce.stop(&machine).await {
+                    tracing::warn!(pool = %pool.name, %machine, error = %format!("{e:#}"), "stopping a runner machine that took no work failed");
+                }
+            }
+            Ok(_) => {}
+            Err(e) => {
+                tracing::warn!(pool = %pool.name, %machine, error = %format!("{e:#}"), "looking up a runner machine failed");
+            }
+        }
+    }
     let usable = |m: &str, job: &WaitingJob| {
         !memory.started.contains_key(m)
             && memory.backoff.get(m).is_none_or(|(_, until)| *until <= now)
@@ -178,53 +240,34 @@ async fn tick(
                 .get(m)
                 .is_some_and(|r| can_take(r, job) && !online(r))
     };
-    let from = now - max_wait;
-    let to = now - chrono::Duration::seconds(pool.start_after_secs as i64);
     // Each waiting job that needs a machine, with the stopped machines that could serve it.
     let mut want: Vec<(WaitingJob, Vec<String>)> = Vec::new();
     let mut covered: HashSet<String> = HashSet::new();
-    let mut after: Option<(DateTime<Utc>, String)> = None;
-    'pages: loop {
-        let page = state
-            .store
-            .waiting_jobs(&owner.id, from, to, after.as_ref(), 200)
-            .await?;
-        let Some(last) = page.last() else { break };
-        after = Some((last.queued_at, last.id.clone()));
-        for job in &page {
-            // One start per attempt: a requeued job may start a machine again.
-            if memory
-                .served
-                .get(&job.id)
-                .is_some_and(|(a, _)| *a >= job.attempt)
-            {
-                continue;
-            }
-            // A runner that is up and could take it will: nothing to start.
-            if runners
-                .iter()
-                .any(|r| online(r) && r.job_id.is_none() && can_take(r, job))
-            {
-                continue;
-            }
-            let candidates: Vec<String> = pool
-                .gce
-                .instances
-                .iter()
-                .filter(|m| usable(m, job))
-                .cloned()
-                .collect();
-            if !candidates.is_empty() {
-                covered.extend(candidates.iter().cloned());
-                want.push((job.clone(), candidates));
-                // Enough once every machine that could start is wanted by some job.
-                if covered.len() >= pool.gce.instances.len() {
-                    break 'pages;
-                }
-            }
+    for job in &waiting {
+        if memory.has_served(job) {
+            continue;
         }
-        if page.len() < 200 {
-            break;
+        // A runner that is up and could take it will: nothing to start.
+        if runners
+            .iter()
+            .any(|r| online(r) && r.job_id.is_none() && can_take(r, job))
+        {
+            continue;
+        }
+        let candidates: Vec<String> = pool
+            .gce
+            .instances
+            .iter()
+            .filter(|m| usable(m, job))
+            .cloned()
+            .collect();
+        if !candidates.is_empty() {
+            covered.extend(candidates.iter().cloned());
+            want.push((job.clone(), candidates));
+            // Enough once every machine that could start is wanted by some job.
+            if covered.len() >= pool.gce.instances.len() {
+                break;
+            }
         }
     }
     // Each job gets the first of its machines that starts. One machine's trouble (gone, quota)
@@ -239,10 +282,16 @@ async fn tick(
                 Ok(s) if s == "TERMINATED" => match gce.start(&machine).await {
                     Ok(()) => {
                         tracing::info!(pool = %pool.name, %machine, job = %job.id, "started a runner machine for a waiting job");
-                        memory.started.insert(machine, Utc::now());
-                        memory
-                            .served
-                            .insert(job.id.clone(), (job.attempt, Utc::now()));
+                        memory.started.insert(machine.clone(), Utc::now());
+                        memory.served.insert(
+                            job.id.clone(),
+                            Served {
+                                attempt: job.attempt,
+                                queued_at: job.queued_at,
+                                machine,
+                                at: Utc::now(),
+                            },
+                        );
                         break;
                     }
                     Err(e) => {
@@ -336,6 +385,22 @@ impl Gce {
             bail!("looking up {name}: {}", res.status());
         }
         Ok(res.json::<Instance>().await?.status)
+    }
+
+    /// Stops a machine that was started for nothing (its runner took no work).
+    async fn stop(&mut self, name: &str) -> Result<()> {
+        let token = self.token().await?;
+        let res = self
+            .http
+            .post(format!("{}/stop", self.instance_url(name)))
+            .bearer_auth(token)
+            .send()
+            .await
+            .with_context(|| format!("stopping {name}"))?;
+        if !res.status().is_success() {
+            bail!("stopping {name}: {}", res.status());
+        }
+        Ok(())
     }
 
     async fn start(&mut self, name: &str) -> Result<()> {
