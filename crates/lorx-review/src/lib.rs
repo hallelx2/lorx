@@ -9,6 +9,7 @@
 //! ([`lang`]), and [`FactDiff`] compares a change's two versions. Facts are a pure function of
 //! a file's bytes, keyed by git's blob id, so a file that did not change is never read again.
 
+pub mod detect;
 pub mod diff;
 pub mod fact;
 pub mod finding;
@@ -18,7 +19,9 @@ pub mod review;
 pub use diff::{Changed, FactDiff, FileDiff, FileStatus};
 pub use fact::{FACTS_VERSION, Fact, FactKind, FileFacts, MAX_FILE_BYTES, blob_id};
 pub use finding::{Category, Evidence, Finding, Location, Patch, Severity};
-pub use review::{Context, Detector, Review, review, review_with};
+pub use review::{
+    Context, Detector, Package, Repo, Review, detectors, review, review_in, review_with,
+};
 
 /// Everything known about one version of one file.
 pub fn facts(path: &str, bytes: &[u8]) -> FileFacts {
