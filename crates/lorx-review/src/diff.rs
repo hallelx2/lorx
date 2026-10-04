@@ -35,11 +35,23 @@ pub struct FileDiff {
     pub added: Vec<Fact>,
     pub removed: Vec<Fact>,
     pub changed: Vec<Changed>,
+    /// Facts missing from a version the parser could only partly read: the code may still be
+    /// there, so these are not reported as removed (or, the other way round, added).
+    pub possibly_removed: Vec<Fact>,
+    pub possibly_added: Vec<Fact>,
+    /// A version was not read at all (too large, not UTF-8), so nothing is compared: an
+    /// unread file has no facts, and that would look like everything in it was deleted.
+    pub unreadable: Option<String>,
 }
 
 impl FileDiff {
     pub fn is_empty(&self) -> bool {
-        self.added.is_empty() && self.removed.is_empty() && self.changed.is_empty()
+        self.added.is_empty()
+            && self.removed.is_empty()
+            && self.changed.is_empty()
+            && self.possibly_added.is_empty()
+            && self.possibly_removed.is_empty()
+            && self.unreadable.is_none()
     }
 }
 
@@ -92,8 +104,6 @@ pub fn diff(before: Option<&FileFacts>, after: Option<&FileFacts>) -> Option<Fil
         })
         .unwrap_or_default()
     };
-    let old = index(before);
-    let new = index(after);
     let mut out = FileDiff {
         path,
         status,
@@ -102,9 +112,25 @@ pub fn diff(before: Option<&FileFacts>, after: Option<&FileFacts>) -> Option<Fil
         added: Vec::new(),
         removed: Vec::new(),
         changed: Vec::new(),
+        possibly_removed: Vec::new(),
+        possibly_added: Vec::new(),
+        unreadable: None,
     };
+    let skipped = |side: &str, f: Option<&FileFacts>| {
+        f.and_then(|f| f.skipped.as_ref())
+            .map(|why| format!("{side}: {why}"))
+    };
+    if let Some(why) = skipped("before", before).or_else(|| skipped("after", after)) {
+        out.unreadable = Some(why);
+        return Some(out);
+    }
+    let after_partial = after.is_some_and(|f| f.partial);
+    let before_partial = before.is_some_and(|f| f.partial);
+    let old = index(before);
+    let new = index(after);
     for (k, b) in &old {
         match new.get(k) {
+            None if after_partial => out.possibly_removed.push(b.clone()),
             None => out.removed.push(b.clone()),
             Some(a) if a.value != b.value => out.changed.push(Changed {
                 kind: a.kind,
@@ -119,7 +145,11 @@ pub fn diff(before: Option<&FileFacts>, after: Option<&FileFacts>) -> Option<Fil
     }
     for (k, a) in &new {
         if !old.contains_key(k) {
-            out.added.push(a.clone());
+            if before_partial {
+                out.possibly_added.push(a.clone());
+            } else {
+                out.added.push(a.clone());
+            }
         }
     }
     Some(out)
@@ -164,6 +194,42 @@ mod tests {
         assert_eq!(deleted.status, FileStatus::Deleted);
         assert_eq!(deleted.removed.len(), added.added.len());
         assert!(diff(None, None).is_none());
+    }
+
+    #[test]
+    fn an_unread_version_is_not_a_deletion() {
+        let readable = facts("src/a.rs", b"pub fn a() {}\npub fn b() {}\n");
+        let mut big = vec![b'/'; crate::MAX_FILE_BYTES + 1];
+        big.extend_from_slice(b"\npub fn a() {}\n");
+        let unread = facts("src/a.rs", &big);
+        let d = diff(Some(&readable), Some(&unread)).unwrap();
+        assert!(d.removed.is_empty() && d.added.is_empty() && d.changed.is_empty());
+        assert!(
+            d.unreadable
+                .as_deref()
+                .unwrap()
+                .starts_with("after: larger than")
+        );
+        assert_eq!(
+            FactDiff::new([(Some(&readable), Some(&unread))])
+                .files
+                .len(),
+            1
+        );
+    }
+
+    #[test]
+    fn facts_missing_from_a_partly_parsed_version_are_only_possibly_removed() {
+        let before = facts("src/a.rs", b"pub fn a() {}\npub fn b() {}\n");
+        // As if the parser had recovered from an error by dropping `b`.
+        let mut after = facts("src/a.rs", b"pub fn a() {}\n");
+        after.partial = true;
+        let d = diff(Some(&before), Some(&after)).unwrap();
+        assert!(d.removed.is_empty(), "{:?}", d.removed);
+        assert!(d.possibly_removed.iter().any(|f| f.key == "crate::a::b"));
+        // The other way round, facts new to a partly read base are only possibly added.
+        let d = diff(Some(&after), Some(&before)).unwrap();
+        assert!(d.added.is_empty() && !d.possibly_added.is_empty());
     }
 
     #[test]

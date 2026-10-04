@@ -32,8 +32,8 @@ impl LanguagePack for Sql {
         let statements = root
             .children(&mut cursor)
             .filter(|n| n.kind() == "statement");
-        for (i, stmt) in statements.enumerate() {
-            let Some(body) = stmt.named_child(0) else {
+        for stmt in statements {
+            let Some(body) = body_of(stmt) else {
                 continue;
             };
             let whole = canonical(stmt, source, &|_| false, true);
@@ -110,14 +110,14 @@ impl LanguagePack for Sql {
                     ));
                 }
                 _ => {
-                    let owner = format!("statement {}", i + 1);
-                    facts.push(fact(
-                        FactKind::Query,
-                        format!("{owner}#1"),
-                        collapse(&whole),
-                        at,
-                    ));
-                    for (table, op) in tables_in(stmt, source) {
+                    // Keyed by what the statement does, not where it sits: adding a statement
+                    // above must not make every later one look changed. Two statements with
+                    // the same verb and tables become `key#2` in line order.
+                    let tables = tables_in(stmt, source);
+                    let names: Vec<&str> = tables.iter().map(|(t, _)| t.as_str()).collect();
+                    let owner = format!("{} {}", body.kind(), names.join(","));
+                    facts.push(fact(FactKind::Query, owner.clone(), collapse(&whole), at));
+                    for (table, op) in tables {
                         facts.push(fact(
                             FactKind::QueryTable,
                             format!("{owner} -> {table}"),
@@ -133,6 +133,14 @@ impl LanguagePack for Sql {
             partial: root.has_error(),
         }
     }
+}
+
+/// The statement proper, past any `WITH ...` clause: `WITH old AS (...) DELETE FROM jobs` is a
+/// delete.
+fn body_of(stmt: Node) -> Option<Node> {
+    let mut c = stmt.walk();
+    stmt.named_children(&mut c)
+        .find(|n| !matches!(n.kind(), "keyword_with" | "cte") && !crate::lang::is_comment(*n))
 }
 
 fn child_of_kind<'t>(node: Node<'t>, kind: &str) -> Option<Node<'t>> {
@@ -186,7 +194,7 @@ pub(crate) fn tables(sql: &str) -> Vec<(String, &'static str)> {
 }
 
 fn tables_in(stmt: Node, source: &str) -> Vec<(String, &'static str)> {
-    let first = stmt.named_child(0).map(|n| n.kind()).unwrap_or_default();
+    let first = body_of(stmt).map(|n| n.kind()).unwrap_or_default();
     let ctes = cte_names(stmt, source);
     let mut out: BTreeMap<String, &'static str> = BTreeMap::new();
     visit(stmt, &mut |node| {
@@ -312,6 +320,40 @@ mod tests {
             tables("DELETE FROM jobs WHERE id = 2"),
             [("jobs".to_string(), "write")]
         );
+    }
+
+    #[test]
+    fn a_with_clause_does_not_hide_the_write() {
+        assert_eq!(
+            tables(
+                "WITH old AS (SELECT id FROM runs) DELETE FROM jobs WHERE id IN (SELECT id FROM old)"
+            ),
+            [("jobs".to_string(), "write"), ("runs".to_string(), "read")]
+        );
+        assert_eq!(
+            tables("WITH n AS (SELECT 1 AS x) UPDATE runs SET x = (SELECT x FROM n)"),
+            [("runs".to_string(), "write")]
+        );
+    }
+
+    #[test]
+    fn a_new_statement_above_does_not_change_the_ones_below() {
+        let strip = |f: &[Fact]| {
+            f.iter()
+                .filter(|f| matches!(f.kind, FactKind::Query | FactKind::QueryTable))
+                .map(|f| (f.kind, f.key.clone(), f.value.clone()))
+                .collect::<Vec<_>>()
+        };
+        let before = facts("SELECT id FROM runs;\nDELETE FROM jobs WHERE id = 1;");
+        let after =
+            facts("UPDATE orgs SET n = 1;\nSELECT id FROM runs;\nDELETE FROM jobs WHERE id = 1;");
+        let added: Vec<_> = strip(&after)
+            .into_iter()
+            .filter(|f| !strip(&before).contains(f))
+            .map(|(_, k, _)| k)
+            .collect();
+        assert_eq!(added, ["update orgs", "update orgs -> orgs"]);
+        assert!(strip(&before).iter().all(|f| strip(&after).contains(f)));
     }
 
     #[test]

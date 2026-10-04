@@ -96,6 +96,21 @@ impl Walk<'_> {
     fn items(&mut self, container: Node, prefix: &str, public: bool) {
         let mut cursor = container.walk();
         let children: Vec<Node> = container.named_children(&mut cursor).collect();
+        // Types declared here, and whether they are reachable: an inherent `pub fn` on a
+        // private type is not public API.
+        let types: HashMap<String, bool> = children
+            .iter()
+            .filter(|i| {
+                matches!(
+                    i.kind(),
+                    "struct_item" | "enum_item" | "union_item" | "type_item" | "trait_item"
+                )
+            })
+            .filter_map(|i| {
+                field_text(*i, "name", self.source)
+                    .map(|n| (n.to_string(), public && is_pub(*i, self.source)))
+            })
+            .collect();
         for item in children {
             let name = field_text(item, "name", self.source).map(str::to_string);
             let key = |n: &str| format!("{prefix}::{n}");
@@ -155,7 +170,16 @@ impl Walk<'_> {
                         }
                     }
                 }
-                "impl_item" => self.implementation(item, prefix, public),
+                "impl_item" => {
+                    // A type declared in this module is as public as it is; one declared
+                    // elsewhere cannot be judged from this file, so its methods count.
+                    let reachable = item
+                        .child_by_field_name("type")
+                        .map(|t| base_name(text(t, self.source)))
+                        .and_then(|n| types.get(n).copied())
+                        .unwrap_or(public);
+                    self.implementation(item, prefix, reachable);
+                }
                 "mod_item" => {
                     let (Some(n), Some(body)) = (name, item.child_by_field_name("body")) else {
                         continue;
@@ -366,6 +390,16 @@ fn collect_strings(node: Node, source: &str, f: &mut dyn FnMut(Node, &str)) {
     }
 }
 
+/// `Foo` from `Foo<T>`, `crate::a::Foo` or `&'a Foo`.
+fn base_name(ty: &str) -> &str {
+    let ty = ty.split('<').next().unwrap_or(ty);
+    let ty = ty.rsplit("::").next().unwrap_or(ty);
+    ty.trim_start_matches(|c: char| c == '&' || c == '\'' || c.is_whitespace())
+        .split_whitespace()
+        .last()
+        .unwrap_or(ty)
+}
+
 /// Exactly `pub`: `pub(crate)` and friends are not part of the public API.
 fn is_pub(item: Node, source: &str) -> bool {
     let mut c = item.walk();
@@ -453,6 +487,26 @@ mod tests {
         assert!(value(&f, FactKind::Symbol, "crate::impl Default for S").is_some());
         assert!(value(&f, FactKind::Symbol, "crate::<S as Default>::default").is_some());
         assert!(value(&f, FactKind::Symbol, "crate::b::z").is_some());
+    }
+
+    #[test]
+    fn pub_methods_of_private_types_are_not_public() {
+        let f = facts(
+            "src/lib.rs",
+            "struct Cache;\nimpl Cache { pub fn get(&self) {} }\npub struct Open;\nimpl<T> Open { pub fn go(&self) {} }\nimpl Elsewhere { pub fn far(&self) {} }",
+        );
+        let public: Vec<_> = f
+            .iter()
+            .filter(|f| f.kind == FactKind::PublicApi)
+            .map(|f| f.key.as_str())
+            .collect();
+        // Elsewhere is declared in another file, so this file cannot rule it private.
+        assert_eq!(
+            public,
+            ["crate::Elsewhere::far", "crate::Open", "crate::Open::go"]
+        );
+        assert!(value(&f, FactKind::Symbol, "crate::Cache::get").is_some());
+        assert_eq!(base_name("&'a mut crate::x::Foo<T>"), "Foo");
     }
 
     #[test]
