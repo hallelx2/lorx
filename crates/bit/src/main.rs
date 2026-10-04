@@ -1,4 +1,4 @@
-use anyhow::{Result, bail};
+use anyhow::Result;
 use clap::{Parser, Subcommand};
 use lorx_core::RepoSlug;
 
@@ -9,6 +9,7 @@ mod cr;
 mod hosts;
 mod import;
 mod repo;
+mod review;
 mod secrets;
 mod setup;
 mod target;
@@ -74,8 +75,32 @@ enum Cmd {
     /// The workflows in .lorx/actions/, without running them.
     #[command(subcommand)]
     Ci(CiCmd),
-    /// Ask the review engine to review the working diff before you push.
-    Review,
+    /// Review your changes here, before you push: what changed that other code can see (public
+    /// API, routes, API fields, tables, migrations), and what the review engine found. The
+    /// same engine the server runs; facts are cached, so unchanged files are not read again.
+    Review {
+        /// Compare against this commit instead of HEAD.
+        #[arg(long, value_name = "REV", conflicts_with = "commit")]
+        base: Option<String>,
+        /// Only the staged changes.
+        #[arg(long, conflicts_with = "commit")]
+        staged: bool,
+        /// A commit against its parent, instead of your changes.
+        #[arg(long, value_name = "REV")]
+        commit: Option<String>,
+        /// Print the review as JSON.
+        #[arg(long)]
+        json: bool,
+        /// Show every fact change, internal ones (signatures, calls, complexity) too.
+        #[arg(long)]
+        all: bool,
+        /// Exit 1 when a finding is at least this severe (info, low, medium, high, critical).
+        #[arg(long, value_name = "SEVERITY")]
+        fail_on: Option<String>,
+        /// Read every file again instead of using cached facts.
+        #[arg(long)]
+        no_cache: bool,
+    },
     /// Make this machine a runner: it takes CI jobs from your repositories on Lorx and runs
     /// them here, with the same engine as bit run.
     #[command(subcommand)]
@@ -667,8 +692,22 @@ fn run(cmd: Cmd) -> Result<()> {
                 RunnerCmd::Status => lorx_runner::status(),
             }
         }
-        Cmd::Review => {
-            bail!("not implemented yet: needs lorx-server API (see docs/ARCHITECTURE.md)")
-        }
+        Cmd::Review {
+            base,
+            staged,
+            commit,
+            json,
+            all,
+            fail_on,
+            no_cache,
+        } => review::review(review::ReviewOptions {
+            base,
+            staged,
+            commit,
+            json,
+            all,
+            fail_on,
+            no_cache,
+        }),
     }
 }

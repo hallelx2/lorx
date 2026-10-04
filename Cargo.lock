@@ -710,6 +710,7 @@ dependencies = [
  "keyring",
  "lorx-actions",
  "lorx-core",
+ "lorx-review",
  "lorx-runner",
  "lorx-server",
  "lorx-testkit",
