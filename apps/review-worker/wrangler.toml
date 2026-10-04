@@ -1,0 +1,10 @@
+name = "lorx-review-worker"
+main = "build/worker/shim.mjs"
+compatibility_date = "2026-09-10"
+workers_dev = true
+
+[build]
+command = "bash build.sh"
+
+[observability]
+enabled = true
