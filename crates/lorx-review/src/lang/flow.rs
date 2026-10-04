@@ -91,6 +91,12 @@ const ABOUT: &[&str] = &[
     "format",
 ];
 
+/// A `PascalCase` name: a type, class, enum variant or error kind, never a value.
+/// (`API_KEY`, all capitals, is a constant and may well hold one.)
+pub fn is_type_name(name: &str) -> bool {
+    name.chars().next().is_some_and(|c| c.is_uppercase()) && name.chars().any(|c| c.is_lowercase())
+}
+
 /// Methods that only measure or test a value, so logging their result does not log it.
 pub const MEASURES: &[&str] = &[
     "len",
@@ -343,99 +349,131 @@ pub fn is_round_trip(callee: &str) -> bool {
 
 /// `line` with every use of `name` replaced by a redaction: `{name}` and `${name}` inside
 /// string literals become `[redacted]`, and the name (or `x.name`) outside them becomes the
-/// string `"[redacted]"`. `None` when the line does not mention it.
+/// string `"[redacted]"`. Names that are not the value are left alone: a structured-logging
+/// field (`token = %token`), a path segment (`AuthError::MissingApiKey`), a field or
+/// parameter being declared (`token: &str`). An object shorthand `{ token }` becomes
+/// `{ token: "[redacted]" }`. `None` when the line does not use it.
 pub fn redact_line(line: &str, name: &str) -> Option<String> {
     let b: Vec<char> = line.chars().collect();
     let n: Vec<char> = name.chars().collect();
-    let mut out = String::new();
+    // Characters, not bytes: a receiver like `usuário.password` must not split a character.
+    let mut out: Vec<char> = Vec::with_capacity(b.len());
     let mut i = 0;
     let mut quote: Option<char> = None;
+    let mut brackets: Vec<char> = Vec::new();
     let mut changed = false;
     let ident = |c: char| c.is_alphanumeric() || c == '_' || c == '$';
     let at = |i: usize| b.get(i..i + n.len()).is_some_and(|s| s == n.as_slice());
+    let next_at = |k: usize| {
+        b[k.min(b.len())..]
+            .iter()
+            .copied()
+            .find(|c| !c.is_whitespace())
+    };
+    let prev_at = |k: usize| b[..k].iter().rev().copied().find(|c| !c.is_whitespace());
     while i < b.len() {
         let c = b[i];
-        match quote {
-            Some(q) => {
-                if c == '\\' {
-                    out.push(c);
-                    if let Some(&d) = b.get(i + 1) {
-                        out.push(d);
-                    }
-                    i += 2;
-                    continue;
+        if let Some(q) = quote {
+            if c == '\\' {
+                out.push(c);
+                if let Some(&d) = b.get(i + 1) {
+                    out.push(d);
                 }
-                if c == q {
-                    quote = None;
-                    out.push(c);
-                    i += 1;
-                    continue;
-                }
-                // `{name}`, `{name:?}`, `${name}`, `${x.name}` inside the literal.
-                let open = if c == '{' {
-                    Some(i + 1)
-                } else if c == '$' && b.get(i + 1) == Some(&'{') {
-                    Some(i + 2)
-                } else {
-                    None
-                };
-                if let Some(start) = open
-                    && let Some(close) = (start..b.len()).find(|&k| b[k] == '}')
-                {
-                    let inner: String = b[start..close].iter().collect();
-                    let expr = inner.split(':').next().unwrap_or("").trim();
-                    if expr == name || expr.ends_with(&format!(".{name}")) {
-                        out.push_str("[redacted]");
-                        i = close + 1;
-                        changed = true;
-                        continue;
-                    }
-                }
+                i += 2;
+                continue;
+            }
+            if c == q {
+                quote = None;
                 out.push(c);
                 i += 1;
+                continue;
             }
-            None => {
-                if c == '"' || c == '\'' || c == '`' {
-                    quote = Some(c);
-                    out.push(c);
-                    i += 1;
-                    continue;
-                }
-                let before_ok = i == 0 || !ident(b[i - 1]);
-                if at(i) && before_ok && !b.get(i + n.len()).is_some_and(|&c| ident(c)) {
-                    // Take the receiver too: `self.token`, `req.headers.authorization`.
-                    let mut start = out.len();
-                    let mut j = i;
-                    while j > 0 && b[j - 1] == '.' {
-                        let mut k = j - 1;
-                        while k > 0 && ident(b[k - 1]) {
-                            k -= 1;
-                        }
-                        if k == j - 1 {
-                            break;
-                        }
-                        start -= j - k;
-                        j = k;
-                    }
-                    // Not a field being defined or a parameter being declared.
-                    let next: String = b[i + n.len()..].iter().collect();
-                    if next.trim_start().starts_with(':') && !next.trim_start().starts_with("::") {
-                        out.push(c);
-                        i += 1;
-                        continue;
-                    }
-                    out.truncate(start);
-                    out.push_str("\"[redacted]\"");
-                    i += n.len();
+            // `{name}`, `{name:?}`, `${name}`, `${x.name}` inside the literal.
+            let open = if c == '{' {
+                Some(i + 1)
+            } else if c == '$' && b.get(i + 1) == Some(&'{') {
+                Some(i + 2)
+            } else {
+                None
+            };
+            if let Some(start) = open
+                && let Some(close) = (start..b.len()).find(|&k| b[k] == '}')
+            {
+                let inner: String = b[start..close].iter().collect();
+                let expr = inner.split(':').next().unwrap_or("").trim();
+                if expr == name || expr.ends_with(&format!(".{name}")) {
+                    out.extend("[redacted]".chars());
+                    i = close + 1;
                     changed = true;
                     continue;
                 }
+            }
+            out.push(c);
+            i += 1;
+            continue;
+        }
+        match c {
+            '"' | '\'' | '`' => {
+                quote = Some(c);
                 out.push(c);
                 i += 1;
+                continue;
             }
+            '(' | '[' | '{' => brackets.push(c),
+            ')' | ']' | '}' => {
+                brackets.pop();
+            }
+            _ => {}
         }
+        let end = i + n.len();
+        let whole = at(i) && (i == 0 || !ident(b[i - 1])) && !b.get(end).is_some_and(|&c| ident(c));
+        if !whole {
+            out.push(c);
+            i += 1;
+            continue;
+        }
+        let rest: String = b[end..].iter().collect();
+        let rest = rest.trim_start();
+        let before: String = b[..i].iter().collect();
+        // A path segment (`Error::MissingApiKey`, `config::token()`): not the value.
+        let path = before.ends_with("::") || rest.starts_with("::");
+        let in_object = brackets.last() == Some(&'{');
+        // A field being named (`token = %x`) or declared (`token: &str`); `==` and `=>` are
+        // not names. In an object, `token: x` sends `x`, which is judged on its own.
+        let named = (rest.starts_with('=') && !rest.starts_with("==") && !rest.starts_with("=>"))
+            || (rest.starts_with(':') && !rest.starts_with("::"));
+        if path || named {
+            out.push(c);
+            i += 1;
+            continue;
+        }
+        let shorthand = in_object
+            && matches!(prev_at(i), Some('{' | ','))
+            && matches!(next_at(end), Some('}' | ','));
+        if shorthand {
+            out.extend(format!("{name}: \"[redacted]\"").chars());
+            i = end;
+            changed = true;
+            continue;
+        }
+        // Take the receiver too: `self.token`, `req.headers.authorization`.
+        let mut j = i;
+        while j > 0 && b[j - 1] == '.' {
+            let mut k = j - 1;
+            while k > 0 && ident(b[k - 1]) {
+                k -= 1;
+            }
+            if k == j - 1 {
+                break;
+            }
+            j = k;
+        }
+        out.truncate(out.len() - (i - j));
+        out.extend("\"[redacted]\"".chars());
+        i = end;
+        changed = true;
     }
-    changed.then_some(out)
+    changed.then(|| out.into_iter().collect())
 }
 
 #[cfg(test)]
@@ -546,5 +584,22 @@ mod tests {
         );
         // The word in prose is left alone.
         assert_eq!(redact_line(r#"info!("token refreshed");"#, "token"), None);
+        // A structured-logging field keeps its name; only the value goes.
+        assert_eq!(
+            redact_line(r#"    tracing::info!(token = %token, "leased");"#, "token").unwrap(),
+            r#"    tracing::info!(token = %"[redacted]", "leased");"#
+        );
+        // An object shorthand keeps its key.
+        assert_eq!(
+            redact_line("  logger.info({ token, id });", "token").unwrap(),
+            "  logger.info({ token: \"[redacted]\", id });"
+        );
+        // A path segment is a name, not the value.
+        assert_eq!(redact_line("    bail!(AuthError::token);", "token"), None);
+        // Non-ASCII receivers are handled by character, not byte.
+        assert_eq!(
+            redact_line("  console.log(usuário.password);", "password").unwrap(),
+            "  console.log(\"[redacted]\");"
+        );
     }
 }

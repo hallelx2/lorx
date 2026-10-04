@@ -224,24 +224,12 @@ impl Detector for Security {
         for file in &cx.diff.files {
             // A secret's fact changes when the literal does: a changed one is a new secret in
             // the code too (a key rotated by committing the new one).
-            let secrets: Vec<(&str, u32, &str)> = new_facts(file, FactKind::Secret)
-                .map(|(f, _)| (f.key.as_str(), f.line, f.value.as_str()))
-                .chain(
-                    file.changed
-                        .iter()
-                        .filter(|c| c.kind == FactKind::Secret)
-                        .map(|c| (c.key.as_str(), c.line_after, c.after.as_str())),
-                )
-                .collect();
-            for (key, line, fingerprint) in secrets {
-                let f = Fact {
-                    kind: FactKind::Secret,
-                    key: key.to_string(),
-                    value: fingerprint.to_string(),
-                    line,
-                };
-                let f = &f;
-                let kind = f.key.split_once(' ').map_or(f.key.as_str(), |(_, k)| k);
+            // Keys are `owner -> kind fingerprint`: a rotated or second secret is a new key.
+            for (f, _) in new_facts(file, FactKind::Secret) {
+                // After the last ` -> ` (owners can hold spaces: `<Foo as Default>::new`), less
+                // the fingerprint.
+                let tail = f.key.rsplit(" -> ").next().unwrap_or(&f.key);
+                let kind = tail.rsplit_once(' ').map_or(tail, |(k, _)| k);
                 let provider = !kind.starts_with("hardcoded");
                 out.push(soften(Finding::new(
                     "builtin:security/no-secrets-in-code",
@@ -374,5 +362,76 @@ impl Detector for Efficiency {
             }
         }
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{FactDiff, Severity, facts, review};
+
+    fn findings_between(path: &str, before: &str, after: &str) -> Vec<(String, u32)> {
+        let a = facts(path, before.as_bytes());
+        let b = facts(path, after.as_bytes());
+        review(FactDiff::new([(Some(&a), Some(&b))]))
+            .findings
+            .into_iter()
+            .filter(|f| f.severity >= Severity::Low && !f.rule.starts_with("builtin:breaking"))
+            .map(|f| (f.rule, f.at.line))
+            .collect()
+    }
+
+    #[test]
+    fn a_second_leak_in_the_same_function_is_found() {
+        let before = "fn f(token: &str) {\n    tracing::info!(\"a {token}\");\n}\n";
+        let after = "fn f(token: &str) {\n    tracing::warn!(\"b {token}\");\n    tracing::info!(\"a {token}\");\n}\n";
+        assert_eq!(
+            findings_between("src/a.rs", before, after),
+            [("builtin:data-leak/no-secrets-in-logs".to_string(), 2)]
+        );
+    }
+
+    #[test]
+    fn new_formatted_sql_above_old_points_at_the_new_line() {
+        let before = "fn f(db: &Db, a: u8) {\n    db.run(&format!(\"DELETE FROM a WHERE id = {}\", a));\n}\n";
+        let after = "fn f(db: &Db, a: u8) {\n    db.run(&format!(\"DELETE FROM b WHERE id = {}\", a));\n    db.run(&format!(\"DELETE FROM a WHERE id = {}\", a));\n}\n";
+        assert_eq!(
+            findings_between("src/a.rs", before, after),
+            [("builtin:security/bind-sql-parameters".to_string(), 2)]
+        );
+    }
+
+    #[test]
+    fn a_second_secret_in_the_same_function_is_found() {
+        let key = |tail: &str| ["AK", "IA", tail].concat();
+        let before = format!(
+            "fn f() {{\n    let a = \"{}\";\n}}\n",
+            key("IOSFODNN7EXAMPL3")
+        );
+        let after = format!(
+            "fn f() {{\n    let b = \"{}\";\n    let a = \"{}\";\n}}\n",
+            key("ZZZZZZZZ7EXAMPL4"),
+            key("IOSFODNN7EXAMPL3")
+        );
+        assert_eq!(
+            findings_between("src/a.rs", &before, &after),
+            [("builtin:security/no-secrets-in-code".to_string(), 2)]
+        );
+    }
+
+    #[test]
+    fn secret_kind_survives_owners_with_spaces() {
+        let key = ["AK", "IA", "IOSFODNN7EXAMPL3"].concat();
+        let src = format!(
+            "impl Default for S {{\n    fn default() -> S {{\n        let k = \"{key}\";\n        S\n    }}\n}}\n"
+        );
+        let f = facts("src/a.rs", src.as_bytes());
+        let r = review(FactDiff::new([(None, Some(&f))]));
+        let msg = &r
+            .findings
+            .iter()
+            .find(|x| x.rule == "builtin:security/no-secrets-in-code")
+            .unwrap()
+            .message;
+        assert!(msg.starts_with("a AWS access key is written"), "{msg}");
     }
 }

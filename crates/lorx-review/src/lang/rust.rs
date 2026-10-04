@@ -172,10 +172,11 @@ impl Walk<'_> {
                                 && sensitivity(&n) == Some(Sensitivity::Secret)
                                 && looks_like_real_value(literal)
                             {
+                                let fp = crate::lang::flow::fingerprint(literal);
                                 self.facts.push(fact(
                                     FactKind::Secret,
-                                    format!("{k} hardcoded {n}"),
-                                    crate::lang::flow::fingerprint(literal),
+                                    format!("{k} -> hardcoded {n} {fp}"),
+                                    fp,
                                     line(v),
                                 ));
                             }
@@ -310,7 +311,11 @@ impl Walk<'_> {
                 let over = value
                     .map(|v| iterated(&canonical(v, self.source, &|_| false, false)))
                     .unwrap_or_default();
-                stats.enter_loop(&over, line(node));
+                stats.enter_loop(
+                    &over,
+                    line(node),
+                    crate::lang::line_text(self.source, line(node)),
+                );
                 if let Some(b) = node.child_by_field_name("body") {
                     self.scan(b, stats);
                 }
@@ -319,7 +324,7 @@ impl Walk<'_> {
             }
             "while_expression" | "loop_expression" => {
                 stats.decisions += 1;
-                stats.enter_loop("", line(node));
+                stats.enter_loop("", line(node), "");
                 let mut c = node.walk();
                 for child in node.children(&mut c) {
                     self.scan(child, stats);
@@ -357,16 +362,43 @@ impl Walk<'_> {
                     *stats.calls.entry(callee.clone()).or_default() += 1;
                     // `xs.iter().map(|x| ...)`, `.for_each(...)`: the closure runs per item.
                     let leaf = crate::lang::flow::call_leaf(&callee);
-                    if matches!(
-                        leaf.as_str(),
-                        "map" | "for_each" | "filter_map" | "flat_map" | "try_for_each" | "filter"
-                    ) {
+                    // `map`/`filter` loop only over an iterator: `maybe_id.map(...)` on an
+                    // `Option` or `Result` runs once.
+                    let receiver_text = f
+                        .child_by_field_name("value")
+                        .map(|r| canonical(r, self.source, &|_| false, false))
+                        .unwrap_or_default();
+                    let iterator = [
+                        ".iter()",
+                        ".into_iter()",
+                        ".iter_mut()",
+                        ".chars()",
+                        ".lines()",
+                        ".keys()",
+                        ".values()",
+                        ".bytes()",
+                        ".drain(",
+                        ".windows(",
+                        ".chunks(",
+                        ".split(",
+                        ".enumerate()",
+                        ".zip(",
+                    ]
+                    .iter()
+                    .any(|a| receiver_text.contains(a));
+                    let per_item = match leaf.as_str() {
+                        "for_each" | "try_for_each" => true,
+                        "map" | "filter_map" | "flat_map" | "filter" => iterator,
+                        _ => false,
+                    };
+                    if per_item {
                         self.scan(f, stats);
-                        let receiver = f
-                            .child_by_field_name("value")
-                            .map(|r| iterated(&canonical(r, self.source, &|_| false, false)))
-                            .unwrap_or_default();
-                        stats.enter_loop(&receiver, line(node));
+                        let receiver = iterated(&receiver_text);
+                        stats.enter_loop(
+                            &receiver,
+                            line(node),
+                            crate::lang::line_text(self.source, line(node)),
+                        );
                         if let Some(args) = node.child_by_field_name("arguments") {
                             self.scan(args, stats);
                         }
@@ -419,8 +451,16 @@ impl Walk<'_> {
                         // `token = %x` names a field; the value is what is logged.
                         let next = leaf_node.next_sibling();
                         let next_text = next.map(|n| text(n, self.source));
-                        // `x = ...` names a field; `x(...)` (one token tree) calls a function.
-                        if next_text == Some("=") || next_text.is_some_and(|t| t.starts_with('(')) {
+                        // `x = ...` names a field; `x(...)` (one token tree) calls a function;
+                        // a path segment (`AuthError::MissingApiKey`) or a type names a kind
+                        // of thing, not a value.
+                        let prev_text = leaf_node.prev_sibling().map(|n| text(n, self.source));
+                        let name = text(leaf_node, self.source);
+                        if next_text == Some("=")
+                            || next_text.is_some_and(|t| t.starts_with('(') || t == "::")
+                            || prev_text == Some("::")
+                            || crate::lang::flow::is_type_name(name)
+                        {
                             return;
                         }
                         // `token.id` logs the id: the field is judged on its own. A method
@@ -470,7 +510,7 @@ impl Walk<'_> {
             if !has_placeholder(template) {
                 return;
             }
-            if looks_like_sql(template.trim_matches(|c| c == '"' || c == 'r' || c == '#')) {
+            if looks_like_sql(string_content(template)) {
                 stats.dynamic(FactKind::DynamicSql, template, line(lit));
             } else if self.in_shell_command(node) {
                 stats.dynamic(FactKind::DynamicShell, template, line(lit));
@@ -571,10 +611,11 @@ impl Walk<'_> {
             }
             // A provider's key format, wherever it is: never the secret itself in the fact.
             if let Some(kind) = crate::lang::flow::secret_kind(content) {
+                let fp = crate::lang::flow::fingerprint(content);
                 secrets.push(fact(
                     FactKind::Secret,
-                    format!("{} {kind}", owner()),
-                    crate::lang::flow::fingerprint(content),
+                    format!("{} -> {kind} {fp}", owner()),
+                    fp,
                     line(node),
                 ));
             }

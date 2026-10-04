@@ -11,6 +11,7 @@ use super::{
     looks_like_sql, parse, query_facts, text,
 };
 use crate::fact::{Fact, FactKind};
+use crate::lang::flow::is_type_name;
 
 pub struct TypeScript;
 
@@ -393,7 +394,11 @@ impl Walk<'_> {
                 let over = right
                     .map(|r| canonical(r, self.source, &|_| false, false))
                     .unwrap_or_default();
-                stats.enter_loop(&over, line(node));
+                stats.enter_loop(
+                    &over,
+                    line(node),
+                    crate::lang::line_text(self.source, line(node)),
+                );
                 if let Some(b) = node.child_by_field_name("body") {
                     self.scan(b, stats);
                 }
@@ -420,7 +425,11 @@ impl Walk<'_> {
                         Some(before.rsplit(['<', ' ', '=']).next()?.trim().to_string())
                     })
                     .unwrap_or_default();
-                stats.enter_loop(&over, line(node));
+                stats.enter_loop(
+                    &over,
+                    line(node),
+                    crate::lang::line_text(self.source, line(node)),
+                );
                 let mut c = node.walk();
                 for child in node.children(&mut c) {
                     self.scan(child, stats);
@@ -492,7 +501,11 @@ impl Walk<'_> {
                     {
                         self.sensitive_args(args, sink, &full, stats);
                     }
-                    if is_shell_call(&full)
+                    let args_text = node
+                        .child_by_field_name("arguments")
+                        .map(|a| text(a, self.source))
+                        .unwrap_or("");
+                    if is_shell_call(&full, args_text)
                         && let Some(args) = node.child_by_field_name("arguments")
                         && let Some(first) = args.named_child(0)
                         && (first.kind() == "binary_expression"
@@ -515,7 +528,11 @@ impl Walk<'_> {
                             .child_by_field_name("object")
                             .map(|o| canonical(o, self.source, &|_| false, false))
                             .unwrap_or_default();
-                        stats.enter_loop(&receiver, line(node));
+                        stats.enter_loop(
+                            &receiver,
+                            line(node),
+                            crate::lang::line_text(self.source, line(node)),
+                        );
                         if let Some(args) = node.child_by_field_name("arguments") {
                             self.scan(args, stats);
                         }
@@ -608,7 +625,15 @@ impl Walk<'_> {
                                 !called || crate::lang::flow::MEASURES.contains(&prop)
                             }
                     });
-                    (!parameter && !object_of_member).then(|| text(n, self.source))
+                    // A class or type (`new InvalidTokenError(...)`, `PasswordPolicy`) names a
+                    // kind of thing, not a value.
+                    let constructor = parent.is_some_and(|p| {
+                        p.kind() == "new_expression"
+                            && p.child_by_field_name("constructor") == Some(n)
+                    });
+                    let type_name = is_type_name(text(n, self.source));
+                    (!parameter && !object_of_member && !constructor && !type_name)
+                        .then(|| text(n, self.source))
                 }
                 _ => None,
             };
@@ -688,10 +713,11 @@ impl Walk<'_> {
                 found.push((owner(), content.to_string(), line(node)));
             }
             if let Some(kind) = crate::lang::flow::secret_kind(content) {
+                let fp = crate::lang::flow::fingerprint(content);
                 secrets.push(fact(
                     FactKind::Secret,
-                    format!("{} {kind}", owner()),
-                    crate::lang::flow::fingerprint(content),
+                    format!("{} -> {kind} {fp}", owner()),
+                    fp,
                     line(node),
                 ));
             }
@@ -740,13 +766,24 @@ fn sink_of(callee: &str) -> Option<&'static str> {
 }
 
 /// Calls that hand a string to a shell.
-fn is_shell_call(callee: &str) -> bool {
-    let leaf = callee.rsplit('.').next().unwrap_or(callee);
-    matches!(
-        leaf,
-        "exec" | "execSync" | "execa" | "execaCommand" | "spawnSync" | "spawn"
-    ) && !callee.contains("regex")
-        && !callee.to_ascii_lowercase().contains("re.")
+/// Calls that hand a string to a shell. `exec` is a shell only from `child_process` (or
+/// imported bare): `db.exec(...)` (D1, SQLite) runs SQL. `spawn` uses a shell only with
+/// `shell: true`.
+fn is_shell_call(callee: &str, args: &str) -> bool {
+    let (receiver, leaf) = callee.rsplit_once('.').unwrap_or(("", callee));
+    let from_child_process = receiver.is_empty()
+        || matches!(
+            receiver.rsplit('.').next().unwrap_or(receiver),
+            "child_process" | "cp" | "childProcess" | "proc"
+        );
+    match leaf {
+        "exec" | "execSync" => from_child_process,
+        "execaCommand" | "execaCommandSync" => true,
+        "spawn" | "spawnSync" | "execa" => {
+            from_child_process && args.replace(' ', "").contains("shell:true")
+        }
+        _ => false,
+    }
 }
 
 fn has_substitution(template: Node) -> bool {

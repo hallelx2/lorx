@@ -229,40 +229,47 @@ impl BodyStats {
             "before": around(at.wrapping_sub(1)),
             "after": around(at + 1),
         });
+        // Keyed by what the line says, not where it is: a second leak added to a function
+        // that already had one is a new key (so a new finding), and moving code is not.
         self.flow.push(fact(
             FactKind::Sink,
-            format!("{} -> {via} {name}", self.owner),
+            format!(
+                "{} -> {via} {name} :: {}",
+                self.owner,
+                collapse(line_text(source, at))
+            ),
             value.to_string(),
             at,
         ));
     }
 
+    /// Formatted SQL or shell, keyed by its text (not its position, which a new statement
+    /// above it would shift).
     pub(crate) fn dynamic(&mut self, kind: FactKind, text: &str, at: u32) {
-        let n = self.flow.iter().filter(|f| f.kind == kind).count() + 1;
-        self.flow.push(fact(
-            kind,
-            format!("{}#{n}", self.owner),
-            collapse(text),
-            at,
-        ));
+        let text = collapse(text);
+        self.flow
+            .push(fact(kind, format!("{} -> {text}", self.owner), text, at));
     }
 
+    /// A credential in code, keyed by its kind and fingerprint: a second one, or a rotated
+    /// one, is a new key.
     pub(crate) fn secret(&mut self, kind: &str, literal: &str, at: u32) {
+        let fp = flow::fingerprint(literal);
         self.flow.push(fact(
             FactKind::Secret,
-            format!("{} {kind}", self.owner),
-            flow::fingerprint(literal),
+            format!("{} -> {kind} {fp}", self.owner),
+            fp,
             at,
         ));
     }
 
-    /// Entering a loop over `expr`: a loop over the same thing it is already inside is
-    /// quadratic.
-    pub(crate) fn enter_loop(&mut self, expr: &str, at: u32) {
+    /// Entering a loop over `expr` (whose header is `header`): a loop over the same thing it
+    /// is already inside is quadratic.
+    pub(crate) fn enter_loop(&mut self, expr: &str, at: u32, header: &str) {
         if !expr.is_empty() && self.loops.iter().any(|l| l == expr) {
             self.flow.push(fact(
                 FactKind::NestedLoop,
-                format!("{} {expr}", self.owner),
+                format!("{} -> {expr} :: {}", self.owner, collapse(header)),
                 expr,
                 at,
             ));
