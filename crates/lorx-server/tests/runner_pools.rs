@@ -30,6 +30,15 @@ struct Cloud {
     refuse_metadata: Arc<Mutex<Vec<String>>>,
     /// The metadata writes refused, by machine.
     refused: Arc<Mutex<Vec<String>>>,
+    /// Machines whose starts are refused (a stock-out, say), and the starts refused.
+    refuse_start: Arc<Mutex<Vec<String>>>,
+    starts_refused: Arc<Mutex<Vec<String>>>,
+}
+
+/// Google's front end refuses a POST that does not state its length, body or not.
+fn has_length(headers: &axum::http::HeaderMap) -> bool {
+    headers.contains_key(axum::http::header::CONTENT_LENGTH)
+        || headers.contains_key(axum::http::header::TRANSFER_ENCODING)
 }
 
 /// A machine's metadata: its fingerprint (a counter) and its items.
@@ -107,26 +116,36 @@ impl Cloud {
             .route(
                 "/compute/projects/p/zones/z/instances/{name}/start",
                 post(
-                    |State(c): State<Cloud>, Path(name): Path<String>| async move {
+                    |State(c): State<Cloud>, Path(name): Path<String>, headers: axum::http::HeaderMap| async move {
+                        if !has_length(&headers) {
+                            return Err(axum::http::StatusCode::LENGTH_REQUIRED);
+                        }
+                        if c.refuse_start.lock().unwrap().contains(&name) {
+                            c.starts_refused.lock().unwrap().push(name);
+                            return Err(axum::http::StatusCode::SERVICE_UNAVAILABLE);
+                        }
                         c.status
                             .lock()
                             .unwrap()
                             .insert(name.clone(), "RUNNING".into());
                         c.starts.lock().unwrap().push(name);
-                        Json(json!({ "status": "RUNNING" }))
+                        Ok(Json(json!({ "status": "RUNNING" })))
                     },
                 ),
             )
             .route(
                 "/compute/projects/p/zones/z/instances/{name}/stop",
                 post(
-                    |State(c): State<Cloud>, Path(name): Path<String>| async move {
+                    |State(c): State<Cloud>, Path(name): Path<String>, headers: axum::http::HeaderMap| async move {
+                        if !has_length(&headers) {
+                            return Err(axum::http::StatusCode::LENGTH_REQUIRED);
+                        }
                         c.status
                             .lock()
                             .unwrap()
                             .insert(name.clone(), "TERMINATED".into());
                         c.stops.lock().unwrap().push(name);
-                        Json(json!({ "status": "TERMINATED" }))
+                        Ok(Json(json!({ "status": "TERMINATED" })))
                     },
                 ),
             )
@@ -741,4 +760,36 @@ async fn a_machine_that_cannot_be_given_a_token_is_not_started_and_another_is() 
     tokio::time::sleep(Duration::from_secs(8)).await;
     assert_eq!(cloud.starts(), ["lorx-runner-b"]);
     assert_eq!(cloud.refused.lock().unwrap().len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_start_compute_engine_refuses_is_backed_off_and_mints_no_more_tokens() {
+    require_git();
+    // Found live on 2026-10-04: every start failed (411), and each pass, six seconds apart,
+    // minted the unregistered machine a new registration token before trying again.
+    let (cloud, base) = Cloud::serve(&["lorx-runner-new"]).await;
+    cloud
+        .refuse_start
+        .lock()
+        .unwrap()
+        .push("lorx-runner-new".into());
+    let server = server_with(pool(&base, "anna", &["lorx-runner-new"])).await;
+    let anna = server.sign_up("anna").await;
+    push_workflow(&server, &anna, "anna", "check: echo hi\n").await;
+    for _ in 0..40 {
+        if !cloud.starts_refused.lock().unwrap().is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+    assert_eq!(*cloud.starts_refused.lock().unwrap(), ["lorx-runner-new"]);
+    let token = cloud.meta("lorx-runner-new", "lorx-registration-token");
+    assert!(token.as_deref().is_some_and(|t| t.starts_with("lorx_rr_")));
+    // Several passes later: not asked again, and still the one token.
+    tokio::time::sleep(Duration::from_secs(12)).await;
+    assert_eq!(cloud.starts_refused.lock().unwrap().len(), 1);
+    assert_eq!(
+        cloud.meta("lorx-runner-new", "lorx-registration-token"),
+        token
+    );
 }

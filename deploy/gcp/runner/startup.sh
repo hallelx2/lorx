@@ -2,8 +2,9 @@
 # A Lorx cloud runner machine's startup script (HAL-1707), run by GCE on every boot.
 #
 # - Installs what a runner needs (Docker, git, bit) and the toolchain Lorx-hosted jobs expect on
-#   the machine (HAL-1736): Rust with clippy and rustfmt, cargo-nextest, bun and Node. Every
-#   install is skipped once done, so only the first boot is slow; bit upgrades itself on boot.
+#   the machine (HAL-1736): Rust with clippy, rustfmt and the wasm32 target, cargo-nextest,
+#   clang, bun and Node. Every install is skipped once done, so only the first boot is slow;
+#   bit upgrades itself on boot.
 # - Registers itself (HAL-1714): lorx-server writes a one-time registration token into this
 #   machine's metadata before it first starts it, and this redeems it. Nobody registers Lorx's
 #   own machines by hand. The token is read from the metadata server and handed to bit on
@@ -34,6 +35,16 @@ fi
 # The toolchain, as the runner user (jobs run as it).
 if [ ! -x "$RUNNER_HOME/.cargo/bin/cargo" ]; then
   as_runner 'curl -fsSL https://sh.rustup.rs | sh -s -- -y --no-modify-path --profile minimal --component clippy,rustfmt'
+fi
+# The review engine's core is also built for Cloudflare Workers (ci.yml's review-wasm): its C
+# grammars need clang, whose WebAssembly backend Debian's build has, and Rust's wasm32 std
+# (HAL-2142).
+if ! command -v clang >/dev/null 2>&1; then
+  apt-get update -qq
+  apt-get install -y -qq clang lld >/dev/null
+fi
+if ! as_runner "$RUNNER_HOME/.cargo/bin/rustup target list --installed" | grep -qx wasm32-unknown-unknown; then
+  as_runner "$RUNNER_HOME/.cargo/bin/rustup target add wasm32-unknown-unknown"
 fi
 if [ ! -x "$RUNNER_HOME/.cargo/bin/cargo-nextest" ]; then
   as_runner 'curl -fsSL https://get.nexte.st/latest/linux | tar zxf - -C ~/.cargo/bin'

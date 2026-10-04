@@ -116,6 +116,14 @@ impl Memory {
         wait
     }
 
+    /// Whether `machine` already holds a registration token that a boot started now could still
+    /// redeem (it outlives the boot): it is started with that one rather than handed another.
+    fn holds_token(&self, machine: &str, boot: chrono::Duration, now: DateTime<Utc>) -> bool {
+        self.seeded
+            .get(machine)
+            .is_some_and(|at| now - *at + boot < REGISTRATION_TTL)
+    }
+
     /// Whether `job` already started a machine, as it is queued now.
     fn has_served(&self, job: &WaitingJob) -> bool {
         self.served
@@ -309,6 +317,7 @@ async fn tick(
                     // A machine with no runner gets a registration token first, which its boot
                     // script redeems: nobody registers Lorx's own machines by hand (HAL-1714).
                     if !machines.contains_key(machine.as_str())
+                        && !memory.holds_token(&machine, boot, Utc::now())
                         && let Err(e) = seed(state, pool, gce, memory, &owner.id, &machine).await
                     {
                         // Left alone for a while, as after a boot that led nowhere: a failure
@@ -332,8 +341,11 @@ async fn tick(
                             );
                             break;
                         }
+                        // Left alone for a while, as after a failed seed: retried every tick, a
+                        // start Compute Engine refuses would otherwise never stop being asked for.
                         Err(e) => {
-                            tracing::warn!(pool = %pool.name, %machine, error = %format!("{e:#}"), "starting a runner machine failed");
+                            let wait = memory.back_off(&machine, Utc::now());
+                            tracing::warn!(pool = %pool.name, %machine, minutes = wait.num_minutes(), error = %format!("{e:#}"), "starting a runner machine failed: leaving it alone for a while");
                         }
                     }
                 }
@@ -379,7 +391,6 @@ async fn seed(
         ],
     )
     .await?;
-    memory.seeded.insert(machine.to_owned(), Utc::now());
     let scope = RunnerScope::Account {
         owner_id: owner_id.to_owned(),
     };
@@ -392,6 +403,7 @@ async fn seed(
             Utc::now() + REGISTRATION_TTL,
         )
         .await?;
+    memory.seeded.insert(machine.to_owned(), Utc::now());
     if let Err(e) = state
         .store
         .record_audit(NewAuditEvent {
@@ -582,6 +594,8 @@ impl Gce {
             .http
             .post(format!("{}/stop", self.instance_url(name)))
             .bearer_auth(token)
+            // Google refuses a POST with no length (411 Length Required): say it is empty.
+            .header(reqwest::header::CONTENT_LENGTH, 0)
             .send()
             .await
             .with_context(|| format!("stopping {name}"))?;
@@ -655,6 +669,8 @@ impl Gce {
             .http
             .post(format!("{}/start", self.instance_url(name)))
             .bearer_auth(token)
+            // Google refuses a POST with no length (411 Length Required): say it is empty.
+            .header(reqwest::header::CONTENT_LENGTH, 0)
             .send()
             .await
             .with_context(|| format!("starting {name}"))?;
@@ -662,5 +678,34 @@ impl Gce {
             bail!("starting {name}: {}", res.status());
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_token_is_reused_only_while_a_boot_started_now_could_still_redeem_it() {
+        let now = Utc::now();
+        let boot = chrono::Duration::minutes(10);
+        let mut memory = Memory::default();
+        // Never given one.
+        assert!(!memory.holds_token("m", boot, now));
+        // Given one just now (a start that then failed): boot with that one.
+        memory.seeded.insert("m".into(), now);
+        assert!(memory.holds_token("m", boot, now));
+        // 49 minutes ago: a 10-minute boot still ends inside the hour it is good for.
+        memory
+            .seeded
+            .insert("m".into(), now - chrono::Duration::minutes(49));
+        assert!(memory.holds_token("m", boot, now));
+        // 50 minutes ago: it could expire before the boot redeems it, so a new one.
+        memory
+            .seeded
+            .insert("m".into(), now - chrono::Duration::minutes(50));
+        assert!(!memory.holds_token("m", boot, now));
+        // Another machine's token is not this one's.
+        assert!(!memory.holds_token("n", boot, now));
     }
 }
