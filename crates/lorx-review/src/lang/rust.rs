@@ -1,0 +1,502 @@
+//! Rust: items with their signatures, what is `pub`, imports, calls and complexity per
+//! function, and SQL in string literals. Keys are module paths (`lorx_actions::plan::plan`),
+//! worked out from the file's place under `src/`.
+
+use std::collections::HashMap;
+
+use tree_sitter::Node;
+
+use super::{
+    BodyStats, Extracted, LanguagePack, canonical, fact, field_text, line, looks_like_sql, parse,
+    query_facts, text,
+};
+use crate::fact::{Fact, FactKind};
+
+pub struct Rust;
+
+impl LanguagePack for Rust {
+    fn name(&self) -> &'static str {
+        "rust"
+    }
+
+    fn handles(&self, path: &str) -> bool {
+        path.ends_with(".rs")
+    }
+
+    fn extract(&self, path: &str, source: &str) -> Extracted {
+        let Some(tree) = parse(tree_sitter_rust::LANGUAGE.into(), source) else {
+            return Extracted {
+                facts: Vec::new(),
+                partial: true,
+            };
+        };
+        let root = tree.root_node();
+        let mut walk = Walk {
+            source,
+            facts: Vec::new(),
+            owners: HashMap::new(),
+        };
+        walk.items(root, &module_path(path), true);
+        walk.queries(root);
+        Extracted {
+            facts: walk.facts,
+            partial: root.has_error(),
+        }
+    }
+}
+
+/// The module a file defines: `crates/lorx-actions/src/plan.rs` is `lorx_actions::plan`,
+/// `src/lib.rs` and `src/main.rs` are the crate root, `x/mod.rs` is `x`.
+pub fn module_path(path: &str) -> String {
+    let path = path.replace('\\', "/");
+    let (krate, rest) = match path.rfind("/src/") {
+        Some(i) => (
+            path[..i].rsplit('/').next().unwrap_or("crate"),
+            &path[i + 5..],
+        ),
+        None => match path.strip_prefix("src/") {
+            Some(rest) => ("crate", rest),
+            None => ("crate", path.as_str()),
+        },
+    };
+    let mut segments = vec![krate.replace('-', "_")];
+    let rest = rest.strip_suffix(".rs").unwrap_or(rest);
+    let parts: Vec<&str> = rest.split('/').filter(|s| !s.is_empty()).collect();
+    for (i, part) in parts.iter().enumerate() {
+        let last = i + 1 == parts.len();
+        if last && (*part == "mod" || (i == 0 && (*part == "lib" || *part == "main"))) {
+            continue;
+        }
+        segments.push(part.replace('-', "_"));
+    }
+    segments.join("::")
+}
+
+/// Kinds that start a new item: body scans stop at them.
+const ITEMS: &[&str] = &[
+    "function_item",
+    "impl_item",
+    "trait_item",
+    "mod_item",
+    "struct_item",
+    "enum_item",
+    "union_item",
+    "macro_definition",
+];
+
+struct Walk<'s> {
+    source: &'s str,
+    facts: Vec<Fact>,
+    /// Function, const and static nodes by id, with their keys, so a SQL string can be put
+    /// down to the item it is in.
+    owners: HashMap<usize, String>,
+}
+
+impl Walk<'_> {
+    fn items(&mut self, container: Node, prefix: &str, public: bool) {
+        let mut cursor = container.walk();
+        let children: Vec<Node> = container.named_children(&mut cursor).collect();
+        for item in children {
+            let name = field_text(item, "name", self.source).map(str::to_string);
+            let key = |n: &str| format!("{prefix}::{n}");
+            let exported = public && is_pub(item, self.source);
+            match item.kind() {
+                "function_item" | "function_signature_item" => {
+                    if let Some(n) = name {
+                        self.function(item, &key(&n), exported);
+                    }
+                }
+                "struct_item" | "union_item" => {
+                    let Some(n) = name else { continue };
+                    let k = key(&n);
+                    self.symbol(item, &k, canonical(item, self.source, &|_| false, false));
+                    if exported {
+                        let src = self.source;
+                        // Callers see the public fields only.
+                        let shape = canonical(
+                            item,
+                            src,
+                            &|f| f.kind() == "field_declaration" && !is_pub(f, src),
+                            false,
+                        );
+                        self.public(item, &k, shape);
+                    }
+                }
+                "enum_item" | "type_item" | "const_item" | "static_item" | "macro_definition" => {
+                    let Some(n) = name else { continue };
+                    let k = key(&n);
+                    let value = canonical(item, self.source, &|_| false, false);
+                    if matches!(item.kind(), "const_item" | "static_item") {
+                        self.owners.insert(item.id(), k.clone());
+                    }
+                    if exported {
+                        self.public(item, &k, value.clone());
+                    }
+                    self.symbol(item, &k, value);
+                }
+                "trait_item" => {
+                    let Some(n) = name else { continue };
+                    let k = key(&n);
+                    let body = item.child_by_field_name("body");
+                    let header = canonical(item, self.source, &|x| Some(x) == body, false);
+                    if exported {
+                        self.public(item, &k, header.clone());
+                    }
+                    self.symbol(item, &k, header);
+                    if let Some(body) = body {
+                        let mut c = body.walk();
+                        let members: Vec<Node> = body.named_children(&mut c).collect();
+                        for m in members {
+                            if let Some(mn) = field_text(m, "name", self.source)
+                                && matches!(m.kind(), "function_item" | "function_signature_item")
+                            {
+                                self.function(m, &format!("{k}::{mn}"), exported);
+                            }
+                        }
+                    }
+                }
+                "impl_item" => self.implementation(item, prefix, public),
+                "mod_item" => {
+                    let (Some(n), Some(body)) = (name, item.child_by_field_name("body")) else {
+                        continue;
+                    };
+                    self.items(body, &key(&n), exported);
+                }
+                "use_declaration" => {
+                    let Some(arg) = item.child_by_field_name("argument") else {
+                        continue;
+                    };
+                    let path = canonical(arg, self.source, &|_| false, false);
+                    if exported {
+                        self.public(item, &format!("{prefix}::use {path}"), path.clone());
+                    }
+                    self.facts
+                        .push(fact(FactKind::Import, path, "", line(item)));
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn implementation(&mut self, item: Node, prefix: &str, public: bool) {
+        let src = self.source;
+        let Some(ty) = item.child_by_field_name("type") else {
+            return;
+        };
+        let ty = canonical(ty, src, &|_| false, false);
+        let tr = item
+            .child_by_field_name("trait")
+            .map(|t| canonical(t, src, &|_| false, false));
+        let base = match &tr {
+            Some(t) => {
+                let k = format!("{prefix}::impl {t} for {ty}");
+                self.facts.push(fact(FactKind::Symbol, k, "", line(item)));
+                format!("{prefix}::<{ty} as {t}>")
+            }
+            None => format!("{prefix}::{ty}"),
+        };
+        let Some(body) = item.child_by_field_name("body") else {
+            return;
+        };
+        let mut c = body.walk();
+        let members: Vec<Node> = body.named_children(&mut c).collect();
+        for m in members {
+            let Some(n) = field_text(m, "name", src) else {
+                continue;
+            };
+            let k = format!("{base}::{n}");
+            // A trait impl's methods are reached through the trait; an inherent method is
+            // public when it says so.
+            let exported = public && tr.is_none() && is_pub(m, src);
+            match m.kind() {
+                "function_item" => self.function(m, &k, exported),
+                "const_item" | "type_item" => {
+                    let value = canonical(m, src, &|_| false, false);
+                    if exported {
+                        self.public(m, &k, value.clone());
+                    }
+                    self.symbol(m, &k, value);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn function(&mut self, item: Node, key: &str, exported: bool) {
+        let body = item.child_by_field_name("body");
+        let signature = canonical(item, self.source, &|n| Some(n) == body, false);
+        if exported {
+            self.public(item, key, signature.clone());
+        }
+        self.symbol(item, key, signature);
+        self.owners.insert(item.id(), key.to_string());
+        if let Some(body) = body {
+            let mut stats = BodyStats::default();
+            self.scan(body, &mut stats);
+            stats.facts(key, line(item), &mut self.facts);
+        }
+    }
+
+    fn scan(&self, node: Node, stats: &mut BodyStats) {
+        match node.kind() {
+            "if_expression" | "while_expression" | "loop_expression" | "for_expression" => {
+                stats.decisions += 1;
+            }
+            "match_expression" => {
+                // A match with n arms adds n - 1 paths.
+                if let Some(block) = node.child_by_field_name("body") {
+                    let mut c = block.walk();
+                    let arms = block
+                        .named_children(&mut c)
+                        .filter(|a| a.kind() == "match_arm")
+                        .count();
+                    stats.decisions += u32::try_from(arms.saturating_sub(1)).unwrap_or(u32::MAX);
+                }
+            }
+            "binary_expression" => {
+                if matches!(field_text(node, "operator", self.source), Some("&&" | "||")) {
+                    stats.decisions += 1;
+                }
+            }
+            "call_expression" => {
+                if let Some(callee) = node
+                    .child_by_field_name("function")
+                    .and_then(|f| self.callee(f))
+                {
+                    *stats.calls.entry(callee).or_default() += 1;
+                }
+            }
+            "macro_invocation" => {
+                if let Some(m) = node.child_by_field_name("macro") {
+                    let name = canonical(m, self.source, &|_| false, false);
+                    *stats.calls.entry(format!("{name}!")).or_default() += 1;
+                }
+            }
+            k if ITEMS.contains(&k) => return,
+            _ => {}
+        }
+        let mut c = node.walk();
+        for child in node.children(&mut c) {
+            self.scan(child, stats);
+        }
+    }
+
+    fn callee(&self, f: Node) -> Option<String> {
+        match f.kind() {
+            "identifier" | "scoped_identifier" | "self" | "field_expression" => {
+                let full = canonical(f, self.source, &|_| false, false);
+                if full.len() <= 48 && !full.contains('(') {
+                    Some(full)
+                } else {
+                    // A method on a long receiver chain: the method is what matters.
+                    field_text(f, "field", self.source)
+                        .or_else(|| field_text(f, "name", self.source))
+                        .map(|m| format!(".{m}"))
+                }
+            }
+            "generic_function" => f
+                .child_by_field_name("function")
+                .and_then(|g| self.callee(g)),
+            _ => None,
+        }
+    }
+
+    /// SQL in string literals, each put down to the function, const or static it is in.
+    fn queries(&mut self, root: Node) {
+        let mut found: Vec<(String, String, u32)> = Vec::new();
+        collect_strings(root, self.source, &mut |node, content| {
+            if looks_like_sql(content) {
+                let owner = owner_of(node, &self.owners).unwrap_or_else(|| "<file>".into());
+                found.push((owner, content.to_string(), line(node)));
+            }
+        });
+        let mut counts: HashMap<String, usize> = HashMap::new();
+        for (owner, sql, at) in found {
+            let n = counts.entry(owner.clone()).or_default();
+            *n += 1;
+            query_facts(&owner, *n, &sql, at, &mut self.facts);
+        }
+    }
+
+    fn symbol(&mut self, item: Node, key: &str, value: String) {
+        self.facts
+            .push(fact(FactKind::Symbol, key, value, line(item)));
+    }
+
+    fn public(&mut self, item: Node, key: &str, value: String) {
+        self.facts
+            .push(fact(FactKind::PublicApi, key, value, line(item)));
+    }
+}
+
+fn owner_of(node: Node, owners: &HashMap<usize, String>) -> Option<String> {
+    let mut n = node.parent();
+    while let Some(p) = n {
+        if let Some(k) = owners.get(&p.id()) {
+            return Some(k.clone());
+        }
+        n = p.parent();
+    }
+    None
+}
+
+fn collect_strings(node: Node, source: &str, f: &mut dyn FnMut(Node, &str)) {
+    match node.kind() {
+        "string_literal" | "raw_string_literal" => {
+            let t = text(node, source);
+            if t.starts_with('b') || t.starts_with("br") {
+                return;
+            }
+            let inner = t
+                .trim_start_matches('r')
+                .trim_start_matches('#')
+                .trim_end_matches('#');
+            let inner = inner
+                .strip_prefix('"')
+                .and_then(|s| s.strip_suffix('"'))
+                .unwrap_or(inner);
+            f(node, inner);
+        }
+        _ => {
+            let mut c = node.walk();
+            for child in node.children(&mut c) {
+                collect_strings(child, source, f);
+            }
+        }
+    }
+}
+
+/// Exactly `pub`: `pub(crate)` and friends are not part of the public API.
+fn is_pub(item: Node, source: &str) -> bool {
+    let mut c = item.walk();
+    item.children(&mut c)
+        .any(|n| n.kind() == "visibility_modifier" && text(n, source) == "pub")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn facts(path: &str, src: &str) -> Vec<Fact> {
+        crate::fact::finish(Rust.extract(path, src).facts)
+    }
+
+    fn value(facts: &[Fact], kind: FactKind, key: &str) -> Option<String> {
+        facts
+            .iter()
+            .find(|f| f.kind == kind && f.key == key)
+            .map(|f| f.value.clone())
+    }
+
+    #[test]
+    fn module_paths() {
+        assert_eq!(
+            module_path("crates/lorx-actions/src/plan.rs"),
+            "lorx_actions::plan"
+        );
+        assert_eq!(
+            module_path("crates/lorx-actions/src/lib.rs"),
+            "lorx_actions"
+        );
+        assert_eq!(module_path("crates/bit/src/main.rs"), "bit");
+        assert_eq!(
+            module_path("crates/lorx-server/src/api/mod.rs"),
+            "lorx_server::api"
+        );
+        assert_eq!(
+            module_path("crates/lorx-server/src/api/runs.rs"),
+            "lorx_server::api::runs"
+        );
+        assert_eq!(module_path("src/lib.rs"), "crate");
+        assert_eq!(module_path("build.rs"), "crate::build");
+    }
+
+    #[test]
+    fn signatures_ignore_formatting_and_comments() {
+        let a = facts(
+            "src/a.rs",
+            "pub fn plan(w: &Workflow, t: Trigger) -> Plan { todo!() }",
+        );
+        let b = facts(
+            "src/a.rs",
+            "/// Plans.\npub fn plan(\n    w: &Workflow, // the workflow\n    t: Trigger,\n) -> Plan {\n    let x = 1;\n    todo!()\n}",
+        );
+        assert_eq!(
+            value(&a, FactKind::PublicApi, "crate::a::plan").unwrap(),
+            "pub fn plan(w: &Workflow, t: Trigger) -> Plan"
+        );
+        assert_eq!(
+            value(&a, FactKind::PublicApi, "crate::a::plan"),
+            value(&b, FactKind::PublicApi, "crate::a::plan")
+        );
+    }
+
+    #[test]
+    fn public_means_reachable_pub() {
+        let f = facts(
+            "src/lib.rs",
+            "pub mod a { pub fn x() {} pub(crate) fn y() {} }\nmod b { pub fn z() {} }\npub struct S { pub a: u32, b: u32 }\nimpl S { pub fn new() -> S { S { a: 0, b: 0 } } fn hidden(&self) {} }\nimpl Default for S { fn default() -> S { S::new() } }",
+        );
+        let public: Vec<_> = f
+            .iter()
+            .filter(|f| f.kind == FactKind::PublicApi)
+            .map(|f| (f.key.as_str(), f.value.as_str()))
+            .collect();
+        assert_eq!(
+            public,
+            [
+                ("crate::S", "pub struct S { pub a: u32 }"),
+                ("crate::S::new", "pub fn new() -> S"),
+                ("crate::a::x", "pub fn x()"),
+            ]
+        );
+        assert!(value(&f, FactKind::Symbol, "crate::impl Default for S").is_some());
+        assert!(value(&f, FactKind::Symbol, "crate::<S as Default>::default").is_some());
+        assert!(value(&f, FactKind::Symbol, "crate::b::z").is_some());
+    }
+
+    #[test]
+    fn complexity_and_calls() {
+        let f = facts(
+            "src/a.rs",
+            "fn f(x: u32) -> u32 {\n  if x > 1 && x < 9 { g(x) } else { match x { 0 => 1, _ => self::h(x) } }\n}\nfn g(x: u32) -> u32 { for i in 0..x { println!(\"{i}\"); } x }\nfn h(x: u32) -> u32 { x }",
+        );
+        // if, &&, and a two-arm match (one more path).
+        assert_eq!(value(&f, FactKind::Complexity, "crate::a::f").unwrap(), "4");
+        assert_eq!(value(&f, FactKind::Complexity, "crate::a::g").unwrap(), "2");
+        assert_eq!(value(&f, FactKind::Call, "crate::a::f -> g").unwrap(), "1");
+        assert_eq!(
+            value(&f, FactKind::Call, "crate::a::f -> self::h").unwrap(),
+            "1"
+        );
+        assert_eq!(
+            value(&f, FactKind::Call, "crate::a::g -> println!").unwrap(),
+            "1"
+        );
+    }
+
+    #[test]
+    fn sql_in_strings_is_put_down_to_its_function() {
+        let f = facts(
+            "crates/lorx-db/src/runs.rs",
+            "const ALL: &str = \"SELECT id FROM runs\";\nfn save(db: &Db) { db.execute(r#\"INSERT INTO runs (id, org_id)\n VALUES ($1, $2)\"#); db.execute(\"UPDATE jobs SET x = 1 WHERE id = 2\"); }\nfn msg() -> &'static str { \"Delete this run?\" }",
+        );
+        assert_eq!(
+            value(&f, FactKind::Query, "lorx_db::runs::save#1").unwrap(),
+            "INSERT INTO runs (id, org_id) VALUES ($1, $2)"
+        );
+        assert_eq!(
+            value(&f, FactKind::QueryTable, "lorx_db::runs::save -> runs").unwrap(),
+            "write"
+        );
+        assert_eq!(
+            value(&f, FactKind::QueryTable, "lorx_db::runs::save -> jobs").unwrap(),
+            "write"
+        );
+        assert_eq!(
+            value(&f, FactKind::QueryTable, "lorx_db::runs::ALL -> runs").unwrap(),
+            "read"
+        );
+        assert!(!f.iter().any(|f| f.key.starts_with("lorx_db::runs::msg#")));
+    }
+}

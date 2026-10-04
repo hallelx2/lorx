@@ -1,0 +1,764 @@
+//! Running a plan on this machine (HAL-1505): what `bit run` does, and what the runners will do
+//! remotely with the same plan. Each level's jobs run together; a job's steps run in order, each
+//! skipped when its cache key has passed before; a job with an `image` runs in a container
+//! (docker or podman) with the checkout mounted, any other in the host's shell. The first
+//! failure lets its level finish and stops the levels after it.
+
+use std::{
+    collections::BTreeMap,
+    io::{BufRead, BufReader},
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+    sync::mpsc,
+    time::{Duration, Instant},
+};
+
+use serde::Serialize;
+
+use crate::{
+    cache::{self, Passed, Store},
+    plan::{Instance, Plan},
+    workflow::{Job, Workflow},
+};
+
+/// Whether a step's key has passed before (what `bit run --list` shows).
+pub fn is_cached(store: &Store, key: &str) -> bool {
+    store.passed(key).is_some()
+}
+
+/// The keys of a job instance's steps, as a run would compute them (`digest`: the job's
+/// [`cache::files_digest`]).
+/// `workflow` names the workflow when the plan is of one (its jobs are then not `workflow:job`).
+pub fn step_keys(job: &Job, inst: &Instance, digest: &str, workflow: Option<&str>) -> Vec<String> {
+    let env = job_env(job, inst, workflow);
+    let mut previous = String::new();
+    job.steps
+        .iter()
+        .map(|step| {
+            previous = cache::step_key(&cache::StepInputs {
+                previous: &previous,
+                command: &step.run,
+                env: &env,
+                image: job.image.as_deref(),
+                files: digest,
+            });
+            previous.clone()
+        })
+        .collect()
+}
+
+/// Steps running now, by key: a job reaching a step another job is already running waits for
+/// it and takes its result, instead of doing the same work twice at once.
+#[derive(Default)]
+struct Flights {
+    running: std::sync::Mutex<BTreeMap<String, std::sync::Arc<Flight>>>,
+}
+
+#[derive(Default)]
+struct Flight {
+    done: std::sync::Mutex<bool>,
+    wake: std::sync::Condvar,
+}
+
+/// Lands a flight when dropped.
+struct Landing<'a> {
+    flights: &'a Flights,
+    key: Option<String>,
+}
+
+impl Drop for Landing<'_> {
+    fn drop(&mut self) {
+        if let Some(k) = &self.key {
+            self.flights.land(k);
+        }
+    }
+}
+
+enum Turn {
+    /// Nobody else is running it: run it, then call [`Flights::land`].
+    Mine,
+    /// Another job ran it while this one waited.
+    Waited,
+    /// The job's own deadline came while it waited.
+    OutOfTime,
+}
+
+impl Flights {
+    /// Claims `key`, or waits (until `deadline`, if any) for the job running it.
+    fn take_off(&self, key: &str, deadline: Option<Instant>) -> Turn {
+        let flight = {
+            let mut running = self.running.lock().expect("never poisoned");
+            match running.get(key) {
+                Some(f) => f.clone(),
+                None => {
+                    running.insert(key.to_owned(), std::sync::Arc::new(Flight::default()));
+                    return Turn::Mine;
+                }
+            }
+        };
+        let mut done = flight.done.lock().expect("never poisoned");
+        while !*done {
+            match deadline {
+                Some(d) => {
+                    let left = d.saturating_duration_since(Instant::now());
+                    if left.is_zero() {
+                        return Turn::OutOfTime;
+                    }
+                    done = flight
+                        .wake
+                        .wait_timeout(done, left)
+                        .expect("never poisoned")
+                        .0;
+                }
+                None => done = flight.wake.wait(done).expect("never poisoned"),
+            }
+        }
+        Turn::Waited
+    }
+
+    fn land(&self, key: &str) {
+        if let Some(f) = self.running.lock().expect("never poisoned").remove(key) {
+            *f.done.lock().expect("never poisoned") = true;
+            f.wake.notify_all();
+        }
+    }
+}
+
+/// How a step went.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(tag = "outcome", rename_all = "snake_case")]
+pub enum StepOutcome {
+    Passed {
+        seconds: f64,
+    },
+    /// Its key passed before; not run.
+    Cached,
+    Failed {
+        seconds: f64,
+        code: Option<i32>,
+    },
+    TimedOut {
+        seconds: f64,
+    },
+    /// Stopped because the job was cancelled while it ran.
+    Cancelled {
+        seconds: f64,
+    },
+    /// An earlier step of the job failed, or the job was cancelled before it.
+    NotRun,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct StepResult {
+    pub name: String,
+    pub key: String,
+    #[serde(flatten)]
+    pub outcome: StepOutcome,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum JobOutcome {
+    Passed,
+    /// Every step was cached.
+    Cached,
+    Failed,
+    /// A level before it failed.
+    NotRun,
+    /// Cancelled while it ran (or before it started).
+    Cancelled,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct JobResult {
+    pub id: String,
+    pub outcome: JobOutcome,
+    pub steps: Vec<StepResult>,
+    pub seconds: f64,
+    /// Why it could not start, when it could not.
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Report {
+    pub jobs: Vec<JobResult>,
+    pub passed: bool,
+    pub seconds: f64,
+}
+
+/// What the run tells whoever watches it, as it happens.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Event {
+    JobStarted {
+        id: String,
+    },
+    StepStarted {
+        id: String,
+        step: String,
+    },
+    StepCached {
+        id: String,
+        step: String,
+    },
+    /// One line a step printed (stdout and stderr both).
+    Line {
+        id: String,
+        line: String,
+    },
+    JobFinished {
+        result: JobResult,
+    },
+    /// A level failed: the ones after it will not run.
+    Stopping {
+        failed: Vec<String>,
+    },
+}
+
+/// The container tool to use: `LORX_CONTAINER` (docker or podman), else the first on PATH.
+pub fn container_tool() -> Option<String> {
+    if let Ok(t) = std::env::var("LORX_CONTAINER")
+        && !t.is_empty()
+    {
+        return Some(t);
+    }
+    ["docker", "podman"]
+        .into_iter()
+        .find(|t| {
+            Command::new(t)
+                .arg("--version")
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+                .is_ok_and(|s| s.success())
+        })
+        .map(str::to_owned)
+}
+
+pub struct LocalRunner {
+    /// The checkout.
+    pub root: PathBuf,
+    /// Where passing steps are remembered; `None` remembers nothing.
+    pub cache: Option<Store>,
+    /// Skip steps the cache says passed (`bit run --no-cache` runs them all, and still
+    /// remembers them).
+    pub reuse: bool,
+    pub container: Option<String>,
+    /// Set to stop: the running step's processes are stopped and later steps don't run (a
+    /// runner sets it when its job is cancelled). `None` for runs nobody cancels.
+    pub cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    /// The workflow every job belongs to, when the plan is of one: its jobs are not written
+    /// `workflow:job` then, and steps still get `LORX_WORKFLOW` as on a runner.
+    pub workflow: Option<String>,
+}
+
+impl LocalRunner {
+    fn cancelled(&self) -> bool {
+        self.cancel
+            .as_ref()
+            .is_some_and(|c| c.load(std::sync::atomic::Ordering::Relaxed))
+    }
+
+    /// Runs one job as the server planned it (what a runner leases), telling `events` as it
+    /// goes: the same engine, step by step, as [`LocalRunner::run`] uses for a whole plan.
+    /// `workflow` is the workflow it belongs to (for `LORX_WORKFLOW`).
+    pub fn run_spec(
+        &self,
+        spec: &crate::spec::JobSpec,
+        workflow: Option<&str>,
+        events: &mpsc::Sender<Event>,
+    ) -> JobResult {
+        let job = spec.to_job();
+        let inst = Instance {
+            id: spec.id.clone(),
+            job: match workflow {
+                Some(w) => format!("{w}{}{}", crate::workflows::SEP, spec.job),
+                None => spec.job.clone(),
+            },
+            matrix: spec.matrix.clone(),
+            needs: Vec::new(),
+        };
+        let digest = self
+            .cache
+            .as_ref()
+            .map(|_| cache::files_digest(&self.root, None).map_err(|e| e.to_string()));
+        self.run_job(&job, &inst, digest, events, &Flights::default())
+    }
+
+    /// Runs `plan` (made from `workflow`), telling `events` as it goes.
+    pub fn run(&self, workflow: &Workflow, plan: &Plan, events: &mpsc::Sender<Event>) -> Report {
+        let started = Instant::now();
+        let flights = &Flights::default();
+        let mut results: Vec<JobResult> = Vec::new();
+        let mut failed = false;
+        // What every step reads, for its cache key: the whole checkout (a job's `paths` say when
+        // it runs, not what its commands read: `cargo test -p x` reads x's dependencies too).
+        // Worked out once, and only when there is a cache to use.
+        let digest: Option<Result<String, String>> = self
+            .cache
+            .as_ref()
+            .map(|_| cache::files_digest(&self.root, None).map_err(|e| e.to_string()));
+        // Jobs that did not pass: what needs them does not run. Only what needs them: jobs of
+        // another workflow (or with no link to a failure) run on, as they would on the server.
+        let mut not_passed: std::collections::BTreeSet<String> = Default::default();
+        for level in &plan.levels {
+            let (blocked, ready): (Vec<&Instance>, Vec<&Instance>) = level
+                .iter()
+                .partition(|inst| inst.needs.iter().any(|n| not_passed.contains(n)));
+            for inst in blocked {
+                let r = JobResult {
+                    id: inst.id.clone(),
+                    outcome: JobOutcome::NotRun,
+                    steps: Vec::new(),
+                    seconds: 0.0,
+                    error: Some("a job it needs did not pass".to_owned()),
+                };
+                not_passed.insert(inst.id.clone());
+                let _ = events.send(Event::JobFinished { result: r.clone() });
+                results.push(r);
+            }
+            let level_results: Vec<JobResult> = std::thread::scope(|s| {
+                let handles: Vec<_> = ready
+                    .iter()
+                    .map(|inst| {
+                        let job = &workflow.jobs[&inst.job];
+                        let digest = digest.clone();
+                        let tx = events.clone();
+                        s.spawn(move || self.run_job(job, inst, digest, &tx, flights))
+                    })
+                    .collect();
+                handles
+                    .into_iter()
+                    .map(|h| h.join().expect("a job thread never panics"))
+                    .collect()
+            });
+            let failures: Vec<String> = level_results
+                .iter()
+                .filter(|r| r.outcome == JobOutcome::Failed)
+                .map(|r| r.id.clone())
+                .collect();
+            results.extend(level_results);
+            if !failures.is_empty() {
+                failed = true;
+                not_passed.extend(failures.iter().cloned());
+                let _ = events.send(Event::Stopping { failed: failures });
+            }
+        }
+        Report {
+            passed: !failed,
+            jobs: results,
+            seconds: started.elapsed().as_secs_f64(),
+        }
+    }
+
+    fn run_job(
+        &self,
+        job: &Job,
+        inst: &Instance,
+        digest: Option<Result<String, String>>,
+        events: &mpsc::Sender<Event>,
+        flights: &Flights,
+    ) -> JobResult {
+        let started = Instant::now();
+        let _ = events.send(Event::JobStarted {
+            id: inst.id.clone(),
+        });
+        let finish = |outcome: JobOutcome, steps: Vec<StepResult>, error: Option<String>| {
+            let r = JobResult {
+                id: inst.id.clone(),
+                outcome,
+                steps,
+                seconds: started.elapsed().as_secs_f64(),
+                error,
+            };
+            let _ = events.send(Event::JobFinished { result: r.clone() });
+            r
+        };
+        let digest = match digest {
+            Some(Ok(d)) => Some(d),
+            None => None,
+            Some(Err(e)) => {
+                return finish(
+                    JobOutcome::Failed,
+                    Vec::new(),
+                    Some(format!("reading the checkout for the step cache: {e}")),
+                );
+            }
+        };
+        if job.image.is_some() && self.container.is_none() {
+            return finish(
+                JobOutcome::Failed,
+                Vec::new(),
+                Some(format!(
+                    "{} runs in the image {}, and neither docker nor podman is installed (or set LORX_CONTAINER)",
+                    job.name,
+                    job.image.as_deref().unwrap_or_default()
+                )),
+            );
+        }
+        let env = job_env(job, inst, self.workflow.as_deref());
+        let deadline = job.timeout_secs.map(|s| started + Duration::from_secs(s));
+        let mut steps = Vec::new();
+        let mut broken = false;
+        let mut all_cached = true;
+        let mut cancelled = false;
+        let mut previous = String::new();
+        for step in &job.steps {
+            // No key without a cache: nothing is looked up or remembered.
+            let key = digest
+                .as_deref()
+                .map(|files| {
+                    cache::step_key(&cache::StepInputs {
+                        previous: &previous,
+                        command: &step.run,
+                        env: &env,
+                        image: job.image.as_deref(),
+                        files,
+                    })
+                })
+                .unwrap_or_default();
+            previous = key.clone();
+            if !broken && self.cancelled() {
+                broken = true;
+                cancelled = true;
+            }
+            if broken {
+                steps.push(StepResult {
+                    name: step.name.clone(),
+                    key,
+                    outcome: StepOutcome::NotRun,
+                });
+                continue;
+            }
+            // The same step running in another job right now: wait for it, and take its result
+            // if it passed; if it did not, claim it and run it here. Only the job that claimed a
+            // step lands it.
+            let shareable = !key.is_empty() && self.reuse && self.cache.is_some();
+            let mut claimed = false;
+            let mut out_of_time = false;
+            if shareable {
+                loop {
+                    match flights.take_off(&key, deadline) {
+                        Turn::Mine => {
+                            claimed = true;
+                            break;
+                        }
+                        Turn::OutOfTime => {
+                            out_of_time = true;
+                            break;
+                        }
+                        Turn::Waited => {
+                            let _ = events.send(Event::Line {
+                                id: inst.id.clone(),
+                                line: format!(
+                                    "(waited for the same step running in another job: {})",
+                                    step.name
+                                ),
+                            });
+                            if self
+                                .cache
+                                .as_ref()
+                                .is_some_and(|c| c.passed(&key).is_some())
+                            {
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+            // Lands when this step is done with, waking any job waiting on it.
+            let _landing = Landing {
+                flights,
+                key: claimed.then(|| key.clone()),
+            };
+            if out_of_time {
+                all_cached = false;
+                broken = true;
+                steps.push(StepResult {
+                    name: step.name.clone(),
+                    key,
+                    outcome: StepOutcome::TimedOut {
+                        seconds: started.elapsed().as_secs_f64(),
+                    },
+                });
+                continue;
+            }
+            if self.reuse
+                && !key.is_empty()
+                && let Some(store) = &self.cache
+                && store.passed(&key).is_some()
+            {
+                let _ = events.send(Event::StepCached {
+                    id: inst.id.clone(),
+                    step: step.name.clone(),
+                });
+                steps.push(StepResult {
+                    name: step.name.clone(),
+                    key,
+                    outcome: StepOutcome::Cached,
+                });
+                continue;
+            }
+            all_cached = false;
+            let _ = events.send(Event::StepStarted {
+                id: inst.id.clone(),
+                step: step.name.clone(),
+            });
+            let outcome = self.run_step(job, inst, &step.run, &env, deadline, events);
+            if let StepOutcome::Passed { seconds } = outcome
+                && !key.is_empty()
+                && let Some(store) = &self.cache
+                && let Err(e) = store.record(
+                    &key,
+                    &Passed {
+                        job: inst.id.clone(),
+                        step: step.name.clone(),
+                        seconds,
+                        at: now(),
+                    },
+                )
+            {
+                let _ = events.send(Event::Line {
+                    id: inst.id.clone(),
+                    line: format!("(could not remember that this step passed: {e})"),
+                });
+            }
+            if matches!(outcome, StepOutcome::Cancelled { .. }) {
+                cancelled = true;
+            }
+            if !matches!(outcome, StepOutcome::Passed { .. }) {
+                broken = true;
+            }
+            steps.push(StepResult {
+                name: step.name.clone(),
+                key,
+                outcome,
+            });
+        }
+        let outcome = if cancelled {
+            JobOutcome::Cancelled
+        } else if broken {
+            JobOutcome::Failed
+        } else if all_cached {
+            JobOutcome::Cached
+        } else {
+            JobOutcome::Passed
+        };
+        finish(outcome, steps, None)
+    }
+
+    fn run_step(
+        &self,
+        job: &Job,
+        inst: &Instance,
+        script: &str,
+        env: &BTreeMap<String, String>,
+        deadline: Option<Instant>,
+        events: &mpsc::Sender<Event>,
+    ) -> StepOutcome {
+        let started = Instant::now();
+        // A container gets a name, so a timeout can stop the container itself (killing the
+        // docker client leaves it running), and an init, so signals reach its processes.
+        let container_name = format!("lorx-step-{}-{}", std::process::id(), unique());
+        let mut cmd = match (&job.image, &self.container) {
+            (Some(image), Some(tool)) => {
+                let mut c = Command::new(tool);
+                c.args([
+                    "run",
+                    "--rm",
+                    "-i",
+                    "--init",
+                    "--workdir",
+                    "/work",
+                    "--name",
+                ]);
+                c.arg(&container_name);
+                c.arg("--volume")
+                    .arg(format!("{}:/work", self.root.display()));
+                for dir in &job.cache {
+                    c.arg("--volume").arg(format!(
+                        "{}:/work/{}",
+                        volume_name(&self.root, dir),
+                        dir.trim_start_matches("./")
+                    ));
+                }
+                for (k, v) in env {
+                    c.arg("--env").arg(format!("{k}={v}"));
+                }
+                c.args([image.as_str(), "sh", "-ec", script]);
+                c
+            }
+            _ => {
+                let mut c = shell(script);
+                c.current_dir(&self.root).envs(env);
+                c
+            }
+        };
+        cmd.stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        // Its own process group: a timeout stops everything the step started, not just the
+        // shell (a forked `bun` or `cargo` would otherwise hold the output open and run on).
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt;
+            cmd.process_group(0);
+        }
+        let mut child = match cmd.spawn() {
+            Ok(c) => c,
+            Err(e) => {
+                let _ = events.send(Event::Line {
+                    id: inst.id.clone(),
+                    line: format!("could not start: {e}"),
+                });
+                return StepOutcome::Failed {
+                    seconds: started.elapsed().as_secs_f64(),
+                    code: None,
+                };
+            }
+        };
+        let pipes: Vec<Box<dyn std::io::Read + Send>> = vec![
+            Box::new(child.stdout.take().expect("piped")),
+            Box::new(child.stderr.take().expect("piped")),
+        ];
+        let readers: Vec<_> = pipes
+            .into_iter()
+            .map(|p| {
+                let tx = events.clone();
+                let id = inst.id.clone();
+                std::thread::spawn(move || {
+                    for line in BufReader::new(p).lines().map_while(Result::ok) {
+                        let _ = tx.send(Event::Line {
+                            id: id.clone(),
+                            line,
+                        });
+                    }
+                })
+            })
+            .collect();
+        let status = loop {
+            match child.try_wait() {
+                Ok(Some(s)) => break Some(s),
+                Ok(None) => {}
+                Err(_) => break None,
+            }
+            let cancelled = self.cancelled();
+            if cancelled || deadline.is_some_and(|d| Instant::now() >= d) {
+                if let (Some(_), Some(tool)) = (&job.image, &self.container) {
+                    let _ = Command::new(tool)
+                        .args(["kill", &container_name])
+                        .stdout(Stdio::null())
+                        .stderr(Stdio::null())
+                        .status();
+                }
+                kill_tree(&mut child);
+                let _ = child.wait();
+                for r in readers {
+                    let _ = r.join();
+                }
+                let seconds = started.elapsed().as_secs_f64();
+                return if cancelled {
+                    StepOutcome::Cancelled { seconds }
+                } else {
+                    StepOutcome::TimedOut { seconds }
+                };
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        for r in readers {
+            let _ = r.join();
+        }
+        let seconds = started.elapsed().as_secs_f64();
+        match status {
+            Some(s) if s.success() => StepOutcome::Passed { seconds },
+            Some(s) => StepOutcome::Failed {
+                seconds,
+                code: s.code(),
+            },
+            None => StepOutcome::Failed {
+                seconds,
+                code: None,
+            },
+        }
+    }
+}
+
+/// Stops a step and everything it started: its whole process group on Unix.
+fn kill_tree(child: &mut std::process::Child) {
+    #[cfg(unix)]
+    {
+        if let Some(pid) = rustix::process::Pid::from_raw(child.id() as i32) {
+            let _ = rustix::process::kill_process_group(pid, rustix::process::Signal::KILL);
+        }
+    }
+    let _ = child.kill();
+}
+
+/// A number no other step of this process has had.
+fn unique() -> u64 {
+    static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
+/// A script in the host's shell: `sh -ec` (stop at the first failing command), or `cmd /C`.
+fn shell(script: &str) -> Command {
+    if cfg!(windows) {
+        let mut c = Command::new("cmd");
+        c.args(["/C", script]);
+        c
+    } else {
+        let mut c = Command::new("sh");
+        c.args(["-ec", script]);
+        c
+    }
+}
+
+/// The job's environment: what it sets, the matrix as MATRIX_<AXIS>, and the CI markers.
+fn job_env(job: &Job, inst: &Instance, workflow: Option<&str>) -> BTreeMap<String, String> {
+    let mut env = BTreeMap::new();
+    env.insert("CI".to_owned(), "true".to_owned());
+    env.insert("LORX".to_owned(), "true".to_owned());
+    env.insert("LORX_JOB".to_owned(), inst.id.clone());
+    // In a plan of several workflows a job is `workflow:job`; in one of a single workflow, the
+    // runner is told which.
+    if let Some(w) = inst
+        .job
+        .split_once(crate::workflows::SEP)
+        .map(|(w, _)| w)
+        .or(workflow)
+    {
+        env.insert("LORX_WORKFLOW".to_owned(), w.to_owned());
+    }
+    for (axis, value) in &inst.matrix {
+        let name: String = axis
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() {
+                    c.to_ascii_uppercase()
+                } else {
+                    '_'
+                }
+            })
+            .collect();
+        env.insert(format!("MATRIX_{name}"), value.clone());
+    }
+    env.extend(job.env.clone());
+    env
+}
+
+/// The named volume a job's cache directory lives in, per checkout and directory.
+fn volume_name(root: &Path, dir: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let h = hex::encode(Sha256::digest(
+        format!("{}\0{dir}", root.display()).as_bytes(),
+    ));
+    format!("lorx-cache-{}", &h[..16])
+}
+
+fn now() -> String {
+    // Seconds since the epoch are enough for a record nobody parses.
+    let s = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    s.to_string()
+}
