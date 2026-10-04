@@ -123,7 +123,13 @@ pub fn review(opts: ReviewOptions) -> Result<()> {
             None => None,
         };
         let after = match &head {
-            Head::WorkTree => std::fs::read(root.join(path)).ok(),
+            // Only a missing file is a deletion; any other read error must not make every
+            // fact in the file look removed.
+            Head::WorkTree => match std::fs::read(root.join(path)) {
+                Ok(b) => Some(b),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+                Err(e) => bail!("reading {path}: {e}"),
+            },
             Head::Index => git_bytes(&root, &["show", &format!(":{path}")]),
             Head::Rev(r) => git_bytes(&root, &["show", &format!("{r}:{path}")]),
         };
@@ -162,10 +168,11 @@ pub fn review(opts: ReviewOptions) -> Result<()> {
         let style = Style {
             on: ui::use_color("auto"),
         };
-        let against = base
-            .as_deref()
-            .map(short)
-            .unwrap_or_else(|| "nothing (no commits yet)".into());
+        let against = match (&base, &head) {
+            (Some(b), _) => short(b),
+            (None, Head::Rev(_)) => "nothing (root commit)".into(),
+            (None, _) => "nothing (no commits yet)".into(),
+        };
         let mut out = String::new();
         out.push_str(&format!(
             "{} {head_name} against {against}: {} file{}, {versions} version{} read ({from_cache} from cache) in {ms} ms\n",

@@ -181,6 +181,28 @@ fn deleted_files_and_the_first_commit() {
     let first = r.json(&["--commit", "HEAD"]);
     assert_eq!(first["base"], Value::Null);
     assert_eq!(first["files"], 2);
+    let (_, out, _) = r.bit(&["review", "--commit", "HEAD"]);
+    assert!(out.contains("against nothing (root commit)"), "{out}");
+}
+
+#[test]
+fn an_unreadable_file_is_an_error_not_a_deletion() {
+    use std::os::unix::fs::PermissionsExt;
+    let r = Repo::new();
+    let file = r.path().join("web/api.ts");
+    // Changed and then made unreadable, so git has to list it.
+    r.write("web/api.ts", "export function fetchRun(): void {}\n");
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o000)).unwrap();
+    // Root reads anything, so the case only exists for other users.
+    if std::fs::read(&file).is_ok() {
+        return;
+    }
+    r.write("crates/core/src/lib.rs", "pub fn plan() {}\n");
+    let (code, out, err) = r.bit(&["review"]);
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
+    assert!(!out.contains("(deleted)"), "{out}");
+    assert_ne!(code, 0, "{out}");
+    assert!(err.contains("reading web/api.ts"), "{err}");
 }
 
 #[test]
