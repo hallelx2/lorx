@@ -3,6 +3,7 @@ name = "lorx-core"
 description = "Types shared by every Lorx component."
 version.workspace = true
 edition.workspace = true
+publish.workspace = true
 
 [dependencies]
 chrono.workspace = true

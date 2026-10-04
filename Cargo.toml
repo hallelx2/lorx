@@ -5,6 +5,10 @@ members = ["crates/*"]
 [workspace.package]
 version = "0.0.1"
 edition = "2024"
+# Nothing here is published to crates.io: only this repository uses these crates (bit is
+# shipped as a binary). Each crate inherits this with `publish.workspace = true`, which is
+# also how `bit review` knows their API changes are internal.
+publish = false
 repository = "https://github.com/hallelx2/lorx"
 
 [workspace.dependencies]

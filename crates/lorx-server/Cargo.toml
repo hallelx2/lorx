@@ -3,6 +3,7 @@ name = "lorx-server"
 description = "Lorx server: the API, git hosting and background work, as one `lorx serve` binary."
 version.workspace = true
 edition.workspace = true
+publish.workspace = true
 
 [[bin]]
 name = "lorx"
