@@ -11,7 +11,9 @@ import json
 import subprocess
 import sys
 
-EXTENSIONS = (".rs", ".ts", ".tsx", ".js", ".mjs", ".jsx", ".sql")
+# Kept in step with each pack's `handles` in crates/lorx-review/src/lang.
+EXTENSIONS = (".rs", ".ts", ".mts", ".cts", ".tsx", ".js", ".mjs", ".cjs", ".jsx", ".sql")
+OPENAPI = ("openapi.json", "swagger.json")
 
 
 def git(*args: str) -> str:
@@ -25,19 +27,24 @@ def show(ref: str, path: str) -> str | None:
 
 def read(path: str) -> bool:
     name = path.rsplit("/", 1)[-1]
-    return (path.endswith(EXTENSIONS) and not path.endswith(".d.ts")) or name == "openapi.json"
+    code = path.endswith(EXTENSIONS) and not path.endswith(".d.ts")
+    return code or name in OPENAPI or name.endswith(".openapi.json")
 
 
 def commit(sha: str) -> dict:
     files = []
-    for path in git("diff", "--name-only", f"{sha}^", sha).split():
+    # Without rename detection a rename is a deletion plus an addition, which is what the
+    # Worker must see; NUL-separated so paths with spaces survive.
+    changed = git("diff", "--name-only", "--no-renames", "-z", f"{sha}^", sha)
+    for path in filter(None, changed.split("\0")):
         if read(path):
             files.append({"path": path, "before": show(f"{sha}^", path), "after": show(sha, path)})
     return {"files": files}
 
 
 def tree(ref: str, limit: int | None) -> dict:
-    paths = [p for p in git("ls-tree", "-r", "--name-only", ref).split("\n") if p and read(p)]
+    listed = git("ls-tree", "-r", "-z", "--name-only", ref).split("\0")
+    paths = [p for p in listed if p and read(p)]
     paths = [p for p in paths if "/fixtures/" not in p and "node_modules" not in p]
     if limit:
         paths = paths[:limit]

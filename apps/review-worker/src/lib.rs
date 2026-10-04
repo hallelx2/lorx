@@ -60,13 +60,21 @@ fn memory_bytes() -> usize {
     }
 }
 
+/// Compares in time independent of where the inputs differ.
+fn same(a: &[u8], b: &[u8]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+}
+
 #[event(fetch)]
 async fn fetch(mut req: Request, env: Env, _ctx: Context) -> Result<Response> {
-    if let Ok(token) = env.secret("REVIEW_TOKEN") {
-        let expected = format!("Bearer {}", token.to_string());
-        if req.headers().get("authorization")?.as_deref() != Some(expected.as_str()) {
-            return Response::error("unauthorized", 401);
-        }
+    // Fails closed: every request costs CPU on the account, so without a token nothing runs.
+    let Ok(token) = env.secret("REVIEW_TOKEN") else {
+        return Response::error("REVIEW_TOKEN is not set", 503);
+    };
+    let expected = format!("Bearer {token}");
+    let given = req.headers().get("authorization")?.unwrap_or_default();
+    if !same(given.as_bytes(), expected.as_bytes()) {
+        return Response::error("unauthorized", 401);
     }
     if req.method() != Method::Post || req.path() != "/diff" {
         return Response::error("POST /diff", 404);

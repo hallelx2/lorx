@@ -9,17 +9,22 @@ POST /diff   {"files": [{"path": "...", "before": "...", "after": "..."}], "full
 ```
 
 The response has the counts, the public API changes and the WebAssembly memory before and after.
-`"full": true` adds the whole fact diff. With a `REVIEW_TOKEN` secret set, requests need
-`authorization: Bearer <token>`.
+`"full": true` adds the whole fact diff. Every request needs `authorization: Bearer <token>`
+matching the `REVIEW_TOKEN` secret; without the secret the Worker refuses everything (503), so a
+deploy can never be left open to run on the account's CPU.
 
 ## Run it
 
 ```sh
 cargo install worker-build --locked      # once; needs clang with the wasm32 backend
+echo "REVIEW_TOKEN=$(openssl rand -hex 16)" > .dev.vars   # local secret, gitignored
 wrangler dev                             # builds with build.sh, serves on :8787
 python3 payload.py commit 6f246af > /tmp/p.json
-curl -X POST localhost:8787/diff -H 'content-type: application/json' --data-binary @/tmp/p.json
+curl -X POST localhost:8787/diff -H "authorization: Bearer $(sed 's/.*=//' .dev.vars)" \
+  -H 'content-type: application/json' --data-binary @/tmp/p.json
 ```
+
+Deployed: `wrangler deploy`, then `wrangler secret put REVIEW_TOKEN`.
 
 `payload.py tree HEAD` sends every file a language pack reads, as a whole-repo stress test.
 
