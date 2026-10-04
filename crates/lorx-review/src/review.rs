@@ -62,12 +62,15 @@ pub trait Detector: Sync {
 
 /// The built-in detectors, run on every review.
 pub fn detectors() -> &'static [&'static dyn Detector] {
-    use crate::detect::breaking;
+    use crate::detect::{breaking, flow};
     &[
         &breaking::PublicApi,
         &breaking::Routes,
         &breaking::ApiFields,
         &breaking::Migrations,
+        &flow::DataLeaks,
+        &flow::Security,
+        &flow::Efficiency,
     ]
 }
 

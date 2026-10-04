@@ -7,8 +7,8 @@ use std::collections::HashMap;
 use tree_sitter::Node;
 
 use super::{
-    BodyStats, Extracted, LanguagePack, canonical, fact, field_text, line, looks_like_sql, parse,
-    query_facts, text,
+    BodyStats, Extracted, LanguagePack, canonical, fact, field_text, has_placeholder,
+    inline_format_names, line, looks_like_sql, parse, query_facts, text,
 };
 use crate::fact::{Fact, FactKind};
 
@@ -160,6 +160,26 @@ impl Walk<'_> {
                         format!("{attrs}{}", canonical(item, self.source, &|_| false, false));
                     if matches!(item.kind(), "const_item" | "static_item") {
                         self.owners.insert(item.id(), k.clone());
+                        // `const API_KEY: &str = "..."` with a real-looking value.
+                        use crate::lang::flow::{
+                            Sensitivity, looks_like_real_value, secret_kind, sensitivity,
+                        };
+                        if let Some(v) = item.child_by_field_name("value")
+                            && matches!(v.kind(), "string_literal" | "raw_string_literal")
+                        {
+                            let literal = string_content(text(v, self.source));
+                            if secret_kind(literal).is_none()
+                                && sensitivity(&n) == Some(Sensitivity::Secret)
+                                && looks_like_real_value(literal)
+                            {
+                                self.facts.push(fact(
+                                    FactKind::Secret,
+                                    format!("{k} hardcoded {n}"),
+                                    crate::lang::flow::fingerprint(literal),
+                                    line(v),
+                                ));
+                            }
+                        }
                     }
                     if exported {
                         self.public(item, &k, value.clone());
@@ -272,7 +292,7 @@ impl Walk<'_> {
         self.symbol(item, key, signature);
         self.owners.insert(item.id(), key.to_string());
         if let Some(body) = body {
-            let mut stats = BodyStats::default();
+            let mut stats = BodyStats::new(key);
             self.scan(body, &mut stats);
             stats.facts(key, line(item), &mut self.facts);
         }
@@ -280,9 +300,37 @@ impl Walk<'_> {
 
     fn scan(&self, node: Node, stats: &mut BodyStats) {
         match node.kind() {
-            "if_expression" | "while_expression" | "loop_expression" | "for_expression" => {
+            "for_expression" => {
+                stats.decisions += 1;
+                // The iterator is evaluated once; the body once per item.
+                let value = node.child_by_field_name("value");
+                if let Some(v) = value {
+                    self.scan(v, stats);
+                }
+                let over = value
+                    .map(|v| iterated(&canonical(v, self.source, &|_| false, false)))
+                    .unwrap_or_default();
+                stats.enter_loop(&over, line(node));
+                if let Some(b) = node.child_by_field_name("body") {
+                    self.scan(b, stats);
+                }
+                stats.leave_loop();
+                return;
+            }
+            "while_expression" | "loop_expression" => {
+                stats.decisions += 1;
+                stats.enter_loop("", line(node));
+                let mut c = node.walk();
+                for child in node.children(&mut c) {
+                    self.scan(child, stats);
+                }
+                stats.leave_loop();
+                return;
+            }
+            "if_expression" => {
                 stats.decisions += 1;
             }
+            "let_declaration" => self.hardcoded(node, stats),
             "match_expression" => {
                 // A match with n arms adds n - 1 paths.
                 if let Some(block) = node.child_by_field_name("body") {
@@ -300,17 +348,39 @@ impl Walk<'_> {
                 }
             }
             "call_expression" => {
-                if let Some(callee) = node
-                    .child_by_field_name("function")
-                    .and_then(|f| self.callee(f))
+                let function = node.child_by_field_name("function");
+                if let Some(f) = function
+                    && let Some(callee) = self.callee(f)
                 {
-                    *stats.calls.entry(callee).or_default() += 1;
+                    let full = canonical(f, self.source, &|_| false, false);
+                    stats.loop_call(&callee, &full, line(node));
+                    *stats.calls.entry(callee.clone()).or_default() += 1;
+                    // `xs.iter().map(|x| ...)`, `.for_each(...)`: the closure runs per item.
+                    let leaf = crate::lang::flow::call_leaf(&callee);
+                    if matches!(
+                        leaf.as_str(),
+                        "map" | "for_each" | "filter_map" | "flat_map" | "try_for_each" | "filter"
+                    ) {
+                        self.scan(f, stats);
+                        let receiver = f
+                            .child_by_field_name("value")
+                            .map(|r| iterated(&canonical(r, self.source, &|_| false, false)))
+                            .unwrap_or_default();
+                        stats.enter_loop(&receiver, line(node));
+                        if let Some(args) = node.child_by_field_name("arguments") {
+                            self.scan(args, stats);
+                        }
+                        stats.leave_loop();
+                        return;
+                    }
                 }
             }
             "macro_invocation" => {
                 if let Some(m) = node.child_by_field_name("macro") {
                     let name = canonical(m, self.source, &|_| false, false);
+                    stats.loop_call(&format!("{name}!"), &name, line(node));
                     *stats.calls.entry(format!("{name}!")).or_default() += 1;
+                    self.macro_flow(node, &name, stats);
                 }
             }
             k if ITEMS.contains(&k) => return,
@@ -319,6 +389,154 @@ impl Walk<'_> {
         let mut c = node.walk();
         for child in node.children(&mut c) {
             self.scan(child, stats);
+        }
+    }
+
+    /// What a macro call does with data: logging or erroring with sensitive values, or
+    /// formatting values into SQL or a shell command.
+    fn macro_flow(&self, node: Node, name: &str, stats: &mut BodyStats) {
+        use crate::lang::flow::{call_leaf, sensitivity};
+        let leaf = call_leaf(name);
+        let sink = match leaf.as_str() {
+            "println" | "eprintln" | "print" | "eprint" | "dbg" | "trace" | "debug" | "info"
+            | "warn" | "error" | "log" | "event" => Some("log"),
+            "panic" | "bail" | "anyhow" | "ensure" | "expect" | "unreachable" | "todo" => {
+                Some("error")
+            }
+            _ => None,
+        };
+        let Some(args) = node
+            .named_children(&mut node.walk())
+            .find(|n| n.kind() == "token_tree")
+        else {
+            return;
+        };
+        if let Some(sink) = sink {
+            let mut seen = std::collections::BTreeSet::new();
+            visit_leaves(args, &mut |leaf_node| {
+                let names: Vec<(String, u32)> = match leaf_node.kind() {
+                    "identifier" | "field_identifier" => {
+                        // `token = %x` names a field; the value is what is logged.
+                        let next = leaf_node.next_sibling();
+                        let next_text = next.map(|n| text(n, self.source));
+                        // `x = ...` names a field; `x(...)` (one token tree) calls a function.
+                        if next_text == Some("=") || next_text.is_some_and(|t| t.starts_with('(')) {
+                            return;
+                        }
+                        // `token.id` logs the id: the field is judged on its own. A method
+                        // called on it (`token.as_str()`) still logs the token, unless it only
+                        // measures it (`token.len()`).
+                        if next_text == Some(".") {
+                            let member = next.and_then(|n| n.next_sibling());
+                            // In a macro the parentheses are one token tree: `()`, `(x)`.
+                            let called = member
+                                .and_then(|m| m.next_sibling())
+                                .is_some_and(|p| text(p, self.source).starts_with('('));
+                            let name = member.map(|m| text(m, self.source)).unwrap_or("");
+                            if !called || crate::lang::flow::MEASURES.contains(&name) {
+                                return;
+                            }
+                        }
+                        vec![(text(leaf_node, self.source).to_string(), line(leaf_node))]
+                    }
+                    "string_literal" | "raw_string_literal" => {
+                        inline_format_names(text(leaf_node, self.source))
+                            .into_iter()
+                            .map(|n| (n, line(leaf_node)))
+                            .collect()
+                    }
+                    _ => Vec::new(),
+                };
+                for (n, at) in names {
+                    if let Some(s) = sensitivity(&n)
+                        && seen.insert(n.clone())
+                    {
+                        stats.sink(sink, &format!("{name}!"), &n, s, at, self.source);
+                    }
+                }
+            });
+            return;
+        }
+        if leaf == "format" {
+            // The format string is the first string literal.
+            let mut first = None;
+            visit_leaves(args, &mut |n| {
+                if first.is_none() && matches!(n.kind(), "string_literal" | "raw_string_literal") {
+                    first = Some(n);
+                }
+            });
+            let Some(lit) = first else { return };
+            let template = text(lit, self.source);
+            if !has_placeholder(template) {
+                return;
+            }
+            if looks_like_sql(template.trim_matches(|c| c == '"' || c == 'r' || c == '#')) {
+                stats.dynamic(FactKind::DynamicSql, template, line(lit));
+            } else if self.in_shell_command(node) {
+                stats.dynamic(FactKind::DynamicShell, template, line(lit));
+            }
+        }
+    }
+
+    /// Whether a node is an argument of a `Command::new("sh" | "bash" | "cmd")` chain, or
+    /// follows a `"-c"` argument: a command line a shell will parse.
+    fn in_shell_command(&self, node: Node) -> bool {
+        let mut n = node.parent();
+        for _ in 0..8 {
+            let Some(p) = n else { return false };
+            if p.kind() == "call_expression" {
+                let t = canonical(p, self.source, &|_| false, false);
+                const SHELLS: &[&str] = &["sh", "bash", "zsh", "dash", "cmd", "powershell", "pwsh"];
+                let shell = SHELLS
+                    .iter()
+                    .any(|s| t.contains(&format!("Command::new(\"{s}\")")));
+                // `-c` on a command built elsewhere (`c.arg("-c")`) is a shell's, unless this
+                // chain names another program: `git -c key=value` is not a shell, whether the
+                // chain starts at `Command::new("git")` or at a helper like `git::command(..)`.
+                let root = t.split('(').next().unwrap_or("").to_ascii_lowercase();
+                let root_is_call = t.len() > root.len() && !root.contains('.');
+                let shell_word = ["sh", "bash", "shell", "cmd", "zsh", "pwsh", "powershell"]
+                    .iter()
+                    .any(|w| root.rsplit("::").next().unwrap_or("").contains(w));
+                let other_program =
+                    (t.contains("Command::new(") && !shell) || (root_is_call && !shell_word);
+                let dash_c = t.contains(".arg(\"-c\")") || t.contains(".args([\"-c\"");
+                if shell || (dash_c && !other_program) {
+                    return true;
+                }
+            }
+            if matches!(
+                p.kind(),
+                "let_declaration" | "expression_statement" | "block"
+            ) {
+                return false;
+            }
+            n = p.parent();
+        }
+        false
+    }
+
+    /// `let api_key = "sk-..."`: a real-looking credential assigned in code.
+    fn hardcoded(&self, node: Node, stats: &mut BodyStats) {
+        use crate::lang::flow::{Sensitivity, looks_like_real_value, secret_kind, sensitivity};
+        let (Some(pattern), Some(value)) = (
+            node.child_by_field_name("pattern"),
+            node.child_by_field_name("value"),
+        ) else {
+            return;
+        };
+        if !matches!(value.kind(), "string_literal" | "raw_string_literal") {
+            return;
+        }
+        let name = text(pattern, self.source).trim_start_matches("mut ").trim();
+        let literal = string_content(text(value, self.source));
+        // Provider formats are found wherever they are (the string pass); here, values that
+        // only their name gives away.
+        if secret_kind(literal).is_none()
+            && sensitivity(name) == Some(Sensitivity::Secret)
+            && looks_like_real_value(literal)
+        {
+            stats.secret(&format!("hardcoded {name}"), literal, line(value));
         }
     }
 
@@ -345,12 +563,23 @@ impl Walk<'_> {
     /// SQL in string literals, each put down to the function, const or static it is in.
     fn queries(&mut self, root: Node) {
         let mut found: Vec<(String, String, u32)> = Vec::new();
+        let mut secrets: Vec<Fact> = Vec::new();
         collect_strings(root, self.source, &mut |node, content| {
+            let owner = || owner_of(node, &self.owners).unwrap_or_else(|| "<file>".into());
             if looks_like_sql(content) {
-                let owner = owner_of(node, &self.owners).unwrap_or_else(|| "<file>".into());
-                found.push((owner, content.to_string(), line(node)));
+                found.push((owner(), content.to_string(), line(node)));
+            }
+            // A provider's key format, wherever it is: never the secret itself in the fact.
+            if let Some(kind) = crate::lang::flow::secret_kind(content) {
+                secrets.push(fact(
+                    FactKind::Secret,
+                    format!("{} {kind}", owner()),
+                    crate::lang::flow::fingerprint(content),
+                    line(node),
+                ));
             }
         });
+        self.facts.extend(secrets);
         let mut counts: HashMap<String, usize> = HashMap::new();
         for (owner, sql, at) in found {
             let n = counts.entry(owner.clone()).or_default();
@@ -367,6 +596,64 @@ impl Walk<'_> {
     fn public(&mut self, item: Node, key: &str, value: String) {
         self.facts
             .push(fact(FactKind::PublicApi, key, value, line(item)));
+    }
+}
+
+/// The collection a loop goes over: `&self.jobs`, `jobs.iter()` and `jobs.into_iter()` are all
+/// `jobs` (with its receiver).
+fn iterated(expr: &str) -> String {
+    let mut e = expr
+        .trim()
+        .trim_start_matches('&')
+        .trim_start_matches("mut ")
+        .trim();
+    // A range: `0..ids.len()` goes over `ids`; `1..` or `0..n` counts (pages, retries).
+    if e.contains("..") {
+        return e
+            .split("..")
+            .nth(1)
+            .and_then(|end| end.trim_start_matches('=').strip_suffix(".len()"))
+            .map(|c| c.trim().trim_start_matches("self.").to_string())
+            .unwrap_or_default();
+    }
+    for suffix in [
+        ".iter()",
+        ".iter_mut()",
+        ".into_iter()",
+        ".keys()",
+        ".values()",
+        ".values_mut()",
+        ".chars()",
+        ".lines()",
+    ] {
+        if let Some(s) = e.strip_suffix(suffix) {
+            e = s;
+        }
+    }
+    e.trim_start_matches("self.").to_string()
+}
+
+/// The contents of a string literal: `"x"`, `r#"x"#` give `x`.
+fn string_content(t: &str) -> &str {
+    let inner = t
+        .trim_start_matches('r')
+        .trim_start_matches('#')
+        .trim_end_matches('#');
+    inner
+        .strip_prefix('"')
+        .and_then(|s| s.strip_suffix('"'))
+        .unwrap_or(inner)
+}
+
+/// Every leaf under `node`, string literals counting as one leaf.
+fn visit_leaves<'t>(node: Node<'t>, f: &mut dyn FnMut(Node<'t>)) {
+    if node.child_count() == 0 || matches!(node.kind(), "string_literal" | "raw_string_literal") {
+        f(node);
+        return;
+    }
+    let mut c = node.walk();
+    for child in node.children(&mut c) {
+        visit_leaves(child, f);
     }
 }
 

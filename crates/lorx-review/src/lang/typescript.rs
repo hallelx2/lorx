@@ -319,7 +319,7 @@ impl Walk<'_> {
             .push(fact(FactKind::Symbol, key, signature, line(at)));
         self.owners.insert(func.id(), key.to_string());
         if let Some(body) = func.child_by_field_name("body") {
-            let mut stats = BodyStats::default();
+            let mut stats = BodyStats::new(key);
             self.scan(body, &mut stats);
             stats.facts(key, line(at), &mut self.facts);
         }
@@ -383,8 +383,52 @@ impl Walk<'_> {
 
     fn scan(&self, node: Node, stats: &mut BodyStats) {
         match node.kind() {
-            "if_statement" | "for_statement" | "for_in_statement" | "while_statement"
-            | "do_statement" | "switch_case" | "catch_clause" | "ternary_expression" => {
+            "for_in_statement" => {
+                // `for (const x of xs)`: `xs` once, the body per item.
+                stats.decisions += 1;
+                let right = node.child_by_field_name("right");
+                if let Some(r) = right {
+                    self.scan(r, stats);
+                }
+                let over = right
+                    .map(|r| canonical(r, self.source, &|_| false, false))
+                    .unwrap_or_default();
+                stats.enter_loop(&over, line(node));
+                if let Some(b) = node.child_by_field_name("body") {
+                    self.scan(b, stats);
+                }
+                stats.leave_loop();
+                return;
+            }
+            "for_statement" | "while_statement" | "do_statement" => {
+                stats.decisions += 1;
+                // `for (let i = 0; i < ids.length; i++)` goes over `ids`; `while` pages; and
+                // `for (; j < lines.length; j++)`, with no start of its own, continues a cursor
+                // shared with an outer loop (a scan, not a loop over the items again).
+                let fresh = node
+                    .child_by_field_name("initializer")
+                    .is_some_and(|i| !matches!(text(i, self.source).trim(), "" | ";"));
+                let over = (node.kind() == "for_statement" && fresh)
+                    .then(|| node.child_by_field_name("condition"))
+                    .flatten()
+                    .and_then(|c| {
+                        let t = text(c, self.source);
+                        let before = t
+                            .split(".length")
+                            .next()
+                            .filter(|_| t.contains(".length"))?;
+                        Some(before.rsplit(['<', ' ', '=']).next()?.trim().to_string())
+                    })
+                    .unwrap_or_default();
+                stats.enter_loop(&over, line(node));
+                let mut c = node.walk();
+                for child in node.children(&mut c) {
+                    self.scan(child, stats);
+                }
+                stats.leave_loop();
+                return;
+            }
+            "if_statement" | "switch_case" | "catch_clause" | "ternary_expression" => {
                 stats.decisions += 1;
             }
             "binary_expression" => {
@@ -394,20 +438,230 @@ impl Walk<'_> {
                 ) {
                     stats.decisions += 1;
                 }
+                // `"SELECT ... " + id`: SQL built by concatenation.
+                if field_text(node, "operator", self.source) == Some("+")
+                    && node.parent().map(|p| p.kind()) != Some("binary_expression")
+                {
+                    let t = text(node, self.source);
+                    let has_sql_literal = {
+                        let mut found = false;
+                        visit(node, &mut |n| {
+                            if n.kind() == "string"
+                                && looks_like_sql(
+                                    text(n, self.source).trim_matches(|c| c == '"' || c == '\''),
+                                )
+                            {
+                                found = true;
+                            }
+                        });
+                        found
+                    };
+                    let has_value = {
+                        let mut found = false;
+                        visit(node, &mut |n| {
+                            if matches!(
+                                n.kind(),
+                                "identifier" | "member_expression" | "call_expression"
+                            ) {
+                                found = true;
+                            }
+                        });
+                        found
+                    };
+                    if has_sql_literal && has_value {
+                        stats.dynamic(FactKind::DynamicSql, t, line(node));
+                    }
+                }
+            }
+            "template_string" => self.template_flow(node, stats),
+            "variable_declarator" => self.hardcoded(node, stats),
+            "throw_statement" => {
+                // `throw new Error(`... ${token}`)`: the message reaches whoever catches it,
+                // often a log or a response.
+                self.sensitive_args(node, "error", "throw", stats);
             }
             "call_expression" => {
                 if let Some(f) = node.child_by_field_name("function")
                     && let Some(callee) = self.callee(f)
                 {
-                    *stats.calls.entry(callee).or_default() += 1;
+                    let full = canonical(f, self.source, &|_| false, false);
+                    stats.loop_call(&callee, &full, line(node));
+                    *stats.calls.entry(callee.clone()).or_default() += 1;
+                    if let Some(sink) = sink_of(&full)
+                        && let Some(args) = node.child_by_field_name("arguments")
+                    {
+                        self.sensitive_args(args, sink, &full, stats);
+                    }
+                    if is_shell_call(&full)
+                        && let Some(args) = node.child_by_field_name("arguments")
+                        && let Some(first) = args.named_child(0)
+                        && (first.kind() == "binary_expression"
+                            || (first.kind() == "template_string" && has_substitution(first)))
+                    {
+                        stats.dynamic(
+                            FactKind::DynamicShell,
+                            text(first, self.source),
+                            line(first),
+                        );
+                    }
+                    // `xs.forEach(x => ...)`, `xs.map(async x => ...)`: the callback runs per item.
+                    let leaf = crate::lang::flow::call_leaf(&callee);
+                    if matches!(
+                        leaf.as_str(),
+                        "foreach" | "map" | "flatmap" | "filter" | "reduce"
+                    ) {
+                        self.scan(f, stats);
+                        let receiver = f
+                            .child_by_field_name("object")
+                            .map(|o| canonical(o, self.source, &|_| false, false))
+                            .unwrap_or_default();
+                        stats.enter_loop(&receiver, line(node));
+                        if let Some(args) = node.child_by_field_name("arguments") {
+                            self.scan(args, stats);
+                        }
+                        stats.leave_loop();
+                        return;
+                    }
                 }
             }
             "class_declaration" | "function_declaration" => return,
+            "arrow_function" | "function_expression" | "function" => {
+                // A function defined inside a loop runs later (a click handler, a callback
+                // passed on): it starts outside every loop, unless it is the loop's own
+                // callback (`xs.forEach(x => ...)`).
+                let loop_callback = node
+                    .parent()
+                    .filter(|p| p.kind() == "arguments")
+                    .and_then(|a| a.parent())
+                    .filter(|c| c.kind() == "call_expression")
+                    .and_then(|c| c.child_by_field_name("function"))
+                    .and_then(|f| self.callee(f))
+                    .is_some_and(|callee| {
+                        let leaf = crate::lang::flow::call_leaf(&callee);
+                        matches!(
+                            leaf.as_str(),
+                            "foreach" | "map" | "flatmap" | "filter" | "reduce"
+                        )
+                    });
+                if !loop_callback && !stats.loops.is_empty() {
+                    let outer = std::mem::take(&mut stats.loops);
+                    let mut c = node.walk();
+                    for child in node.children(&mut c) {
+                        self.scan(child, stats);
+                    }
+                    stats.loops = outer;
+                    return;
+                }
+            }
             _ => {}
         }
         let mut c = node.walk();
         for child in node.children(&mut c) {
             self.scan(child, stats);
+        }
+    }
+
+    /// Sensitive names among a call's arguments or a statement's expressions: identifiers,
+    /// member properties (`user.password`), object keys (`{ token }`, `{ token: t }`), and
+    /// template substitutions.
+    fn sensitive_args(&self, node: Node, sink: &str, via: &str, stats: &mut BodyStats) {
+        use crate::lang::flow::sensitivity;
+        let mut seen = std::collections::BTreeSet::new();
+        let mut found: Vec<(String, u32)> = Vec::new();
+        visit(node, &mut |n| {
+            let name = match n.kind() {
+                "shorthand_property_identifier" => Some(text(n, self.source)),
+                "property_identifier" => {
+                    let parent = n.parent();
+                    // `{ password: "Use at least 8 characters" }`: a key whose value is a
+                    // literal sends the literal, not the secret.
+                    let literal_value = parent.filter(|p| p.kind() == "pair").is_some_and(|p| {
+                        p.child_by_field_name("value").is_some_and(|v| {
+                            matches!(v.kind(), "string" | "number" | "true" | "false" | "null")
+                                || (v.kind() == "template_string" && !has_substitution(v))
+                        })
+                    });
+                    (!literal_value).then(|| text(n, self.source))
+                }
+                "identifier" => {
+                    let parent = n.parent();
+                    let kind = parent.map(|p| p.kind());
+                    // Not a parameter of a callback.
+                    let parameter = matches!(
+                        kind,
+                        Some("required_parameter" | "optional_parameter" | "arrow_function")
+                    );
+                    // `token.id` sends the id, judged on its own; `token.trim()` sends the
+                    // token, unless the method only measures it (`token.length`).
+                    let object_of_member = parent.is_some_and(|p| {
+                        p.kind() == "member_expression"
+                            && p.child_by_field_name("object") == Some(n)
+                            && {
+                                let prop = p
+                                    .child_by_field_name("property")
+                                    .map(|x| text(x, self.source))
+                                    .unwrap_or("");
+                                let called = p.parent().is_some_and(|c| {
+                                    c.kind() == "call_expression"
+                                        && c.child_by_field_name("function") == Some(p)
+                                });
+                                !called || crate::lang::flow::MEASURES.contains(&prop)
+                            }
+                    });
+                    (!parameter && !object_of_member).then(|| text(n, self.source))
+                }
+                _ => None,
+            };
+            if let Some(name) = name {
+                found.push((name.to_string(), line(n)));
+            }
+        });
+        for (name, at) in found {
+            if let Some(s) = sensitivity(&name)
+                && seen.insert(name.clone())
+            {
+                stats.sink(sink, via, &name, s, at, self.source);
+            }
+        }
+    }
+
+    /// A template literal that builds SQL from values, unless a tag (`sql\`...\``) turns the
+    /// values into bound parameters.
+    fn template_flow(&self, node: Node, stats: &mut BodyStats) {
+        if !has_substitution(node) {
+            return;
+        }
+        let tagged = node.parent().is_some_and(|p| {
+            p.kind() == "call_expression" && p.child_by_field_name("arguments") == Some(node)
+        });
+        if tagged {
+            return;
+        }
+        let t = text(node, self.source);
+        if looks_like_sql(t.trim_matches('`')) {
+            stats.dynamic(FactKind::DynamicSql, t, line(node));
+        }
+    }
+
+    /// `const apiKey = "..."`: a real-looking credential assigned in code.
+    fn hardcoded(&self, node: Node, stats: &mut BodyStats) {
+        use crate::lang::flow::{Sensitivity, looks_like_real_value, secret_kind, sensitivity};
+        let (Some(name), Some(value)) = (
+            node.child_by_field_name("name"),
+            node.child_by_field_name("value"),
+        ) else {
+            return;
+        };
+        if value.kind() != "string" {
+            return;
+        }
+        let name = text(name, self.source);
+        let literal = text(value, self.source).trim_matches(|c| c == '"' || c == '\'');
+        if secret_kind(literal).is_none()
+            && sensitivity(name) == Some(Sensitivity::Secret)
+            && looks_like_real_value(literal)
+        {
+            stats.secret(&format!("hardcoded {name}"), literal, line(value));
         }
     }
 
@@ -427,18 +681,86 @@ impl Walk<'_> {
 
     fn queries(&mut self, root: Node) {
         let mut found: Vec<(String, String, u32)> = Vec::new();
+        let mut secrets: Vec<Fact> = Vec::new();
         collect_strings(root, self.source, &mut |node, content| {
+            let owner = || owner_of(node, &self.owners).unwrap_or_else(|| "<file>".into());
             if looks_like_sql(content) {
-                let owner = owner_of(node, &self.owners).unwrap_or_else(|| "<file>".into());
-                found.push((owner, content.to_string(), line(node)));
+                found.push((owner(), content.to_string(), line(node)));
+            }
+            if let Some(kind) = crate::lang::flow::secret_kind(content) {
+                secrets.push(fact(
+                    FactKind::Secret,
+                    format!("{} {kind}", owner()),
+                    crate::lang::flow::fingerprint(content),
+                    line(node),
+                ));
             }
         });
+        self.facts.extend(secrets);
         let mut counts: HashMap<String, usize> = HashMap::new();
         for (owner, sql, at) in found {
             let n = counts.entry(owner.clone()).or_default();
             *n += 1;
             query_facts(&owner, *n, &sql, at, &mut self.facts);
         }
+    }
+}
+
+/// Where a call sends its arguments: `log` (console, a logger), or `response` (an HTTP
+/// response body).
+fn sink_of(callee: &str) -> Option<&'static str> {
+    let (receiver, method) = callee.rsplit_once('.').unwrap_or(("", callee));
+    let receiver = receiver
+        .rsplit('.')
+        .next()
+        .unwrap_or(receiver)
+        .to_ascii_lowercase();
+    let method = method.to_ascii_lowercase();
+    let logs = ["log", "info", "warn", "error", "debug", "trace", "fatal"];
+    if (receiver == "console"
+        || receiver.contains("logger")
+        || receiver == "log"
+        || receiver == "pino"
+        || receiver == "winston")
+        && logs.contains(&method.as_str())
+    {
+        return Some("log");
+    }
+    let responses = ["json", "send", "end", "write"];
+    if responses.contains(&method.as_str())
+        && (matches!(
+            receiver.as_str(),
+            "res" | "response" | "reply" | "c" | "ctx" | "nextresponse"
+        ) || callee.starts_with("NextResponse.")
+            || callee.starts_with("Response."))
+    {
+        return Some("response");
+    }
+    None
+}
+
+/// Calls that hand a string to a shell.
+fn is_shell_call(callee: &str) -> bool {
+    let leaf = callee.rsplit('.').next().unwrap_or(callee);
+    matches!(
+        leaf,
+        "exec" | "execSync" | "execa" | "execaCommand" | "spawnSync" | "spawn"
+    ) && !callee.contains("regex")
+        && !callee.to_ascii_lowercase().contains("re.")
+}
+
+fn has_substitution(template: Node) -> bool {
+    let mut c = template.walk();
+    template
+        .children(&mut c)
+        .any(|n| n.kind() == "template_substitution")
+}
+
+fn visit<'t>(node: Node<'t>, f: &mut dyn FnMut(Node<'t>)) {
+    f(node);
+    let mut c = node.walk();
+    for child in node.children(&mut c) {
+        visit(child, f);
     }
 }
 

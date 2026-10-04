@@ -5,7 +5,7 @@ use sha1::{Digest, Sha1};
 
 /// Bumped whenever an extractor changes what it produces, so facts cached under an older
 /// version are recomputed instead of compared against new ones.
-pub const FACTS_VERSION: u32 = 4;
+pub const FACTS_VERSION: u32 = 7;
 
 /// Files above this size are not parsed (generated code, bundles, lockfiles): their facts would
 /// cost more than they tell, and one of them could stall a review.
@@ -45,6 +45,22 @@ pub enum FactKind {
     ApiField,
     /// A file-level directive such as `"use client"`.
     Directive,
+    /// `owner -> via name`: a sensitive value (by its name) reaching a log, an error message
+    /// or a response. The value is JSON: where it goes, how sensitive it is, and the line's
+    /// text (so a fix can redact it).
+    Sink,
+    /// `owner kind`: a literal that is a real credential. The value is a fingerprint, never
+    /// the secret.
+    Secret,
+    /// A SQL statement built by formatting values into it instead of binding them.
+    DynamicSql,
+    /// A shell command line built by formatting values into it.
+    DynamicShell,
+    /// `owner -> callee`: a database or network round trip, or an allocation, made inside a
+    /// loop. The value is `round_trip <n>` or `alloc <n>`: which, and how many such calls.
+    LoopCall,
+    /// `owner expr`: a loop over `expr` inside another loop over the same `expr`.
+    NestedLoop,
 }
 
 /// One thing known about a file.

@@ -2,6 +2,7 @@
 //! reports findings with the facts as evidence.
 
 pub mod breaking;
+pub mod flow;
 
 /// Splits a parenthesised, bracketed or braced list at its top-level commas:
 /// `(a: Vec<(u8, u8)>, b?: X)` gives `["a: Vec<(u8, u8)>", "b?: X"]`. `open` is the index of
