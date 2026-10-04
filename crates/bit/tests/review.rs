@@ -130,7 +130,35 @@ fn reviews_the_working_tree_against_head() {
     assert_eq!(v["files"], 2);
     assert!(changed(&v).contains(&("public_api".into(), "core::plan".into())));
     assert_eq!(added(&v, "public_api"), ["core::new::fresh"]);
-    assert_eq!(v["findings"], Value::Array(vec![]));
+    // The new parameter breaks callers; the new function breaks nothing.
+    let findings = v["findings"].as_array().unwrap();
+    assert_eq!(findings.len(), 1, "{findings:?}");
+    assert_eq!(findings[0]["rule"], "builtin:breaking/public-api");
+    assert_eq!(findings[0]["severity"], "high");
+    assert_eq!(findings[0]["at"]["path"], "crates/core/src/lib.rs");
+    assert_eq!(findings[0]["evidence"][0]["type"], "fact_change");
+}
+
+#[test]
+fn a_package_marked_unpublished_makes_api_changes_info() {
+    let r = Repo::new();
+    r.write(
+        "crates/core/Cargo.toml",
+        "[package]\nname = \"core\"\npublish = false\n",
+    );
+    r.write(
+        "crates/core/src/lib.rs",
+        "pub fn plan(w: u32, strict: bool) -> u32 { w }\n\npub fn keep() {}\n\nfn helper() {}\n",
+    );
+    let v = r.json(&[]);
+    let f = &v["findings"][0];
+    assert_eq!(f["severity"], "info", "{f}");
+    assert!(
+        f["message"].as_str().unwrap().contains("core is internal"),
+        "{f}"
+    );
+    // So a gate at low passes.
+    assert_eq!(r.bit(&["review", "--fail-on", "low"]).0, 0);
 }
 
 #[test]
@@ -233,7 +261,17 @@ fn human_output_shows_what_other_code_can_see() {
     let (code, out, err) = r.bit(&["review"]);
     assert_eq!(code, 0, "{err}");
     assert!(out.contains("Reviewed working tree against"), "{out}");
-    assert!(out.contains("No findings."), "{out}");
+    assert!(out.contains("1 finding\n"), "{out}");
+    assert!(
+        out.contains("HIGH breaking crates/core/src/lib.rs:1 [builtin:breaking/public-api]"),
+        "{out}"
+    );
+    assert!(
+        out.contains(
+            "`core::plan` now takes `strict: bool`: every caller outside this crate must change"
+        ),
+        "{out}"
+    );
     assert!(out.contains("~ public api core::plan"), "{out}");
     assert!(out.contains("- pub fn plan(w: u32) -> u32"), "{out}");
     assert!(
@@ -244,6 +282,9 @@ fn human_output_shows_what_other_code_can_see() {
     assert!(out.contains("internal change"), "{out}");
     let (_, all, _) = r.bit(&["review", "--all"]);
     assert!(all.contains("complexity core::plan"), "{all}");
+    // A high finding fails a gate at high, not at critical.
+    assert_eq!(r.bit(&["review", "--fail-on", "high"]).0, 1);
+    assert_eq!(r.bit(&["review", "--fail-on", "critical"]).0, 0);
 }
 
 #[test]
@@ -255,7 +296,7 @@ fn bad_arguments_say_so() {
     let (code, _, err) = r.bit(&["review", "--commit", "nope"]);
     assert_ne!(code, 0);
     assert!(err.contains("no commit nope"), "{err}");
-    // No findings exist yet to fail on.
+    // Nothing changed, so nothing to fail on.
     let (code, _, _) = r.bit(&["review", "--fail-on", "info"]);
     assert_eq!(code, 0);
 }

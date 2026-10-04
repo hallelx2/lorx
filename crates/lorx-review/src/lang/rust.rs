@@ -124,23 +124,40 @@ impl Walk<'_> {
                 "struct_item" | "union_item" => {
                     let Some(n) = name else { continue };
                     let k = key(&n);
-                    self.symbol(item, &k, canonical(item, self.source, &|_| false, false));
+                    let attrs = attributes(item, self.source);
+                    let whole = canonical(item, self.source, &|_| false, false);
+                    self.symbol(item, &k, format!("{attrs}{whole}"));
                     if exported {
                         let src = self.source;
-                        // Callers see the public fields only.
-                        let shape = canonical(
-                            item,
-                            src,
-                            &|f| f.kind() == "field_declaration" && !is_pub(f, src),
-                            false,
-                        );
-                        self.public(item, &k, shape);
+                        // Callers see the public fields only, and whether there are others:
+                        // that decides whether they can build it with a struct literal, so it
+                        // is written `..`, as in a pattern.
+                        let private = |f: Node| f.kind() == "field_declaration" && !is_pub(f, src);
+                        let mut shape = canonical(item, src, &private, false);
+                        let mut c = item.walk();
+                        let hidden = item
+                            .child_by_field_name("body")
+                            .is_some_and(|b| b.named_children(&mut c).any(private));
+                        if hidden {
+                            if let Some(s) = shape.strip_suffix("{}") {
+                                shape = format!("{s}{{ .. }}");
+                            } else if let Some(s) = shape.strip_suffix(" }") {
+                                shape = format!("{s}, .. }}");
+                            }
+                        }
+                        self.public(item, &k, format!("{attrs}{shape}"));
                     }
                 }
                 "enum_item" | "type_item" | "const_item" | "static_item" | "macro_definition" => {
                     let Some(n) = name else { continue };
                     let k = key(&n);
-                    let value = canonical(item, self.source, &|_| false, false);
+                    let attrs = if item.kind() == "enum_item" {
+                        attributes(item, self.source)
+                    } else {
+                        String::new()
+                    };
+                    let value =
+                        format!("{attrs}{}", canonical(item, self.source, &|_| false, false));
                     if matches!(item.kind(), "const_item" | "static_item") {
                         self.owners.insert(item.id(), k.clone());
                     }
@@ -390,6 +407,35 @@ fn collect_strings(node: Node, source: &str, f: &mut dyn FnMut(Node, &str)) {
     }
 }
 
+/// The attributes on a type that change what other code or the wire sees: derives (Serialize
+/// makes it a wire format), `serde`, `non_exhaustive`, `repr` and `cfg`; each followed by a
+/// space, so they prefix the type's text.
+fn attributes(item: Node, source: &str) -> String {
+    let mut found = Vec::new();
+    let mut n = item.prev_named_sibling();
+    while let Some(a) = n {
+        if crate::lang::is_comment(a) {
+            n = a.prev_named_sibling();
+            continue;
+        }
+        if a.kind() != "attribute_item" {
+            break;
+        }
+        let text = canonical(a, source, &|_| false, false);
+        let name = text
+            .trim_start_matches("#[")
+            .split(|c: char| !c.is_alphanumeric() && c != '_')
+            .next()
+            .unwrap_or("");
+        if matches!(name, "derive" | "serde" | "non_exhaustive" | "repr" | "cfg") {
+            found.push(text);
+        }
+        n = a.prev_named_sibling();
+    }
+    found.reverse();
+    found.iter().map(|a| format!("{a} ")).collect()
+}
+
 /// `Foo` from `Foo<T>`, `crate::a::Foo` or `&'a Foo`.
 fn base_name(ty: &str) -> &str {
     let ty = ty.split('<').next().unwrap_or(ty);
@@ -479,7 +525,8 @@ mod tests {
         assert_eq!(
             public,
             [
-                ("crate::S", "pub struct S { pub a: u32 }"),
+                // `..`: it has private fields, so it can't be built outside the crate.
+                ("crate::S", "pub struct S { pub a: u32, .. }"),
                 ("crate::S::new", "pub fn new() -> S"),
                 ("crate::a::x", "pub fn x()"),
             ]

@@ -4,11 +4,54 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{FACTS_VERSION, FactDiff, Finding};
+use crate::{FACTS_VERSION, FactDiff, FileFacts, Finding};
+
+/// A package (a Cargo crate, an npm package) the changed files belong to, and whether anything
+/// outside the repository can depend on it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Package {
+    /// The directory holding its manifest, relative to the repository root (`""` for the root).
+    pub root: String,
+    pub name: String,
+    /// Marked as never published (`publish = false`, `"private": true`): only code in this
+    /// repository uses it, and the compiler or type checker already finds every use.
+    pub internal: bool,
+}
+
+/// What a caller knows about the repository beyond the diff. Empty is fine: detectors then
+/// assume the most cautious case.
+#[derive(Default, Clone, Copy)]
+pub struct Repo<'a> {
+    /// The new version of every changed file.
+    pub heads: &'a [FileFacts],
+    pub packages: &'a [Package],
+}
 
 /// What a detector can see. Later layers add the code graph and the repository's history here.
 pub struct Context<'a> {
     pub diff: &'a FactDiff,
+    pub repo: Repo<'a>,
+}
+
+impl Context<'_> {
+    /// The package a path belongs to: the one with the longest root containing it.
+    pub fn package_of(&self, path: &str) -> Option<&Package> {
+        self.repo
+            .packages
+            .iter()
+            .filter(|p| {
+                p.root.is_empty()
+                    || path
+                        .strip_prefix(p.root.as_str())
+                        .is_some_and(|rest| rest.starts_with('/'))
+            })
+            .max_by_key(|p| p.root.len())
+    }
+
+    /// The new version of a changed file.
+    pub fn head(&self, path: &str) -> Option<&FileFacts> {
+        self.repo.heads.iter().find(|f| f.path == path)
+    }
 }
 
 pub trait Detector: Sync {
@@ -19,7 +62,13 @@ pub trait Detector: Sync {
 
 /// The built-in detectors, run on every review.
 pub fn detectors() -> &'static [&'static dyn Detector] {
-    &[]
+    use crate::detect::breaking;
+    &[
+        &breaking::PublicApi,
+        &breaking::Routes,
+        &breaking::ApiFields,
+        &breaking::Migrations,
+    ]
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -34,11 +83,16 @@ pub struct Review {
 
 /// Reviews a fact diff with the built-in detectors.
 pub fn review(diff: FactDiff) -> Review {
-    review_with(diff, detectors())
+    review_in(diff, Repo::default(), detectors())
 }
 
 pub fn review_with(diff: FactDiff, detectors: &[&dyn Detector]) -> Review {
-    let cx = Context { diff: &diff };
+    review_in(diff, Repo::default(), detectors)
+}
+
+/// Reviews a fact diff knowing more about the repository (`bit review`, the server).
+pub fn review_in(diff: FactDiff, repo: Repo, detectors: &[&dyn Detector]) -> Review {
+    let cx = Context { diff: &diff, repo };
     let mut findings: Vec<Finding> = detectors.iter().flat_map(|d| d.detect(&cx)).collect();
     // One finding per id, the most severe kept.
     findings.sort_by(|a, b| a.id.cmp(&b.id).then_with(|| b.severity.cmp(&a.severity)));
@@ -115,8 +169,19 @@ mod tests {
 
     #[test]
     fn no_detectors_no_findings() {
-        let r = review(diff());
+        let r = review_with(diff(), &[]);
         assert!(r.findings.is_empty());
         assert_eq!(r.diff.files.len(), 1);
+    }
+
+    #[test]
+    fn the_built_in_detectors_run_by_default() {
+        let r = review(diff());
+        assert_eq!(r.findings.len(), 2, "{:?}", r.findings);
+        assert!(
+            r.detectors
+                .iter()
+                .any(|d| d == "builtin:breaking/public-api")
+        );
     }
 }
