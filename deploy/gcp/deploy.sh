@@ -3,7 +3,8 @@
 #
 #   deploy/gcp/deploy.sh --setup          # first time: prepare the host (host-setup.sh)
 #   deploy/gcp/deploy.sh --migrate-data   # once: copy the laptop's data (stop it there first)
-#   deploy/gcp/deploy.sh                  # build, then install the binary, config and units
+#   deploy/gcp/deploy.sh                  # build, then install the binary, config and units, and
+#                                         # the runner machines' startup script
 #   deploy/gcp/deploy.sh --release-22     # once the rest works: git over SSH takes port 22
 #
 # The binary is built in a Debian 13 container (the laptop's glibc is newer than the VM's).
@@ -152,6 +153,18 @@ put "$CONF/relay.env" /etc/caddy/lorx.env 0600
 put "$HERE/Caddyfile" /etc/caddy/Caddyfile.new 0644
 vm "sudo caddy validate --config /etc/caddy/Caddyfile.new --adapter caddyfile --envfile /etc/caddy/lorx.env >/dev/null 2>&1 \
   || { echo 'the new Caddyfile does not validate; the running one stays' >&2; exit 1; }"
+# Each runner pool machine boots with the startup script in its metadata, which create.sh set
+# once: bring it up to date, or a machine keeps booting with whatever it was made with. Before the
+# restart, since the new server may start a machine as soon as it is up. add-metadata keeps every
+# other key, the registration token lorx-server may have written included.
+python3 "$HERE/server-config.py" --runner-machines | while read -r project zone machine; do
+  for attempt in 1 2 3 4; do
+    gcloud compute instances add-metadata "$machine" --project "$project" --zone "$zone" \
+      --metadata-from-file startup-script="$HERE/runner/startup.sh" >/dev/null && break
+    [ "$attempt" -lt 4 ] || fail "could not update $machine's startup script"
+    sleep $((attempt * 5))
+  done
+done
 put "$HERE/lorx.service" /etc/systemd/system/lorx.service 0644
 vm "sudo mkdir -p /etc/systemd/system/caddy.service.d"
 put "$HERE/caddy-override.conf" /etc/systemd/system/caddy.service.d/lorx.conf 0644

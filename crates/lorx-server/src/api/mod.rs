@@ -18,7 +18,7 @@ mod keys;
 pub mod me;
 mod pushes;
 pub(crate) mod repos;
-mod runners;
+pub(crate) mod runners;
 mod runs;
 mod step_up;
 mod tokens;

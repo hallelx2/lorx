@@ -48,6 +48,8 @@ Between steps 3 and 4, web requests count as coming from Vercel's address, so th
 
 **Admin access.** Only through Google's IAP (`gcloud compute ssh lorx-1 --tunnel-through-iap --ssh-flag="-p 2222"`). The admin sshd listens on 2222, which the firewall opens to IAP's range alone. Port 22 belongs to git over SSH.
 
+**Runners.** CI runs on `lorx-runner-1`, an `e2-standard-2` with no service account that stays stopped until work arrives. When a job of hallelx2's has waited 20 seconds, lorx serve starts it. A machine with no runner behind it first gets a one-time registration token in its metadata, and `startup.sh` registers it with that token on boot (HAL-1714), so nobody registers it by hand. The machine powers off after 15 idle minutes. `deploy/gcp/runner/setup-project.sh` grants lorx serve the role for this (look up, start, stop and set metadata, on `lorx-runner-*` only), and `deploy/gcp/runner/create.sh <name>` makes another machine: add it to `RUNNER_POOLS` in `server-config.py`, then deploy.
+
 **Mail.** Lorx sends as `Lorx <hello@lorx.space>` through Spacemail (`mail.spacemail.com:465`, implicit TLS). lorx.space has SPF, DKIM (Spacemail's) and DMARC (`p=none`, reports to `hello@lorx.space`); tighten DMARC to `quarantine` once reports look clean. Measured 2026-09-25: a sign-up code reached the inbox, not spam.
 
 **Deploying.** From a checkout, with gcloud signed in:
@@ -55,6 +57,7 @@ Between steps 3 and 4, web requests count as coming from Vercel's address, so th
 2. `deploy/gcp/deploy.sh --setup` prepares the host, once.
 3. `deploy/gcp/deploy.sh --migrate-data` copies the laptop's data, once.
 4. `deploy/gcp/deploy.sh` builds the binary in a Debian 13 container, then installs it with the config and units. Run this for every release.
+   It also sets each runner pool machine's startup script (`deploy/gcp/runner/startup.sh`) to this checkout's, since a machine otherwise keeps the one it was created with.
 5. `deploy/gcp/deploy.sh --release-22`, once, moves the admin sshd off port 22.
 
 Secrets come from `~/.config/lorx` (`mail.env`, `relay.env`) and go straight onto the VM over SSH, never as an argument or a log line.

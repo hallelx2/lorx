@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # One-time, idempotent project setup for Lorx cloud runners (HAL-1707):
-# - a custom role that can only look up, start and stop instances, granted to lorx-server's service
-#   account on instances named lorx-runner-* and nothing else;
+# - a custom role that can only look up, start, stop and set the metadata of instances, granted
+#   to lorx-server's service account on instances named lorx-runner-* and nothing else;
 # - firewall rules for machines tagged lorx-runner: no inbound traffic but SSH through IAP
 #   (the default network otherwise lets SSH in from anywhere).
 set -euo pipefail
@@ -13,12 +13,13 @@ ROLE="projects/$PROJECT/roles/lorxRunnerStarter"
 if ! gcloud iam roles describe lorxRunnerStarter --project "$PROJECT" >/dev/null 2>&1; then
   gcloud iam roles create lorxRunnerStarter --project "$PROJECT" \
     --title "Lorx runner starter" \
-    --description "Lets lorx-server look up, start and stop its runner machines (HAL-1707)" \
-    --permissions compute.instances.get,compute.instances.start,compute.instances.stop --stage GA
+    --description "Lets lorx-server look up, start and stop its runner machines, and set their metadata (HAL-1707, HAL-1714)" \
+    --permissions compute.instances.get,compute.instances.start,compute.instances.stop,compute.instances.setMetadata --stage GA
 fi
-# Keep the role's permissions as above when it already exists (older versions lacked stop).
+# Keep the role's permissions as above when it already exists (older versions lacked stop and
+# setMetadata, which lets lorx-server hand a new machine its registration token).
 gcloud iam roles update lorxRunnerStarter --project "$PROJECT" --quiet \
-  --permissions compute.instances.get,compute.instances.start,compute.instances.stop >/dev/null
+  --permissions compute.instances.get,compute.instances.start,compute.instances.stop,compute.instances.setMetadata >/dev/null
 gcloud projects add-iam-policy-binding "$PROJECT" --quiet \
   --member "serviceAccount:$SERVER_SA" --role "$ROLE" \
   --condition "expression=resource.name.startsWith(\"projects/$PROJECT/zones/$ZONE/instances/lorx-runner-\"),title=lorx-runner machines only" \
