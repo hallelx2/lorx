@@ -19,6 +19,13 @@ openapi:
   paths: [crates/lorx-server/**, crates/lorx-db/**, packages/api/**]
   run: cargo nextest run -p lorx-server -E 'binary(openapi)'
 
+# The review engine's core stays pure (no runtime, filesystem or network), so it still builds
+# for Cloudflare Workers. Needs clang with the wasm32 backend.
+review-wasm:
+  paths: [crates/lorx-review/**, Cargo.lock]
+  run: crates/lorx-review/build-wasm.sh
+  timeout: 20m
+
 site:
   paths: [apps/site/**, packages/api/**]
   steps:

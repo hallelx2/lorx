@@ -4,4 +4,15 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
-lorx-core.workspace = true
+hex.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha1.workspace = true
+streaming-iterator = "0.1.9"
+tree-sitter = "0.27.0"
+tree-sitter-rust = "0.24.2"
+tree-sitter-sequel = "0.3.11"
+tree-sitter-typescript = "0.23.2"
+
+[lints]
+workspace = true
