@@ -11,10 +11,14 @@
 
 pub mod diff;
 pub mod fact;
+pub mod finding;
 pub mod lang;
+pub mod review;
 
 pub use diff::{Changed, FactDiff, FileDiff, FileStatus};
 pub use fact::{FACTS_VERSION, Fact, FactKind, FileFacts, MAX_FILE_BYTES, blob_id};
+pub use finding::{Category, Evidence, Finding, Location, Patch, Severity};
+pub use review::{Context, Detector, Review, review, review_with};
 
 /// Everything known about one version of one file.
 pub fn facts(path: &str, bytes: &[u8]) -> FileFacts {

@@ -1,0 +1,261 @@
+//! HAL-1717: `bit review` on real checkouts: the working tree, staged changes and a commit,
+//! untracked and deleted files, the fact cache, JSON output, and exit codes.
+
+#![cfg(unix)]
+
+use std::{path::Path, process::Command};
+
+use serde_json::Value;
+
+struct Repo {
+    dir: tempfile::TempDir,
+    cache: tempfile::TempDir,
+}
+
+impl Repo {
+    fn new() -> Repo {
+        let r = Repo {
+            dir: tempfile::tempdir().unwrap(),
+            cache: tempfile::tempdir().unwrap(),
+        };
+        r.git(&["init", "-qb", "main"]);
+        r.write(
+            "crates/core/src/lib.rs",
+            "pub fn plan(w: u32) -> u32 { w }\n\npub fn keep() {}\n\nfn helper() {}\n",
+        );
+        r.write(
+            "web/api.ts",
+            "export function fetchRun(id: string): Promise<Run> { return get(`/runs/${id}`); }\n",
+        );
+        r.write("README.md", "# hi\n");
+        r.git(&["add", "-A"]);
+        r.git(&["commit", "-qm", "start"]);
+        r
+    }
+
+    fn path(&self) -> &Path {
+        self.dir.path()
+    }
+
+    fn write(&self, file: &str, text: &str) {
+        let p = self.path().join(file);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, text).unwrap();
+    }
+
+    fn git(&self, args: &[&str]) {
+        let out = Command::new("git")
+            .args(args)
+            .current_dir(self.path())
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_AUTHOR_NAME", "t")
+            .env("GIT_AUTHOR_EMAIL", "t@t")
+            .env("GIT_COMMITTER_NAME", "t")
+            .env("GIT_COMMITTER_EMAIL", "t@t")
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    fn bit(&self, args: &[&str]) -> (i32, String, String) {
+        let out = Command::new(env!("CARGO_BIN_EXE_bit"))
+            .args(args)
+            .current_dir(self.path())
+            .env("XDG_CACHE_HOME", self.cache.path())
+            .env("HOME", self.cache.path())
+            .env("BIT_NO_UPDATE_CHECK", "1")
+            .env("NO_COLOR", "1")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .output()
+            .unwrap();
+        (
+            out.status.code().unwrap_or(-1),
+            String::from_utf8_lossy(&out.stdout).into_owned(),
+            String::from_utf8_lossy(&out.stderr).into_owned(),
+        )
+    }
+
+    fn json(&self, args: &[&str]) -> Value {
+        let mut all = vec!["review", "--json"];
+        all.extend_from_slice(args);
+        let (code, out, err) = self.bit(&all);
+        assert_eq!(code, 0, "{out}\n{err}");
+        serde_json::from_str(&out).unwrap_or_else(|e| panic!("{e}: {out}\n{err}"))
+    }
+}
+
+/// (kind, key) of every changed fact in a review.
+fn changed(r: &Value) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    for f in r["diff"]["files"].as_array().unwrap() {
+        for c in f["changed"].as_array().unwrap() {
+            out.push((
+                c["kind"].as_str().unwrap().to_owned(),
+                c["key"].as_str().unwrap().to_owned(),
+            ));
+        }
+    }
+    out
+}
+
+fn added(r: &Value, kind: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for f in r["diff"]["files"].as_array().unwrap() {
+        for a in f["added"].as_array().unwrap() {
+            if a["kind"] == kind {
+                out.push(a["key"].as_str().unwrap().to_owned());
+            }
+        }
+    }
+    out
+}
+
+#[test]
+fn reviews_the_working_tree_against_head() {
+    let r = Repo::new();
+    r.write(
+        "crates/core/src/lib.rs",
+        "pub fn plan(w: u32, strict: bool) -> u32 { w }\n\npub fn keep() {}\n\nfn helper() {}\n",
+    );
+    r.write("crates/core/src/new.rs", "pub fn fresh() {}\n");
+    r.write("README.md", "# changed, but no pack reads it\n");
+    let v = r.json(&[]);
+    assert_eq!(v["head"], "working tree");
+    // The README is not read; the untracked new.rs is.
+    assert_eq!(v["files"], 2);
+    assert!(changed(&v).contains(&("public_api".into(), "core::plan".into())));
+    assert_eq!(added(&v, "public_api"), ["core::new::fresh"]);
+    assert_eq!(v["findings"], Value::Array(vec![]));
+}
+
+#[test]
+fn staged_only_and_a_commit() {
+    let r = Repo::new();
+    r.write(
+        "web/api.ts",
+        "export function fetchRun(id: string, full: boolean): Promise<Run> { return get(`/runs/${id}`); }\n",
+    );
+    r.git(&["add", "web/api.ts"]);
+    // Unstaged on top: --staged must not see it.
+    r.write(
+        "crates/core/src/lib.rs",
+        "pub fn plan() -> u32 { 1 }\n\npub fn keep() {}\n\nfn helper() {}\n",
+    );
+    let staged = r.json(&["--staged"]);
+    // Fact kinds in their order: the signature, then its public face.
+    assert_eq!(
+        changed(&staged),
+        [
+            ("symbol".into(), "fetchRun".into()),
+            ("public_api".into(), "fetchRun".into())
+        ]
+    );
+
+    r.git(&["commit", "-qm", "full runs"]);
+    let commit = r.json(&["--commit", "HEAD"]);
+    assert_eq!(commit["files"], 1);
+    assert!(changed(&commit).contains(&("public_api".into(), "fetchRun".into())));
+}
+
+#[test]
+fn deleted_files_and_the_first_commit() {
+    let r = Repo::new();
+    std::fs::remove_file(r.path().join("web/api.ts")).unwrap();
+    let v = r.json(&[]);
+    let file = &v["diff"]["files"][0];
+    assert_eq!(file["status"], "deleted");
+    assert!(
+        file["removed"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|f| f["kind"] == "public_api" && f["key"] == "fetchRun")
+    );
+
+    // The root commit has no parent: everything in it is new.
+    let first = r.json(&["--commit", "HEAD"]);
+    assert_eq!(first["base"], Value::Null);
+    assert_eq!(first["files"], 2);
+    let (_, out, _) = r.bit(&["review", "--commit", "HEAD"]);
+    assert!(out.contains("against nothing (root commit)"), "{out}");
+}
+
+#[test]
+fn an_unreadable_file_is_an_error_not_a_deletion() {
+    use std::os::unix::fs::PermissionsExt;
+    let r = Repo::new();
+    let file = r.path().join("web/api.ts");
+    // Changed and then made unreadable, so git has to list it.
+    r.write("web/api.ts", "export function fetchRun(): void {}\n");
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o000)).unwrap();
+    // Root reads anything, so the case only exists for other users.
+    if std::fs::read(&file).is_ok() {
+        return;
+    }
+    r.write("crates/core/src/lib.rs", "pub fn plan() {}\n");
+    let (code, out, err) = r.bit(&["review"]);
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
+    assert!(!out.contains("(deleted)"), "{out}");
+    assert_ne!(code, 0, "{out}");
+    assert!(err.contains("reading web/api.ts"), "{err}");
+}
+
+#[test]
+fn facts_come_from_the_cache_the_second_time() {
+    let r = Repo::new();
+    r.write(
+        "crates/core/src/lib.rs",
+        "pub fn plan(w: u64) -> u64 { w }\n",
+    );
+    let first = r.json(&[]);
+    assert_eq!(first["from_cache"], 0);
+    let second = r.json(&[]);
+    assert_eq!(second["files"], 1);
+    assert_eq!(second["versions"], 2);
+    assert_eq!(second["from_cache"], 2, "both versions of lib.rs");
+    assert_eq!(first["diff"], second["diff"]);
+    let fresh = r.json(&["--no-cache"]);
+    assert_eq!(fresh["from_cache"], 0);
+}
+
+#[test]
+fn human_output_shows_what_other_code_can_see() {
+    let r = Repo::new();
+    r.write(
+        "crates/core/src/lib.rs",
+        "pub fn plan(w: u32, strict: bool) -> u32 { if strict { w } else { 0 } }\n\npub fn keep() {}\n\nfn helper() {}\n",
+    );
+    let (code, out, err) = r.bit(&["review"]);
+    assert_eq!(code, 0, "{err}");
+    assert!(out.contains("Reviewed working tree against"), "{out}");
+    assert!(out.contains("No findings."), "{out}");
+    assert!(out.contains("~ public api core::plan"), "{out}");
+    assert!(out.contains("- pub fn plan(w: u32) -> u32"), "{out}");
+    assert!(
+        out.contains("+ pub fn plan(w: u32, strict: bool) -> u32"),
+        "{out}"
+    );
+    // Complexity changed too, but that is internal: counted, not listed, unless --all.
+    assert!(out.contains("internal change"), "{out}");
+    let (_, all, _) = r.bit(&["review", "--all"]);
+    assert!(all.contains("complexity core::plan"), "{all}");
+}
+
+#[test]
+fn bad_arguments_say_so() {
+    let r = Repo::new();
+    let (code, _, err) = r.bit(&["review", "--fail-on", "severe"]);
+    assert_ne!(code, 0);
+    assert!(err.contains("--fail-on takes"), "{err}");
+    let (code, _, err) = r.bit(&["review", "--commit", "nope"]);
+    assert_ne!(code, 0);
+    assert!(err.contains("no commit nope"), "{err}");
+    // No findings exist yet to fail on.
+    let (code, _, _) = r.bit(&["review", "--fail-on", "info"]);
+    assert_eq!(code, 0);
+}
