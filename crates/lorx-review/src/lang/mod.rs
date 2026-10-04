@@ -141,6 +141,11 @@ const CLOSERS: &[&str] = &[")", "]", "}", ">"];
 
 impl Canon {
     fn push(&mut self, tok: &str) {
+        // A comma left by a skipped item (a private field between public ones, or the first
+        // one) has nothing to separate.
+        if tok == "," && matches!(self.prev.as_str(), "," | "{" | "(" | "[" | "") {
+            return;
+        }
         if CLOSERS.contains(&tok) && self.prev == "," {
             // A trailing comma is formatting, not meaning.
             self.text.pop();

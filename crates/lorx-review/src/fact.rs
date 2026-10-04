@@ -5,7 +5,7 @@ use sha1::{Digest, Sha1};
 
 /// Bumped whenever an extractor changes what it produces, so facts cached under an older
 /// version are recomputed instead of compared against new ones.
-pub const FACTS_VERSION: u32 = 3;
+pub const FACTS_VERSION: u32 = 4;
 
 /// Files above this size are not parsed (generated code, bundles, lockfiles): their facts would
 /// cost more than they tell, and one of them could stall a review.

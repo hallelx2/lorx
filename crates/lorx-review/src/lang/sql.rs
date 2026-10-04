@@ -89,10 +89,12 @@ impl LanguagePack for Sql {
                             Some(col) => format!("{table}.{}", unquote(col)),
                             None => table.clone(),
                         };
+                        // The operation's own text: one ALTER can add a column with a
+                        // default and another without, and each is judged alone.
                         facts.push(fact(
                             FactKind::Migration,
                             format!("{} {target}", op.kind()),
-                            whole.clone(),
+                            canonical(op, source, &|_| false, true),
                             line(op),
                         ));
                     }

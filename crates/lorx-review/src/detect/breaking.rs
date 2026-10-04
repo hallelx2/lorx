@@ -205,7 +205,7 @@ fn rust_change(before: &str, after: &str) -> Option<(Severity, String)> {
     };
     let (b, a) = (shape(before), shape(after));
     if b.contains("fn ") && a.contains("fn ") && !b.contains("struct ") && !b.contains("enum ") {
-        return Some((Severity::High, describe_fn(b, a, false)));
+        return rust_fn_change(b, a);
     }
     for kind in ["struct ", "enum ", "union "] {
         if b.starts_with(kind) && a.starts_with(kind) {
@@ -241,6 +241,16 @@ fn rust_change(before: &str, after: &str) -> Option<(Severity, String)> {
                     ),
                 ));
             }
+            // `..` in the shape: the struct has private fields (see the Rust pack).
+            let private = |s: &str| s.contains(", .. }") || s.contains("{ .. }");
+            if kind != "enum " && !private(b) && private(a) && !has_attr(before, "non_exhaustive") {
+                return Some((
+                    Severity::Medium,
+                    format!(
+                        "gained a private field: code outside this crate can no longer build it with a struct literal or match it exhaustively. Give it a constructor, or mark it #[non_exhaustive].{wire_note}"
+                    ),
+                ));
+            }
             if !gained.is_empty() {
                 if has_attr(before, "non_exhaustive") {
                     return wire.then(|| {
@@ -268,7 +278,22 @@ fn rust_change(before: &str, after: &str) -> Option<(Severity, String)> {
                     ),
                 ));
             }
-            // Same members: the attributes changed.
+            // Same members. If the attributes are also the same, the generics or bounds changed.
+            if attrs_of(before) == attrs_of(after) {
+                if private(b) != private(a) {
+                    // Lost its private fields: it can now be built anywhere, which breaks nothing.
+                    return None;
+                }
+                let head = |s: &str| s[..s.find('{').unwrap_or(s.len())].trim().to_string();
+                return Some((
+                    Severity::Medium,
+                    format!(
+                        "changed its generics or bounds from `{}` to `{}`: code naming the type with its parameters may break",
+                        head(b),
+                        head(a)
+                    ),
+                ));
+            }
             return Some((
                 if wire {
                     Severity::Medium
@@ -291,6 +316,75 @@ fn rust_change(before: &str, after: &str) -> Option<(Severity, String)> {
     Some((
         Severity::Medium,
         format!("changed from `{b}` to `{a}`: check what depends on it.{wire_note}"),
+    ))
+}
+
+/// A Rust function's change. Callers pass arguments by position, so a renamed parameter breaks
+/// nothing; a retyped, added or removed one, a new return type, or becoming `async` or `unsafe`
+/// does. Becoming `const` breaks nothing; stopping being `const` breaks const callers.
+fn rust_fn_change(b: &str, a: &str) -> Option<(Severity, String)> {
+    let (Some((old, old_end)), Some((new, new_end))) = (params_of(b), params_of(a)) else {
+        return Some((Severity::High, describe_fn(b, a, false)));
+    };
+    let types = |ps: &[String]| ps.iter().map(|p| Param::parse(p).ty).collect::<Vec<_>>();
+    let ret = |s: &str, end: usize| s[end + 1..].trim().to_string();
+    if types(&old) != types(&new) || ret(b, old_end) != ret(a, new_end) {
+        return Some((Severity::High, describe_fn(b, a, false)));
+    }
+    // Same parameter types and return: what is left is names, qualifiers and generics.
+    let head = |s: &str| s[..s.find('(').unwrap_or(s.len())].trim().to_string();
+    let (hb, ha) = (head(b), head(a));
+    if hb == ha {
+        return None;
+    }
+    let words = |s: &str| -> BTreeSet<String> {
+        s.split(|c: char| !c.is_alphanumeric() && c != '_')
+            .map(str::to_string)
+            .collect()
+    };
+    let (wb, wa) = (words(&hb), words(&ha));
+    let gained: BTreeSet<&String> = wa.difference(&wb).collect();
+    let lost: BTreeSet<&String> = wb.difference(&wa).collect();
+    let has = |set: &BTreeSet<&String>, w: &str| set.iter().any(|x| x.as_str() == w);
+    if has(&gained, "async") {
+        return Some((
+            Severity::High,
+            "is now `async`: every caller must await it".to_string(),
+        ));
+    }
+    if has(&gained, "unsafe") {
+        return Some((
+            Severity::High,
+            "is now `unsafe`: every caller needs an unsafe block".to_string(),
+        ));
+    }
+    if has(&lost, "const") {
+        return Some((
+            Severity::Medium,
+            "is no longer `const`: callers in const contexts break".to_string(),
+        ));
+    }
+    let qualifiers = ["const", "async", "unsafe", "extern"];
+    if gained
+        .iter()
+        .chain(&lost)
+        .all(|w| qualifiers.contains(&w.as_str()) || w.is_empty())
+    {
+        // `const` added, or `async`/`unsafe` removed: no caller breaks.
+        return None;
+    }
+    if hb.contains('<') || ha.contains('<') {
+        return Some((
+            Severity::Medium,
+            format!(
+                "changed its generic parameters from `{hb}` to `{ha}`: callers naming them explicitly may break"
+            ),
+        ));
+    }
+    // Only parameter names changed (they are not in the head, so this is the name itself).
+    Some((
+        Severity::Medium,
+        format!("changed from `{hb}` to `{ha}`: check what depends on it"),
     ))
 }
 
@@ -318,9 +412,18 @@ fn ts_change(before: &str, after: &str) -> Option<(Severity, String)> {
                 format!("changed from `{before}` to `{after}`"),
             ));
         };
-        let compatible_params = new.len() >= old.len()
-            && old.iter().zip(&new).all(|(o, n)| o == n)
-            && new[old.len()..].iter().all(|p| optional_param(p));
+        // What callers pass is positional: names can change. Each old parameter must keep its
+        // type and stay at least as optional; any new one must be optional.
+        let (old_p, new_p): (Vec<Param>, Vec<Param>) = (
+            old.iter().map(|p| Param::parse(p)).collect(),
+            new.iter().map(|p| Param::parse(p)).collect(),
+        );
+        let compatible_params = new_p.len() >= old_p.len()
+            && old_p
+                .iter()
+                .zip(&new_p)
+                .all(|(o, n)| o.ty == n.ty && (n.optional || !o.optional))
+            && new_p[old_p.len()..].iter().all(|p| p.optional);
         let ret_old = before[old_end + 1..].trim();
         let ret_new = after[new_end + 1..].trim();
         if compatible_params && ret_old == ret_new {
@@ -385,9 +488,71 @@ fn ts_change(before: &str, after: &str) -> Option<(Severity, String)> {
     ))
 }
 
-fn optional_param(p: &str) -> bool {
-    let name = p.split(':').next().unwrap_or(p);
-    name.trim_end().ends_with('?') || p.contains('=') || name.trim_start().starts_with("...")
+/// One parameter: its name, its type, and whether a caller may leave it out (TypeScript `a?`,
+/// a default value, a rest parameter).
+#[derive(Debug, PartialEq)]
+struct Param {
+    name: String,
+    ty: String,
+    optional: bool,
+}
+
+impl Param {
+    fn parse(p: &str) -> Param {
+        let p = p.trim();
+        // The name ends at the first `:` that is not part of `::`, outside any brackets.
+        let colon = top_level_index(p, |b, i| {
+            b[i] == b':' && b.get(i + 1) != Some(&b':') && (i == 0 || b[i - 1] != b':')
+        });
+        // A default is a top-level `=` that is not part of `=>`, `==`, `<=`, `>=` or `!=`.
+        let default = top_level_index(p, |b, i| {
+            b[i] == b'='
+                && !matches!(b.get(i + 1), Some(b'>' | b'='))
+                && (i == 0 || !matches!(b[i - 1], b'=' | b'<' | b'>' | b'!'))
+        });
+        let name_end = colon.or(default).unwrap_or(p.len());
+        let raw_name = p[..name_end].trim();
+        let ty = match colon {
+            Some(c) => p[c + 1..default.filter(|d| *d > c).unwrap_or(p.len())]
+                .trim()
+                .to_string(),
+            // `&self`, `self`, or a TypeScript parameter with no annotation.
+            None => p[..default.unwrap_or(p.len())].trim().to_string(),
+        };
+        Param {
+            name: raw_name
+                .trim_end_matches('?')
+                .trim_start_matches("...")
+                .trim()
+                .to_string(),
+            optional: raw_name.ends_with('?') || default.is_some() || raw_name.starts_with("..."),
+            ty,
+        }
+    }
+}
+
+/// The first index where `at` holds outside any brackets or quotes.
+fn top_level_index(s: &str, at: impl Fn(&[u8], usize) -> bool) -> Option<usize> {
+    let b = s.as_bytes();
+    let mut depth = 0i32;
+    let mut quote: Option<u8> = None;
+    for i in 0..b.len() {
+        if let Some(q) = quote {
+            if b[i] == q {
+                quote = None;
+            }
+            continue;
+        }
+        match b[i] {
+            b'"' | b'\'' | b'`' => quote = Some(b[i]),
+            b'(' | b'[' | b'{' | b'<' => depth += 1,
+            b')' | b']' | b'}' => depth -= 1,
+            b'>' if i > 0 && !matches!(b[i - 1], b'-' | b'=') => depth -= 1,
+            _ if depth == 0 && at(b, i) => return Some(i),
+            _ => {}
+        }
+    }
+    None
 }
 
 fn optional_member(m: &str) -> bool {
@@ -742,6 +907,12 @@ fn directions(head: &crate::FileFacts) -> BTreeMap<String, Direction> {
     out
 }
 
+/// The schema an `ApiField` key belongs to: `Run` from `Run.note`, `v1.Run` from `v1.Run.note`
+/// (property names have no dots; schema names may).
+fn field_schema(key: &str) -> &str {
+    key.rsplit_once('.').map_or(key, |(schema, _)| schema)
+}
+
 /// A field type that only gained `null` (`"string"` became `["string","null"]`).
 fn only_became_nullable(old: &str, new: &str) -> bool {
     let types = |s: &str| -> Option<BTreeSet<String>> {
@@ -780,9 +951,10 @@ impl Detector for ApiFields {
         for file in &cx.diff.files {
             let dirs = cx.head(&file.path).map(directions);
             let dir = |key: &str| -> Direction {
-                let schema = key.split('.').next().unwrap_or(key);
+                // A schema no route here reaches (one named through components/responses, or
+                // used from another file) is unknown, and unknown is the cautious case: both.
                 match &dirs {
-                    Some(d) => d.get(schema).copied().unwrap_or_default(),
+                    Some(d) => d.get(key).copied().unwrap_or(BOTH),
                     None => BOTH,
                 }
             };
@@ -800,7 +972,7 @@ impl Detector for ApiFields {
             for f in &file.removed {
                 match f.kind {
                     FactKind::ApiField => {
-                        let d = dir(&f.key);
+                        let d = dir(field_schema(&f.key));
                         if d.received {
                             push(
                                 f.line,
@@ -839,7 +1011,8 @@ impl Detector for ApiFields {
                 let new_schema = file.added.iter().any(|s| {
                     s.kind == FactKind::ApiSchema && f.key.starts_with(&format!("{}.", s.key))
                 });
-                if f.value.starts_with("required") && !new_schema && dir(&f.key).sent {
+                if f.value.starts_with("required") && !new_schema && dir(field_schema(&f.key)).sent
+                {
                     push(
                         f.line,
                         &f.key,
@@ -855,7 +1028,7 @@ impl Detector for ApiFields {
             for c in &file.changed {
                 match c.kind {
                     FactKind::ApiField => {
-                        let d = dir(&c.key);
+                        let d = dir(field_schema(&c.key));
                         let split = |v: &str| {
                             v.split_once(' ')
                                 .map(|(r, s)| (r == "required", s.to_string()))
@@ -922,27 +1095,61 @@ impl Detector for ApiFields {
                     }
                     FactKind::ApiSchema => {
                         let d = dir(&c.key);
-                        let enum_values = |v: &str| -> BTreeSet<String> {
-                            serde_json::from_str::<Value>(v)
-                                .ok()
-                                .and_then(|j| j.get("enum").and_then(Value::as_array).cloned())
-                                .unwrap_or_default()
-                                .iter()
-                                .map(|e| e.to_string())
-                                .collect()
+                        // `None`: no `enum`, so any value of the type.
+                        let enum_values = |v: &str| -> Option<BTreeSet<String>> {
+                            let j: Value = serde_json::from_str(v).ok()?;
+                            Some(
+                                j.get("enum")?
+                                    .as_array()?
+                                    .iter()
+                                    .map(|e| e.to_string())
+                                    .collect(),
+                            )
                         };
-                        let (old, new) = (enum_values(&c.before), enum_values(&c.after));
                         let list = |v: Vec<&String>| {
                             v.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(", ")
                         };
+                        let (old, new) = match (enum_values(&c.before), enum_values(&c.after)) {
+                            (Some(o), Some(n)) => (o, n),
+                            (Some(o), None) => {
+                                // Any value is accepted now: wider, never narrower.
+                                if d.received {
+                                    push(
+                                        c.line_after,
+                                        &format!("{} unrestricted", c.key),
+                                        Severity::Low,
+                                        format!(
+                                            "API enum `{}` is no longer limited to {} in responses: clients that match every value need a default case",
+                                            c.key,
+                                            list(o.iter().collect())
+                                        ),
+                                        change_evidence(c),
+                                    );
+                                }
+                                continue;
+                            }
+                            _ => continue,
+                        };
                         let lost: Vec<&String> = old.difference(&new).collect();
-                        if !lost.is_empty() && (d.sent || d.received) {
+                        if !lost.is_empty() && d.sent {
                             push(
                                 c.line_after,
                                 &c.key,
                                 Severity::High,
                                 format!(
-                                    "API enum `{}` lost {}: clients sending them get 400, and code matching on them has a dead case",
+                                    "API enum `{}` no longer accepts {}: clients sending them get 400",
+                                    c.key,
+                                    list(lost)
+                                ),
+                                change_evidence(c),
+                            );
+                        } else if !lost.is_empty() && d.received {
+                            push(
+                                c.line_after,
+                                &c.key,
+                                Severity::Low,
+                                format!(
+                                    "API enum `{}` no longer returns {}: code matching on them keeps a dead case",
                                     c.key,
                                     list(lost)
                                 ),
@@ -950,7 +1157,7 @@ impl Detector for ApiFields {
                             );
                         }
                         let gained: Vec<&String> = new.difference(&old).collect();
-                        if !gained.is_empty() && !old.is_empty() && d.received {
+                        if !gained.is_empty() && d.received {
                             push(
                                 c.line_after,
                                 &format!("{} gained", c.key),
@@ -984,11 +1191,29 @@ impl Detector for Migrations {
 
     fn detect(&self, cx: &Context) -> Vec<Finding> {
         let mut out = Vec::new();
+        // Tables and columns defined somewhere in the new version: one that leaves a file but
+        // is defined in another (a migration renamed or squashed) did not go anywhere.
+        let defined: BTreeSet<(FactKind, &str)> = cx
+            .diff
+            .files
+            .iter()
+            .flat_map(|f| f.added.iter())
+            .filter(|f| matches!(f.kind, FactKind::Table | FactKind::Column))
+            .map(|f| (f.kind, f.key.as_str()))
+            .collect();
         for file in &cx.diff.files {
             for f in file.added.iter().filter(|f| f.kind == FactKind::Migration) {
                 let (op, target) = f.key.split_once(' ').unwrap_or((&f.key, ""));
                 let target = target.split('#').next().unwrap_or(target);
-                let lower = f.value.to_ascii_lowercase();
+                // Whole tokens, so a column called `is_default` is not a DEFAULT clause.
+                let words: Vec<String> = f
+                    .value
+                    .split(|c: char| !c.is_alphanumeric() && c != '_')
+                    .filter(|w| !w.is_empty())
+                    .map(str::to_ascii_lowercase)
+                    .collect();
+                let not_null = words.windows(2).any(|w| w[0] == "not" && w[1] == "null");
+                let has_default = words.iter().any(|w| w == "default");
                 let verdict = match op {
                     "drop_table" => Some((
                         Severity::High,
@@ -1008,14 +1233,12 @@ impl Detector for Migrations {
                             "renames `{target}`: code using the old name breaks, including any instance still running the previous release"
                         ),
                     )),
-                    "add_column" if lower.contains("not null") && !lower.contains("default") => {
-                        Some((
-                            Severity::High,
-                            format!(
-                                "adds `{target}` as NOT NULL with no DEFAULT: fails on a table that has rows, and older code inserting rows without it breaks"
-                            ),
-                        ))
-                    }
+                    "add_column" if not_null && !has_default => Some((
+                        Severity::High,
+                        format!(
+                            "adds `{target}` as NOT NULL with no DEFAULT: fails on a table that has rows, and older code inserting rows without it breaks"
+                        ),
+                    )),
                     "alter_column" => Some((
                         Severity::Medium,
                         format!(
@@ -1041,25 +1264,43 @@ impl Detector for Migrations {
                 }
             }
             for f in &file.removed {
-                if matches!(f.kind, FactKind::Table | FactKind::Column) {
-                    let what = if f.kind == FactKind::Table {
-                        "Table"
-                    } else {
-                        "Column"
-                    };
-                    out.push(Finding::new(
-                        self.id(),
-                        Category::Breaking,
+                if !matches!(f.kind, FactKind::Table | FactKind::Column)
+                    || defined.contains(&(f.kind, f.key.as_str()))
+                {
+                    continue;
+                }
+                let what = if f.kind == FactKind::Table {
+                    "Table"
+                } else {
+                    "Column"
+                };
+                // A deleted file only stops declaring the table; dropping it takes a migration.
+                let (severity, why) = if file.status == crate::FileStatus::Deleted {
+                    (
+                        Severity::Low,
+                        format!(
+                            "{what} `{}` is no longer declared anywhere in this change ({} was deleted): check whether it should still exist",
+                            f.key, file.path
+                        ),
+                    )
+                } else {
+                    (
                         Severity::High,
-                        Location::new(&file.path, f.line),
-                        &f.key,
                         format!(
                             "{what} `{}` was removed from the schema: code using it breaks",
                             f.key
                         ),
-                        removal_evidence(f),
-                    ));
-                }
+                    )
+                };
+                out.push(Finding::new(
+                    self.id(),
+                    Category::Breaking,
+                    severity,
+                    Location::new(&file.path, f.line),
+                    &f.key,
+                    why,
+                    removal_evidence(f),
+                ));
             }
             for c in file.changed.iter().filter(|c| c.kind == FactKind::Column) {
                 out.push(Finding::new(
@@ -1175,14 +1416,112 @@ mod tests {
         );
         assert_eq!(lost[0].severity, Severity::High);
 
-        // A private field is not part of the API.
-        let private = run(
+        // The first private field stops code outside building it with a literal.
+        let first_private = run(
             "src/lib.rs",
             "pub struct S { pub a: u32 }",
             "pub struct S { pub a: u32, b: u8 }",
             &PublicApi,
         );
-        assert!(private.is_empty());
+        assert_eq!(first_private[0].severity, Severity::Medium);
+        assert!(first_private[0].message.contains("gained a private field"));
+        // Once there is one, more private fields change nothing callers see.
+        let another = run(
+            "src/lib.rs",
+            "pub struct S { pub a: u32, b: u8 }",
+            "pub struct S { pub a: u32, b: u8, c: u8 }",
+            &PublicApi,
+        );
+        assert!(another.is_empty(), "{:?}", summary(&another));
+        // Generics changing are named as that, not as attributes.
+        let generic = run(
+            "src/lib.rs",
+            "pub struct S<T> { pub a: T }",
+            "pub struct S<T, U> { pub a: T }",
+            &PublicApi,
+        );
+        assert!(
+            generic[0].message.contains("changed its generics"),
+            "{}",
+            generic[0].message
+        );
+    }
+
+    #[test]
+    fn renames_and_qualifiers_break_no_caller() {
+        let renamed = run(
+            "src/lib.rs",
+            "pub fn f(w: u32) {}",
+            "pub fn f(width: u32) {}",
+            &PublicApi,
+        );
+        assert!(renamed.is_empty(), "{:?}", summary(&renamed));
+        let made_const = run(
+            "src/lib.rs",
+            "pub fn f(w: u32) {}",
+            "pub const fn f(w: u32) {}",
+            &PublicApi,
+        );
+        assert!(made_const.is_empty(), "{:?}", summary(&made_const));
+        let made_async = run(
+            "src/lib.rs",
+            "pub fn f(w: u32) {}",
+            "pub async fn f(w: u32) {}",
+            &PublicApi,
+        );
+        assert!(
+            made_async[0].message.contains("now `async`"),
+            "{:?}",
+            summary(&made_async)
+        );
+        let ts_renamed = run(
+            "web/a.ts",
+            "export function f(a: string): void {}",
+            "export function f(name?: string): void {}",
+            &PublicApi,
+        );
+        assert!(ts_renamed.is_empty(), "{:?}", summary(&ts_renamed));
+        // A required callback is required, whatever its `=>` looks like.
+        let callback = run(
+            "web/a.ts",
+            "export function f(a: string): void {}",
+            "export function f(a: string, cb: () => void): void {}",
+            &PublicApi,
+        );
+        assert_eq!(
+            callback[0].severity,
+            Severity::High,
+            "{:?}",
+            summary(&callback)
+        );
+        // A default value really is optional.
+        let defaulted = run(
+            "web/a.ts",
+            "export function f(a: string): void {}",
+            "export function f(a: string, n: number = 1): void {}",
+            &PublicApi,
+        );
+        assert!(defaulted.is_empty(), "{:?}", summary(&defaulted));
+    }
+
+    #[test]
+    fn params_parse() {
+        let p = Param::parse("cb: (x: number) => void");
+        assert_eq!(
+            (p.name.as_str(), p.ty.as_str(), p.optional),
+            ("cb", "(x: number) => void", false)
+        );
+        let p = Param::parse("n: number = 1");
+        assert_eq!(
+            (p.name.as_str(), p.ty.as_str(), p.optional),
+            ("n", "number", true)
+        );
+        let p = Param::parse("...rest: string[]");
+        assert!(p.optional && p.name == "rest");
+        let p = Param::parse("path: std::path::PathBuf");
+        assert_eq!(p.ty, "std::path::PathBuf");
+        let p = Param::parse("&mut self");
+        assert_eq!(p.ty, "&mut self");
     }
 
     #[test]
@@ -1343,10 +1682,22 @@ mod tests {
             f[0].message
         );
 
+        // State only travels in responses (through Run): losing a value there breaks nobody.
         let lost = DOC.replace(r#""queued","running","done""#, r#""queued","done""#);
         let f = run("openapi.json", DOC, &lost, &ApiFields);
+        assert_eq!(f[0].severity, Severity::Low);
         assert!(
-            f[0].message.contains("lost \"running\""),
+            f[0].message.contains("no longer returns \"running\""),
+            "{}",
+            f[0].message
+        );
+
+        // Dropping the enum widens it: never High.
+        let open = DOC.replace(r#","enum":["queued","running","done"]"#, "");
+        let f = run("openapi.json", DOC, &open, &ApiFields);
+        assert_eq!(f[0].severity, Severity::Low, "{:?}", summary(&f));
+        assert!(
+            f[0].message.contains("no longer limited"),
             "{}",
             f[0].message
         );
@@ -1408,6 +1759,22 @@ mod tests {
     }
 
     #[test]
+    fn a_schema_no_route_reaches_directly_is_still_checked() {
+        // The route names a shared response, not the schema: its direction is unknown, and
+        // unknown is treated as both.
+        let doc = r##"{"openapi":"3.1.0","paths":{"/x":{"get":{"responses":{"200":{"$ref":"#/components/responses/Shared"}}}}},"components":{"schemas":{"Item":{"type":"object","properties":{"id":{"type":"string"},"note":{"type":"string"}}}}}}"##;
+        let f = run(
+            "openapi.json",
+            doc,
+            &doc.replace(r#","note":{"type":"string"}"#, ""),
+            &ApiFields,
+        );
+        assert_eq!(f.len(), 1, "{:?}", summary(&f));
+        assert_eq!(f[0].severity, Severity::High);
+        assert_eq!(field_schema("v1.Item.note"), "v1.Item");
+    }
+
+    #[test]
     fn internal_packages_are_info() {
         let a = facts("crates/core/src/lib.rs", b"pub fn plan(w: u32) {}");
         let b = facts("crates/core/src/lib.rs", b"pub fn plan(w: u64) {}");
@@ -1433,6 +1800,48 @@ mod tests {
     }
 
     // ---- SQL
+
+    #[test]
+    fn each_alter_operation_is_judged_alone() {
+        let f = run(
+            "migrations/0003.sql",
+            "",
+            "ALTER TABLE t ADD COLUMN a INT NOT NULL DEFAULT 0, ADD COLUMN b INT NOT NULL;\nALTER TABLE t ADD COLUMN is_default BOOLEAN NOT NULL;\nALTER TABLE u ADD COLUMN x TEXT;",
+            &Migrations,
+        );
+        let s = summary(&f);
+        let flagged = |col: &str| {
+            s.iter()
+                .any(|(_, m)| m.contains(&format!("`{col}` as NOT NULL")))
+        };
+        assert!(!flagged("t.a"), "a has a DEFAULT: {s:?}");
+        assert!(flagged("t.b"), "{s:?}");
+        assert!(
+            flagged("t.is_default"),
+            "a column named is_default is not a DEFAULT: {s:?}"
+        );
+        assert!(!flagged("u.x"), "{s:?}");
+    }
+
+    #[test]
+    fn a_renamed_migration_file_drops_nothing() {
+        let create = "CREATE TABLE runs (id TEXT, note TEXT);";
+        let old = facts("migrations/0005_runs.sql", create.as_bytes());
+        let new = facts("migrations/0002_runs.sql", create.as_bytes());
+        let f = review_with(
+            FactDiff::new([(Some(&old), None), (None, Some(&new))]),
+            &[&Migrations],
+        )
+        .findings;
+        assert!(f.is_empty(), "{:?}", summary(&f));
+        // Deleted with nothing re-declaring it: worth a look, not an alarm.
+        let f = review_with(FactDiff::new([(Some(&old), None)]), &[&Migrations]).findings;
+        assert!(
+            f.iter().all(|x| x.severity == Severity::Low),
+            "{:?}",
+            summary(&f)
+        );
+    }
 
     #[test]
     fn migrations() {

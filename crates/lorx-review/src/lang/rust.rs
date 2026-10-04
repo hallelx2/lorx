@@ -129,13 +129,22 @@ impl Walk<'_> {
                     self.symbol(item, &k, format!("{attrs}{whole}"));
                     if exported {
                         let src = self.source;
-                        // Callers see the public fields only.
-                        let shape = canonical(
-                            item,
-                            src,
-                            &|f| f.kind() == "field_declaration" && !is_pub(f, src),
-                            false,
-                        );
+                        // Callers see the public fields only, and whether there are others:
+                        // that decides whether they can build it with a struct literal, so it
+                        // is written `..`, as in a pattern.
+                        let private = |f: Node| f.kind() == "field_declaration" && !is_pub(f, src);
+                        let mut shape = canonical(item, src, &private, false);
+                        let mut c = item.walk();
+                        let hidden = item
+                            .child_by_field_name("body")
+                            .is_some_and(|b| b.named_children(&mut c).any(private));
+                        if hidden {
+                            if let Some(s) = shape.strip_suffix("{}") {
+                                shape = format!("{s}{{ .. }}");
+                            } else if let Some(s) = shape.strip_suffix(" }") {
+                                shape = format!("{s}, .. }}");
+                            }
+                        }
                         self.public(item, &k, format!("{attrs}{shape}"));
                     }
                 }
@@ -516,7 +525,8 @@ mod tests {
         assert_eq!(
             public,
             [
-                ("crate::S", "pub struct S { pub a: u32 }"),
+                // `..`: it has private fields, so it can't be built outside the crate.
+                ("crate::S", "pub struct S { pub a: u32, .. }"),
                 ("crate::S::new", "pub fn new() -> S"),
                 ("crate::a::x", "pub fn x()"),
             ]
