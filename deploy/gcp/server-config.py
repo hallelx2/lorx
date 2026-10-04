@@ -5,8 +5,10 @@ for the rest. deploy.sh pipes it straight onto the VM, so the mail password neve
 file of its own, a log or a terminal.
 
     deploy/gcp/server-config.py [--ssh] [laptop lorx.toml]
+    deploy/gcp/server-config.py --runner-machines
 
-`--ssh` serves git over SSH on port 22, once the admin sshd has moved off it.
+`--ssh` serves git over SSH on port 22, once the admin sshd has moved off it. `--runner-machines`
+lists the runner pools' machines instead.
 """
 
 import sys
@@ -16,6 +18,34 @@ from pathlib import Path
 HOST = "git.lorx.space"
 WEB = "https://lorx.space"
 MAIL_ENV = Path.home() / ".config/lorx/mail.env"
+
+# Cloud runner machines the server starts when hallelx2's jobs wait (HAL-1707): each stops itself
+# after 15 idle minutes, so it costs only its disk until then. Made with deploy/gcp/runner/create.sh.
+RUNNER_POOLS = [
+    {
+        "name": "hallelx2-cloud",
+        "owner": "hallelx2",
+        "labels": ["linux", "x64"],
+        "start_after_secs": 20,
+        # A first boot installs the toolchain and registers the machine (HAL-1714, HAL-1736): a
+        # boot that has not taken a job within 10 minutes is judged to have failed.
+        "boot_secs": 600,
+        "gce": {
+            "project": "hallelx2",
+            "zone": "europe-west1-b",
+            "instances": ["lorx-runner-1"],
+        },
+    }
+]
+
+# `--runner-machines`: the pools' machines, one "project zone instance" a line, for deploy.sh to
+# bring each one's startup script up to date. Reads no secrets.
+if "--runner-machines" in sys.argv[1:]:
+    for pool in RUNNER_POOLS:
+        gce = pool["gce"]
+        for instance in gce["instances"]:
+            print(gce["project"], gce["zone"], instance)
+    sys.exit(0)
 
 args = [a for a in sys.argv[1:] if a != "--ssh"]
 ssh = "--ssh" in sys.argv[1:]
@@ -55,26 +85,7 @@ config["mail"] = {
 }
 if "github" in laptop:
     config["github"] = laptop["github"]
-
-# Cloud runner machines the server starts when hallelx2's jobs wait (HAL-1707): each stops itself
-# after 15 idle minutes, so it costs only its disk until then. Made with deploy/gcp/runner/create.sh.
-config["runner_pools"] = [
-    {
-        "name": "hallelx2-cloud",
-        "owner": "hallelx2",
-        "labels": ["linux", "x64"],
-        "start_after_secs": 20,
-        # A first boot installs the toolchain and registers the machine (HAL-1714, HAL-1736): a
-        # boot that has not taken a job within 10 minutes is judged to have failed.
-        "boot_secs": 600,
-        "gce": {
-            "project": "hallelx2",
-            "zone": "europe-west1-b",
-            "instances": ["lorx-runner-1"],
-        },
-    }
-]
-
+config["runner_pools"] = RUNNER_POOLS
 
 def value(v):
     if isinstance(v, bool):
