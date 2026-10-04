@@ -139,6 +139,46 @@ fn reviews_the_working_tree_against_head() {
     assert_eq!(findings[0]["evidence"][0]["type"], "fact_change");
 }
 
+/// HAL-1503's acceptance: a logged token is a high `no-secrets-in-logs` finding, with a fix
+/// that applies and leaves the token out of the log.
+#[test]
+fn a_logged_token_comes_with_a_fix_that_applies() {
+    let r = Repo::new();
+    r.write(
+        "crates/core/src/lease.rs",
+        "pub fn lease(job: u64, token: &str) {\n    tracing::info!(\"leased job {job} with {token}\");\n}\n",
+    );
+    let v = r.json(&[]);
+    let f = v["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["rule"] == "builtin:data-leak/no-secrets-in-logs")
+        .unwrap_or_else(|| panic!("{v}"));
+    assert_eq!(f["severity"], "high");
+    assert_eq!(f["at"]["path"], "crates/core/src/lease.rs");
+    assert_eq!(f["at"]["line"], 2);
+    let patch = f["fix"]["diff"].as_str().unwrap();
+    std::fs::write(r.path().join("fix.patch"), patch).unwrap();
+    r.git(&["apply", "fix.patch"]);
+    let fixed = std::fs::read_to_string(r.path().join("crates/core/src/lease.rs")).unwrap();
+    assert!(
+        fixed.contains("tracing::info!(\"leased job {job} with [redacted]\");"),
+        "{fixed}"
+    );
+    // And the review is clean afterwards.
+    std::fs::remove_file(r.path().join("fix.patch")).unwrap();
+    let after = r.json(&[]);
+    assert!(
+        !after["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|f| f["category"] == "data_leak"),
+        "{after}"
+    );
+}
+
 #[test]
 fn a_package_marked_unpublished_makes_api_changes_info() {
     let r = Repo::new();

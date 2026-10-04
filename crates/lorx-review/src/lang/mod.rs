@@ -7,6 +7,7 @@ use tree_sitter::{Language, Node, Parser, Tree};
 
 use crate::fact::{Fact, FactKind};
 
+pub mod flow;
 pub mod openapi;
 pub mod rust;
 pub mod sql;
@@ -187,9 +188,124 @@ fn spaced(prev: &str, tok: &str) -> bool {
 pub(crate) struct BodyStats {
     pub decisions: u32,
     pub calls: BTreeMap<String, u32>,
+    /// The function these are about.
+    pub owner: String,
+    /// What each loop the scan is inside iterates over (`""` when it is not a collection).
+    pub loops: Vec<String>,
+    /// Calls inside loops worth reporting: (kind, how many, first line), where kind is
+    /// `round_trip` or `alloc`.
+    pub loop_calls: BTreeMap<String, (&'static str, u32, u32)>,
+    /// Data-flow facts found in the body (sinks, dynamic SQL and shell, secrets, nested loops).
+    pub flow: Vec<Fact>,
 }
 
 impl BodyStats {
+    pub(crate) fn new(owner: &str) -> BodyStats {
+        BodyStats {
+            owner: owner.to_string(),
+            ..BodyStats::default()
+        }
+    }
+
+    /// A sensitive name reaching `via` (`log`, `error` or `response`).
+    pub(crate) fn sink(
+        &mut self,
+        sink: &str,
+        via: &str,
+        name: &str,
+        sensitivity: flow::Sensitivity,
+        at: u32,
+        source: &str,
+    ) {
+        // The line, and the lines around it: a fix is a patch, and `git apply` wants context.
+        let lines = source.lines().count() as u32;
+        let around = |l: u32| (l >= 1 && l <= lines).then(|| line_text(source, l));
+        let value = serde_json::json!({
+            "sink": sink,
+            "via": via,
+            "name": name,
+            "sensitivity": sensitivity,
+            "text": line_text(source, at),
+            "before": around(at.wrapping_sub(1)),
+            "after": around(at + 1),
+        });
+        // Keyed by what the line says, not where it is: a second leak added to a function
+        // that already had one is a new key (so a new finding), and moving code is not.
+        self.flow.push(fact(
+            FactKind::Sink,
+            format!(
+                "{} -> {via} {name} :: {}",
+                self.owner,
+                collapse(line_text(source, at))
+            ),
+            value.to_string(),
+            at,
+        ));
+    }
+
+    /// Formatted SQL or shell, keyed by its text (not its position, which a new statement
+    /// above it would shift).
+    pub(crate) fn dynamic(&mut self, kind: FactKind, text: &str, at: u32) {
+        let text = collapse(text);
+        self.flow
+            .push(fact(kind, format!("{} -> {text}", self.owner), text, at));
+    }
+
+    /// A credential in code, keyed by its kind and fingerprint: a second one, or a rotated
+    /// one, is a new key.
+    pub(crate) fn secret(&mut self, kind: &str, literal: &str, at: u32) {
+        let fp = flow::fingerprint(literal);
+        self.flow.push(fact(
+            FactKind::Secret,
+            format!("{} -> {kind} {fp}", self.owner),
+            fp,
+            at,
+        ));
+    }
+
+    /// Entering a loop over `expr` (whose header is `header`): a loop over the same thing it
+    /// is already inside is quadratic.
+    pub(crate) fn enter_loop(&mut self, expr: &str, at: u32, header: &str) {
+        if !expr.is_empty() && self.loops.iter().any(|l| l == expr) {
+            self.flow.push(fact(
+                FactKind::NestedLoop,
+                format!("{} -> {expr} :: {}", self.owner, collapse(header)),
+                expr,
+                at,
+            ));
+        }
+        self.loops.push(expr.to_string());
+    }
+
+    pub(crate) fn leave_loop(&mut self) {
+        self.loops.pop();
+    }
+
+    /// A call made inside a loop: kept when it is a round trip or an allocation.
+    pub(crate) fn loop_call(&mut self, callee: &str, full: &str, at: u32) {
+        if self.loops.is_empty() {
+            return;
+        }
+        let leaf = flow::call_leaf(callee);
+        // An N+1 is one round trip per item of a collection; paging through results in a
+        // `while`/`loop` makes one per page, which is the point of paging.
+        let over_items = self.loops.iter().any(|l| !l.is_empty());
+        // Judged here, on the whole call (`client.get(u).send`), not later on its short name.
+        let kind = if over_items && (flow::is_round_trip(full) || flow::is_round_trip(callee)) {
+            "round_trip"
+        } else if self.loops.len() >= 2 && matches!(leaf.as_str(), "clone" | "to_vec") {
+            // Copies in a doubly nested loop: where the cost multiplies.
+            "alloc"
+        } else {
+            return;
+        };
+        let e = self
+            .loop_calls
+            .entry(callee.to_string())
+            .or_insert((kind, 0, at));
+        e.1 += 1;
+    }
+
     pub(crate) fn facts(&self, owner: &str, line: u32, out: &mut Vec<Fact>) {
         out.push(fact(
             FactKind::Complexity,
@@ -205,17 +321,96 @@ impl BodyStats {
                 line,
             ));
         }
+        for (callee, (kind, n, at)) in &self.loop_calls {
+            out.push(fact(
+                FactKind::LoopCall,
+                format!("{owner} -> {callee}"),
+                format!("{kind} {n}"),
+                *at,
+            ));
+        }
+        out.extend(self.flow.iter().cloned());
     }
 }
 
+/// The text of a 1-based line, without its newline.
+pub(crate) fn line_text(source: &str, line: u32) -> &str {
+    source
+        .lines()
+        .nth(line.saturating_sub(1) as usize)
+        .unwrap_or("")
+}
+
+/// Every name used inside `{...}` placeholders of a format string: `{token}`, `{x.secret:?}`
+/// give `token` and `secret`.
+pub(crate) fn inline_format_names(s: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let b = s.as_bytes();
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'{' {
+            if b.get(i + 1) == Some(&b'{') {
+                i += 2;
+                continue;
+            }
+            if let Some(end) = s[i..].find('}') {
+                let inner = &s[i + 1..i + end];
+                let expr = inner.split(':').next().unwrap_or("").trim();
+                if let Some(last) = expr.rsplit('.').next()
+                    && !last.is_empty()
+                    && last.chars().all(|c| c.is_alphanumeric() || c == '_')
+                {
+                    out.push(last.to_string());
+                }
+                i += end + 1;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    out
+}
+
+/// Whether a format string has at least one `{...}` placeholder (`{{` is a literal brace).
+pub(crate) fn has_placeholder(s: &str) -> bool {
+    let b = s.as_bytes();
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'{' {
+            if b.get(i + 1) == Some(&b'{') {
+                i += 2;
+                continue;
+            }
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
 /// Words a SQL statement starts with.
-const SQL_START: &[&str] = &[
-    "select", "insert", "update", "delete", "with", "create", "alter", "drop", "replace", "upsert",
-    "merge", "truncate",
-];
-/// One of these must appear too, so prose like "Delete this branch?" is not taken for SQL.
-const SQL_BODY: &[&str] = &[
-    " from ", " into ", " set ", " table ", " values", " where ", " index ", " join ",
+/// The words a statement starts with, each with what its grammar requires later, so prose
+/// ("Delete this branch?", "Merge main into feature", "Update available from 1.2") is not
+/// taken for SQL.
+const SQL_GRAMMAR: &[(&str, &[&str])] = &[
+    ("select", &[" from ", " where "]),
+    ("insert", &[" into "]),
+    ("update", &[" set "]),
+    ("delete", &[" from "]),
+    ("with", &[" as ("]),
+    (
+        "create",
+        &[" table ", " index ", " view ", " trigger ", " schema "],
+    ),
+    ("alter", &[" table "]),
+    (
+        "drop",
+        &[" table ", " index ", " view ", " column ", " schema "],
+    ),
+    ("replace", &[" into "]),
+    ("upsert", &[" into "]),
+    ("merge", &[" using "]),
+    ("truncate", &[" table "]),
 ];
 
 /// Whether a string literal's content is a SQL statement.
@@ -226,9 +421,9 @@ pub(crate) fn looks_like_sql(s: &str) -> bool {
         .take_while(|c| c.is_ascii_alphabetic())
         .collect::<String>()
         .to_ascii_lowercase();
-    if !SQL_START.contains(&first.as_str()) {
+    let Some((_, needs)) = SQL_GRAMMAR.iter().find(|(w, _)| *w == first) else {
         return false;
-    }
+    };
     let spaced = format!(
         " {} ",
         t.split_whitespace()
@@ -236,7 +431,7 @@ pub(crate) fn looks_like_sql(s: &str) -> bool {
             .join(" ")
             .to_ascii_lowercase()
     );
-    SQL_BODY.iter().any(|w| spaced.contains(w))
+    needs.iter().any(|w| spaced.contains(w))
 }
 
 /// Whitespace collapsed to single spaces.
@@ -274,5 +469,14 @@ mod tests {
         assert!(!looks_like_sql("Delete this branch?"));
         assert!(!looks_like_sql("update available"));
         assert!(!looks_like_sql("selected"));
+        // Commit messages that start like SQL (found on Lorx's own history).
+        assert!(!looks_like_sql("Merge change request #{} from {}"));
+        assert!(!looks_like_sql(
+            "Merge {} into {}\n\nResolved conflicts in:\n{}\n"
+        ));
+        assert!(!looks_like_sql("Update {} from upstream"));
+        assert!(looks_like_sql("MERGE INTO t USING s ON t.id = s.id"));
+        assert!(looks_like_sql("UPDATE runs SET x = 1"));
+        assert!(looks_like_sql("WITH n AS (SELECT 1) SELECT * FROM n"));
     }
 }

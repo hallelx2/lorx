@@ -332,6 +332,12 @@ fn label(kind: FactKind) -> &'static str {
         FactKind::ApiSchema => "api schema",
         FactKind::ApiField => "api field",
         FactKind::Directive => "directive",
+        FactKind::Sink => "sensitive data to",
+        FactKind::Secret => "secret in code",
+        FactKind::DynamicSql => "formatted sql",
+        FactKind::DynamicShell => "formatted shell",
+        FactKind::LoopCall => "call in loop",
+        FactKind::NestedLoop => "nested loop",
     }
 }
 
