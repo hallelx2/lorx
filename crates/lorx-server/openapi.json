@@ -743,7 +743,7 @@
           {
             "name": "topics",
             "in": "query",
-            "description": "Comma-separated: `repo:<owner>/<name>`, `cr:<owner>/<name>#<n>`. Up to 50.",
+            "description": "Comma-separated: `repo:<owner>/<name>`, `cr:<owner>/<name>#<n>`, `run:<owner>/<name>#<n>`.\nUp to 50.",
             "required": true,
             "schema": {
               "type": "string"
@@ -9013,7 +9013,7 @@
           },
           "kind": {
             "type": "string",
-            "description": "`push`, `change_request_opened`, `change_request_updated`, …"
+            "description": "`push`, `change_request_opened`, `change_request_updated`, `run_created`, `run_updated`,\n`job_queued`, `job_started`, `job_finished`, …"
           },
           "repo": {
             "type": [

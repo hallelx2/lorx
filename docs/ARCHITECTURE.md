@@ -41,6 +41,12 @@ git push ──> lorx-server ──> Event ──┬──> lorx-actions ──>
 - `bit run <workflow>` executes the same planner and runner locally, so "works on my machine" and "works in CI" are the same code path.
 - Isolation: containers first, Firecracker microVMs for untrusted forks.
 
+**Runs report themselves as events (HAL-2178).** Every change of a run's state writes outbox events in the same transaction as the change, so whatever acts on runs (leasing, runner pools, the lease reaper, checks, live pages) waits for an event rather than polling the tables (HAL-2176).
+- `run_created` (workflow, trigger, commit, branch, status), `run_updated` (the run's status or attempt changed), `job_queued` (labels and the attempt it will be: when what it needs passed, or when its runner stopped answering), `job_started` (runner, attempt) and `job_finished` (passed, cached, failed, cancelled, not_run). Each carries the repository, the run's id and number, and the job's id and key.
+- `runs.rs` does not emit an event at each update. Each transaction notes the run as it was after taking the run's lock (`Before`), and `commit_run` compares it with the run as it is about to commit. That covers every path, including the jobs `settle` moves on as a consequence, and a change that did not happen (a runner finishing a job it no longer holds, a heartbeat, a sweep with nothing expired) reports nothing. Within one transaction the events go: a new run, jobs finished, jobs started, jobs queued, then the run's status.
+- The outbox lock is taken last, after the run's, in every transaction that holds both, so the two cannot deadlock.
+- A commit through the store that wrote events wakes the bus's subscribers in this process at once (`Store::on_events_committed`), so no call site has to remember to.
+
 ## Review engine
 
 - Triggered by `ChangeRequestOpened` / `ChangeRequestUpdated`, and locally by `bit review`.
@@ -344,7 +350,7 @@ Built for Step 2 (HAL-1432): `git clone git@<host>:<owner>/<repo>.git`, fetch an
 
 Built for Step 3 (HAL-1495): what changed, pushed to open web and mobile screens as it happens. A push from a terminal reaches an open stream within a second of `git push` returning (the tests measure it).
 
-**The stream.** `GET /api/v1/events?topics=…` is Server-Sent Events. Topics are `repo:<owner>/<name>` (pushes, branches, tags, change requests) and `cr:<owner>/<name>#<n>` (one change request). Its events are the outbox's (see "Push checks, ref history and events"): durable, and ordered by `seq`, which is each event's SSE id.
+**The stream.** `GET /api/v1/events?topics=…` is Server-Sent Events. Topics are `repo:<owner>/<name>` (pushes, branches, tags, change requests, runs and jobs), `cr:<owner>/<name>#<n>` (one change request) and `run:<owner>/<name>#<n>` (one run and its jobs). Its events are the outbox's (see "Push checks, ref history and events"): durable, and ordered by `seq`, which is each event's SSE id.
 - A client that reconnects with `Last-Event-ID` gets everything after it, read back from the outbox (its topics' repositories only, by the `events_repo_seq` index), then the live stream, with nothing missed or repeated. An id more than 50,000 events back, or ahead of the outbox (a restore), gets a `reset` event (reload for the current state) and the stream from now, never a replay of the whole outbox or silence.
 - `ready` comes first, with the topics and where the stream starts. A keep-alive comment goes every 15 s.
 
@@ -354,7 +360,7 @@ Built for Step 3 (HAL-1495): what changed, pushed to open web and mobile screens
 
 **Access.**
 - Each topic is authorised when the stream opens, as a read of that repository would be. A topic you cannot see is "not found", exactly like one that does not exist.
-- Each event is also checked against the part of the repository it is about: pushes need code, change request events need change requests, schedules need runs. A token for code alone sees pushes, not change requests.
+- Each event is also checked against the part of the repository it is about: pushes need code, change request events need change requests, run and job events (and schedules) need runs. A `run:` topic needs runs to open. A token for code alone sees pushes, not change requests.
 - Every `live.recheck_secs` (60 s) the caller is checked again (`authz::revalidate`: the token still live and its device signed in, the session not revoked or expired, the account enabled), and so is every topic. When that fails, the stream sends `revoked` and ends. A stream never outlives the access that opened it. A check that cannot be made (the database is unreachable) keeps the stream and tries again, rather than signing everyone out.
 - At most `live.max_streams` (10,000) streams are open at once, and `live.max_streams_per_client` (16) per account or, anonymously, per address.
 

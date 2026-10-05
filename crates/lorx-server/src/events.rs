@@ -61,10 +61,15 @@ pub struct DbEventBus {
 }
 
 impl DbEventBus {
+    /// The bus over `store`'s outbox. Commits through the store that write events wake its
+    /// subscribers at once.
     pub fn new(store: Store) -> Self {
+        let wake = Arc::new(Notify::new());
+        let signal = wake.clone();
+        store.on_events_committed(move || signal.notify_waiters());
         Self {
             store,
-            wake: Arc::new(Notify::new()),
+            wake,
             poll: Duration::from_secs(2),
         }
     }

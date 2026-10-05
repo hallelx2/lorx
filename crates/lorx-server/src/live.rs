@@ -174,12 +174,13 @@ pub fn spawn_tail(state: AppState) {
 enum Topic {
     Repo { repo: Repo },
     Cr { repo: Repo, number: u64 },
+    Run { repo: Repo, number: u64 },
 }
 
 impl Topic {
     fn repo(&self) -> &Repo {
         match self {
-            Topic::Repo { repo } | Topic::Cr { repo, .. } => repo,
+            Topic::Repo { repo } | Topic::Cr { repo, .. } | Topic::Run { repo, .. } => repo,
         }
     }
 
@@ -189,6 +190,9 @@ impl Topic {
             Topic::Cr { repo, number } => {
                 format!("cr:{}/{}#{number}", repo.owner_username, repo.name)
             }
+            Topic::Run { repo, number } => {
+                format!("run:{}/{}#{number}", repo.owner_username, repo.name)
+            }
         }
     }
 
@@ -197,6 +201,22 @@ impl Topic {
         match self {
             Topic::Repo { .. } => Action::Read(Area::Code),
             Topic::Cr { .. } => Action::Read(Area::ChangeRequests),
+            Topic::Run { .. } => Action::Read(Area::Runs),
+        }
+    }
+
+    /// The same topic on a freshly read repository.
+    fn with_repo(&self, repo: Repo) -> Topic {
+        match self {
+            Topic::Repo { .. } => Topic::Repo { repo },
+            Topic::Cr { number, .. } => Topic::Cr {
+                repo,
+                number: *number,
+            },
+            Topic::Run { number, .. } => Topic::Run {
+                repo,
+                number: *number,
+            },
         }
     }
 
@@ -214,6 +234,7 @@ impl Topic {
                 | Event::ChangeRequestMergeability { number: n, .. } => n == number,
                 _ => false,
             },
+            Topic::Run { number, .. } => live.event.run().is_some_and(|(_, n)| n == *number),
         }
     }
 }
@@ -228,7 +249,13 @@ fn area_of(event: &Event) -> Area {
         | Event::ChangeRequestCommented { .. }
         | Event::ChangeRequestReviewed { .. }
         | Event::ChangeRequestMergeability { .. } => Area::ChangeRequests,
-        Event::Schedule { .. } | Event::Manual { .. } => Area::Runs,
+        Event::Schedule { .. }
+        | Event::Manual { .. }
+        | Event::RunCreated { .. }
+        | Event::RunUpdated { .. }
+        | Event::JobQueued { .. }
+        | Event::JobStarted { .. }
+        | Event::JobFinished { .. } => Area::Runs,
     }
 }
 
@@ -312,13 +339,7 @@ impl Access {
                 return Check::Revoked;
             }
             readable.push(readable_areas(&fresh, &repo));
-            topics.push(match t {
-                Topic::Repo { .. } => Topic::Repo { repo },
-                Topic::Cr { number, .. } => Topic::Cr {
-                    repo,
-                    number: *number,
-                },
-            });
+            topics.push(t.with_repo(repo));
         }
         self.principal = fresh;
         self.topics = topics;
@@ -341,15 +362,35 @@ fn readable_areas(principal: &Principal, repo: &Repo) -> Vec<Area> {
         .collect()
 }
 
-/// Parses `repo:owner/name` or `cr:owner/name#n`.
-fn parse_topic(s: &str) -> Result<(String, String, Option<u64>), String> {
-    let bad = || format!("{s:?} is not a topic. Use repo:<owner>/<name> or cr:<owner>/<name>#<n>.");
+/// What a topic names inside its repository.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Within {
+    Repo,
+    Cr(u64),
+    Run(u64),
+}
+
+/// Parses `repo:owner/name`, `cr:owner/name#n` or `run:owner/name#n`.
+fn parse_topic(s: &str) -> Result<(String, String, Within), String> {
+    let bad = || {
+        format!(
+            "{s:?} is not a topic. Use repo:<owner>/<name>, cr:<owner>/<name>#<n> or run:<owner>/<name>#<n>."
+        )
+    };
     let (kind, rest) = s.split_once(':').ok_or_else(bad)?;
-    let (slug, number) = match kind {
-        "repo" => (rest, None),
+    let numbered = |rest: &str| -> Result<(String, u64), String> {
+        let (slug, n) = rest.split_once('#').ok_or_else(bad)?;
+        Ok((slug.to_owned(), n.parse::<u64>().map_err(|_| bad())?))
+    };
+    let (slug, within) = match kind {
+        "repo" => (rest.to_owned(), Within::Repo),
         "cr" => {
-            let (slug, n) = rest.split_once('#').ok_or_else(bad)?;
-            (slug, Some(n.parse::<u64>().map_err(|_| bad())?))
+            let (slug, n) = numbered(rest)?;
+            (slug, Within::Cr(n))
+        }
+        "run" => {
+            let (slug, n) = numbered(rest)?;
+            (slug, Within::Run(n))
         }
         _ => return Err(bad()),
     };
@@ -357,12 +398,13 @@ fn parse_topic(s: &str) -> Result<(String, String, Option<u64>), String> {
     if owner.is_empty() || name.is_empty() || name.contains('/') {
         return Err(bad());
     }
-    Ok((owner.to_owned(), name.to_owned(), number))
+    Ok((owner.to_owned(), name.to_owned(), within))
 }
 
 #[derive(Deserialize, IntoParams)]
 pub struct StreamQuery {
-    /// Comma-separated: `repo:<owner>/<name>`, `cr:<owner>/<name>#<n>`. Up to 50.
+    /// Comma-separated: `repo:<owner>/<name>`, `cr:<owner>/<name>#<n>`, `run:<owner>/<name>#<n>`.
+    /// Up to 50.
     pub topics: String,
 }
 
@@ -370,7 +412,8 @@ pub struct StreamQuery {
 #[derive(Serialize, ToSchema)]
 pub struct LiveOut {
     pub seq: i64,
-    /// `push`, `change_request_opened`, `change_request_updated`, …
+    /// `push`, `change_request_opened`, `change_request_updated`, `run_created`, `run_updated`,
+    /// `job_queued`, `job_started`, `job_finished`, …
     pub kind: String,
     /// `owner/name`
     pub repo: Option<String>,
@@ -449,16 +492,16 @@ pub async fn stream(
     }
     let mut topics = Vec::new();
     for n in &names {
-        let (owner, name, number) = parse_topic(n).map_err(|m| ApiError::field("topics", &m))?;
-        let action = if number.is_some() {
-            Action::Read(Area::ChangeRequests)
-        } else {
-            Action::Read(Area::Code)
+        let (owner, name, within) = parse_topic(n).map_err(|m| ApiError::field("topics", &m))?;
+        let action = match within {
+            Within::Repo => Action::Read(Area::Code),
+            Within::Cr(_) => Action::Read(Area::ChangeRequests),
+            Within::Run(_) => Action::Read(Area::Runs),
         };
         let repo = load(&state, &principal, &owner, &name, action).await?;
-        topics.push(match number {
-            None => Topic::Repo { repo },
-            Some(number) => {
+        topics.push(match within {
+            Within::Repo => Topic::Repo { repo },
+            Within::Cr(number) => {
                 if state
                     .store
                     .change_request(&repo.id, number as i64)
@@ -468,6 +511,17 @@ pub async fn stream(
                     return Err(ApiError::not_found("Change request not found."));
                 }
                 Topic::Cr { repo, number }
+            }
+            Within::Run(number) => {
+                if state
+                    .store
+                    .run_by_number(&repo.id, number as i64)
+                    .await?
+                    .is_none()
+                {
+                    return Err(ApiError::not_found("Run not found."));
+                }
+                Topic::Run { repo, number }
             }
         });
     }

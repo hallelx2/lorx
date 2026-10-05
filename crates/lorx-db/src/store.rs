@@ -1,4 +1,7 @@
-use std::time::Duration;
+use std::{
+    sync::{Arc, RwLock},
+    time::Duration,
+};
 
 use chrono::Utc;
 use lorx_core::Instance;
@@ -58,11 +61,26 @@ impl Backend {
     }
 }
 
+/// What runs after a commit that wrote outbox events: each event bus's wake-up, so subscribers
+/// in this process see them at once instead of at their next poll.
+type Wake = Arc<dyn Fn() + Send + Sync>;
+
+#[derive(Clone, Default)]
+pub(crate) struct OutboxSignal(Arc<RwLock<Vec<Wake>>>);
+
+impl std::fmt::Debug for OutboxSignal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let n = self.0.read().map_or(0, |w| w.len());
+        f.debug_tuple("OutboxSignal").field(&n).finish()
+    }
+}
+
 /// The only way into the database.
 #[derive(Clone, Debug)]
 pub struct Store {
     pub(crate) db: DatabaseConnection,
     backend: Backend,
+    outbox_signal: OutboxSignal,
 }
 
 impl Store {
@@ -104,7 +122,11 @@ impl Store {
             opts.max_connections(32).min_connections(1);
         }
         let db = Database::connect(opts).await?;
-        Ok(Self { db, backend })
+        Ok(Self {
+            db,
+            backend,
+            outbox_signal: OutboxSignal::default(),
+        })
     }
 
     pub fn backend(&self) -> Backend {
@@ -124,6 +146,34 @@ impl Store {
                 .await?;
         }
         Ok(txn)
+    }
+
+    /// Adds something to run after each commit that wrote outbox events (every one added runs,
+    /// so a second bus on this store is woken as well as the first). Every clone of this store
+    /// shares them.
+    pub fn on_events_committed(&self, f: impl Fn() + Send + Sync + 'static) {
+        if let Ok(mut w) = self.outbox_signal.0.write() {
+            w.push(Arc::new(f));
+        }
+    }
+
+    /// Commits a transaction that wrote outbox events, then wakes their subscribers.
+    pub(crate) async fn commit_events(
+        &self,
+        txn: sea_orm::DatabaseTransaction,
+    ) -> Result<(), Error> {
+        txn.commit().await?;
+        // Called outside the lock: a wake-up that registers another must not deadlock.
+        let wakes: Vec<Wake> = self
+            .outbox_signal
+            .0
+            .read()
+            .map(|w| w.clone())
+            .unwrap_or_default();
+        for f in wakes {
+            f();
+        }
+        Ok(())
     }
 
     /// Applies every pending migration. Running it again is a no-op.
