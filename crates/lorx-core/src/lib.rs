@@ -96,6 +96,60 @@ pub enum Event {
         repo: RepoSlug,
         workflow: String,
     },
+    /// A run was recorded: by a push, a change request, a schedule or by hand. `status` is
+    /// `queued`, or `error` for a workflow that could not be planned.
+    RunCreated {
+        repo: RepoSlug,
+        run: String,
+        number: u64,
+        workflow: String,
+        trigger: String,
+        commit: String,
+        #[serde(default)]
+        branch: Option<String>,
+        status: String,
+    },
+    /// A run's status changed: `queued`, `running`, `passed`, `failed` or `cancelled`.
+    RunUpdated {
+        repo: RepoSlug,
+        run: String,
+        number: u64,
+        status: String,
+        /// The run's attempt (a re-run is the next one).
+        attempt: u32,
+    },
+    /// A job is ready for a runner: what it needs has passed, or its last runner stopped
+    /// answering. A runner whose labels include `labels` may take it.
+    JobQueued {
+        repo: RepoSlug,
+        run: String,
+        number: u64,
+        job: String,
+        key: String,
+        labels: Vec<String>,
+        /// The attempt it will be when leased.
+        attempt: u32,
+    },
+    /// A runner leased a job.
+    JobStarted {
+        repo: RepoSlug,
+        run: String,
+        number: u64,
+        job: String,
+        key: String,
+        runner: String,
+        attempt: u32,
+    },
+    /// A job ended: `passed`, `cached`, `failed`, `cancelled` or `not_run`.
+    JobFinished {
+        repo: RepoSlug,
+        run: String,
+        number: u64,
+        job: String,
+        key: String,
+        status: String,
+        attempt: u32,
+    },
 }
 
 impl Event {
@@ -110,6 +164,23 @@ impl Event {
             Event::ChangeRequestMergeability { .. } => "change_request_mergeability",
             Event::Schedule { .. } => "schedule",
             Event::Manual { .. } => "manual",
+            Event::RunCreated { .. } => "run_created",
+            Event::RunUpdated { .. } => "run_updated",
+            Event::JobQueued { .. } => "job_queued",
+            Event::JobStarted { .. } => "job_started",
+            Event::JobFinished { .. } => "job_finished",
+        }
+    }
+
+    /// The run an event is about: its id and number.
+    pub fn run(&self) -> Option<(&str, u64)> {
+        match self {
+            Event::RunCreated { run, number, .. }
+            | Event::RunUpdated { run, number, .. }
+            | Event::JobQueued { run, number, .. }
+            | Event::JobStarted { run, number, .. }
+            | Event::JobFinished { run, number, .. } => Some((run, *number)),
+            _ => None,
         }
     }
 
@@ -122,7 +193,12 @@ impl Event {
             | Event::ChangeRequestReviewed { repo, .. }
             | Event::ChangeRequestMergeability { repo, .. }
             | Event::Schedule { repo, .. }
-            | Event::Manual { repo, .. } => repo,
+            | Event::Manual { repo, .. }
+            | Event::RunCreated { repo, .. }
+            | Event::RunUpdated { repo, .. }
+            | Event::JobQueued { repo, .. }
+            | Event::JobStarted { repo, .. }
+            | Event::JobFinished { repo, .. } => repo,
         }
     }
 }

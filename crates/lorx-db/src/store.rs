@@ -1,4 +1,7 @@
-use std::time::Duration;
+use std::{
+    sync::{Arc, OnceLock},
+    time::Duration,
+};
 
 use chrono::Utc;
 use lorx_core::Instance;
@@ -58,11 +61,25 @@ impl Backend {
     }
 }
 
+/// What runs after a commit that wrote outbox events: the event bus's wake-up, so subscribers
+/// in this process see them at once instead of at their next poll.
+#[derive(Clone, Default)]
+pub(crate) struct OutboxSignal(Arc<OnceLock<Box<dyn Fn() + Send + Sync>>>);
+
+impl std::fmt::Debug for OutboxSignal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("OutboxSignal")
+            .field(&self.0.get().is_some())
+            .finish()
+    }
+}
+
 /// The only way into the database.
 #[derive(Clone, Debug)]
 pub struct Store {
     pub(crate) db: DatabaseConnection,
     backend: Backend,
+    outbox_signal: OutboxSignal,
 }
 
 impl Store {
@@ -104,7 +121,11 @@ impl Store {
             opts.max_connections(32).min_connections(1);
         }
         let db = Database::connect(opts).await?;
-        Ok(Self { db, backend })
+        Ok(Self {
+            db,
+            backend,
+            outbox_signal: OutboxSignal::default(),
+        })
     }
 
     pub fn backend(&self) -> Backend {
@@ -124,6 +145,24 @@ impl Store {
                 .await?;
         }
         Ok(txn)
+    }
+
+    /// Sets what runs after each commit that wrote outbox events (once; later calls are
+    /// ignored). Every clone of this store shares it.
+    pub fn on_events_committed(&self, f: impl Fn() + Send + Sync + 'static) {
+        let _ = self.outbox_signal.0.set(Box::new(f));
+    }
+
+    /// Commits a transaction that wrote outbox events, then wakes their subscribers.
+    pub(crate) async fn commit_events(
+        &self,
+        txn: sea_orm::DatabaseTransaction,
+    ) -> Result<(), Error> {
+        txn.commit().await?;
+        if let Some(f) = self.outbox_signal.0.get() {
+            f();
+        }
+        Ok(())
     }
 
     /// Applies every pending migration. Running it again is a no-op.

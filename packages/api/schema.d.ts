@@ -2481,7 +2481,10 @@ export interface components {
             change?: string | null;
             /** @description The event itself. */
             event: Record<string, never>;
-            /** @description `push`, `change_request_opened`, `change_request_updated`, … */
+            /**
+             * @description `push`, `change_request_opened`, `change_request_updated`, `run_created`, `run_updated`,
+             *     `job_queued`, `job_started`, `job_finished`, …
+             */
             kind: string;
             /** @description `owner/name` */
             repo?: string | null;
@@ -3806,7 +3809,10 @@ export interface operations {
     stream: {
         parameters: {
             query: {
-                /** @description Comma-separated: `repo:<owner>/<name>`, `cr:<owner>/<name>#<n>`. Up to 50. */
+                /**
+                 * @description Comma-separated: `repo:<owner>/<name>`, `cr:<owner>/<name>#<n>`, `run:<owner>/<name>#<n>`.
+                 *     Up to 50.
+                 */
                 topics: string;
             };
             header?: {

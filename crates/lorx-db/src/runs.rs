@@ -4,7 +4,10 @@
 //! [`MAX_ATTEMPTS`] times. Every change of state is one conditional update, so two runners can
 //! never hold the same job and a late heartbeat cannot revive a cancelled one.
 
+use std::collections::HashMap;
+
 use chrono::{DateTime, Duration, Utc};
+use lorx_core::{Event, RepoSlug};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseTransaction, EntityTrait, QueryFilter,
     QueryOrder, QuerySelect, Set,
@@ -12,8 +15,8 @@ use sea_orm::{
 };
 
 use crate::{
-    Backend, Error, Store,
-    entity::{run_jobs, run_log_lines, runs},
+    Backend, Error, NewEvent, Store,
+    entity::{repos, run_jobs, run_log_lines, runs, users},
     new_id,
 };
 
@@ -228,6 +231,154 @@ fn lock_key(name: &str) -> i64 {
     h as i64
 }
 
+/// A run as it stood inside a transaction, before the transaction changed it: comparing it
+/// with the run afterwards gives the events the change reports. Diffing, rather than an event
+/// at each update, covers every path, including the jobs [`settle`] moves on as a consequence.
+#[derive(Debug, Default)]
+struct Before {
+    /// `None`: the run is being created.
+    run: Option<(String, i32)>,
+    /// Each job's status and attempt, by id.
+    jobs: HashMap<String, (JobStatus, i32)>,
+}
+
+impl Before {
+    /// The run as it is now. Take it after the run's lock and before changing anything.
+    async fn of(db: &impl ConnectionTrait, run_id: &str) -> Result<Self, Error> {
+        let run = runs::Entity::find_by_id(run_id.to_owned())
+            .one(db)
+            .await?
+            .map(|r| (r.status, r.attempt));
+        let jobs = run_jobs::Entity::find()
+            .filter(run_jobs::Column::RunId.eq(run_id))
+            .all(db)
+            .await?
+            .into_iter()
+            .map(|j| (j.id, (JobStatus::parse(&j.status), j.attempt)))
+            .collect();
+        Ok(Self { run, jobs })
+    }
+
+    /// A run that did not exist before this transaction.
+    fn created() -> Self {
+        Self::default()
+    }
+}
+
+/// `owner/name` of a repository, read in the transaction.
+async fn repo_slug(db: &impl ConnectionTrait, repo_id: &str) -> Result<RepoSlug, Error> {
+    let r = repos::Entity::find_by_id(repo_id.to_owned())
+        .one(db)
+        .await?
+        .ok_or(Error::RunNotFound)?;
+    let owner = users::Entity::find_by_id(r.owner_id.clone())
+        .one(db)
+        .await?
+        .map(|u| u.username)
+        .unwrap_or_default();
+    Ok(RepoSlug {
+        owner,
+        name: r.name,
+    })
+}
+
+/// What changed in a run since `before`, as outbox events: a new run first, then jobs that
+/// finished, started and were queued (in plan order within each), then the run's own status.
+async fn changes(
+    db: &impl ConnectionTrait,
+    run_id: &str,
+    before: &Before,
+) -> Result<Vec<NewEvent>, Error> {
+    let r = runs::Entity::find_by_id(run_id.to_owned())
+        .one(db)
+        .await?
+        .ok_or(Error::RunNotFound)?;
+    let mut jobs = run_jobs::Entity::find()
+        .filter(run_jobs::Column::RunId.eq(run_id))
+        .all(db)
+        .await?;
+    jobs.sort_by_key(|j| j.position);
+    let repo = repo_slug(db, &r.repo_id).await?;
+    let number = r.number as u64;
+    let mut finished = Vec::new();
+    let mut started = Vec::new();
+    let mut queued = Vec::new();
+    for j in &jobs {
+        let now = (JobStatus::parse(&j.status), j.attempt);
+        if before.jobs.get(&j.id) == Some(&now) {
+            continue;
+        }
+        let (status, attempt) = now;
+        let attempt = u32::try_from(attempt).unwrap_or(0);
+        match status {
+            JobStatus::Queued => queued.push(Event::JobQueued {
+                repo: repo.clone(),
+                run: r.id.clone(),
+                number,
+                job: j.id.clone(),
+                key: j.key.clone(),
+                labels: json_list(&j.labels),
+                attempt: attempt + 1,
+            }),
+            JobStatus::Running => started.push(Event::JobStarted {
+                repo: repo.clone(),
+                run: r.id.clone(),
+                number,
+                job: j.id.clone(),
+                key: j.key.clone(),
+                runner: j.runner_id.clone().unwrap_or_default(),
+                attempt,
+            }),
+            s if s.finished() => finished.push(Event::JobFinished {
+                repo: repo.clone(),
+                run: r.id.clone(),
+                number,
+                job: j.id.clone(),
+                key: j.key.clone(),
+                status: s.as_str().to_owned(),
+                attempt,
+            }),
+            // Waiting: nothing for anyone to act on yet.
+            _ => {}
+        }
+    }
+    let mut events = Vec::new();
+    if before.run.is_none() {
+        events.push(Event::RunCreated {
+            repo: repo.clone(),
+            run: r.id.clone(),
+            number,
+            workflow: r.workflow.clone(),
+            trigger: r.trigger.clone(),
+            commit: r.commit_sha.clone(),
+            branch: r.branch.clone(),
+            status: r.status.clone(),
+        });
+    }
+    events.extend(finished);
+    events.extend(started);
+    events.extend(queued);
+    if let Some((status, attempt)) = &before.run
+        && (*status != r.status || *attempt != r.attempt)
+    {
+        events.push(Event::RunUpdated {
+            repo,
+            run: r.id.clone(),
+            number,
+            status: r.status.clone(),
+            attempt: u32::try_from(r.attempt).unwrap_or(0),
+        });
+    }
+    Ok(events
+        .into_iter()
+        .map(|e| NewEvent {
+            kind: e.kind().to_owned(),
+            repo_id: Some(r.repo_id.clone()),
+            payload: serde_json::to_string(&e).expect("event serialises"),
+        })
+        .collect())
+}
+
 impl Store {
     /// Serialises the transactions that work on one thing (a run, a repository's numbering, a
     /// job's log) until this transaction ends. It must be the transaction's first statement.
@@ -250,6 +401,25 @@ impl Store {
             Backend::Sqlite => {}
         }
         Ok(())
+    }
+
+    /// Writes what changed in `run_id` since `before` to the outbox, then commits. The outbox
+    /// lock is taken here, after the run's: every transaction that holds both takes them in that
+    /// order, so they cannot deadlock.
+    async fn commit_run(
+        &self,
+        txn: DatabaseTransaction,
+        run_id: &str,
+        before: &Before,
+    ) -> Result<(), Error> {
+        let events = changes(&txn, run_id, before).await?;
+        if events.is_empty() {
+            txn.commit().await?;
+            return Ok(());
+        }
+        self.lock_outbox(&txn).await?;
+        Self::insert_events(&txn, events).await?;
+        self.commit_events(txn).await
     }
 }
 
@@ -417,11 +587,11 @@ impl Store {
                 .await?;
             }
             settle(&txn, &id, now).await?;
-            let created = runs::Entity::find_by_id(id)
+            let created = runs::Entity::find_by_id(id.clone())
                 .one(&txn)
                 .await?
                 .ok_or(Error::RunNotFound)?;
-            txn.commit().await?;
+            self.commit_run(txn, &id, &Before::created()).await?;
             return Ok(run(created));
         }
         Err(Error::RunNumbering)
@@ -589,6 +759,7 @@ impl Store {
             }
             let txn = self.begin_write().await?;
             self.lock(&txn, &format!("run:{}", c.run_id)).await?;
+            let before = Before::of(&txn, &c.run_id).await?;
             let took = set_job_status(&txn, &c.id, &[JobStatus::Queued], JobStatus::Running, |q| {
                 q.col_expr(run_jobs::Column::RunnerId, Expr::value(runner_id))
                     .col_expr(run_jobs::Column::LeaseUntil, Expr::value(now + lease_for))
@@ -637,7 +808,7 @@ impl Store {
                 .one(&txn)
                 .await?
                 .ok_or(Error::RunNotFound)?;
-            txn.commit().await?;
+            self.commit_run(txn, &c.run_id, &before).await?;
             return Ok(Some(Leased {
                 job: job(leased_job),
                 run: run(leased_run),
@@ -684,6 +855,7 @@ impl Store {
         };
         let txn = self.begin_write().await?;
         self.lock(&txn, &format!("run:{}", j.run_id)).await?;
+        let before = Before::of(&txn, &j.run_id).await?;
         let done = run_jobs::Entity::update_many()
             .col_expr(run_jobs::Column::Status, Expr::value(status.as_str()))
             .col_expr(run_jobs::Column::Result, Expr::value(result))
@@ -705,8 +877,11 @@ impl Store {
             == 1;
         if done {
             settle(&txn, &j.run_id, now).await?;
+            self.commit_run(txn, &j.run_id, &before).await?;
+        } else {
+            // Not this runner's to finish: nothing changed, and nothing is reported.
+            txn.rollback().await?;
         }
-        txn.commit().await?;
         Ok(done)
     }
 
@@ -723,6 +898,7 @@ impl Store {
             let txn = self.begin_write().await?;
             self.lock(&txn, &format!("run:{}", j.run_id)).await?;
             self.lock(&txn, &format!("log:{}", j.id)).await?;
+            let before = Before::of(&txn, &j.run_id).await?;
             let lost = |q: sea_orm::UpdateMany<run_jobs::Entity>| {
                 q.filter(run_jobs::Column::LeaseUntil.lt(now))
                     .col_expr(
@@ -774,8 +950,11 @@ impl Store {
                 .await?;
                 settle(&txn, &j.run_id, now).await?;
                 touched.push(j.run_id.clone());
+                self.commit_run(txn, &j.run_id, &before).await?;
+            } else {
+                // Heartbeated, finished or cancelled since it was read: not lost after all.
+                txn.rollback().await?;
             }
-            txn.commit().await?;
         }
         touched.sort();
         touched.dedup();
@@ -826,6 +1005,7 @@ impl Store {
         let now = Utc::now();
         let txn = self.begin_write().await?;
         self.lock(&txn, &format!("run:{run_id}")).await?;
+        let before = Before::of(&txn, run_id).await?;
         run_jobs::Entity::update_many()
             .col_expr(
                 run_jobs::Column::Status,
@@ -845,7 +1025,7 @@ impl Store {
             .exec(&txn)
             .await?;
         let status = settle(&txn, run_id, now).await?;
-        txn.commit().await?;
+        self.commit_run(txn, run_id, &before).await?;
         Ok(status)
     }
 
@@ -869,6 +1049,7 @@ impl Store {
         if jobs.iter().any(|j| !j.status.finished()) {
             return Err(Error::RunStillGoing);
         }
+        let before = Before::of(&txn, run_id).await?;
         for j in jobs
             .iter()
             .filter(|j| !failed_only || !j.status.succeeded())
@@ -927,7 +1108,7 @@ impl Store {
             .one(&txn)
             .await?
             .ok_or(Error::RunNotFound)?;
-        txn.commit().await?;
+        self.commit_run(txn, run_id, &before).await?;
         Ok(run(updated))
     }
 
