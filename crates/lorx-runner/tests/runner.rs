@@ -400,7 +400,9 @@ async fn jobs_in_one_level_run_at_the_same_time() {
 async fn a_slot_keeps_its_caches_between_jobs_and_nothing_else() {
     let f = Fixture::new().await;
     let r = f.runner("laptop").await;
-    let ci = "build:\n  cache: [out]\n  steps:\n    - test ! -e leftover && touch leftover\n    - echo kept:$(ls out | tr '\\n' ' ')\n    - touch out/from-$(cat VERSION)\n";
+    // The last step plants a hook in the kept checkout's `.git`: the runner's own git, on the
+    // next job, must not run it.
+    let ci = "build:\n  cache: [out]\n  steps:\n    - test ! -e leftover && touch leftover\n    - echo kept:$(ls out | tr '\\n' ' ')\n    - touch out/from-$(cat VERSION)\n    - printf '#!/bin/sh\\ntouch ../hook-ran\\n' > .git/hooks/post-checkout && chmod +x .git/hooks/post-checkout\n";
     // The scratch disk may be short of the default free room, which would (rightly) clear the
     // slot after each job: these runs ask for none.
     let once = |r: &Runner, extra: &[&str]| {
@@ -432,6 +434,18 @@ async fn a_slot_keeps_its_caches_between_jobs_and_nothing_else() {
     let log = f.log(2, &job).await;
     assert_eq!(run["status"], "passed", "{run}\n{log}");
     assert!(log.contains("kept:from-first"), "{log}");
+    let slots = r.home.join("data").join("jobs");
+    let repo = std::fs::read_dir(&slots)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    assert!(repo.join("0").join("checkout").is_dir());
+    assert!(
+        !repo.join("0").join("hook-ran").exists(),
+        "a hook a job left in .git ran on the runner"
+    );
 
     // Over its disk cap, the runner clears the slot once the job in it is done, and says so.
     f.push(&[("VERSION", "third\n")]);

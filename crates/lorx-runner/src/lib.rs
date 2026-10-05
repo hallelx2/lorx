@@ -284,12 +284,21 @@ fn fetch_and_check_out(dir: &Path, url: &str, token: &str, commit: &str, kept: b
             .arg(dir)
             .args(args)
             .env("GIT_TERMINAL_PROMPT", "0")
-            .env("GIT_CONFIG_COUNT", "1")
+            // Settings from the environment win over the repository's own: whatever a job left
+            // in `.git` runs no hook and no fsmonitor here.
+            .env("GIT_CONFIG_COUNT", "3")
             .env("GIT_CONFIG_KEY_0", "http.extraHeader")
             .env(
                 "GIT_CONFIG_VALUE_0",
                 format!("Authorization: Bearer {token}"),
             )
+            .env("GIT_CONFIG_KEY_1", "core.hooksPath")
+            .env(
+                "GIT_CONFIG_VALUE_1",
+                if cfg!(windows) { "NUL" } else { "/dev/null" },
+            )
+            .env("GIT_CONFIG_KEY_2", "core.fsmonitor")
+            .env("GIT_CONFIG_VALUE_2", "false")
             .output()
             .context("running git (is it installed?)")
     };
@@ -386,8 +395,20 @@ fn run_job(api: &Api, job: &Value, slot: &Path, stop_now: &AtomicBool) -> Result
             .unwrap_or("?"),
     );
 
-    space::touch(slot)?;
-    let work = slot.join("checkout");
+    // A job in a container is kept from this machine by it: it gets a checkout of its own,
+    // removed afterwards, never the slot's (whose `.git` the next job's git runs on here, and
+    // which could be left planted). A job in this machine's shell can already do anything this
+    // runner can, so it keeps the slot's checkout and its caches.
+    let container = container_tool();
+    let in_container = spec.image.is_some() && container.is_some();
+    let (work, _scratch) = if in_container {
+        let dir = data_dir()?.join("work").join(&id);
+        let _ = std::fs::remove_dir_all(&dir);
+        (dir.clone(), Some(Cleanup(dir)))
+    } else {
+        space::touch(slot)?;
+        (slot.join("checkout"), None)
+    };
 
     let send_lines = |lines: &mut Vec<String>| send_log(api, &id, lines);
     let finish = |outcome: &str, result: Value| -> Result<()> {
@@ -419,8 +440,7 @@ fn run_job(api: &Api, job: &Value, slot: &Path, stop_now: &AtomicBool) -> Result
     }
     // A job in a container gets its caches as volumes (the engine's); one in this machine's
     // shell gets them linked from the slot.
-    let container = container_tool();
-    if !spec.cache.is_empty() && (spec.image.is_none() || container.is_none()) {
+    if !spec.cache.is_empty() && !in_container {
         match space::link_caches(slot, &work, &spec.cache) {
             Ok(notes) if !notes.is_empty() => send_lines(&mut notes.clone()),
             Ok(_) => {}
@@ -516,6 +536,15 @@ fn run_job(api: &Api, job: &Value, slot: &Path, stop_now: &AtomicBool) -> Result
     finish(word, serde_json::to_value(&result)?)
 }
 
+/// Removes a container job's own checkout when dropped.
+struct Cleanup(PathBuf);
+
+impl Drop for Cleanup {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
 /// The most a log call carries: well inside the server's 2 MB request limit.
 const LOG_BATCH_LINES: usize = 1_000;
 const LOG_BATCH_BYTES: usize = 1_000_000;
@@ -601,7 +630,9 @@ pub struct RunOptions {
 /// builds on a small machine end in the out-of-memory killer rather than sooner.
 pub fn default_slots() -> usize {
     let by_cores = std::thread::available_parallelism().map_or(1, |n| n.get() / 4);
-    let by_memory = memory_bytes().map_or(usize::MAX, |b| (b >> 33) as usize);
+    // To the nearest 8 GB: the kernel keeps some memory back, so a 16 GB machine reports a
+    // little under 16 and would otherwise count as one.
+    let by_memory = memory_bytes().map_or(usize::MAX, |b| ((b + (1 << 32)) >> 33) as usize);
     by_cores.min(by_memory).max(1)
 }
 

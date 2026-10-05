@@ -94,10 +94,12 @@ fn inside(dir: &str) -> Option<String> {
 
 /// Links each of the job's `cache:` directories in the checkout to its kept copy in the slot,
 /// and tells git to leave the links out, so the step cache's view of the checkout never reads
-/// into them. Returns notes for the job's log.
+/// into them. Each directory stands alone: one that can't be set up is noted and left out, the
+/// rest are linked. Returns notes for the job's log; an error only when git couldn't be told,
+/// and then no link is left behind.
 pub fn link_caches(slot: &Path, checkout: &Path, dirs: &[String]) -> Result<Vec<String>> {
     let mut notes = Vec::new();
-    let mut excluded = Vec::new();
+    let mut linked: Vec<(String, PathBuf)> = Vec::new();
     for dir in dirs {
         let Some(rel) = inside(dir) else {
             notes.push(format!(
@@ -113,36 +115,46 @@ pub fn link_caches(slot: &Path, checkout: &Path, dirs: &[String]) -> Result<Vec<
             .join(rel.replace('%', "%25").replace('/', "%2F"))
             .join(name);
         let link = checkout.join(&rel);
-        match std::fs::symlink_metadata(&link) {
-            Ok(m) if m.file_type().is_symlink() => std::fs::remove_file(&link)?,
-            Ok(_) => {
-                notes.push(format!(
-                    "(lorx-runner: cache {rel} is in the repository itself: not kept)"
-                ));
-                continue;
+        let made = (|| -> std::io::Result<bool> {
+            match std::fs::symlink_metadata(&link) {
+                Ok(m) if m.file_type().is_symlink() => std::fs::remove_file(&link)?,
+                Ok(_) => return Ok(false),
+                Err(_) => {}
             }
-            Err(_) => {}
-        }
-        std::fs::create_dir_all(&kept)
-            .with_context(|| format!("making the cache directory {}", kept.display()))?;
-        if let Some(parent) = link.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        match symlink_dir(&kept, &link) {
-            Ok(()) => excluded.push(format!("/{rel}")),
+            std::fs::create_dir_all(&kept)?;
+            if let Some(parent) = link.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            symlink_dir(&kept, &link)?;
+            Ok(true)
+        })();
+        match made {
+            Ok(true) => linked.push((rel, link)),
+            Ok(false) => notes.push(format!(
+                "(lorx-runner: cache {rel} is in the repository itself: not kept)"
+            )),
             Err(e) => notes.push(format!(
-                "(lorx-runner: could not link cache {rel}: {e}; it starts empty)"
+                "(lorx-runner: could not set up cache {rel}: {e}; it starts empty)"
             )),
         }
     }
-    let info = checkout.join(".git").join("info");
-    std::fs::create_dir_all(&info)?;
     let mut text = String::from("# Written by lorx-runner: this job's cache directories.\n");
-    for e in &excluded {
-        text.push_str(e);
+    for (rel, _) in &linked {
+        text.push('/');
+        text.push_str(rel);
         text.push('\n');
     }
-    std::fs::write(info.join("exclude"), text)?;
+    let info = checkout.join(".git").join("info");
+    let told =
+        std::fs::create_dir_all(&info).and_then(|()| std::fs::write(info.join("exclude"), text));
+    if let Err(e) = told {
+        // A link git doesn't know to leave out is an untracked file to it, and the step cache
+        // would try to read it: no link, then.
+        for (_, link) in &linked {
+            let _ = std::fs::remove_file(link);
+        }
+        return Err(e).context("telling git to leave the cache directories out");
+    }
     Ok(notes)
 }
 
@@ -360,6 +372,37 @@ mod tests {
         // Linking again (the next job) replaces the link and keeps what was built.
         link_caches(&slot, &checkout, &["target".into()]).unwrap();
         assert!(checkout.join("target/built").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_cache_that_cannot_be_set_up_leaves_the_others_linked_and_excluded() {
+        let tmp = tempfile::tempdir().unwrap();
+        let slot = tmp.path().join("slot");
+        let checkout = slot.join("checkout");
+        std::fs::create_dir_all(checkout.join(".git")).unwrap();
+        // `blocked/out` can't be made: `blocked` is a file.
+        std::fs::write(checkout.join("blocked"), "x").unwrap();
+        let notes =
+            link_caches(&slot, &checkout, &["blocked/out".into(), "target".into()]).unwrap();
+        assert_eq!(notes.len(), 1, "{notes:?}");
+        assert!(notes[0].contains("blocked/out"), "{notes:?}");
+        let exclude = std::fs::read_to_string(checkout.join(".git/info/exclude")).unwrap();
+        assert!(exclude.lines().any(|l| l == "/target"), "{exclude}");
+        assert!(checkout.join("target").is_dir());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn when_git_cannot_be_told_no_link_is_left() {
+        let tmp = tempfile::tempdir().unwrap();
+        let slot = tmp.path().join("slot");
+        let checkout = slot.join("checkout");
+        std::fs::create_dir_all(&checkout).unwrap();
+        // `.git` a file (as in a worktree): `.git/info/exclude` can't be written.
+        std::fs::write(checkout.join(".git"), "gitdir: elsewhere\n").unwrap();
+        assert!(link_caches(&slot, &checkout, &["target".into()]).is_err());
+        assert!(std::fs::symlink_metadata(checkout.join("target")).is_err());
     }
 
     #[test]
