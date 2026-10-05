@@ -182,6 +182,15 @@ impl Runner {
     }
 }
 
+/// Run `n`'s status once it has finished, and its only job's log.
+async fn status_and_log(f: &Fixture, n: i64) -> (Value, String) {
+    let run = f
+        .wait_for(n, &["passed", "failed"], Duration::from_secs(20))
+        .await;
+    let job = only_job(&run);
+    (run["status"].clone(), f.log(n, &job).await)
+}
+
 fn only_job(run: &Value) -> String {
     let jobs = run["jobs"].as_array().unwrap();
     assert_eq!(jobs.len(), 1, "{run}");
@@ -361,6 +370,75 @@ async fn with_idle_exit_it_stops_on_its_own_when_there_is_no_work() {
     assert!(
         took >= Duration::from_secs(3) && took < Duration::from_secs(10),
         "took {took:?}"
+    );
+}
+
+/// HAL-2212: a job gets the run's base (what a review compares against) as LORX_BASE, fetched
+/// beside its own commit: nothing for a default branch's first push, the previous head for a
+/// later one, and where a new branch left the default branch.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_job_gets_the_runs_base_commit_fetched_beside_its_own() {
+    let f = Fixture::new().await;
+    let r = f.runner("laptop").await;
+    let ci = "base:\n  steps:\n    - echo \"base=[$LORX_BASE] head=[$LORX_HEAD]\"\n    - test -z \"$LORX_BASE\" || git cat-file -t \"$LORX_BASE\"\n";
+    let head = |f: &Fixture| f.work.run(&["rev-parse", "HEAD"]).trim().to_owned();
+    let run_once = |r: &Runner| {
+        let out = r
+            .command()
+            .args(["run", "--once", "--disk-min-free", "0"])
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+
+    // 1. The default branch's first push: nothing to compare against.
+    f.push(&[(".lorx/actions/ci.yml", ci), ("a.txt", "1\n")]);
+    let first = head(&f);
+    f.wait_for(1, &["queued"], Duration::from_secs(10)).await;
+    tokio::task::block_in_place(|| run_once(&r));
+    let (status, log) = status_and_log(&f, 1).await;
+    assert_eq!(status, "passed", "{log}");
+    assert!(log.contains(&format!("base=[] head=[{first}]")), "{log}");
+
+    // 2. A later push: its previous head, fetched (the shallow checkout has only the commit).
+    f.push(&[("a.txt", "2\n")]);
+    let second = head(&f);
+    f.wait_for(2, &["queued"], Duration::from_secs(10)).await;
+    tokio::task::block_in_place(|| run_once(&r));
+    let (status, log) = status_and_log(&f, 2).await;
+    assert_eq!(status, "passed", "{log}");
+    assert!(
+        log.contains(&format!("base=[{first}] head=[{second}]")),
+        "{log}"
+    );
+    assert!(log.lines().any(|l| l.trim() == "commit"), "{log}");
+
+    // 3. A new branch: where it left the default branch.
+    f.work.run(&["checkout", "-qb", "feature"]);
+    std::fs::write(f.work.dir().join("b.txt"), "b\n").unwrap();
+    f.work.run(&["add", "-A"]);
+    f.work.run(&[
+        "-c",
+        "user.name=t",
+        "-c",
+        "user.email=t@lorx.test",
+        "commit",
+        "-qm",
+        "b",
+    ]);
+    f.work.run(&["push", "-q", "origin", "HEAD:feature"]);
+    let third = head(&f);
+    f.wait_for(3, &["queued"], Duration::from_secs(10)).await;
+    tokio::task::block_in_place(|| run_once(&r));
+    let (status, log) = status_and_log(&f, 3).await;
+    assert_eq!(status, "passed", "{log}");
+    assert!(
+        log.contains(&format!("base=[{second}] head=[{third}]")),
+        "{log}"
     );
 }
 

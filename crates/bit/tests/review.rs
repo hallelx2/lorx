@@ -63,8 +63,16 @@ impl Repo {
     }
 
     fn bit(&self, args: &[&str]) -> (i32, String, String) {
+        self.bit_env(args, &[])
+    }
+
+    fn bit_env(&self, args: &[&str], env: &[(&str, &str)]) -> (i32, String, String) {
         let out = Command::new(env!("CARGO_BIN_EXE_bit"))
             .args(args)
+            // A runner's variables never leak in from the shell running the tests.
+            .env_remove("LORX_BASE")
+            .env_remove("LORX_HEAD")
+            .envs(env.iter().copied())
             .current_dir(self.path())
             .env("XDG_CACHE_HOME", self.cache.path())
             .env("HOME", self.cache.path())
@@ -339,4 +347,77 @@ fn bad_arguments_say_so() {
     // Nothing changed, so nothing to fail on.
     let (code, _, _) = r.bit(&["review", "--fail-on", "info"]);
     assert_eq!(code, 0);
+}
+
+/// HAL-2212: in a CI job, `--ci` reviews the job's commit (LORX_HEAD) against the run's base
+/// (LORX_BASE), whatever is in the working tree, and passes with a note when there is no base.
+#[test]
+fn in_ci_it_reviews_the_jobs_commit_against_the_runs_base() {
+    let r = Repo::new();
+    let rev = |r: &Repo| {
+        let out = Command::new("git")
+            .args(["rev-parse", "HEAD"])
+            .current_dir(r.path())
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&out.stdout).trim().to_owned()
+    };
+    let base = rev(&r);
+
+    // No base: nothing to compare, and the job passes; as JSON, a reason.
+    let (code, out, err) = r.bit(&["review", "--ci", "--fail-on", "high"]);
+    assert_eq!(code, 0, "{out}\n{err}");
+    assert!(out.contains("nothing to review"), "{out}");
+    let (code, out, _) = r.bit(&["review", "--ci", "--json"]);
+    assert_eq!(code, 0);
+    let v: Value = serde_json::from_str(&out).unwrap();
+    assert!(v["skipped"].as_str().unwrap().contains("LORX_BASE"), "{v}");
+
+    // A commit that logs a token, reviewed against the base: the job fails on it.
+    r.write(
+        "crates/core/src/lease.rs",
+        "pub fn lease(job: u64, token: &str) {\n    tracing::info!(\"leased job {job} with {token}\");\n}\n",
+    );
+    r.git(&["add", "-A"]);
+    r.git(&["commit", "-qm", "lease"]);
+    let head = rev(&r);
+    // What is in the working tree afterwards is not the job's commit, and isn't reviewed.
+    r.write(
+        "crates/core/src/other.rs",
+        "pub fn other(password: &str) { println!(\"{password}\"); }\n",
+    );
+    let env = [("LORX_BASE", base.as_str()), ("LORX_HEAD", head.as_str())];
+    let (code, out, err) = r.bit_env(&["review", "--ci", "--json", "--fail-on", "high"], &env);
+    assert_eq!(code, 1, "{out}\n{err}");
+    let v: Value = serde_json::from_str(&out).unwrap();
+    let rules: Vec<(&str, &str)> = v["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| {
+            (
+                f["rule"].as_str().unwrap(),
+                f["at"]["path"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert!(
+        rules.contains(&(
+            "builtin:data-leak/no-secrets-in-logs",
+            "crates/core/src/lease.rs"
+        )),
+        "{v}"
+    );
+    assert!(
+        !rules.iter().any(|(_, p)| *p == "crates/core/src/other.rs"),
+        "{v}"
+    );
+
+    // A base this checkout doesn't have is an error, not a silent pass.
+    let (code, _, err) = r.bit_env(
+        &["review", "--ci"],
+        &[("LORX_BASE", "0123456789abcdef0123456789abcdef01234567")],
+    );
+    assert_ne!(code, 0);
+    assert!(err.contains("no commit"), "{err}");
 }

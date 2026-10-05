@@ -36,6 +36,8 @@ pub struct ReviewOptions {
     /// Exit 1 when a finding is at least this severe.
     pub fail_on: Option<String>,
     pub no_cache: bool,
+    /// In a CI job: LORX_HEAD against LORX_BASE, from the runner.
+    pub ci: bool,
 }
 
 /// Where the new version of each file is read from.
@@ -88,6 +90,29 @@ pub fn review(opts: ReviewOptions) -> Result<()> {
     let started = Instant::now();
 
     let (base, head) = match (&opts.commit, opts.staged) {
+        _ if opts.ci => {
+            let env = |k: &str| std::env::var(k).ok().filter(|v| !v.trim().is_empty());
+            let Some(base) = env("LORX_BASE") else {
+                let why = "No base commit to compare against (LORX_BASE is not set: a run \
+                           started by hand, or a default branch's first push), so there is \
+                           nothing to review.";
+                if opts.json {
+                    println!("{}", serde_json::json!({ "skipped": why }));
+                } else {
+                    println!("{why}");
+                }
+                return Ok(());
+            };
+            let head = env("LORX_HEAD").unwrap_or_else(|| "HEAD".into());
+            let rev = |r: &str| {
+                git_text(
+                    &root,
+                    &["rev-parse", "--verify", "-q", &format!("{r}^{{commit}}")],
+                )
+                .ok_or_else(|| anyhow!("no commit {r} in this checkout"))
+            };
+            (Some(rev(&base)?), Head::Rev(rev(&head)?))
+        }
         (Some(c), _) => {
             let sha = git_text(
                 &root,

@@ -532,6 +532,19 @@ pub struct LeasedRun {
     pub commit: String,
     pub branch: Option<String>,
     pub trigger: String,
+    /// What a review of this run compares against: a push's previous head, or where a new
+    /// branch left the default branch. Fetch it beside `commit`; it reaches steps as
+    /// `LORX_BASE`. None for runs with nothing to compare against (started by hand, or the
+    /// default branch's first push).
+    pub base: Option<String>,
+}
+
+/// The `base` a run was started with, from its trigger detail.
+fn run_base(detail: &str) -> Option<String> {
+    serde_json::from_str::<serde_json::Value>(detail)
+        .ok()
+        .and_then(|d| d["base"].as_str().map(str::to_owned))
+        .filter(|b| b.len() >= 7 && b.bytes().all(|c| c.is_ascii_hexdigit()))
 }
 
 #[derive(Serialize, ToSchema)]
@@ -632,6 +645,7 @@ pub async fn lease(
             let full_name = format!("{}/{}", repo.owner_username, repo.name);
             let spec: serde_json::Value =
                 serde_json::from_str(&l.job.spec).unwrap_or(serde_json::Value::Null);
+            let base = run_base(&l.run.trigger_detail);
             return Ok(Json(LeasedJob {
                 id: l.job.id,
                 attempt: l.job.attempt,
@@ -645,6 +659,7 @@ pub async fn lease(
                     commit: l.run.commit_sha,
                     branch: l.run.branch,
                     trigger: l.run.trigger,
+                    base,
                 },
                 clone: CloneAccess {
                     url: format!("{}/{full_name}.git", state.config.public_base()),

@@ -277,31 +277,53 @@ fn checkout(dir: &Path, url: &str, token: &str, commit: &str) -> Result<()> {
     fetch_and_check_out(dir, url, token, commit, false)
 }
 
+/// git in `dir` with the job's token (a header from the environment) and the repository's own
+/// hooks and fsmonitor off: settings from the environment win over whatever a job left in `.git`.
+fn git_in(dir: &Path, token: &str, args: &[&str]) -> Result<std::process::Output> {
+    Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GIT_CONFIG_COUNT", "3")
+        .env("GIT_CONFIG_KEY_0", "http.extraHeader")
+        .env(
+            "GIT_CONFIG_VALUE_0",
+            format!("Authorization: Bearer {token}"),
+        )
+        .env("GIT_CONFIG_KEY_1", "core.hooksPath")
+        .env(
+            "GIT_CONFIG_VALUE_1",
+            if cfg!(windows) { "NUL" } else { "/dev/null" },
+        )
+        .env("GIT_CONFIG_KEY_2", "core.fsmonitor")
+        .env("GIT_CONFIG_VALUE_2", "false")
+        .output()
+        .context("running git (is it installed?)")
+}
+
+/// Fetches `base` (shallow) into a checkout that has the job's commit, so a step can compare the
+/// two trees (`bit review --base "$LORX_BASE"`). The review needs the trees, not the history
+/// between them. Already there (the commit's own parent, say), it fetches nothing.
+fn fetch_base(dir: &Path, token: &str, base: &str) -> Result<()> {
+    let have = git_in(
+        dir,
+        token,
+        &["cat-file", "-e", &format!("{base}^{{commit}}")],
+    )?;
+    if have.status.success() {
+        return Ok(());
+    }
+    let out = git_in(dir, token, &["fetch", "-q", "--depth=1", "origin", base])?;
+    if out.status.success() {
+        Ok(())
+    } else {
+        bail!("{}", String::from_utf8_lossy(&out.stderr).trim())
+    }
+}
+
 fn fetch_and_check_out(dir: &Path, url: &str, token: &str, commit: &str, kept: bool) -> Result<()> {
-    let git = |args: &[&str]| -> Result<std::process::Output> {
-        Command::new("git")
-            .arg("-C")
-            .arg(dir)
-            .args(args)
-            .env("GIT_TERMINAL_PROMPT", "0")
-            // Settings from the environment win over the repository's own: whatever a job left
-            // in `.git` runs no hook and no fsmonitor here.
-            .env("GIT_CONFIG_COUNT", "3")
-            .env("GIT_CONFIG_KEY_0", "http.extraHeader")
-            .env(
-                "GIT_CONFIG_VALUE_0",
-                format!("Authorization: Bearer {token}"),
-            )
-            .env("GIT_CONFIG_KEY_1", "core.hooksPath")
-            .env(
-                "GIT_CONFIG_VALUE_1",
-                if cfg!(windows) { "NUL" } else { "/dev/null" },
-            )
-            .env("GIT_CONFIG_KEY_2", "core.fsmonitor")
-            .env("GIT_CONFIG_VALUE_2", "false")
-            .output()
-            .context("running git (is it installed?)")
-    };
+    let git = |args: &[&str]| git_in(dir, token, args);
     let ok = |o: std::process::Output, what: &str| -> Result<()> {
         if o.status.success() {
             Ok(())
@@ -380,7 +402,7 @@ fn run_job(api: &Api, job: &Value, slot: &Path, stop_now: &AtomicBool) -> Result
         .to_owned();
     let key = job["key"].as_str().unwrap_or(&id).to_owned();
     let run = &job["run"];
-    let spec: JobSpec =
+    let mut spec: JobSpec =
         serde_json::from_value(job["spec"].clone()).context("reading the job's spec")?;
     let beat_every = Duration::from_secs(job["heartbeat_every_secs"].as_u64().unwrap_or(15).max(1));
     println!(
@@ -437,6 +459,20 @@ fn run_job(api: &Api, job: &Value, slot: &Path, stop_now: &AtomicBool) -> Result
             "failed",
             json!({ "id": key, "outcome": "failed", "steps": [], "seconds": 0.0, "error": line }),
         );
+    }
+    // What a review compares against (HAL-2212): the commit, and the run's base fetched beside
+    // it. LORX_BASE is part of each step's cache key (a review that passed against one base is
+    // never taken as passed against another); LORX_HEAD is not, as the files pin the commit.
+    spec.env.insert("LORX_HEAD".into(), commit.to_owned());
+    if let Some(base) = run["base"].as_str() {
+        if let Err(e) = fetch_base(&work, token, base) {
+            // Still set: a review then fails on the missing commit rather than passing as if
+            // there were nothing to compare.
+            send_lines(&mut vec![format!(
+                "(lorx-runner: could not fetch the base commit {base}: {e:#})"
+            )]);
+        }
+        spec.env.insert("LORX_BASE".into(), base.to_owned());
     }
     // A job in a container gets its caches as volumes (the engine's); one in this machine's
     // shell gets them linked from the slot.

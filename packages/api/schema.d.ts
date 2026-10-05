@@ -2444,6 +2444,13 @@ export interface components {
             spec: Record<string, never>;
         };
         LeasedRun: {
+            /**
+             * @description What a review of this run compares against: a push's previous head, or where a new
+             *     branch left the default branch. Fetch it beside `commit`; it reaches steps as
+             *     `LORX_BASE`. None for runs with nothing to compare against (started by hand, or the
+             *     default branch's first push).
+             */
+            base?: string | null;
             branch?: string | null;
             commit: string;
             id: string;

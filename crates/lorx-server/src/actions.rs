@@ -143,11 +143,25 @@ async fn handle(state: &AppState, delivered: &crate::events::Delivered) -> anyho
         // `before` gone (a force push after gc): everything counts as changed.
         git::changed_paths(&dir, before, after).await.ok()
     };
+    // What a review of this push compares against (HAL-2212): the branch's previous head, or, for
+    // a new branch (or one whose previous head is gone), where it left the default branch. The
+    // default branch's own first push has nothing to compare against.
+    let base = if !is_zero(before) && resolve_commit(&dir, before).await.is_some() {
+        Some(before.clone())
+    } else if branch != repo.default_branch {
+        git::merge_base(&dir, &format!("refs/heads/{}", repo.default_branch), after)
+            .await
+            .ok()
+            .flatten()
+    } else {
+        None
+    };
     let detail = json!({
         "event": delivered.id,
         "ref": r#ref,
         "before": before,
         "after": after,
+        "base": base,
     });
     start(
         state,

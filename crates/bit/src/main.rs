@@ -100,6 +100,11 @@ enum Cmd {
         /// Read every file again instead of using cached facts.
         #[arg(long)]
         no_cache: bool,
+        /// In a CI job: review the job's commit (LORX_HEAD) against the run's base (LORX_BASE),
+        /// both set by the runner. With no base (a run started by hand, a default branch's first
+        /// push) it says so and passes.
+        #[arg(long, conflicts_with_all = ["base", "staged", "commit"])]
+        ci: bool,
     },
     /// Make this machine a runner: it takes CI jobs from your repositories on Lorx and runs
     /// them here, with the same engine as bit run.
@@ -706,6 +711,7 @@ fn run(cmd: Cmd) -> Result<()> {
             all,
             fail_on,
             no_cache,
+            ci,
         } => review::review(review::ReviewOptions {
             base,
             staged,
@@ -714,6 +720,7 @@ fn run(cmd: Cmd) -> Result<()> {
             all,
             fail_on,
             no_cache,
+            ci,
         }),
     }
 }
