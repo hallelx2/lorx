@@ -20,8 +20,11 @@ use sha2::{Digest, Sha256};
 const KEY_VERSION: &str = "lorx-step-key/2";
 
 /// Environment variables Lorx sets that describe where a step runs, not what it does: left out
-/// of keys, so the same step in two jobs or workflows is the same step.
-pub const METADATA_ENV: &[&str] = &["LORX_JOB", "LORX_WORKFLOW"];
+/// of keys, so the same step in two jobs or workflows is the same step. `LORX_HEAD` (the
+/// commit a runner checked out) is here too: the files digest already pins what it holds, so
+/// the same tree on another branch or a re-run is the same work. `LORX_BASE` is not: what a
+/// review finds depends on what it compares against.
+pub const METADATA_ENV: &[&str] = &["LORX_JOB", "LORX_WORKFLOW", "LORX_HEAD"];
 
 /// Everything that decides a step's outcome. Not the job's name or the step's place: the same
 /// commands on the same inputs are the same work wherever they are written, and share results.
@@ -233,6 +236,29 @@ mod tests {
             ("LORX_WORKFLOW".to_owned(), "nightly".to_owned()),
         ]);
         assert_eq!(key("", "npm ci", &a, "f"), key("", "npm ci", &b, "f"));
+    }
+
+    /// HAL-2212: the commit a runner checked out doesn't change a step (its files do), but the
+    /// base a review compares against does.
+    #[test]
+    fn the_head_commit_is_not_in_a_key_and_the_base_is() {
+        let env = |pairs: &[(&str, &str)]| {
+            pairs
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect::<BTreeMap<_, _>>()
+        };
+        let one = env(&[("LORX_HEAD", "aaa"), ("LORX_BASE", "111")]);
+        let other_head = env(&[("LORX_HEAD", "bbb"), ("LORX_BASE", "111")]);
+        let other_base = env(&[("LORX_HEAD", "aaa"), ("LORX_BASE", "222")]);
+        assert_eq!(
+            key("", "cargo fmt", &one, "f"),
+            key("", "cargo fmt", &other_head, "f")
+        );
+        assert_ne!(
+            key("", "bit review", &one, "f"),
+            key("", "bit review", &other_base, "f")
+        );
     }
 
     #[test]

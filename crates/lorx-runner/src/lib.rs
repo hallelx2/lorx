@@ -461,18 +461,18 @@ fn run_job(api: &Api, job: &Value, slot: &Path, stop_now: &AtomicBool) -> Result
         );
     }
     // What a review compares against (HAL-2212): the commit, and the run's base fetched beside
-    // it. In the job's env, they are part of each step's cache key too, so a review that passed
-    // against one base is never taken as passed against another.
+    // it. LORX_BASE is part of each step's cache key (a review that passed against one base is
+    // never taken as passed against another); LORX_HEAD is not, as the files pin the commit.
     spec.env.insert("LORX_HEAD".into(), commit.to_owned());
     if let Some(base) = run["base"].as_str() {
-        match fetch_base(&work, token, base) {
-            Ok(()) => {
-                spec.env.insert("LORX_BASE".into(), base.to_owned());
-            }
-            Err(e) => send_lines(&mut vec![format!(
-                "(lorx-runner: could not fetch the base commit {base}: {e:#}; LORX_BASE is not set)"
-            )]),
+        if let Err(e) = fetch_base(&work, token, base) {
+            // Still set: a review then fails on the missing commit rather than passing as if
+            // there were nothing to compare.
+            send_lines(&mut vec![format!(
+                "(lorx-runner: could not fetch the base commit {base}: {e:#})"
+            )]);
         }
+        spec.env.insert("LORX_BASE".into(), base.to_owned());
     }
     // A job in a container gets its caches as volumes (the engine's); one in this machine's
     // shell gets them linked from the slot.
