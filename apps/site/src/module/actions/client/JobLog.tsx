@@ -10,7 +10,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, unwrap } from "@/lib/api";
 import { messageOf } from "@/module/cr/client/mutate";
-import { iconClass, iconOf, lookOf, stepTime, type Job, type LogLine, type Look } from "../format";
+import { duration, iconClass, iconOf, lookOf, stepTime, waited, type Job, type LogLine, type Look } from "../format";
 
 type Props = { owner: string; repo: string; run: number; job: Job };
 
@@ -202,7 +202,14 @@ export function JobLog({ owner, repo, run, job }: Props) {
 }
 
 function subtitle(job: Job): string {
-  const parts = [job.ran_on ?? job.runner ?? null, job.image ? `image ${job.image}` : null, job.attempt > 1 ? `attempt ${job.attempt}` : null];
+  // Only once it started: the wait is then fixed, and a second or two of it is just the lease.
+  const wait = job.started_at ? waited(job, Date.now()) : null;
+  const parts = [
+    job.ran_on ?? job.runner ?? null,
+    wait != null && wait >= 2 ? `waited ${duration(wait)} for a runner` : null,
+    job.image ? `image ${job.image}` : null,
+    job.attempt > 1 ? `attempt ${job.attempt}` : null,
+  ];
   return parts.filter(Boolean).join(" · ") || (job.status === "queued" ? "waiting for a runner" : "");
 }
 

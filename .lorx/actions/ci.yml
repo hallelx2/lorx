@@ -1,15 +1,19 @@
 # Lorx's own CI, run by Lorx's engine: `bit run` here, the runners on pushes (HAL-1506).
 # Every .lorx/actions/*.yml is a workflow; this one is `ci`.
 # Top-level keys are jobs; a bare string is a run.
+# `cache:` directories are kept between jobs on a runner (per repository and slot), so a build
+# picks up where the slot's last one left off.
 
 fmt: cargo fmt --all --check
 
 clippy:
+  cache: [target]
   run: cargo clippy --workspace --all-targets -- -D warnings
   timeout: 30m
 
 test:
   needs: [fmt]
+  cache: [target]
   run: cargo nextest run --workspace --no-fail-fast
   timeout: 60m
 
@@ -17,17 +21,20 @@ test:
 openapi:
   needs: [fmt]
   paths: [crates/lorx-server/**, crates/lorx-db/**, packages/api/**]
+  cache: [target]
   run: cargo nextest run -p lorx-server -E 'binary(openapi)'
 
 # The review engine's core stays pure (no runtime, filesystem or network), so it still builds
 # for Cloudflare Workers. Needs clang with the wasm32 backend.
 review-wasm:
   paths: [crates/lorx-review/**, Cargo.lock]
+  cache: [target]
   run: crates/lorx-review/build-wasm.sh
   timeout: 20m
 
 site:
   paths: [apps/site/**, packages/api/**]
+  cache: [apps/site/.next/cache]
   steps:
     - name: install
       run: cd apps/site && bun install --frozen-lockfile
