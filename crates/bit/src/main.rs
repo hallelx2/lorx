@@ -302,6 +302,8 @@ enum RunnerCmd {
         /// when idle, so it costs nothing until Lorx starts it again.
         #[arg(long, value_parser = lorx_runner::parse_duration)]
         idle_exit: Option<std::time::Duration>,
+        #[command(flatten)]
+        capacity: lorx_runner::Capacity,
     },
     /// Show which host this runner is registered with, and its labels.
     Status,
@@ -688,7 +690,11 @@ fn run(cmd: Cmd) -> Result<()> {
                     name,
                     labels,
                 } => lorx_runner::register(&hosts::resolve(host.as_deref())?, &token, name, labels),
-                RunnerCmd::Run { once, idle_exit } => lorx_runner::run(once, idle_exit),
+                RunnerCmd::Run {
+                    once,
+                    idle_exit,
+                    capacity,
+                } => lorx_runner::run(capacity.options(once, idle_exit)),
                 RunnerCmd::Status => lorx_runner::status(),
             }
         }

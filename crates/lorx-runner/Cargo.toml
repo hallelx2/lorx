@@ -15,6 +15,7 @@ serde_json.workspace = true
 signal-hook = "0.3"
 
 [dev-dependencies]
+chrono.workspace = true
 lorx-core.workspace = true
 lorx-testkit.workspace = true
 lorx-server.workspace = true

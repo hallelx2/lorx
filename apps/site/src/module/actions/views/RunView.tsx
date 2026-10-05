@@ -11,6 +11,7 @@ import {
   ago,
   duration,
   elapsed,
+  waited,
   finished,
   iconClass,
   iconOf,
@@ -216,14 +217,18 @@ function JobButton({ job, href, current, now, jobs }: { job: Job; href: string; 
   const look = lookOf(job.status);
   // `needs` names jobs; the graph links instances by key, so map each need to its instances.
   const needs = job.needs.flatMap((n) => jobs.filter((j) => j.job === n || j.key === n).map((j) => j.key));
+  const wait = waited(job, now);
   const time =
     job.status === "cached"
       ? "cached"
       : job.started_at
         ? duration(elapsed(job.started_at, job.finished_at, now))
-        : statusWord(job.status).toLowerCase();
+        : job.status === "queued" && wait != null
+          ? `queued ${duration(wait)}`
+          : statusWord(job.status).toLowerCase();
+  const title = job.started_at && wait != null && wait >= 2 ? `Waited ${duration(wait)} for a runner` : undefined;
   return (
-    <Link className="job" href={href} scroll={false} aria-current={current ? "true" : undefined} data-job={job.key} data-needs={needs.join(" ")}>
+    <Link className="job" href={href} scroll={false} aria-current={current ? "true" : undefined} data-job={job.key} data-needs={needs.join(" ")} title={title}>
       <svg className={look === "skip" ? "" : look}>
         <use href={`#${iconOf(look)}`} />
       </svg>

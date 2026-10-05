@@ -86,6 +86,14 @@ export function elapsed(start: string | null | undefined, end: string | null | u
   return Number.isFinite(a) && Number.isFinite(b) ? Math.max(0, (b - a) / 1000) : null;
 }
 
+/**
+ * Seconds a job waited for a runner: from when it was ready (its needs done) to when a runner
+ * took it, or up to `now` while it still waits. Null for a job that never queued.
+ */
+export function waited(job: { queued_at?: string | null; started_at?: string | null }, now: number): number | null {
+  return elapsed(job.queued_at, job.started_at, now);
+}
+
 /** `now`, `14m ago`, `3h ago`, `2d ago`, then the date. */
 export function ago(at: string | null | undefined, now: number): string {
   if (!at) return "";

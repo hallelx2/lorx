@@ -2,14 +2,21 @@
 //!
 //! `register <host> --token lorx_rr_…` trades a one-time registration token for this runner's
 //! own credential (kept in a 0600 file). `run` then loops: lease a
-//! job, fetch its commit into a fresh directory with the job's own token, run it with the same
-//! engine as `bit run` (lorx-actions), send its log as it goes, keep the lease with heartbeats
-//! (stopping at once if the job is cancelled), and report how it went.
+//! job, bring its slot's checkout to the job's commit with the job's own token, run it with the
+//! same engine as `bit run` (lorx-actions), send its log as it goes, keep the lease with
+//! heartbeats (stopping at once if the job is cancelled), and report how it went.
 //!
-//! Ctrl-C once: finish the job in hand and stop taking new ones. Twice: stop now (the server
-//! gives the job to another runner when the lease runs out).
+//! It runs up to `slots` jobs at once (HAL-2187): jobs the planner put in one level run side by
+//! side rather than one after another. Each slot keeps its checkout and the job's `cache:`
+//! directories between jobs ([`space`]), within a cap on disk use.
+//!
+//! Ctrl-C once: finish the jobs in hand and stop taking new ones. Twice: stop now (the server
+//! gives the jobs to another runner when their leases run out).
+
+pub mod space;
 
 use std::{
+    collections::{HashMap, HashSet},
     path::{Path, PathBuf},
     process::Command,
     sync::{
@@ -250,21 +257,48 @@ impl Api {
     }
 }
 
-/// Fetches `commit` into `dir` with the job's token (sent as a header from the environment:
-/// never on the command line, in a URL or on disk).
+/// Brings `dir` to `commit` with the job's token (sent as a header from the environment: never
+/// on the command line, in a URL or on disk). A checkout left by the slot's last job is updated
+/// in place and cleaned of everything the commit doesn't have, so it is as a fresh one would be
+/// but files that didn't change keep their times (and a build tool's incremental state holds).
+/// Anything wrong with the old one, and it starts afresh.
 fn checkout(dir: &Path, url: &str, token: &str, commit: &str) -> Result<()> {
+    if dir.join(".git").is_dir() {
+        match fetch_and_check_out(dir, url, token, commit, true) {
+            Ok(()) => return Ok(()),
+            Err(e) => {
+                eprintln!("  the kept checkout could not be updated ({e:#}): starting it afresh");
+                std::fs::remove_dir_all(dir)
+                    .with_context(|| format!("removing {}", dir.display()))?;
+            }
+        }
+    }
+    std::fs::create_dir_all(dir)?;
+    fetch_and_check_out(dir, url, token, commit, false)
+}
+
+fn fetch_and_check_out(dir: &Path, url: &str, token: &str, commit: &str, kept: bool) -> Result<()> {
     let git = |args: &[&str]| -> Result<std::process::Output> {
         Command::new("git")
             .arg("-C")
             .arg(dir)
             .args(args)
             .env("GIT_TERMINAL_PROMPT", "0")
-            .env("GIT_CONFIG_COUNT", "1")
+            // Settings from the environment win over the repository's own: whatever a job left
+            // in `.git` runs no hook and no fsmonitor here.
+            .env("GIT_CONFIG_COUNT", "3")
             .env("GIT_CONFIG_KEY_0", "http.extraHeader")
             .env(
                 "GIT_CONFIG_VALUE_0",
                 format!("Authorization: Bearer {token}"),
             )
+            .env("GIT_CONFIG_KEY_1", "core.hooksPath")
+            .env(
+                "GIT_CONFIG_VALUE_1",
+                if cfg!(windows) { "NUL" } else { "/dev/null" },
+            )
+            .env("GIT_CONFIG_KEY_2", "core.fsmonitor")
+            .env("GIT_CONFIG_VALUE_2", "false")
             .output()
             .context("running git (is it installed?)")
     };
@@ -275,8 +309,15 @@ fn checkout(dir: &Path, url: &str, token: &str, commit: &str) -> Result<()> {
             bail!("{what}: {}", String::from_utf8_lossy(&o.stderr).trim())
         }
     };
-    ok(git(&["init", "-q"])?, "git init")?;
-    ok(git(&["remote", "add", "origin", url])?, "git remote add")?;
+    if kept {
+        ok(
+            git(&["remote", "set-url", "origin", url])?,
+            "git remote set-url",
+        )?;
+    } else {
+        ok(git(&["init", "-q"])?, "git init")?;
+        ok(git(&["remote", "add", "origin", url])?, "git remote add")?;
+    }
     // The commit itself, shallow; a server that won't serve a bare commit gets every branch
     // and tag instead, and the commit is checked out from those.
     let direct = git(&["fetch", "-q", "--depth=1", "origin", commit])?;
@@ -293,9 +334,12 @@ fn checkout(dir: &Path, url: &str, token: &str, commit: &str) -> Result<()> {
         )?;
     }
     ok(
-        git(&["checkout", "-q", "--detach", commit])?,
+        git(&["checkout", "-q", "--force", "--detach", commit])?,
         "git checkout",
-    )
+    )?;
+    // What the last job built or left is gone, ignored files too (the cache links go, and are
+    // made again for this job).
+    ok(git(&["clean", "-q", "-ffdx"])?, "git clean")
 }
 
 /// Log lines waiting to be sent, and how many have gone.
@@ -328,8 +372,8 @@ fn step_word(o: &StepOutcome) -> String {
     }
 }
 
-/// Runs one leased job to the end and reports it.
-fn run_job(api: &Api, job: &Value, stop_now: &AtomicBool) -> Result<()> {
+/// Runs one leased job to the end, in `slot`, and reports it.
+fn run_job(api: &Api, job: &Value, slot: &Path, stop_now: &AtomicBool) -> Result<()> {
     let id = job["id"]
         .as_str()
         .context("a job without an id")?
@@ -351,10 +395,20 @@ fn run_job(api: &Api, job: &Value, stop_now: &AtomicBool) -> Result<()> {
             .unwrap_or("?"),
     );
 
-    let work = data_dir()?.join("work").join(&id);
-    let _ = std::fs::remove_dir_all(&work);
-    std::fs::create_dir_all(&work)?;
-    let cleanup = scopeguard(work.clone());
+    // A job in a container is kept from this machine by it: it gets a checkout of its own,
+    // removed afterwards, never the slot's (whose `.git` the next job's git runs on here, and
+    // which could be left planted). A job in this machine's shell can already do anything this
+    // runner can, so it keeps the slot's checkout and its caches.
+    let container = container_tool();
+    let in_container = spec.image.is_some() && container.is_some();
+    let (work, _scratch) = if in_container {
+        let dir = data_dir()?.join("work").join(&id);
+        let _ = std::fs::remove_dir_all(&dir);
+        (dir.clone(), Some(Cleanup(dir)))
+    } else {
+        space::touch(slot)?;
+        (slot.join("checkout"), None)
+    };
 
     let send_lines = |lines: &mut Vec<String>| send_log(api, &id, lines);
     let finish = |outcome: &str, result: Value| -> Result<()> {
@@ -384,6 +438,17 @@ fn run_job(api: &Api, job: &Value, stop_now: &AtomicBool) -> Result<()> {
             json!({ "id": key, "outcome": "failed", "steps": [], "seconds": 0.0, "error": line }),
         );
     }
+    // A job in a container gets its caches as volumes (the engine's); one in this machine's
+    // shell gets them linked from the slot.
+    if !spec.cache.is_empty() && !in_container {
+        match space::link_caches(slot, &work, &spec.cache) {
+            Ok(notes) if !notes.is_empty() => send_lines(&mut notes.clone()),
+            Ok(_) => {}
+            Err(e) => send_lines(&mut vec![format!(
+                "(lorx-runner: could not set up the cache directories: {e:#}; they start empty)"
+            )]),
+        }
+    }
 
     // 2. The job, on its own thread; this one sends the log and keeps the lease.
     let cancel = Arc::new(AtomicBool::new(false));
@@ -392,7 +457,7 @@ fn run_job(api: &Api, job: &Value, stop_now: &AtomicBool) -> Result<()> {
         root: work.clone(),
         cache,
         reuse: true,
-        container: container_tool(),
+        container,
         cancel: Some(cancel.clone()),
         // run_spec names the job `workflow:job` itself.
         workflow: None,
@@ -465,11 +530,19 @@ fn run_job(api: &Api, job: &Value, stop_now: &AtomicBool) -> Result<()> {
     }
     let word = outcome_word(result.outcome);
     println!("  {key}: {word} in {:.1}s", result.seconds);
-    drop(cleanup);
     if lost {
         return Ok(());
     }
     finish(word, serde_json::to_value(&result)?)
+}
+
+/// Removes a container job's own checkout when dropped.
+struct Cleanup(PathBuf);
+
+impl Drop for Cleanup {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
 }
 
 /// The most a log call carries: well inside the server's 2 MB request limit.
@@ -538,29 +611,131 @@ fn send_log(api: &Api, id: &str, lines: &mut Vec<String>) {
     }
 }
 
-/// Removes the job's directory when dropped.
-struct Cleanup(PathBuf);
+/// How `run` takes jobs.
+#[derive(Debug, Clone)]
+pub struct RunOptions {
+    /// Run one job, then stop.
+    pub once: bool,
+    /// Stop once this long has passed with no job: a cloud runner's service then powers the
+    /// machine off, so it costs nothing until Lorx starts it again.
+    pub idle_exit: Option<Duration>,
+    /// Jobs at once (at least one).
+    pub slots: usize,
+    /// What the kept checkouts and caches may take on disk.
+    pub limits: space::Limits,
+}
 
-impl Drop for Cleanup {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
+/// A quarter of this machine's cores, and no more than one per 8 GB of memory, at least one: a
+/// build uses every core it is given (so more jobs than that mostly take turns), and two large
+/// builds on a small machine end in the out-of-memory killer rather than sooner.
+pub fn default_slots() -> usize {
+    let by_cores = std::thread::available_parallelism().map_or(1, |n| n.get() / 4);
+    // To the nearest 8 GB: the kernel keeps some memory back, so a 16 GB machine reports a
+    // little under 16 and would otherwise count as one.
+    let by_memory = memory_bytes().map_or(usize::MAX, |b| ((b + (1 << 32)) >> 33) as usize);
+    by_cores.min(by_memory).max(1)
+}
+
+/// This machine's memory, where it can be read (Linux).
+fn memory_bytes() -> Option<u64> {
+    let info = std::fs::read_to_string("/proc/meminfo").ok()?;
+    let kb: u64 = info
+        .lines()
+        .find_map(|l| l.strip_prefix("MemTotal:"))?
+        .trim()
+        .trim_end_matches("kB")
+        .trim()
+        .parse()
+        .ok()?;
+    Some(kb * 1024)
+}
+
+/// How many jobs at once, and how much disk: the `run` options `lorx-runner` and `bit runner`
+/// share.
+#[derive(Debug, Clone, clap::Args)]
+pub struct Capacity {
+    /// Jobs to run at once (default: a quarter of the cores, at most one per 8 GB of memory, at
+    /// least one).
+    #[arg(long)]
+    pub slots: Option<usize>,
+    /// The most the kept checkouts and caches may take on disk (500M, 30G, 1T); the least
+    /// recently used go past it.
+    #[arg(long, default_value = "50G", value_parser = space::parse_size)]
+    pub disk_max: u64,
+    /// Room to leave free on the disk: the least recently used checkouts and caches go to keep
+    /// it.
+    #[arg(long, default_value = "10G", value_parser = space::parse_size)]
+    pub disk_min_free: u64,
+}
+
+impl Capacity {
+    pub fn options(self, once: bool, idle_exit: Option<Duration>) -> RunOptions {
+        RunOptions {
+            once,
+            idle_exit,
+            slots: self.slots.unwrap_or_else(default_slots),
+            limits: space::Limits {
+                max_bytes: self.disk_max,
+                min_free: self.disk_min_free,
+            },
+        }
     }
 }
 
-fn scopeguard(p: PathBuf) -> Cleanup {
-    Cleanup(p)
+/// Tells the main loop a slot is free again when dropped: when its job ends, however it ends
+/// (a panic included).
+struct SlotDone {
+    slot: usize,
+    done: mpsc::Sender<usize>,
+}
+
+impl Drop for SlotDone {
+    fn drop(&mut self) {
+        let _ = self.done.send(self.slot);
+    }
+}
+
+/// Free slots (the lowest last, so `pop` takes it and a quiet runner keeps reusing the same warm
+/// one), and the slot directory each busy one is running in.
+struct Slots {
+    free: Vec<usize>,
+    busy: HashMap<usize, PathBuf>,
+}
+
+impl Slots {
+    fn release(&mut self, slot: usize) {
+        self.busy.remove(&slot);
+        self.free.push(slot);
+        self.free.sort_unstable_by(|a, b| b.cmp(a));
+    }
+
+    fn busy_dirs(&self) -> HashSet<PathBuf> {
+        self.busy.values().cloned().collect()
+    }
 }
 
 /// Takes jobs until Ctrl-C, or (`once`) after one job, or (`idle_exit`) once that long has
-/// passed with no job: a cloud runner's service then powers the machine off, so it costs nothing
-/// until Lorx starts it again.
-pub fn run(once: bool, idle_exit: Option<Duration>) -> Result<()> {
+/// passed with no job running or offered.
+pub fn run(opts: RunOptions) -> Result<()> {
     let config = load_config()?;
-    let api = Api {
+    let api = Arc::new(Api {
         http: client()?,
         config,
-    };
-    // First Ctrl-C: finish the job in hand, take no more. Second: stop now.
+    });
+    let data = data_dir()?;
+    std::fs::create_dir_all(&data)?;
+    // One runner per data directory: the slots' checkouts are this process's alone.
+    let lock = std::fs::File::create(data.join("runner.lock"))?;
+    if lock.try_lock().is_err() {
+        bail!(
+            "another runner is using {} (set LORX_RUNNER_DATA to give this one its own)",
+            data.display()
+        );
+    }
+    // Where jobs ran before slots: nothing there is used any more.
+    let _ = std::fs::remove_dir_all(data.join("work"));
+    let slot_count = if opts.once { 1 } else { opts.slots.max(1) };
+    // First Ctrl-C: finish the jobs in hand, take no more. Second: stop now.
     let presses = Arc::new(AtomicUsize::new(0));
     let stop_now = Arc::new(AtomicBool::new(false));
     {
@@ -575,7 +750,7 @@ pub fn run(once: bool, idle_exit: Option<Duration>) -> Result<()> {
                     let n = presses.fetch_add(1, Ordering::Relaxed) + 1;
                     if n == 1 {
                         eprintln!(
-                            "Finishing the job in hand, then stopping (Ctrl-C again to stop now)."
+                            "Finishing the jobs in hand, then stopping (Ctrl-C again to stop now)."
                         );
                     } else {
                         stop_now.store(true, Ordering::Relaxed);
@@ -586,56 +761,104 @@ pub fn run(once: bool, idle_exit: Option<Duration>) -> Result<()> {
         });
     }
     println!(
-        "{} is taking jobs from {} (labels: {}). Ctrl-C to stop.",
+        "{} is taking jobs from {} (labels: {}), up to {slot_count} at a time. Ctrl-C to stop.",
         api.config.name,
         api.config.host,
         api.config.labels.join(", ")
     );
-    if let Some(d) = idle_exit {
+    if let Some(d) = opts.idle_exit {
         println!("It stops after {} with no job.", say_duration(d));
     }
     // A mark from an earlier idle stop is not about this run.
-    let _ = std::fs::remove_file(data_dir()?.join("idle-exited"));
+    let _ = std::fs::remove_file(data.join("idle-exited"));
+    let make_room = |busy: &HashSet<PathBuf>| {
+        for line in space::make_room(&data, busy, opts.limits) {
+            println!("{line}");
+        }
+    };
+    make_room(&HashSet::new());
+
+    let (done_tx, done_rx) = mpsc::channel::<usize>();
+    let mut slots = Slots {
+        free: (0..slot_count).rev().collect(),
+        busy: HashMap::new(),
+    };
+    let mut taken = 0usize;
     let mut backoff = Duration::from_secs(1);
     let mut idle_since = Instant::now();
     loop {
-        if presses.load(Ordering::Relaxed) > 0 {
-            return Ok(());
+        // Jobs that ended free their slots, and room is made for what comes next.
+        let mut ended = false;
+        while let Ok(slot) = done_rx.try_recv() {
+            slots.release(slot);
+            ended = true;
         }
-        if let Some(d) = idle_exit
+        if ended {
+            idle_since = Instant::now();
+            make_room(&slots.busy_dirs());
+        }
+        let stopping = presses.load(Ordering::Relaxed) > 0
+            || stop_now.load(Ordering::Relaxed)
+            || (opts.once && taken > 0);
+        if stopping || slots.free.is_empty() {
+            if slots.busy.is_empty() {
+                return Ok(());
+            }
+            // Wait for a job to end, keeping an eye on Ctrl-C meanwhile.
+            if let Ok(slot) = done_rx.recv_timeout(Duration::from_millis(250)) {
+                slots.release(slot);
+                idle_since = Instant::now();
+                make_room(&slots.busy_dirs());
+            }
+            continue;
+        }
+        if let Some(d) = opts.idle_exit
+            && slots.busy.is_empty()
             && idle_since.elapsed() >= d
         {
             println!("No job for {}: stopping.", say_duration(d));
             // Tells what runs this (a cloud machine's service) that it stopped for want of
             // work, so the machine can power off; any other stop leaves no mark.
-            let mark = data_dir()?.join("idle-exited");
-            if let Some(dir) = mark.parent() {
-                std::fs::create_dir_all(dir)?;
-            }
-            std::fs::write(&mark, format!("{}\n", chrono_free_now()))?;
+            std::fs::write(data.join("idle-exited"), format!("{}\n", chrono_free_now()))?;
             return Ok(());
         }
-        // Never wait past the idle deadline.
-        let wait = idle_exit.map_or(Duration::from_secs(30), |d| {
-            d.saturating_sub(idle_since.elapsed())
-                .max(Duration::from_secs(1))
-        });
+        // Never wait past the idle deadline; and with jobs running, not so long that a slot
+        // freed meanwhile sits unused.
+        let wait = if !slots.busy.is_empty() {
+            Duration::from_secs(5)
+        } else {
+            opts.idle_exit.map_or(Duration::from_secs(30), |d| {
+                d.saturating_sub(idle_since.elapsed())
+                    .max(Duration::from_secs(1))
+            })
+        };
         match api.lease(wait) {
             Ok(Some(job)) => {
                 backoff = Duration::from_secs(1);
-                if let Err(e) = run_job(&api, &job, &stop_now) {
-                    eprintln!("  job failed to report: {e:#}");
-                }
-                if once || stop_now.load(Ordering::Relaxed) {
-                    return Ok(());
-                }
-                idle_since = Instant::now();
+                taken += 1;
+                let slot = slots.free.pop().expect("a free slot was checked for");
+                let repo = job["run"]["repo"].as_str().unwrap_or("unknown").to_owned();
+                let dir = space::slot_dir(&data, &repo, slot);
+                slots.busy.insert(slot, dir.clone());
+                let api = api.clone();
+                let stop_now = stop_now.clone();
+                let done = SlotDone {
+                    slot,
+                    done: done_tx.clone(),
+                };
+                std::thread::spawn(move || {
+                    let _done = done;
+                    if let Err(e) = run_job(&api, &job, &dir, &stop_now) {
+                        eprintln!("  job failed to report: {e:#}");
+                    }
+                });
             }
             Ok(None) => {}
             Err(e) => {
                 let msg = format!("{e:#}");
                 eprintln!("  {msg}");
                 if msg.contains("invalid_runner_credential") {
+                    // The jobs in hand can't report either: the server has given them back.
                     bail!("this runner was removed on the server: register it again");
                 }
                 std::thread::sleep(backoff);

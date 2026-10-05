@@ -1,0 +1,431 @@
+//! Where jobs run on this machine, and keeping that within the disk (HAL-2187).
+//!
+//! Each repository gets one directory per slot, `jobs/<repo>/<slot>/`: the checkout, updated in
+//! place from one job to the next so a build tool's own incremental state survives, and the
+//! job's `cache:` directories, kept beside it and linked into it. A slot runs one job at a time,
+//! so nothing in it is ever shared by two running jobs. When the jobs directory is over its cap,
+//! or the disk is short of room, the idle slots used longest ago go first.
+
+use std::{
+    collections::HashSet,
+    path::{Path, PathBuf},
+    process::Command,
+    time::SystemTime,
+};
+
+use anyhow::{Context, Result};
+
+/// How much of the disk the runner may keep.
+#[derive(Debug, Clone, Copy)]
+pub struct Limits {
+    /// The most the kept checkouts and caches may take together.
+    pub max_bytes: u64,
+    /// Room to leave free on the disk they are on.
+    pub min_free: u64,
+}
+
+/// `owner/name` as a directory name: readable, with a hash so two names that read alike
+/// (`a/b_c`, `a_b/c`) never share one.
+pub fn repo_dir_name(repo: &str) -> String {
+    let readable: String = repo
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '-' | '_') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .take(80)
+        .collect();
+    format!("{readable}-{:08x}", fnv1a(repo.as_bytes()) as u32)
+}
+
+fn fnv1a(bytes: &[u8]) -> u64 {
+    bytes.iter().fold(0xcbf2_9ce4_8422_2325, |h, b| {
+        (h ^ u64::from(*b)).wrapping_mul(0x0100_0000_01b3)
+    })
+}
+
+/// The slot's directory for `repo`: `jobs/<repo>/<slot>`.
+pub fn slot_dir(data: &Path, repo: &str, slot: usize) -> PathBuf {
+    data.join("jobs")
+        .join(repo_dir_name(repo))
+        .join(slot.to_string())
+}
+
+const USED: &str = ".used";
+
+/// Marks the slot as used now: the eviction order.
+pub fn touch(slot: &Path) -> Result<()> {
+    std::fs::create_dir_all(slot)?;
+    std::fs::write(slot.join(USED), b"")?;
+    Ok(())
+}
+
+fn last_used(slot: &Path) -> SystemTime {
+    std::fs::metadata(slot.join(USED))
+        .or_else(|_| std::fs::metadata(slot))
+        .and_then(|m| m.modified())
+        .unwrap_or(SystemTime::UNIX_EPOCH)
+}
+
+/// A `cache:` entry as a path inside the checkout: `./target/` is `target`. `None` for anything
+/// that would reach outside it or into `.git`.
+fn inside(dir: &str) -> Option<String> {
+    let mut parts = Vec::new();
+    for p in dir.trim().split(['/', '\\']) {
+        match p {
+            "" | "." => {}
+            ".." => return None,
+            p => parts.push(p),
+        }
+    }
+    if parts.is_empty()
+        || parts[0] == ".git"
+        || dir.trim().starts_with('/')
+        || dir.trim().starts_with('\\')
+        || parts[0].contains(':')
+    {
+        return None;
+    }
+    Some(parts.join("/"))
+}
+
+/// Links each of the job's `cache:` directories in the checkout to its kept copy in the slot,
+/// and tells git to leave the links out, so the step cache's view of the checkout never reads
+/// into them. Each directory stands alone: one that can't be set up is noted and left out, the
+/// rest are linked. Returns notes for the job's log; an error only when git couldn't be told,
+/// and then no link is left behind.
+pub fn link_caches(slot: &Path, checkout: &Path, dirs: &[String]) -> Result<Vec<String>> {
+    let mut notes = Vec::new();
+    let mut linked: Vec<(String, PathBuf)> = Vec::new();
+    for dir in dirs {
+        let Some(rel) = inside(dir) else {
+            notes.push(format!(
+                "(lorx-runner: cache {dir:?} is not a directory inside the checkout: not kept)"
+            ));
+            continue;
+        };
+        // Under its own name (`caches/<whole path>/<name>`): a tool that follows the link and
+        // looks at the real path (Node's module lookup wants `node_modules`) sees what it expects.
+        let name = rel.rsplit('/').next().unwrap_or(&rel);
+        let kept = slot
+            .join("caches")
+            .join(rel.replace('%', "%25").replace('/', "%2F"))
+            .join(name);
+        let link = checkout.join(&rel);
+        let made = (|| -> std::io::Result<bool> {
+            match std::fs::symlink_metadata(&link) {
+                Ok(m) if m.file_type().is_symlink() => std::fs::remove_file(&link)?,
+                Ok(_) => return Ok(false),
+                Err(_) => {}
+            }
+            std::fs::create_dir_all(&kept)?;
+            if let Some(parent) = link.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            symlink_dir(&kept, &link)?;
+            Ok(true)
+        })();
+        match made {
+            Ok(true) => linked.push((rel, link)),
+            Ok(false) => notes.push(format!(
+                "(lorx-runner: cache {rel} is in the repository itself: not kept)"
+            )),
+            Err(e) => notes.push(format!(
+                "(lorx-runner: could not set up cache {rel}: {e}; it starts empty)"
+            )),
+        }
+    }
+    let mut text = String::from("# Written by lorx-runner: this job's cache directories.\n");
+    for (rel, _) in &linked {
+        text.push('/');
+        text.push_str(rel);
+        text.push('\n');
+    }
+    let info = checkout.join(".git").join("info");
+    let told =
+        std::fs::create_dir_all(&info).and_then(|()| std::fs::write(info.join("exclude"), text));
+    if let Err(e) = told {
+        // A link git doesn't know to leave out is an untracked file to it, and the step cache
+        // would try to read it: no link, then.
+        for (_, link) in &linked {
+            let _ = std::fs::remove_file(link);
+        }
+        return Err(e).context("telling git to leave the cache directories out");
+    }
+    Ok(notes)
+}
+
+#[cfg(unix)]
+fn symlink_dir(target: &Path, link: &Path) -> std::io::Result<()> {
+    std::os::unix::fs::symlink(target, link)
+}
+
+#[cfg(windows)]
+fn symlink_dir(target: &Path, link: &Path) -> std::io::Result<()> {
+    std::os::windows::fs::symlink_dir(target, link)
+}
+
+#[cfg(not(any(unix, windows)))]
+fn symlink_dir(_: &Path, _: &Path) -> std::io::Result<()> {
+    Err(std::io::Error::other("links are not supported here"))
+}
+
+/// Bytes under `dir`, links not followed.
+pub fn dir_size(dir: &Path) -> u64 {
+    let mut total = 0;
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(d) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&d) else {
+            continue;
+        };
+        for e in entries.flatten() {
+            let Ok(m) = e.metadata() else { continue };
+            if m.is_dir() {
+                stack.push(e.path());
+            } else {
+                total += m.len();
+            }
+        }
+    }
+    total
+}
+
+/// Bytes free for this user on the disk holding `path`, from POSIX `df`; `None` where that
+/// can't be read.
+pub fn free_bytes(path: &Path) -> Option<u64> {
+    if cfg!(windows) {
+        return None;
+    }
+    let out = Command::new("df").arg("-Pk").arg(path).output().ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&out.stdout);
+    let kb: u64 = text
+        .lines()
+        .nth(1)?
+        .split_whitespace()
+        .nth(3)?
+        .parse()
+        .ok()?;
+    Some(kb * 1024)
+}
+
+/// Removes idle slots, least recently used first, until the jobs directory is within
+/// `limits.max_bytes` and the disk has `limits.min_free` free (or no idle slot is left).
+/// `busy` are the slots running a job now, never touched. Returns what it removed, for the
+/// runner's output.
+pub fn make_room(data: &Path, busy: &HashSet<PathBuf>, limits: Limits) -> Vec<String> {
+    let jobs = data.join("jobs");
+    let mut slots = Vec::new();
+    for repo in std::fs::read_dir(&jobs).into_iter().flatten().flatten() {
+        for slot in std::fs::read_dir(repo.path())
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
+            if slot.path().is_dir() {
+                slots.push(slot.path());
+            }
+        }
+    }
+    let sizes: Vec<u64> = slots.iter().map(|s| dir_size(s)).collect();
+    let mut total: u64 = sizes.iter().sum();
+    let mut idle: Vec<(SystemTime, PathBuf, u64)> = slots
+        .into_iter()
+        .zip(sizes)
+        .filter(|(s, _)| !busy.contains(s))
+        .map(|(s, n)| (last_used(&s), s, n))
+        .collect();
+    idle.sort_by_key(|(at, _, _)| *at);
+    let short_of_room = || free_bytes(data).is_some_and(|f| f < limits.min_free);
+    let mut said = Vec::new();
+    for (_, slot, size) in idle {
+        if total <= limits.max_bytes && !short_of_room() {
+            break;
+        }
+        if std::fs::remove_dir_all(&slot).is_ok() {
+            total = total.saturating_sub(size);
+            said.push(format!(
+                "Removed {} ({}), the least recently used, to keep within the disk limits.",
+                slot.strip_prefix(&jobs).unwrap_or(&slot).display(),
+                say_bytes(size)
+            ));
+            if let Some(repo) = slot.parent() {
+                // Only goes if empty.
+                let _ = std::fs::remove_dir(repo);
+            }
+        }
+    }
+    said
+}
+
+/// Reads `500M`, `30G`, `1T` (powers of 1024; a trailing `B` and plain bytes are fine).
+pub fn parse_size(text: &str) -> Result<u64, String> {
+    let t = text.trim().to_ascii_uppercase();
+    let t = t
+        .strip_suffix("IB")
+        .or_else(|| t.strip_suffix('B'))
+        .unwrap_or(&t);
+    let (n, unit) = t.split_at(t.find(|c: char| !c.is_ascii_digit()).unwrap_or(t.len()));
+    let n: u64 = n
+        .parse()
+        .map_err(|_| format!("{text:?}: expected a size like 500M, 30G or 1T"))?;
+    let shift = match unit {
+        "" => 0,
+        "K" => 10,
+        "M" => 20,
+        "G" => 30,
+        "T" => 40,
+        _ => return Err(format!("{text:?}: expected K, M, G or T, like 30G")),
+    };
+    n.checked_mul(1 << shift)
+        .ok_or_else(|| format!("{text:?} is too large"))
+}
+
+pub fn say_bytes(n: u64) -> String {
+    const G: f64 = (1u64 << 30) as f64;
+    const M: f64 = (1u64 << 20) as f64;
+    let f = n as f64;
+    if f >= G {
+        format!("{:.1} GB", f / G)
+    } else {
+        format!("{:.0} MB", f / M)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn repo_names_that_read_alike_get_their_own_directories() {
+        let a = repo_dir_name("a/b_c");
+        let b = repo_dir_name("a_b/c");
+        assert!(a.starts_with("a_b_c-") && b.starts_with("a_b_c-"));
+        assert_ne!(a, b);
+        assert!(!repo_dir_name("../x").contains('/'));
+    }
+
+    #[test]
+    fn only_directories_inside_the_checkout_are_cached() {
+        assert_eq!(inside("./target/").as_deref(), Some("target"));
+        assert_eq!(
+            inside("apps/site/.next").as_deref(),
+            Some("apps/site/.next")
+        );
+        for bad in [
+            "",
+            ".",
+            "../x",
+            "a/../../x",
+            "/etc",
+            ".git/hooks",
+            "C:/x",
+            "\\x",
+        ] {
+            assert_eq!(inside(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn sizes_read_as_people_write_them() {
+        assert_eq!(parse_size("30G"), Ok(30 << 30));
+        assert_eq!(parse_size("500mb"), Ok(500 << 20));
+        assert_eq!(parse_size("2GiB"), Ok(2 << 30));
+        assert_eq!(parse_size("4096"), Ok(4096));
+        assert!(parse_size("30X").is_err());
+        assert!(parse_size("G").is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn caches_are_linked_kept_and_left_out_of_git() {
+        let tmp = tempfile::tempdir().unwrap();
+        let slot = tmp.path().join("slot");
+        let checkout = slot.join("checkout");
+        std::fs::create_dir_all(checkout.join(".git")).unwrap();
+        std::fs::create_dir_all(checkout.join("vendor")).unwrap();
+        let notes = link_caches(
+            &slot,
+            &checkout,
+            &["target".into(), "vendor".into(), "../up".into()],
+        )
+        .unwrap();
+        // A job's build output lands in the kept copy, outside the checkout.
+        std::fs::write(checkout.join("target").join("built"), "x").unwrap();
+        assert!(slot.join("caches/target/target/built").exists());
+        // A directory the repository has itself is left alone; one outside it is refused.
+        assert_eq!(notes.len(), 2, "{notes:?}");
+        assert!(
+            !std::fs::symlink_metadata(checkout.join("vendor"))
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+        let exclude = std::fs::read_to_string(checkout.join(".git/info/exclude")).unwrap();
+        assert!(exclude.lines().any(|l| l == "/target"), "{exclude}");
+        assert!(!exclude.contains("vendor"), "{exclude}");
+        // Linking again (the next job) replaces the link and keeps what was built.
+        link_caches(&slot, &checkout, &["target".into()]).unwrap();
+        assert!(checkout.join("target/built").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_cache_that_cannot_be_set_up_leaves_the_others_linked_and_excluded() {
+        let tmp = tempfile::tempdir().unwrap();
+        let slot = tmp.path().join("slot");
+        let checkout = slot.join("checkout");
+        std::fs::create_dir_all(checkout.join(".git")).unwrap();
+        // `blocked/out` can't be made: `blocked` is a file.
+        std::fs::write(checkout.join("blocked"), "x").unwrap();
+        let notes =
+            link_caches(&slot, &checkout, &["blocked/out".into(), "target".into()]).unwrap();
+        assert_eq!(notes.len(), 1, "{notes:?}");
+        assert!(notes[0].contains("blocked/out"), "{notes:?}");
+        let exclude = std::fs::read_to_string(checkout.join(".git/info/exclude")).unwrap();
+        assert!(exclude.lines().any(|l| l == "/target"), "{exclude}");
+        assert!(checkout.join("target").is_dir());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn when_git_cannot_be_told_no_link_is_left() {
+        let tmp = tempfile::tempdir().unwrap();
+        let slot = tmp.path().join("slot");
+        let checkout = slot.join("checkout");
+        std::fs::create_dir_all(&checkout).unwrap();
+        // `.git` a file (as in a worktree): `.git/info/exclude` can't be written.
+        std::fs::write(checkout.join(".git"), "gitdir: elsewhere\n").unwrap();
+        assert!(link_caches(&slot, &checkout, &["target".into()]).is_err());
+        assert!(std::fs::symlink_metadata(checkout.join("target")).is_err());
+    }
+
+    #[test]
+    fn the_least_recently_used_idle_slot_goes_first_and_a_busy_one_never() {
+        let tmp = tempfile::tempdir().unwrap();
+        let data = tmp.path();
+        let old = slot_dir(data, "anna/app", 0);
+        let busy = slot_dir(data, "anna/app", 1);
+        let new = slot_dir(data, "anna/web", 0);
+        for (s, n) in [(&old, 3000), (&busy, 3000), (&new, 3000)] {
+            touch(s).unwrap();
+            std::fs::write(s.join("blob"), vec![0u8; n]).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        touch(&new).unwrap();
+        let limits = Limits {
+            max_bytes: 6500,
+            min_free: 0,
+        };
+        let said = make_room(data, &HashSet::from([busy.clone()]), limits);
+        assert_eq!(said.len(), 1, "{said:?}");
+        assert!(!old.exists() && busy.exists() && new.exists());
+        // Already within the cap: nothing more goes.
+        assert!(make_room(data, &HashSet::new(), limits).is_empty());
+    }
+}

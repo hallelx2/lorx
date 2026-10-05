@@ -181,7 +181,10 @@ impl Store {
         let path = self.path(key);
         let dir = path.parent().expect("a record has a directory");
         std::fs::create_dir_all(dir)?;
-        let tmp = dir.join(format!(".{key}.{}", std::process::id()));
+        // Unique per write, not just per process: a runner records from several jobs at once.
+        static WRITES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let n = WRITES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let tmp = dir.join(format!(".{key}.{}.{n}", std::process::id()));
         std::fs::write(&tmp, serde_json::to_vec(passed).expect("serialises"))?;
         std::fs::rename(tmp, path)?;
         Ok(())

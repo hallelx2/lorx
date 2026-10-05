@@ -167,9 +167,14 @@ impl Runner {
     }
 
     fn spawn(&self, log: &Path) -> Child {
+        self.spawn_with(log, &[])
+    }
+
+    fn spawn_with(&self, log: &Path, args: &[&str]) -> Child {
         let f = std::fs::File::create(log).unwrap();
         self.command()
             .args(["run"])
+            .args(args)
             .stdout(f.try_clone().unwrap())
             .stderr(f)
             .spawn()
@@ -357,4 +362,100 @@ async fn with_idle_exit_it_stops_on_its_own_when_there_is_no_work() {
         took >= Duration::from_secs(3) && took < Duration::from_secs(10),
         "took {took:?}"
     );
+}
+
+/// HAL-2187: the planner puts jobs with nothing between them in one level; a runner with two
+/// slots runs both at once, so the run takes about the longer job, not the two added up.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn jobs_in_one_level_run_at_the_same_time() {
+    let f = Fixture::new().await;
+    let r = f.runner("laptop").await;
+    f.push(&[(
+        ".lorx/actions/ci.yml",
+        "one: echo one && sleep 4\ntwo: echo two && sleep 4\n",
+    )]);
+    f.wait_for(1, &["queued"], Duration::from_secs(10)).await;
+    let log = f.server.scratch().join("slots.log");
+    let mut child = r.spawn_with(&log, &["--slots", "2"]);
+    let run = f.wait_for(1, &["passed"], Duration::from_secs(40)).await;
+    child.kill().unwrap();
+    child.wait().unwrap();
+    let jobs = run["jobs"].as_array().unwrap();
+    assert_eq!(jobs.len(), 2, "{run}");
+    let at =
+        |j: &Value, k: &str| chrono::DateTime::parse_from_rfc3339(j[k].as_str().unwrap()).unwrap();
+    // Each started before the other finished.
+    for (a, b) in [(&jobs[0], &jobs[1]), (&jobs[1], &jobs[0])] {
+        assert!(
+            at(a, "started_at") < at(b, "finished_at"),
+            "they ran one after the other: {run}\n{}",
+            std::fs::read_to_string(&log).unwrap_or_default()
+        );
+    }
+}
+
+/// A slot keeps its checkout and the job's `cache:` directories from one job to the next, and
+/// cleans everything else, so each job starts as a fresh checkout would, plus its caches.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_slot_keeps_its_caches_between_jobs_and_nothing_else() {
+    let f = Fixture::new().await;
+    let r = f.runner("laptop").await;
+    // The last step plants a hook in the kept checkout's `.git`: the runner's own git, on the
+    // next job, must not run it.
+    let ci = "build:\n  cache: [out]\n  steps:\n    - test ! -e leftover && touch leftover\n    - echo kept:$(ls out | tr '\\n' ' ')\n    - touch out/from-$(cat VERSION)\n    - printf '#!/bin/sh\\ntouch ../hook-ran\\n' > .git/hooks/post-checkout && chmod +x .git/hooks/post-checkout\n";
+    // The scratch disk may be short of the default free room, which would (rightly) clear the
+    // slot after each job: these runs ask for none.
+    let once = |r: &Runner, extra: &[&str]| {
+        let mut c = r.command();
+        c.args(["run", "--once", "--disk-min-free", "0"])
+            .args(extra);
+        let out = c.output().unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    };
+    f.push(&[(".lorx/actions/ci.yml", ci), ("VERSION", "first\n")]);
+    f.wait_for(1, &["queued"], Duration::from_secs(10)).await;
+    tokio::task::block_in_place(|| once(&r, &[]));
+    f.wait_for(1, &["passed"], Duration::from_secs(10)).await;
+
+    f.push(&[("VERSION", "second\n")]);
+    f.wait_for(2, &["queued"], Duration::from_secs(10)).await;
+    tokio::task::block_in_place(|| once(&r, &[]));
+    // `leftover` from the first job was cleaned away (or the first step would fail), and what
+    // the first job put in its cache is still there.
+    let run = f
+        .wait_for(2, &["passed", "failed"], Duration::from_secs(10))
+        .await;
+    let job = only_job(&run);
+    let log = f.log(2, &job).await;
+    assert_eq!(run["status"], "passed", "{run}\n{log}");
+    assert!(log.contains("kept:from-first"), "{log}");
+    let slots = r.home.join("data").join("jobs");
+    let repo = std::fs::read_dir(&slots)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    assert!(repo.join("0").join("checkout").is_dir());
+    assert!(
+        !repo.join("0").join("hook-ran").exists(),
+        "a hook a job left in .git ran on the runner"
+    );
+
+    // Over its disk cap, the runner clears the slot once the job in it is done, and says so.
+    f.push(&[("VERSION", "third\n")]);
+    f.wait_for(3, &["queued"], Duration::from_secs(10)).await;
+    let said = tokio::task::block_in_place(|| once(&r, &["--disk-max", "1"]));
+    f.wait_for(3, &["passed"], Duration::from_secs(10)).await;
+    assert!(said.contains("Removed anna_app-"), "{said}");
+    let jobs = r.home.join("data").join("jobs");
+    let left = std::fs::read_dir(&jobs)
+        .map(|d| d.flatten().count())
+        .unwrap_or(0);
+    assert_eq!(left, 0, "{said}");
 }
