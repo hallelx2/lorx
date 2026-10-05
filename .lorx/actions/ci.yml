@@ -6,6 +6,13 @@
 
 fmt: cargo fmt --all --check
 
+# Lorx Review on what the push changed (HAL-2212), with the engine at this commit: the runner
+# fetches the run's base and sets LORX_BASE. A finding at high or above fails the job.
+review:
+  cache: [target]
+  run: cargo run -q -p bit -- review --ci --fail-on high
+  timeout: 20m
+
 clippy:
   cache: [target]
   run: cargo clippy --workspace --all-targets -- -D warnings
