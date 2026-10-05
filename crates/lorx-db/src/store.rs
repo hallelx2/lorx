@@ -1,5 +1,5 @@
 use std::{
-    sync::{Arc, OnceLock},
+    sync::{Arc, RwLock},
     time::Duration,
 };
 
@@ -61,16 +61,17 @@ impl Backend {
     }
 }
 
-/// What runs after a commit that wrote outbox events: the event bus's wake-up, so subscribers
+/// What runs after a commit that wrote outbox events: each event bus's wake-up, so subscribers
 /// in this process see them at once instead of at their next poll.
+type Wake = Arc<dyn Fn() + Send + Sync>;
+
 #[derive(Clone, Default)]
-pub(crate) struct OutboxSignal(Arc<OnceLock<Box<dyn Fn() + Send + Sync>>>);
+pub(crate) struct OutboxSignal(Arc<RwLock<Vec<Wake>>>);
 
 impl std::fmt::Debug for OutboxSignal {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_tuple("OutboxSignal")
-            .field(&self.0.get().is_some())
-            .finish()
+        let n = self.0.read().map_or(0, |w| w.len());
+        f.debug_tuple("OutboxSignal").field(&n).finish()
     }
 }
 
@@ -147,10 +148,13 @@ impl Store {
         Ok(txn)
     }
 
-    /// Sets what runs after each commit that wrote outbox events (once; later calls are
-    /// ignored). Every clone of this store shares it.
+    /// Adds something to run after each commit that wrote outbox events (every one added runs,
+    /// so a second bus on this store is woken as well as the first). Every clone of this store
+    /// shares them.
     pub fn on_events_committed(&self, f: impl Fn() + Send + Sync + 'static) {
-        let _ = self.outbox_signal.0.set(Box::new(f));
+        if let Ok(mut w) = self.outbox_signal.0.write() {
+            w.push(Arc::new(f));
+        }
     }
 
     /// Commits a transaction that wrote outbox events, then wakes their subscribers.
@@ -159,7 +163,14 @@ impl Store {
         txn: sea_orm::DatabaseTransaction,
     ) -> Result<(), Error> {
         txn.commit().await?;
-        if let Some(f) = self.outbox_signal.0.get() {
+        // Called outside the lock: a wake-up that registers another must not deadlock.
+        let wakes: Vec<Wake> = self
+            .outbox_signal
+            .0
+            .read()
+            .map(|w| w.clone())
+            .unwrap_or_default();
+        for f in wakes {
             f();
         }
         Ok(())

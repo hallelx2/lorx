@@ -484,6 +484,40 @@ async fn a_committed_job_change_wakes_a_subscriber_at_once() {
     assert!(worst < Duration::from_millis(500), "worst {worst:?}");
 }
 
+/// A second bus on the same store is woken too, not left to its poll.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn every_bus_on_a_store_is_woken() {
+    use lorx_server::events::EventBus;
+    let f = fixture().await;
+    f.push(&[(".lorx/actions/ci.yml", "only: echo\n")]);
+    f.run(1).await;
+    let r = f.runner("r1").await;
+    let second = lorx_server::events::DbEventBus::new(f.store().clone());
+    let from = f.store().latest_event_seq().await.unwrap();
+    // Both subscribers already waiting (and past their first look) when the change commits: only
+    // a wake-up, not their 2 s poll, can deliver it in time.
+    let waiting = |mut sub: Box<dyn lorx_server::events::Subscription>| {
+        tokio::spawn(async move {
+            let d = sub.next().await.unwrap();
+            (Instant::now(), d.event.kind().to_owned())
+        })
+    };
+    let first = waiting(f.server.state.events.tail(from).await.unwrap());
+    let second = waiting(second.tail(from).await.unwrap());
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let at = Instant::now();
+    f.lease(&r, chrono::Duration::seconds(60)).await.unwrap();
+    for task in [first, second] {
+        let (got, kind) = tokio::time::timeout(Duration::from_secs(5), task)
+            .await
+            .expect("delivered")
+            .unwrap();
+        assert_eq!(kind, "job_started");
+        let took = got.duration_since(at);
+        assert!(took < Duration::from_millis(500), "{took:?}");
+    }
+}
+
 // ---- server-sent events ----------------------------------------------------------------------
 
 #[derive(Debug, Clone)]
