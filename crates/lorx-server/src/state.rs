@@ -40,6 +40,8 @@ pub struct AppState {
     pub runner_changes: tokio::sync::broadcast::Sender<String>,
     /// How many times `POST /runner/lease` has asked the database for a job, since start.
     pub lease_queries: Arc<std::sync::atomic::AtomicU64>,
+    /// How many times the reaper has swept for expired leases, since start (HAL-2180).
+    pub reaper_sweeps: Arc<std::sync::atomic::AtomicU64>,
 }
 
 impl AppState {
@@ -60,6 +62,7 @@ impl AppState {
             ssh_addr: Arc::new(std::sync::OnceLock::new()),
             runner_changes: tokio::sync::broadcast::channel(256).0,
             lease_queries: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            reaper_sweeps: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             live: Arc::new(crate::live::Fanout::new(&config.live)),
             config: Arc::new(config),
             store,

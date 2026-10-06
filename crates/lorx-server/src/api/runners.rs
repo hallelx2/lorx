@@ -38,10 +38,7 @@ use crate::{
 
 /// How long a registration token can be used.
 pub const REGISTRATION_TTL: Duration = Duration::hours(1);
-/// How long a lease lasts without a heartbeat.
-pub const LEASE: Duration = Duration::seconds(60);
-/// How often a runner should heartbeat (well inside [`LEASE`]).
-pub const HEARTBEAT_EVERY_SECS: u64 = 15;
+// How long a lease lasts, and how often to heartbeat: `actions.lease_secs` (HAL-2180).
 /// The longest a lease request waits for a job.
 pub const MAX_WAIT_SECS: u64 = 30;
 /// Most log lines one request may send.
@@ -654,7 +651,13 @@ pub async fn lease(
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         if let Some(l) = state
             .store
-            .lease_job(&runner.id, &labels, &repos, LEASE, &sha256_hex(&token))
+            .lease_job(
+                &runner.id,
+                &labels,
+                &repos,
+                state.config.actions.lease(),
+                &sha256_hex(&token),
+            )
             .await?
         {
             let repo = state
@@ -687,8 +690,11 @@ pub async fn lease(
                     url: format!("{}/{full_name}.git", state.config.public_base()),
                     token,
                 },
-                lease_until: l.job.lease_until.unwrap_or_else(|| Utc::now() + LEASE),
-                heartbeat_every_secs: HEARTBEAT_EVERY_SECS,
+                lease_until: l
+                    .job
+                    .lease_until
+                    .unwrap_or_else(|| Utc::now() + state.config.actions.lease()),
+                heartbeat_every_secs: state.config.actions.heartbeat_every_secs(),
             })
             .into_response());
         }
@@ -802,7 +808,10 @@ pub async fn heartbeat(
     Path(id): Path<String>,
 ) -> ApiResult<Json<Heartbeat>> {
     let runner = runner_from(&state, &headers).await?;
-    let keep_going = state.store.heartbeat_job(&id, &runner.id, LEASE).await?;
+    let keep_going = state
+        .store
+        .heartbeat_job(&id, &runner.id, state.config.actions.lease())
+        .await?;
     let lease_until = if keep_going {
         state.store.run_job(&id).await?.and_then(|j| j.lease_until)
     } else {

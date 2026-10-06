@@ -954,3 +954,92 @@ async fn a_runner_drained_while_it_waits_is_answered_at_once() {
         drained.elapsed()
     );
 }
+
+// ---- HAL-2180: a lease runs out on a timer, not at the next 10 s scan ---------------------------
+
+/// A server whose leases last 2 s, and whose reaper sweeps on its own only every 60 s: within a
+/// test, a prompt requeue can only be its timer.
+async fn short_leases() -> TestServer {
+    TestServer::builder()
+        .configure(|c| {
+            c.actions.lease_secs = 2;
+            c.actions.reap_backstop_secs = 60;
+        })
+        .start()
+        .await
+}
+
+fn reaper_sweeps(server: &TestServer) -> u64 {
+    server
+        .state
+        .reaper_sweeps
+        .load(std::sync::atomic::Ordering::Relaxed)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_job_whose_runner_stops_answering_is_requeued_when_its_lease_ends() {
+    require_git();
+    let server = short_leases().await;
+    let anna = account(&server, "anna").await;
+    let runner = RunnerClient::new(
+        &server,
+        &anna
+            .registration_token("/api/v1/user/runners/registration-token")
+            .await,
+        "silent",
+    )
+    .await;
+    let mut events = server.state.live.subscribe();
+    queue_job(&server, "anna", &[]).await;
+    let job = runner.lease(5).await.expect("the queued job");
+    assert_eq!(job["heartbeat_every_secs"], 1);
+    let id = job["id"].as_str().unwrap().to_owned();
+    let lease_until: chrono::DateTime<chrono::Utc> =
+        job["lease_until"].as_str().unwrap().parse().unwrap();
+    // The runner never heartbeats. Watch for the job going back in the queue.
+    let requeued_at = loop {
+        let j = server.state.store.run_job(&id).await.unwrap().unwrap();
+        if j.status == lorx_db::JobStatus::Queued {
+            break chrono::Utc::now();
+        }
+        assert!(
+            chrono::Utc::now() < lease_until + chrono::Duration::seconds(10),
+            "still {:?} 10 s after its lease ended",
+            j.status
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    };
+    let late = requeued_at - lease_until;
+    eprintln!(
+        "requeued {} ms after its lease ended",
+        late.num_milliseconds()
+    );
+    assert!(
+        late < chrono::Duration::milliseconds(500),
+        "requeued {late} after its lease ended"
+    );
+    // The event says it will be the next attempt.
+    let attempt = loop {
+        let live = tokio::time::timeout(Duration::from_secs(5), events.recv())
+            .await
+            .expect("a job_queued for the requeue")
+            .unwrap();
+        if let lorx_core::Event::JobQueued { job, attempt, .. } = &live.event
+            && *job == id
+            && *attempt > 1
+        {
+            break *attempt;
+        }
+    };
+    assert_eq!(attempt, 2);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn with_nothing_running_the_reaper_does_not_sweep() {
+    require_git();
+    let server = short_leases().await;
+    let _anna = account(&server, "anna").await;
+    let before = reaper_sweeps(&server);
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    assert_eq!(reaper_sweeps(&server) - before, 0);
+}
