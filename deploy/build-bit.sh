@@ -51,7 +51,12 @@ for t in "${ZIG_TARGETS[@]}"; do
 done
 for t in "${WIN_TARGETS[@]}"; do
   echo "building $t..."
-  run "$XWIN_IMAGE" sh -c "rustup target list --installed | grep -qx $t || rustup target add $t; \
+  # The xwin image's own rustc lags (1.89 in October 2026, while tree-sitter needs 1.90), so
+  # build with current stable, installed in the container. rustup installs it with the image's
+  # own CARGO_HOME (it fails writing its proxies into the mounted /cargo), and the toolchain's
+  # bin goes first on PATH so cargo and rustc are stable's own, not rustup's proxies.
+  run "$XWIN_IMAGE" sh -c "CARGO_HOME=/usr/local/cargo rustup toolchain install stable --profile minimal --target $t >/dev/null && \
+    PATH=\"\$(dirname \"\$(rustup which --toolchain stable rustc)\"):\$PATH\" \
     CARGO_TARGET_DIR=/src/target/release-xwin cargo xwin build --release --locked -p bit --target $t" \
     || fail "$t did not build"
   exe="$REPO/target/release-xwin/$t/release/bit.exe"
