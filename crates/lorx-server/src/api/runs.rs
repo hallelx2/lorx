@@ -613,3 +613,191 @@ pub async fn log(
         finished: j.status.finished(),
     }))
 }
+
+/// How often an open log stream reads its job again with no signal: lines written through
+/// another server, and the job finishing there.
+const LOG_STREAM_LOOK: std::time::Duration = std::time::Duration::from_secs(5);
+/// Most lines in one `lines` event.
+const LOG_STREAM_PAGE: u64 = 1000;
+
+/// New lines of a job's log, as its stream sends them (named apart from the runner's
+/// `LogLines`, the plain strings a runner posts).
+#[derive(Serialize, ToSchema)]
+pub struct JobLogLines {
+    pub lines: Vec<LogLine>,
+}
+
+/// A job's log as it is written (HAL-2182): Server-Sent Events. `lines` carries new lines in
+/// order, its id the last line's `seq`; `finished` says the job is done and nothing more will
+/// come, and ends the stream. It starts after `after`, or after `Last-Event-ID` when the browser
+/// reconnects, so a dropped connection loses nothing and repeats nothing.
+#[utoipa::path(
+    get,
+    path = "/repos/{owner}/{repo}/runs/{number}/jobs/{job}/log/stream",
+    tag = "runs",
+    params(
+        ("owner" = String, Path), ("repo" = String, Path), ("number" = i64, Path), ("job" = String, Path),
+        LogQuery,
+        ("Last-Event-ID" = Option<String>, Header, description = "Resume after this line's seq (EventSource sends it on reconnecting).")
+    ),
+    responses(
+        (status = 200, description = "`text/event-stream`: `lines` events, then `finished`.", content_type = "text/event-stream", body = JobLogLines),
+        (status = 404, body = ErrorBody),
+        (status = 429, description = "Too many streams open at once", body = ErrorBody)
+    )
+)]
+pub async fn log_stream(
+    State(state): State<AppState>,
+    ctx: crate::auth::context::RequestContext,
+    principal: Principal,
+    headers: axum::http::HeaderMap,
+    Path((owner, name, number, job_id)): Path<(String, String, i64, String)>,
+    Query(q): Query<LogQuery>,
+) -> ApiResult<
+    axum::response::sse::Sse<
+        impl futures_util::Stream<Item = Result<axum::response::sse::Event, std::convert::Infallible>>,
+    >,
+> {
+    use axum::response::sse::{Event as SseEvent, KeepAlive, Sse};
+    let repo = load(&state, &principal, &owner, &name, Action::Read(Area::Runs)).await?;
+    let run_id = state
+        .store
+        .run_by_number(&repo.id, number)
+        .await?
+        .ok_or_else(run_not_found)?
+        .id;
+    let job = state
+        .store
+        .run_job(&job_id)
+        .await?
+        .filter(|j| j.run_id == run_id)
+        .ok_or_else(|| ApiError::not_found("No such job in that run."))?;
+    let resume = headers
+        .get("last-event-id")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.trim().parse::<i64>().ok());
+    let mut cursor = resume.or(q.after).unwrap_or(0).max(0);
+    // Counted with the caller's other live streams, against the same limits.
+    let slot = state
+        .live
+        .take(&crate::live::client_key(&principal, &ctx))
+        .ok_or_else(|| ApiError::rate_limited(std::time::Duration::from_secs(5)))?;
+    let mut principal = principal;
+    // Subscribed before the first read, so lines written in between still wake it.
+    let mut signals = state.log_signals.subscribe();
+    let mut events = state.live.subscribe();
+    let (tx, rx) = tokio::sync::mpsc::channel::<SseEvent>(8);
+    let job_id = job.id;
+    tokio::spawn(async move {
+        let _slot = slot;
+        // As often as live event streams check theirs (`live.recheck_secs`).
+        let recheck_every = std::time::Duration::from_secs(state.config.live.recheck_secs.max(1));
+        let mut recheck_at = tokio::time::Instant::now() + recheck_every;
+        // Set once the job is seen finished: one more read, then `finished`, so lines posted
+        // just before the finish are never left behind.
+        let mut last_read = false;
+        loop {
+            // Everything after the cursor, a page at a time; then, if the job has finished, say
+            // so and end.
+            loop {
+                let lines = match state
+                    .store
+                    .log_lines(&job_id, cursor, LOG_STREAM_PAGE)
+                    .await
+                {
+                    Ok(l) => l,
+                    Err(e) => {
+                        tracing::warn!(error = %e, "reading a job's log for its stream failed");
+                        return;
+                    }
+                };
+                let Some((last, _, _)) = lines.last() else {
+                    break;
+                };
+                let last = *last;
+                let full = lines.len() as u64 == LOG_STREAM_PAGE;
+                let body = JobLogLines {
+                    lines: lines
+                        .into_iter()
+                        .map(|(seq, line, at)| LogLine { seq, line, at })
+                        .collect(),
+                };
+                let Ok(ev) = SseEvent::default()
+                    .id(last.to_string())
+                    .event("lines")
+                    .json_data(&body)
+                else {
+                    return;
+                };
+                if tx.send(ev).await.is_err() {
+                    return;
+                }
+                cursor = last;
+                if !full {
+                    break;
+                }
+            }
+            if last_read {
+                let _ = tx
+                    .send(SseEvent::default().event("finished").data("{}"))
+                    .await;
+                return;
+            }
+            match state.store.run_job(&job_id).await {
+                Ok(Some(j)) if !j.status.finished() => {}
+                // Finished (or gone): read once more, for lines written before it finished.
+                Ok(_) => {
+                    last_read = true;
+                    continue;
+                }
+                Err(e) => {
+                    tracing::warn!(error = %e, "reading a job for its log stream failed");
+                    return;
+                }
+            }
+            let look = tokio::time::Instant::now() + LOG_STREAM_LOOK;
+            loop {
+                tokio::select! {
+                    () = state.draining.cancelled() => return,
+                    () = state.shutdown.cancelled() => return,
+                    () = tx.closed() => return,
+                    () = tokio::time::sleep_until(look) => break,
+                    () = tokio::time::sleep_until(recheck_at) => {
+                        // The reader's session or token checked afresh, then their access: a
+                        // stream never outlives the access that opened it, as with live events.
+                        match crate::authz::revalidate(&state, &principal).await {
+                            Ok(Some(fresh)) => principal = fresh,
+                            Ok(None) => return,
+                            Err(e) => {
+                                tracing::warn!(error = %e, "rechecking a log stream's reader failed; keeping it");
+                            }
+                        }
+                        if load(&state, &principal, &owner, &name, Action::Read(Area::Runs)).await.is_err() {
+                            return;
+                        }
+                        recheck_at = tokio::time::Instant::now() + recheck_every;
+                    }
+                    s = signals.recv() => match s {
+                        Ok(id) if id == job_id => break,
+                        Ok(_) => {}
+                        Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => break,
+                        Err(tokio::sync::broadcast::error::RecvError::Closed) => return,
+                    },
+                    e = events.recv() => match e {
+                        // Finished through another server.
+                        Ok(live) if matches!(&live.event, lorx_core::Event::JobFinished { job, .. } if *job == job_id) => break,
+                        Ok(_) => {}
+                        Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => break,
+                        Err(tokio::sync::broadcast::error::RecvError::Closed) => return,
+                    },
+                }
+            }
+        }
+    });
+    let out = futures_util::stream::unfold(rx, |mut rx| async move {
+        rx.recv()
+            .await
+            .map(|ev| (Ok::<_, std::convert::Infallible>(ev), rx))
+    });
+    Ok(Sse::new(out).keep_alive(KeepAlive::new().interval(std::time::Duration::from_secs(15))))
+}

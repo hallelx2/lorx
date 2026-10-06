@@ -9,9 +9,10 @@ import { AppPageBehaviors } from "@/module/app/behaviors/AppPageBehaviors";
 import { StepUpDialog } from "@/module/cr/client/StepUpDialog";
 import { actionsPath, newRepoPath } from "@/lib/paths";
 import type { RepoRuns, StatusFilter } from "../data.server";
-import { finished, type Run } from "../format";
+import { finished, type Run, RUN_KINDS } from "../format";
 import css from "../styles";
-import { PollWhileActive, RowFilter } from "../client/Live";
+import { LiveRefresh } from "@/components/LiveRefresh";
+import { RowFilter } from "../client/Live";
 import { RunNow } from "../client/RunActions";
 import { completeSince, cutOffRecently, RunRow, Stats, StatusTabs, StuckNotice, stuckRuns } from "../components/RunParts";
 
@@ -33,6 +34,15 @@ const STATUS_OF: Record<StatusFilter, (r: Run) => boolean> = {
 
 export function ActionsHomeView({ repos, query, now }: Props) {
   const withRuns = repos.filter((r) => r.runs.length);
+  // One stream's worth of repositories (50), the most recently run first: a client may only hold
+  // so many streams, and an account with more repositories than that has the rest refreshed every
+  // 30 s instead.
+  const readableRepos = repos.filter((r) => !r.failed);
+  const lastRun = (r: RepoRuns) => r.runs.reduce((t, run) => Math.max(t, Date.parse(run.created_at)), 0);
+  const liveTopics = [...readableRepos]
+    .sort((a, b) => lastRun(b) - lastRun(a))
+    .slice(0, 50)
+    .map((r) => `repo:${r.owner}/${r.name}`);
   // Repositories whose runs could not be read are named, not filed under "no runs yet".
   const unreadable = repos.filter((r) => r.failed);
   const without = repos.filter((r) => !r.runs.length && !r.failed);
@@ -228,7 +238,13 @@ export function ActionsHomeView({ repos, query, now }: Props) {
       </main>
       {canRunAny ? <StepUpDialog /> : null}
       <AppPageBehaviors page="code" body={{ nav: "actions", rtab: "" }} />
-      <PollWhileActive active={allRuns.some((r) => !finished(r.status))} every={5000} />
+      <LiveRefresh
+        topics={liveTopics}
+        kinds={RUN_KINDS}
+        active={allRuns.some((r) => !finished(r.status))}
+        fallbackEvery={30_000}
+        alsoPoll={liveTopics.length < readableRepos.length}
+      />
     </>
   );
 }

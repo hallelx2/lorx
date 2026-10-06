@@ -123,3 +123,6 @@ export function median(xs: number[]): number | null {
   const mid = Math.floor(s.length / 2);
   return s.length % 2 ? s[mid] : (s[mid - 1] + s[mid]) / 2;
 }
+
+/** The event kinds that change what the Actions pages show (HAL-2182). */
+export const RUN_KINDS = ["run_created", "run_updated", "job_queued", "job_started", "job_finished"];

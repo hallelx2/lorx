@@ -1265,3 +1265,308 @@ async fn the_stream_is_not_found_where_it_is_switched_off() {
         .unwrap();
     assert_eq!(res.status(), StatusCode::NOT_FOUND);
 }
+
+// ---- HAL-2182: a job's log as it is written, over Server-Sent Events --------------------------
+
+/// Reads SSE events from `res` until `want` of the named kind have arrived (or `within` passes),
+/// returning each event as (name, id, data).
+async fn read_events(
+    res: &mut reqwest::Response,
+    want: usize,
+    kind: &str,
+    within: Duration,
+) -> Vec<(String, Option<String>, Value)> {
+    let until = tokio::time::Instant::now() + within;
+    let mut buf = String::new();
+    let mut out = Vec::new();
+    loop {
+        while let Some(end) = buf.find("\n\n") {
+            let block: String = buf.drain(..end + 2).collect();
+            let mut name = String::from("message");
+            let mut id = None;
+            let mut data = String::new();
+            for line in block.lines() {
+                if let Some(v) = line.strip_prefix("event: ") {
+                    name = v.to_owned();
+                } else if let Some(v) = line.strip_prefix("id: ") {
+                    id = Some(v.to_owned());
+                } else if let Some(v) = line.strip_prefix("data: ") {
+                    data.push_str(v);
+                }
+            }
+            if !data.is_empty() {
+                out.push((name, id, serde_json::from_str(&data).unwrap_or(Value::Null)));
+            }
+        }
+        if out.iter().filter(|(n, _, _)| n == kind).count() >= want {
+            return out;
+        }
+        match tokio::time::timeout_at(until, res.chunk()).await {
+            Ok(Ok(Some(c))) => buf.push_str(&String::from_utf8_lossy(&c)),
+            _ => return out,
+        }
+    }
+}
+
+async fn log_stream(
+    anna: &Account,
+    number: i64,
+    job: &str,
+    last_id: Option<i64>,
+) -> reqwest::Response {
+    let mut req = anna.web.http_client().get(anna.web.url(&format!(
+        "/api/v1/repos/anna/app/runs/{number}/jobs/{job}/log/stream"
+    )));
+    if let Some(id) = last_id {
+        req = req.header("last-event-id", id.to_string());
+    }
+    let res = req.send().await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    res
+}
+
+async fn send_lines(runner: &RunnerClient, job: &str, lines: &[&str]) {
+    let (s, body) = runner
+        .post(
+            &format!("/runner/jobs/{job}/logs"),
+            json!({ "lines": lines }),
+        )
+        .await;
+    assert_eq!(s, StatusCode::NO_CONTENT, "{body}");
+}
+
+fn lines_of(events: &[(String, Option<String>, Value)]) -> Vec<(i64, String)> {
+    events
+        .iter()
+        .filter(|(n, _, _)| n == "lines")
+        .flat_map(|(_, _, d)| d["lines"].as_array().cloned().unwrap_or_default())
+        .map(|l| {
+            (
+                l["seq"].as_i64().unwrap(),
+                l["line"].as_str().unwrap().to_owned(),
+            )
+        })
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_line_the_runner_sends_reaches_an_open_log_at_once() {
+    require_git();
+    let server = TestServer::start().await;
+    let anna = account(&server, "anna").await;
+    let runner = RunnerClient::new(
+        &server,
+        &anna
+            .registration_token("/api/v1/user/runners/registration-token")
+            .await,
+        "talker",
+    )
+    .await;
+    let (job, number) = job_id_and_run(&server, &runner).await;
+    let mut stream = log_stream(&anna, number, &job, None).await;
+    // Well into its wait, with nothing written yet.
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let mut took = Vec::new();
+    for i in 0..5 {
+        let sent = std::time::Instant::now();
+        send_lines(&runner, &job, &[&format!("line {i}")]).await;
+        let events = read_events(&mut stream, 1, "lines", Duration::from_secs(5)).await;
+        took.push(sent.elapsed());
+        assert_eq!(lines_of(&events), [(i + 1, format!("line {i}"))]);
+    }
+    eprintln!("line sent to line on the stream: {took:?}");
+    assert!(took.iter().all(|t| *t < Duration::from_secs(1)), "{took:?}");
+    // The job finishing ends the stream with `finished`.
+    let (s, _) = runner
+        .post(
+            &format!("/runner/jobs/{job}/finish"),
+            json!({ "outcome": "passed", "result": { "steps": [] } }),
+        )
+        .await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+    let events = read_events(&mut stream, 1, "finished", Duration::from_secs(5)).await;
+    assert!(events.iter().any(|(n, _, _)| n == "finished"), "{events:?}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_log_stream_reconnecting_gets_each_missed_line_once_in_order() {
+    require_git();
+    let server = TestServer::start().await;
+    let anna = account(&server, "anna").await;
+    let runner = RunnerClient::new(
+        &server,
+        &anna
+            .registration_token("/api/v1/user/runners/registration-token")
+            .await,
+        "chatty",
+    )
+    .await;
+    let (job, number) = job_id_and_run(&server, &runner).await;
+    send_lines(&runner, &job, &["one", "two", "three"]).await;
+    let mut first = log_stream(&anna, number, &job, None).await;
+    let events = read_events(&mut first, 1, "lines", Duration::from_secs(5)).await;
+    assert_eq!(
+        lines_of(&events),
+        [(1, "one".into()), (2, "two".into()), (3, "three".into())]
+    );
+    // The event's id is the last line's seq: what the browser sends back on reconnecting.
+    assert_eq!(events[0].1.as_deref(), Some("3"));
+    drop(first);
+    // Lines written while it was away, across more than one page.
+    let many: Vec<String> = (4..=1205).map(|i| format!("l{i}")).collect();
+    let refs: Vec<&str> = many.iter().map(String::as_str).collect();
+    send_lines(&runner, &job, &refs).await;
+    let mut again = log_stream(&anna, number, &job, Some(3)).await;
+    let events = read_events(&mut again, 2, "lines", Duration::from_secs(5)).await;
+    let got = lines_of(&events);
+    assert_eq!(got.len(), 1202, "every missed line, once");
+    assert!(got.windows(2).all(|w| w[1].0 == w[0].0 + 1), "in order");
+    assert_eq!(got[0], (4, "l4".into()));
+    assert_eq!(got.last().cloned(), Some((1205, "l1205".into())));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_status_change_reaches_the_run_page_s_stream_at_once() {
+    require_git();
+    let server = TestServer::start().await;
+    let anna = account(&server, "anna").await;
+    let runner = RunnerClient::new(
+        &server,
+        &anna
+            .registration_token("/api/v1/user/runners/registration-token")
+            .await,
+        "mover",
+    )
+    .await;
+    let (job, number) = job_id_and_run(&server, &runner).await;
+    let mut events = anna
+        .web
+        .http_client()
+        .get(
+            anna.web
+                .url(&format!("/api/v1/events?topics=run:anna/app%23{number}")),
+        )
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(events.status(), StatusCode::OK);
+    let ready = read_events(&mut events, 1, "ready", Duration::from_secs(5)).await;
+    assert!(ready.iter().any(|(n, _, _)| n == "ready"));
+    let finished = std::time::Instant::now();
+    let (s, _) = runner
+        .post(
+            &format!("/runner/jobs/{job}/finish"),
+            json!({ "outcome": "passed", "result": { "steps": [] } }),
+        )
+        .await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+    let got = read_events(&mut events, 1, "job_finished", Duration::from_secs(5)).await;
+    let took = finished.elapsed();
+    eprintln!("job finished to job_finished on the run's stream: {took:?}");
+    assert!(got.iter().any(|(n, _, _)| n == "job_finished"), "{got:?}");
+    assert!(took < Duration::from_secs(1), "{took:?}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn lines_sent_just_before_the_finish_arrive_before_finished() {
+    require_git();
+    let server = TestServer::start().await;
+    let anna = account(&server, "anna").await;
+    let runner = RunnerClient::new(
+        &server,
+        &anna
+            .registration_token("/api/v1/user/runners/registration-token")
+            .await,
+        "last-words",
+    )
+    .await;
+    let (job, number) = job_id_and_run(&server, &runner).await;
+    let mut stream = log_stream(&anna, number, &job, None).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    // The last lines and the finish, back to back, as a runner sends them.
+    send_lines(&runner, &job, &["■ build: failed", "(lorx-runner: exit 1)"]).await;
+    let (s, _) = runner
+        .post(
+            &format!("/runner/jobs/{job}/finish"),
+            json!({ "outcome": "failed", "result": { "steps": [] } }),
+        )
+        .await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+    let events = read_events(&mut stream, 1, "finished", Duration::from_secs(5)).await;
+    let finished_at = events
+        .iter()
+        .position(|(n, _, _)| n == "finished")
+        .expect("finished");
+    assert_eq!(
+        lines_of(&events[..finished_at]),
+        [
+            (1, "■ build: failed".into()),
+            (2, "(lorx-runner: exit 1)".into())
+        ]
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_log_stream_ends_when_its_reader_signs_out() {
+    require_git();
+    let server = TestServer::builder()
+        .configure(|c| c.live.recheck_secs = 1)
+        .start()
+        .await;
+    let anna = account(&server, "anna").await;
+    let runner = RunnerClient::new(
+        &server,
+        &anna
+            .registration_token("/api/v1/user/runners/registration-token")
+            .await,
+        "private",
+    )
+    .await;
+    let (job, number) = job_id_and_run(&server, &runner).await;
+    let mut stream = log_stream(&anna, number, &job, None).await;
+    let res = anna.web.post("/api/v1/auth/signout", json!({})).await;
+    assert!(res.status().is_success(), "{}", res.status());
+    // Lines keep coming; the signed-out reader's stream must end instead of carrying them.
+    let ended = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            send_lines(&runner, &job, &["still running"]).await;
+            match tokio::time::timeout(Duration::from_millis(300), stream.chunk()).await {
+                Ok(Ok(None)) | Ok(Err(_)) => return,
+                _ => {}
+            }
+        }
+    })
+    .await;
+    assert!(ended.is_ok(), "the stream outlived the session");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn log_streams_count_against_the_client_s_stream_limit() {
+    require_git();
+    let server = TestServer::builder()
+        .configure(|c| c.live.max_streams_per_client = 2)
+        .start()
+        .await;
+    let anna = account(&server, "anna").await;
+    let runner = RunnerClient::new(
+        &server,
+        &anna
+            .registration_token("/api/v1/user/runners/registration-token")
+            .await,
+        "popular",
+    )
+    .await;
+    let (job, number) = job_id_and_run(&server, &runner).await;
+    let _a = log_stream(&anna, number, &job, None).await;
+    let _b = log_stream(&anna, number, &job, None).await;
+    let third = anna
+        .web
+        .http_client()
+        .get(anna.web.url(&format!(
+            "/api/v1/repos/anna/app/runs/{number}/jobs/{job}/log/stream"
+        )))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(third.status(), StatusCode::TOO_MANY_REQUESTS);
+}

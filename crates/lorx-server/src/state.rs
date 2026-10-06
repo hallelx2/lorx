@@ -42,6 +42,9 @@ pub struct AppState {
     pub lease_queries: Arc<std::sync::atomic::AtomicU64>,
     /// How many times the reaper has swept for expired leases, since start (HAL-2180).
     pub reaper_sweeps: Arc<std::sync::atomic::AtomicU64>,
+    /// Jobs whose log just grew or which just finished, by id: what wakes the log streams open
+    /// on this server (HAL-2182). Not durable; a stream also looks again every few seconds.
+    pub log_signals: tokio::sync::broadcast::Sender<String>,
 }
 
 impl AppState {
@@ -63,6 +66,7 @@ impl AppState {
             runner_changes: tokio::sync::broadcast::channel(256).0,
             lease_queries: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             reaper_sweeps: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            log_signals: tokio::sync::broadcast::channel(4096).0,
             live: Arc::new(crate::live::Fanout::new(&config.live)),
             config: Arc::new(config),
             store,

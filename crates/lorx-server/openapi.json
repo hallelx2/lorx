@@ -4826,6 +4826,120 @@
         }
       }
     },
+    "/api/v1/repos/{owner}/{repo}/runs/{number}/jobs/{job}/log/stream": {
+      "get": {
+        "tags": [
+          "runs"
+        ],
+        "summary": "A job's log as it is written (HAL-2182): Server-Sent Events. `lines` carries new lines in\norder, its id the last line's `seq`; `finished` says the job is done and nothing more will\ncome, and ends the stream. It starts after `after`, or after `Last-Event-ID` when the browser\nreconnects, so a dropped connection loses nothing and repeats nothing.",
+        "operationId": "log_stream",
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "repo",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "number",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "job",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "description": "Lines after this sequence number (the last one you have); from the start by default.",
+            "required": false,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int64"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Up to 5000; 1000 by default.",
+            "required": false,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "Last-Event-ID",
+            "in": "header",
+            "description": "Resume after this line's seq (EventSource sends it on reconnecting).",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "`text/event-stream`: `lines` events, then `finished`.",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobLogLines"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many streams open at once",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/repos/{owner}/{repo}/runs/{number}/rerun": {
       "post": {
         "tags": [
@@ -9315,6 +9429,21 @@
             "type": "boolean",
             "description": "Whether the job has finished (no more lines will come)."
           },
+          "lines": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LogLine"
+            }
+          }
+        }
+      },
+      "JobLogLines": {
+        "type": "object",
+        "description": "New lines of a job's log, as its stream sends them (named apart from the runner's\n`LogLines`, the plain strings a runner posts).",
+        "required": [
+          "lines"
+        ],
+        "properties": {
           "lines": {
             "type": "array",
             "items": {

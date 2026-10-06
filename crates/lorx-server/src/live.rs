@@ -83,7 +83,7 @@ impl Fanout {
 }
 
 /// A stream's hold on the limits; released when it ends.
-struct StreamSlot {
+pub(crate) struct StreamSlot {
     _global: tokio::sync::OwnedSemaphorePermit,
     key: String,
     fanout: Arc<Fanout>,
@@ -102,7 +102,9 @@ impl Drop for StreamSlot {
 }
 
 impl Fanout {
-    fn take(self: &Arc<Self>, key: &str) -> Option<StreamSlot> {
+    /// A slot for one more stream for `key` (see [`client_key`]), within the server's and the
+    /// client's limits; `None` when there is none. Shared by every kind of stream (HAL-2182).
+    pub(crate) fn take(self: &Arc<Self>, key: &str) -> Option<StreamSlot> {
         let global = self.streams.clone().try_acquire_owned().ok()?;
         let mut map = self.per_client.lock().expect("stream slots");
         let n = map.entry(key.to_owned()).or_insert(0);
@@ -115,6 +117,18 @@ impl Fanout {
             key: key.to_owned(),
             fanout: self.clone(),
         })
+    }
+}
+
+/// Whose streams count together against `live.max_streams_per_client`: the account, or for an
+/// anonymous caller, its address.
+pub(crate) fn client_key(principal: &Principal, ctx: &RequestContext) -> String {
+    match principal.user() {
+        Some(u) => format!("user:{}", u.id),
+        None => format!(
+            "ip:{}",
+            crate::auth::context::limit_key_for_ip(ctx.ip.as_deref())
+        ),
     }
 }
 
@@ -534,13 +548,7 @@ pub async fn stream(
         });
     }
     topics.dedup();
-    let key = match principal.user() {
-        Some(u) => format!("user:{}", u.id),
-        None => format!(
-            "ip:{}",
-            crate::auth::context::limit_key_for_ip(ctx.ip.as_deref())
-        ),
-    };
+    let key = client_key(&principal, &ctx);
     let slot = state
         .live
         .take(&key)
