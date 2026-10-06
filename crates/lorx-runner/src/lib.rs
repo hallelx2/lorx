@@ -235,19 +235,30 @@ struct Control {
     lost: AtomicBool,
 }
 
-/// Takes a job out of [`Api::jobs`] when it ends, however it ends.
+/// Takes a job out of [`Api::jobs`] when it ends, however it ends, or just before it is
+/// reported (the server's news of the report is then not taken for a stop). Only its own entry:
+/// the same job leased again by this runner has its own.
 struct Held<'a> {
     api: &'a Api,
     id: String,
+    control: Arc<Control>,
+}
+
+impl Held<'_> {
+    fn release(&self) {
+        let mut jobs = self.api.jobs.lock().expect("never poisoned");
+        if jobs
+            .get(&self.id)
+            .is_some_and(|c| Arc::ptr_eq(c, &self.control))
+        {
+            jobs.remove(&self.id);
+        }
+    }
 }
 
 impl Drop for Held<'_> {
     fn drop(&mut self) {
-        self.api
-            .jobs
-            .lock()
-            .expect("never poisoned")
-            .remove(&self.id);
+        self.release();
     }
 }
 
@@ -434,6 +445,21 @@ fn run_job(api: &Api, job: &Value, slot: &Path, stop_now: &AtomicBool) -> Result
     let mut spec: JobSpec =
         serde_json::from_value(job["spec"].clone()).context("reading the job's spec")?;
     let beat_every = Duration::from_secs(job["heartbeat_every_secs"].as_u64().unwrap_or(15).max(1));
+    // In hand from the lease on, so a stop the stream brings during the checkout is not missed.
+    let control = Arc::new(Control {
+        key: key.clone(),
+        cancel: Arc::new(AtomicBool::new(false)),
+        lost: AtomicBool::new(false),
+    });
+    api.jobs
+        .lock()
+        .expect("never poisoned")
+        .insert(id.clone(), control.clone());
+    let held = Held {
+        api,
+        id: id.clone(),
+        control: control.clone(),
+    };
     println!(
         "Running {key} of {} #{} ({} @ {})",
         run["repo"].as_str().unwrap_or("?"),
@@ -520,20 +546,12 @@ fn run_job(api: &Api, job: &Value, slot: &Path, stop_now: &AtomicBool) -> Result
         }
     }
 
+    // Stopped while its code was fetched: no step starts, and it is not ours to report.
+    if control.lost.load(Ordering::Relaxed) {
+        println!("  {key}: stopped before its first step");
+        return Ok(());
+    }
     // 2. The job, on its own thread; this one sends the log and keeps the lease.
-    let control = Arc::new(Control {
-        key: key.clone(),
-        cancel: Arc::new(AtomicBool::new(false)),
-        lost: AtomicBool::new(false),
-    });
-    api.jobs
-        .lock()
-        .expect("never poisoned")
-        .insert(id.clone(), control.clone());
-    let _held = Held {
-        api,
-        id: id.clone(),
-    };
     let cancel = control.cancel.clone();
     let cache = Some(Store::new(data_dir()?.join("cache")));
     // A container job's caches are volumes named after the repository (HAL-1739): every job
@@ -636,6 +654,8 @@ fn run_job(api: &Api, job: &Value, slot: &Path, stop_now: &AtomicBool) -> Result
             }
         }
     };
+    // Out of the stream's hands before the report: the server's news of it is no stop.
+    held.release();
     let lost = lost_by_heartbeat || control.lost.load(Ordering::Relaxed);
     if !out.lines.is_empty() && !lost {
         send_lines(&mut out.lines);
@@ -826,8 +846,6 @@ impl Slots {
     }
 }
 
-/// Takes jobs until Ctrl-C, or (`once`) after one job, or (`idle_exit`) once that long has
-/// passed with no job running or offered.
 /// Holds `GET /runner/stream` open for as long as the runner runs, stopping each job the server
 /// says to stop (HAL-2181). It reconnects after a drop, waiting longer each time it fails, and
 /// gives up quietly on a server without the endpoint: heartbeats then carry the same news.
@@ -853,8 +871,13 @@ fn listen(api: &Api) {
             // Removed or not yet trusted: leasing says why, and stops the runner.
             Ok(r) if r.status() == reqwest::StatusCode::UNAUTHORIZED => return,
             Ok(r) if r.status().is_success() => {
-                backoff = Duration::from_secs(1);
+                let opened = Instant::now();
                 follow(api, r);
+                // Only a stream that lasted counts as working: one closed at once (a proxy, a
+                // server stopping) is tried again ever more slowly.
+                if opened.elapsed() >= Duration::from_secs(30) {
+                    backoff = Duration::from_secs(1);
+                }
             }
             Ok(_) | Err(_) => {}
         }
@@ -883,6 +906,8 @@ fn follow(api: &Api, res: reqwest::blocking::Response) {
                 if let Some(c) = control {
                     let why = match v["reason"].as_str() {
                         Some("given_away") => "given to another runner",
+                        Some("finished") => "finished on the server",
+                        Some("gone") => "no longer this runner's on the server",
                         _ => "cancelled on the server",
                     };
                     println!("  {}: {why}, stopping it", c.key);
@@ -896,6 +921,8 @@ fn follow(api: &Api, res: reqwest::blocking::Response) {
     }
 }
 
+/// Takes jobs until Ctrl-C, or (`once`) after one job, or (`idle_exit`) once that long has
+/// passed with no job running or offered.
 pub fn run(opts: RunOptions) -> Result<()> {
     let config = load_config()?;
     let api = Arc::new(Api {

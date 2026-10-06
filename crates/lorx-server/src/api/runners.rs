@@ -784,8 +784,10 @@ const STREAM_RECHECK: StdDuration = StdDuration::from_secs(60);
 pub struct CancelOut {
     /// The job to stop.
     pub job: String,
-    /// `cancelled` (its run was cancelled, or failed fast) or `given_away` (its lease ran out,
-    /// or the runner was removed, and the job is queued for another).
+    /// `cancelled` (its run was cancelled, or failed fast), `given_away` (its lease ran out and
+    /// it is queued for another runner), `finished` (it ended on the server some other way: its
+    /// last attempt's lease ran out), or `gone` (it stopped being this runner's while the stream
+    /// was behind). A runner ignores one about a job it has already reported.
     pub reason: String,
 }
 
@@ -866,11 +868,10 @@ pub async fn stream(
                             continue;
                         }
                         Event::JobFinished { job, status, .. } if held.remove(job) => {
-                            if status != "cancelled" {
-                                // It finished it itself: nothing to say.
-                                continue;
-                            }
-                            CancelOut { job: job.clone(), reason: "cancelled".into() }
+                            // Said whoever ended it: a runner reporting a job has already let
+                            // it go, and takes no notice.
+                            let reason = if status == "cancelled" { "cancelled" } else { "finished" };
+                            CancelOut { job: job.clone(), reason: reason.into() }
                         }
                         Event::JobQueued { job, .. } if held.remove(job) => {
                             CancelOut { job: job.clone(), reason: "given_away".into() }
@@ -880,8 +881,23 @@ pub async fn stream(
                     // Fell behind: what it holds is read again, and anything it lost meanwhile
                     // reaches it at its next heartbeat.
                     Err(broadcast::error::RecvError::Lagged(_)) => {
-                        if let Ok(now) = state.store.jobs_held_by(&runner.id).await {
-                            held = now.into_iter().collect();
+                        let Ok(now) = state.store.jobs_held_by(&runner.id).await else {
+                            continue;
+                        };
+                        let now: std::collections::HashSet<String> = now.into_iter().collect();
+                        // What it lost meanwhile, it is told about now.
+                        let gone: Vec<String> = held.difference(&now).cloned().collect();
+                        held = now;
+                        for job in gone {
+                            let Ok(ev) = SseEvent::default()
+                                .event("cancel")
+                                .json_data(CancelOut { job, reason: "gone".into() })
+                            else {
+                                continue;
+                            };
+                            if tx.send(ev).await.is_err() {
+                                return;
+                            }
                         }
                         continue;
                     }

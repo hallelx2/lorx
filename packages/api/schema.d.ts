@@ -1849,8 +1849,10 @@ export interface components {
             /** @description The job to stop. */
             job: string;
             /**
-             * @description `cancelled` (its run was cancelled, or failed fast) or `given_away` (its lease ran out,
-             *     or the runner was removed, and the job is queued for another).
+             * @description `cancelled` (its run was cancelled, or failed fast), `given_away` (its lease ran out and
+             *     it is queued for another runner), `finished` (it ended on the server some other way: its
+             *     last attempt's lease ran out), or `gone` (it stopped being this runner's while the stream
+             *     was behind). A runner ignores one about a job it has already reported.
              */
             reason: string;
         };

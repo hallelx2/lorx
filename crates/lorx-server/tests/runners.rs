@@ -1188,8 +1188,10 @@ async fn a_runner_is_told_when_its_job_is_given_away() {
     assert_eq!(cancel, json!({ "job": id, "reason": "given_away" }));
 }
 
+/// A job it finished itself is said to be `finished` (a runner has let it go by then and takes
+/// no notice); another runner's job, whatever happens to it, is never mentioned.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn another_runner_s_jobs_and_finished_ones_say_nothing() {
+async fn its_own_finished_job_is_finished_and_another_runner_s_is_never_mentioned() {
     require_git();
     let server = TestServer::start().await;
     let anna = account(&server, "anna").await;
@@ -1219,6 +1221,8 @@ async fn another_runner_s_jobs_and_finished_ones_say_nothing() {
         )
         .await;
     assert_eq!(s, StatusCode::NO_CONTENT);
+    let finished = next_cancel(&mut stream, Duration::from_secs(2)).await;
+    assert_eq!(finished, json!({ "job": mine, "reason": "finished" }));
     // Another runner's job, cancelled: not its business.
     let (_, number) = job_id_and_run(&server, &busy).await;
     let res = anna
