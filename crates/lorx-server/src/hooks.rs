@@ -985,6 +985,8 @@ mod tests {
             block_force_push: force,
             block_deletion: delete,
             require_change_request: cr,
+            require_checks: false,
+            review_block_at: None,
             created_at: Utc::now(),
             updated_at: Utc::now(),
         }

@@ -9,20 +9,52 @@ import { Icon } from "@/module/app/components/Icon";
 import { api, messageOf, send } from "@/module/cr/client/mutate";
 
 type Rule = components["schemas"]["BranchRuleOut"];
-type Settings = { require_change_request: boolean; block_force_push: boolean; block_deletion: boolean };
+type Settings = {
+  require_change_request: boolean;
+  block_force_push: boolean;
+  block_deletion: boolean;
+  require_checks: boolean;
+  /** `off`, or the least severe review finding that blocks a merge (HAL-1504). */
+  review_block_at: string;
+};
+type Flag = "require_change_request" | "block_force_push" | "block_deletion" | "require_checks";
 
-const SETTINGS: [keyof Settings, string, string][] = [
+const SETTINGS: [Flag, string, string][] = [
   ["require_change_request", "Require a change request", "Nobody pushes to it directly: changes land by merging a change request."],
   ["block_force_push", "Block force pushes", "Its history can only move forward."],
   ["block_deletion", "Block deletion", "It can't be deleted."],
+  ["require_checks", "Require CI to pass", "A change request into it merges only once every CI run on its head has passed."],
 ];
+
+const LEVELS: [string, string][] = [
+  ["off", "Off"],
+  ["critical", "Critical"],
+  ["high", "High or above"],
+  ["medium", "Medium or above"],
+  ["low", "Low or above"],
+  ["info", "Any finding"],
+];
+
+const settingsOf = (r: Rule): Settings => ({
+  require_change_request: r.require_change_request,
+  block_force_push: r.block_force_push,
+  block_deletion: r.block_deletion,
+  require_checks: r.require_checks,
+  review_block_at: r.review_block_at ?? "off",
+});
 
 /** The server also refuses deleting a branch that needs a change request or can't be force-pushed:
  * otherwise it could be deleted and pushed again with any history. */
 const deletionImplied = (s: Settings) => s.require_change_request || s.block_force_push;
 
 function summary(s: Settings): string {
-  const on = [s.require_change_request && "change request required", s.block_force_push && "no force pushes", (s.block_deletion || deletionImplied(s)) && "can't be deleted"].filter(Boolean);
+  const on = [
+    s.require_change_request && "change request required",
+    s.block_force_push && "no force pushes",
+    (s.block_deletion || deletionImplied(s)) && "can't be deleted",
+    s.require_checks && "CI must pass",
+    s.review_block_at !== "off" && `review blocks at ${s.review_block_at}`,
+  ].filter(Boolean);
   return on.length ? on.join(" · ").replace(/^./, (c) => c.toUpperCase()) : "No protections turned on";
 }
 
@@ -30,7 +62,8 @@ function Switch({ on, label, disabled, onChange }: { on: boolean; label: string;
   return <button type="button" className="switch" role="switch" aria-checked={on} aria-label={label} disabled={disabled} onClick={() => onChange(!on)} />;
 }
 
-/** The three settings as switches; deletion shows as blocked, and can't be turned off, while the others imply it. */
+/** The settings: switches, and the review's level. Deletion shows as blocked, and can't be
+ * turned off, while a change request or blocked force pushes imply it. */
 function Rows({ s, set, disabled }: { s: Settings; set: (s: Settings) => void; disabled: boolean }) {
   return (
     <>
@@ -46,6 +79,27 @@ function Rows({ s, set, disabled }: { s: Settings; set: (s: Settings) => void; d
           </div>
         );
       })}
+      <div className="set-row">
+        <div>
+          <b>Block on review findings</b>
+          <span className="d">A change request into it can&apos;t merge while the review of its change finds something this severe. The review is the one <code>bit review</code> runs.</span>
+        </div>
+        <select
+          className="inp"
+          style={{ width: "180px" }}
+          aria-label="Block on review findings"
+          data-review-block-at=""
+          value={s.review_block_at}
+          disabled={disabled}
+          onChange={(e) => set({ ...s, review_block_at: e.target.value })}
+        >
+          {LEVELS.map(([v, l]) => (
+            <option key={v} value={v}>
+              {l}
+            </option>
+          ))}
+        </select>
+      </div>
     </>
   );
 }
@@ -53,11 +107,12 @@ function Rows({ s, set, disabled }: { s: Settings; set: (s: Settings) => void; d
 function Card({ rule, admin, owner, repo, isDefault }: { rule: Rule; admin: boolean; owner: string; repo: string; isDefault: boolean }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
-  const [s, setS] = useState<Settings>({ require_change_request: rule.require_change_request, block_force_push: rule.block_force_push, block_deletion: rule.block_deletion });
+  const saved = settingsOf(rule);
+  const [s, setS] = useState<Settings>(saved);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
-  const dirty = SETTINGS.some(([k]) => s[k] !== rule[k]);
+  const dirty = SETTINGS.some(([k]) => s[k] !== saved[k]) || s.review_block_at !== saved.review_block_at;
   const params = { path: { owner, repo, id: rule.id } };
   const run = async (what: () => Promise<unknown>) => {
     setBusy(true);
@@ -77,7 +132,7 @@ function Card({ rule, admin, owner, repo, isDefault }: { rule: Rule; admin: bool
         <Icon id="d-shield" />
         <span>
           <b>{rule.pattern}</b>
-          <small>{summary(rule)}</small>
+          <small>{summary(saved)}</small>
         </span>
         {isDefault ? <span className="lb solid">Default branch</span> : <span></span>}
         <Icon id="d-chev-d" className="cv" />
@@ -133,7 +188,7 @@ function Card({ rule, admin, owner, repo, isDefault }: { rule: Rule; admin: bool
 function AddRule({ owner, repo, defaultBranch, taken, onDone }: { owner: string; repo: string; defaultBranch: string; taken: boolean; onDone: () => void }) {
   const router = useRouter();
   const [pattern, setPattern] = useState(taken ? "" : defaultBranch);
-  const [s, setS] = useState<Settings>({ require_change_request: true, block_force_push: true, block_deletion: true });
+  const [s, setS] = useState<Settings>({ require_change_request: true, block_force_push: true, block_deletion: true, require_checks: false, review_block_at: "off" });
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const add = async (e: React.FormEvent) => {

@@ -10,6 +10,9 @@ pub struct Model {
     pub block_force_push: bool,
     pub block_deletion: bool,
     pub require_change_request: bool,
+    pub require_checks: bool,
+    /// `critical` … `info`, or null.
+    pub review_block_at: Option<String>,
     pub created_at: DateTimeUtc,
     pub updated_at: DateTimeUtc,
 }

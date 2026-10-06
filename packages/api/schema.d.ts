@@ -1758,6 +1758,16 @@ export interface components {
             /** @description The raw bytes, from the API. */
             raw_url: string;
         };
+        /** @description One reason a change request can't merge yet. */
+        Blocker: {
+            /** @description What it rests on, one line each: the runs, or the findings with where they are. */
+            details: string[];
+            /** @description `checks` (CI on the head) or `review` (findings in the change). */
+            kind: string;
+            message: string;
+            /** @description It can clear by itself: CI still to run or finish, or the review still to be read. */
+            pending: boolean;
+        };
         BranchRuleList: {
             items: components["schemas"]["BranchRuleOut"][];
         };
@@ -1777,6 +1787,14 @@ export interface components {
             pattern: string;
             /** @description Refuse direct pushes that update the branch (creating it is allowed). */
             require_change_request: boolean;
+            /** @description A change request into the branch merges only once every CI run on its head has passed. */
+            require_checks: boolean;
+            /**
+             * @description `critical`, `high`, `medium`, `low` or `info`: a change request into the branch can't
+             *     merge while its review finds something at least this severe. Null: the review doesn't
+             *     block.
+             */
+            review_block_at?: string | null;
             /** Format: date-time */
             updated_at: string;
         };
@@ -1785,12 +1803,18 @@ export interface components {
             block_force_push?: boolean;
             pattern: string;
             require_change_request?: boolean;
+            require_checks?: boolean;
+            /** @description `critical` … `info`, or `off` (or left out): see [`BranchRuleOut::review_block_at`]. */
+            review_block_at?: string | null;
         };
         /** @description Only the fields given change. */
         BranchRuleUpdate: {
             block_deletion?: boolean | null;
             block_force_push?: boolean | null;
             require_change_request?: boolean | null;
+            require_checks?: boolean | null;
+            /** @description `critical` … `info`, or `off` to stop the review blocking. */
+            review_block_at?: string | null;
         };
         BranchSide: {
             /** @description The branch name. */
@@ -2031,6 +2055,13 @@ export interface components {
             body: string;
             /** @description `None` when the head and base share no history. */
             merge_base?: string | null;
+            /**
+             * @description What the base's branch rules still want before it can merge (HAL-1504): CI to pass on
+             *     the head, the review to find nothing at their severity. Empty: nothing in the gate
+             *     stops it. Open requests only; a `change_request_updated` event follows when a CI run on
+             *     the head finishes.
+             */
+            merge_blockers: components["schemas"]["Blocker"][];
             /** @description The base's tip when the request was merged. */
             merge_sha?: string | null;
             mergeable?: components["schemas"]["MergeableOut"] | null;
@@ -5551,7 +5582,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description `conflicts` (with the files), `draft`, `change_request_closed`, `moved`, `nothing_to_merge`, `unrelated`, `rebase_conflicts`, `rebase_merge_commits`, `refused` (a branch rule), `branch_missing` */
+            /** @description `conflicts` (with the files), `draft`, `change_request_closed`, `moved`, `nothing_to_merge`, `unrelated`, `rebase_conflicts`, `rebase_merge_commits`, `refused` (a branch rule), `branch_missing`, `checks` (the base's rules want CI to pass or the review to find nothing at a severity; the message names each reason) */
             409: {
                 headers: {
                     [name: string]: unknown;

@@ -254,6 +254,21 @@ check((await page.locator("#p-review .rf-item").count()) === n, `a matrix cell f
 await cell.click();
 await shot("cr-review");
 
+// ── 2b. the merge gate (HAL-1504): a rule on main blocks on high findings ──
+res = await confirmed("POST", "/api/v1/repos/anna/shop/rules", { pattern: "main", review_block_at: "high" });
+check(res.status === 201 && res.body?.review_block_at === "high", `a rule on main blocks on high findings (${res.status})`);
+await page.goto(`${SITE}/anna/shop/cr/${cr}`);
+await page.waitForSelector('[data-gate="review"]');
+const gateText = await page.locator('[data-gate="review"]').innerText();
+check(/no-secrets-in-logs/.test(gateText) && /src\/lease\.rs:2/.test(gateText), "the merge box names the finding that blocks it");
+check(await page.locator("[data-merge]").isDisabled(), "and the merge button is off");
+await shot("cr-gate");
+res = await call("POST", `/api/v1/repos/anna/shop/crs/${cr}/merge`, { method: "merge" });
+check(res.status === 409 && res.body?.error?.code === "checks", `the server refuses the merge too (${res.status} ${res.body?.error?.code})`);
+await page.goto(`${SITE}/anna/shop/settings/rules`);
+await page.click('[data-rule="main"] .rh');
+check((await page.locator('[data-rule="main"] [data-review-block-at]').inputValue()) === "high", "the rules page shows the review's level");
+
 // ── 3. the rules page: the engine's catalog ──
 const catalog = (await call("GET", "/api/v1/review/rules")).body;
 await page.goto(`${SITE}/anna/shop/review/rules`);
@@ -290,7 +305,8 @@ for (const scheme of ["dark", "light"]) {
   await page.screenshot({ path: join(OUT, `e2e-review-cr-1440-${scheme}.png`), fullPage: true, caret: "initial" });
 }
 
-const errs = pageErrors.filter((e) => !/favicon|Failed to load resource: the server responded with a status of 404/.test(e));
+// 404s for icons, and the 409 the gate check asks for on purpose.
+const errs = pageErrors.filter((e) => !/favicon|Failed to load resource: the server responded with a status of 40[49]/.test(e));
 check(errs.length === 0, `no page errors${errs.length ? `: ${errs.slice(0, 3).join(" | ")}` : ""}`);
 
 await browser.close();
