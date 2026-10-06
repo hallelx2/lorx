@@ -616,7 +616,8 @@ pub async fn lease(
             &short(req.version.trim(), 64),
         )
         .await?;
-    if runner.draining {
+    // A draining runner, or a server that has begun to stop, hands out nothing new.
+    if runner.draining || state.draining.is_cancelled() {
         return Ok(StatusCode::NO_CONTENT.into_response());
     }
     let deadline =

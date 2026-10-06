@@ -890,14 +890,28 @@ async fn jobs_a_runner_cannot_take_do_not_wake_it() {
         "plain",
     )
     .await;
+    let runner = std::sync::Arc::new(runner);
     let before = lease_queries(&server);
-    let waiting = tokio::spawn(async move { runner.lease(4).await });
+    let waiting = {
+        let runner = runner.clone();
+        tokio::spawn(async move { runner.lease(4).await })
+    };
     tokio::time::sleep(Duration::from_millis(300)).await;
     // A label it lacks, and another account's repository.
     queue_job(&server, "anna", &["gpu"]).await;
     queue_job(&server, "bob", &[]).await;
     assert!(waiting.await.unwrap().is_none());
     assert_eq!(lease_queries(&server) - before, 1);
+    // The control: events do reach a waiting runner, and one it could take wakes it.
+    let before = lease_queries(&server);
+    let waiting = {
+        let runner = runner.clone();
+        tokio::spawn(async move { runner.lease(4).await })
+    };
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    queue_job(&server, "anna", &[]).await;
+    assert!(waiting.await.unwrap().is_some());
+    assert_eq!(lease_queries(&server) - before, 2);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

@@ -73,8 +73,9 @@ pub struct Config {
 #[serde(default)]
 pub struct ActionsConfig {
     /// A runner waiting on `POST /runner/lease` is woken by a `job_queued` event it could take
-    /// (HAL-2179). It also looks again this often, in seconds, in case a wake-up was missed:
-    /// one that only reaches another server, or a runner change made there.
+    /// (HAL-2179), from any server, since every server tails the shared outbox. It also looks
+    /// again this often, in seconds, for what only one process hears: a runner removed or
+    /// drained through another server.
     pub lease_backstop_secs: u64,
 }
 
