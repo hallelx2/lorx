@@ -2,6 +2,7 @@
 //! responses; credentials written in code; SQL and shell commands built by formatting; round
 //! trips and quadratic loops. Each reports what a change adds, not what was already there.
 
+use crate::review::RuleInfo;
 use serde_json::Value;
 
 use crate::{
@@ -97,6 +98,41 @@ const NEVER_SENT: &[&str] = &["password", "passwd", "cvv", "ssn", "private", "pi
 impl Detector for DataLeaks {
     fn id(&self) -> &'static str {
         "builtin:data-leak"
+    }
+
+    fn rules(&self) -> &'static [RuleInfo] {
+        &[
+            RuleInfo {
+                id: "builtin:data-leak/no-secrets-in-logs",
+                category: Category::DataLeak,
+                severity: Severity::High,
+                summary: "A secret (token, password, key) is written to a log.",
+            },
+            RuleInfo {
+                id: "builtin:data-leak/no-personal-data-in-logs",
+                category: Category::DataLeak,
+                severity: Severity::Medium,
+                summary: "Personal data (email, name, address) is written to a log.",
+            },
+            RuleInfo {
+                id: "builtin:data-leak/no-secrets-in-errors",
+                category: Category::DataLeak,
+                severity: Severity::High,
+                summary: "A secret or personal value is put into an error message, where it reaches logs and callers.",
+            },
+            RuleInfo {
+                id: "builtin:data-leak/no-credentials-in-responses",
+                category: Category::DataLeak,
+                severity: Severity::High,
+                summary: "A credential (password, card number, private key) is sent back in an HTTP response.",
+            },
+            RuleInfo {
+                id: "builtin:data-leak/personal-data-in-responses",
+                category: Category::DataLeak,
+                severity: Severity::Low,
+                summary: "Personal data is sent back in an HTTP response: check the caller is allowed to see it.",
+            },
+        ]
     }
 
     fn detect(&self, cx: &Context) -> Vec<Finding> {
@@ -219,6 +255,29 @@ impl Detector for Security {
         "builtin:security"
     }
 
+    fn rules(&self) -> &'static [RuleInfo] {
+        &[
+            RuleInfo {
+                id: "builtin:security/no-secrets-in-code",
+                category: Category::Security,
+                severity: Severity::Critical,
+                summary: "A credential is written into the code: critical for a provider key format, high for a hardcoded secret.",
+            },
+            RuleInfo {
+                id: "builtin:security/bind-sql-parameters",
+                category: Category::Security,
+                severity: Severity::Medium,
+                summary: "A SQL statement is built by formatting values into it instead of binding them as parameters.",
+            },
+            RuleInfo {
+                id: "builtin:security/no-shell-interpolation",
+                category: Category::Security,
+                severity: Severity::High,
+                summary: "A shell command is built by formatting values into it, so input can run commands.",
+            },
+        ]
+    }
+
     fn detect(&self, cx: &Context) -> Vec<Finding> {
         let mut out = Vec::new();
         for file in &cx.diff.files {
@@ -302,6 +361,29 @@ pub struct Efficiency;
 impl Detector for Efficiency {
     fn id(&self) -> &'static str {
         "builtin:efficiency"
+    }
+
+    fn rules(&self) -> &'static [RuleInfo] {
+        &[
+            RuleInfo {
+                id: "builtin:efficiency/round-trip-in-loop",
+                category: Category::Efficiency,
+                severity: Severity::Medium,
+                summary: "A database query or network request runs once per item inside a loop (N+1).",
+            },
+            RuleInfo {
+                id: "builtin:efficiency/allocation-in-loop",
+                category: Category::Efficiency,
+                severity: Severity::Info,
+                summary: "A clone or copy is made on every pass of a nested loop.",
+            },
+            RuleInfo {
+                id: "builtin:efficiency/quadratic-loop",
+                category: Category::Efficiency,
+                severity: Severity::Medium,
+                summary: "A loop over a collection runs inside another loop over items: quadratic in their size.",
+            },
+        ]
     }
 
     fn detect(&self, cx: &Context) -> Vec<Finding> {

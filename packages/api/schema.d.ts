@@ -992,6 +992,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/repos/{owner}/{repo}/review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Lorx Review of `head` against `base` (HAL-2269): findings ordered most severe first, and what
+         *     changed that other code can see. The same engine and report as `bit review --json` and the
+         *     CI `review` job; facts are cached by blob, so files reviewed before cost nothing.
+         */
+        get: operations["code_review"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/repos/{owner}/{repo}/rules": {
         parameters: {
             query?: never;
@@ -1177,6 +1198,26 @@ export interface paths {
         };
         /** A directory: its entries with the last commit that changed each, and its README. */
         get: operations["tree"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/review/rules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Every built-in Lorx Review rule: what it looks for, its category and the most severe it
+         *     reports. From the engine itself, so it lists exactly what reviews can find.
+         */
+        get: operations["code_review_rules"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1757,6 +1798,19 @@ export interface components {
             /** @description Where it stood at the request's last update. */
             sha: string;
         };
+        /** @enum {string} */
+        Category: "breaking" | "data_leak" | "security" | "efficiency" | "convention" | "correctness" | "testing";
+        /** @description A fact whose key is in both versions with a different value. */
+        Changed: {
+            after: string;
+            before: string;
+            key: string;
+            kind: components["schemas"]["FactKind"];
+            /** Format: int32 */
+            line_after: number;
+            /** Format: int32 */
+            line_before: number;
+        };
         Check: {
             /** @description For the database: `sqlite` or `postgres`. */
             backend?: string | null;
@@ -2210,6 +2264,99 @@ export interface components {
              */
             retry_after?: number | null;
         };
+        /** @description Why a finding is true, in a form that can be checked. */
+        Evidence: {
+            after?: string | null;
+            before?: string | null;
+            key: string;
+            kind: components["schemas"]["FactKind"];
+            /** @enum {string} */
+            type: "fact_change";
+        } | {
+            at: components["schemas"]["Location"];
+            text: string;
+            /** @enum {string} */
+            type: "code";
+        } | {
+            steps: components["schemas"]["Location"][];
+            /** @enum {string} */
+            type: "flow";
+        } | {
+            at: components["schemas"]["Location"][];
+            /** @enum {string} */
+            type: "users";
+        } | {
+            name: string;
+            output: string;
+            /** @enum {string} */
+            type: "failing_test";
+        } | {
+            /** Format: double */
+            base: number;
+            /** Format: double */
+            head: number;
+            interval?: [
+                number,
+                number
+            ] | null;
+            metric: string;
+            /** @enum {string} */
+            type: "measurement";
+        } | {
+            message: string;
+            rule: string;
+            tool: string;
+            /** @enum {string} */
+            type: "tool";
+        } | {
+            note: string;
+            /** @enum {string} */
+            type: "history";
+        };
+        /** @description One thing known about a file. */
+        Fact: {
+            /** @description Unique within a file and kind. */
+            key: string;
+            kind: components["schemas"]["FactKind"];
+            /**
+             * Format: int32
+             * @description 1-based line where it starts, for pointing at it. Not part of its identity: moving code
+             *     does not change its facts.
+             */
+            line: number;
+            value: string;
+        };
+        /** @description The fact diff of a whole change: one entry per file whose facts differ. */
+        FactDiff: {
+            files: components["schemas"]["FileDiff"][];
+        };
+        /**
+         * @description What a fact is about. Facts are listed in this order.
+         * @enum {string}
+         */
+        FactKind: "symbol" | "public_api" | "import" | "call" | "complexity" | "query" | "query_table" | "table" | "column" | "migration" | "route" | "api_schema" | "api_field" | "directive" | "sink" | "secret" | "dynamic_sql" | "dynamic_shell" | "loop_call" | "nested_loop";
+        FileDiff: {
+            added: components["schemas"]["Fact"][];
+            blob_after?: string | null;
+            blob_before?: string | null;
+            changed: components["schemas"]["Changed"][];
+            path: string;
+            possibly_added: components["schemas"]["Fact"][];
+            /**
+             * @description Facts missing from a version the parser could only partly read: the code may still be
+             *     there, so these are not reported as removed (or, the other way round, added).
+             */
+            possibly_removed: components["schemas"]["Fact"][];
+            removed: components["schemas"]["Fact"][];
+            status: components["schemas"]["FileStatus"];
+            /**
+             * @description A version was not read at all (too large, not UTF-8), so nothing is compared: an
+             *     unread file has no facts, and that would look like everything in it was deleted.
+             */
+            unreadable?: string | null;
+        };
+        /** @enum {string} */
+        FileStatus: "added" | "deleted" | "modified";
         FileWritten: {
             branch: string;
             /** @description The new commit, now the branch's tip. */
@@ -2217,6 +2364,19 @@ export interface components {
             path: string;
             /** @description The file's blob; absent when it was deleted. */
             sha?: string | null;
+        };
+        Finding: {
+            at: components["schemas"]["Location"];
+            category: components["schemas"]["Category"];
+            /** @description Never empty. */
+            evidence: components["schemas"]["Evidence"][];
+            fix?: components["schemas"]["Patch"] | null;
+            /** @description Stable across runs and reformatting: the rule, the file and what the finding is about. */
+            id: string;
+            message: string;
+            /** @description `builtin:<detector>`, `rule:<id>@<version>`, `tool:<tool>/<rule>` or `ai:<model>`. */
+            rule: string;
+            severity: components["schemas"]["Severity"];
         };
         FinishRequest: {
             /** @description `passed`, `cached`, `failed` or `cancelled`. */
@@ -2498,6 +2658,14 @@ export interface components {
             /** Format: int64 */
             seq: number;
         };
+        Location: {
+            /**
+             * Format: int32
+             * @description 1-based; 0 when the finding is about the file as a whole.
+             */
+            line: number;
+            path: string;
+        };
         LogLine: {
             /** Format: date-time */
             at: string;
@@ -2629,6 +2797,14 @@ export interface components {
             name: string;
             permissions: components["schemas"]["TokenPermissions"];
             repo_scope: components["schemas"]["RepoScopeRequest"];
+        };
+        /**
+         * @description A suggested change, as a unified diff. `verified` is set once CI has run it: a fix is only
+         *     offered as one when it is `Some(true)`.
+         */
+        Patch: {
+            diff: string;
+            verified?: boolean | null;
         };
         Position: {
             /** Format: int32 */
@@ -2778,6 +2954,21 @@ export interface components {
             id: string;
             username: string;
         };
+        /** @description One review of a change: what was compared, what it cost, and the review itself. */
+        Report: components["schemas"]["Review"] & {
+            /** @description The commit compared against; `None` when there was nothing before (a root commit). */
+            base?: string | null;
+            /** @description Files a language pack reads that differ between the two. */
+            files: number;
+            /** @description Of those, how many came from the fact cache. */
+            from_cache: number;
+            /** @description What was reviewed: a commit, or `working tree` / `staged changes` from `bit review`. */
+            head: string;
+            /** Format: int64 */
+            ms: number;
+            /** @description File versions read (a modified file has two: before and after). */
+            versions: number;
+        };
         /**
          * @description Which repositories the token reaches: `"all_mine"`, `{ "repo": "owner/name" }` or
          *     `{ "org": "handle" }` (organisations arrive in Step 1c).
@@ -2844,6 +3035,15 @@ export interface components {
             /** @description The new request's title: `Revert "<title>"` by default. */
             title?: string | null;
         };
+        Review: {
+            /** @description Detectors that ran. */
+            detectors: string[];
+            diff: components["schemas"]["FactDiff"];
+            /** Format: int32 */
+            facts_version: number;
+            /** @description Most severe first, then by file and line. One per id. */
+            findings: components["schemas"]["Finding"][];
+        };
         ReviewComment: {
             anchor: components["schemas"]["AnchorIn"];
             body: string;
@@ -2885,6 +3085,16 @@ export interface components {
         RevokeRequest: {
             /** @description An access or refresh token of this device. */
             token: string;
+        };
+        /** @description One rule a detector reports: what the catalog shows. */
+        RuleInfo: {
+            category: components["schemas"]["Category"];
+            /** @description The rule findings carry: `builtin:data-leak/no-secrets-in-logs`. */
+            id: string;
+            /** @description The most severe it reports. Findings can be milder (less certain, internal code, tests). */
+            severity: components["schemas"]["Severity"];
+            /** @description What it looks for, in one sentence. */
+            summary: string;
         };
         RunDetail: components["schemas"]["RunOut"] & {
             jobs: components["schemas"]["JobOut"][];
@@ -2930,6 +3140,12 @@ export interface components {
              * @description 1, then 2 after a re-run...
              */
             attempt: number;
+            /**
+             * @description What a review of this run compares against (the push's previous head, or where a new
+             *     branch left the default branch), as its runner's `LORX_BASE`. None for runs with nothing
+             *     to compare against.
+             */
+            base?: string | null;
             branch?: string | null;
             commit: string;
             /** Format: date-time */
@@ -2970,6 +3186,8 @@ export interface components {
             items: components["schemas"]["SecurityEvent"][];
             next_cursor?: string | null;
         };
+        /** @enum {string} */
+        Severity: "info" | "low" | "medium" | "high" | "critical";
         Signature: {
             /**
              * Format: date-time
@@ -5807,6 +6025,44 @@ export interface operations {
             };
         };
     };
+    code_review: {
+        parameters: {
+            query: {
+                /**
+                 * @description What to compare against: a branch, tag or sha. By default, where `head` left the default
+                 *     branch (their merge base); for a commit on the default branch itself, its parent.
+                 */
+                base?: string | null;
+                /** @description What to review: a branch, tag or sha. */
+                head: string;
+            };
+            header?: never;
+            path: {
+                owner: string;
+                repo: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Report"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     list_rules: {
         parameters: {
             query?: never;
@@ -6357,6 +6613,25 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    code_review_rules: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuleInfo"][];
                 };
             };
         };

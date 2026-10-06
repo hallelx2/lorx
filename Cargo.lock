@@ -3910,6 +3910,7 @@ dependencies = [
  "tree-sitter-rust",
  "tree-sitter-sequel",
  "tree-sitter-typescript",
+ "utoipa",
 ]
 
 [[package]]
@@ -3956,6 +3957,7 @@ dependencies = [
  "lorx-actions",
  "lorx-core",
  "lorx-db",
+ "lorx-review",
  "lorx-testkit",
  "nix 0.31.3",
  "opentelemetry",

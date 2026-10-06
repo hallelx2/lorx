@@ -3,6 +3,7 @@
 //! changes in SQL migrations. Each finding carries the before and after as evidence, and says
 //! who breaks and how.
 
+use crate::review::RuleInfo;
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
@@ -58,6 +59,15 @@ pub struct PublicApi;
 impl Detector for PublicApi {
     fn id(&self) -> &'static str {
         "builtin:breaking/public-api"
+    }
+
+    fn rules(&self) -> &'static [RuleInfo] {
+        &[RuleInfo {
+            id: "builtin:breaking/public-api",
+            category: Category::Breaking,
+            severity: Severity::High,
+            summary: "A public function, type, field or export other code can use was removed, renamed or changed incompatibly.",
+        }]
     }
 
     fn detect(&self, cx: &Context) -> Vec<Finding> {
@@ -660,6 +670,15 @@ impl Detector for Routes {
         "builtin:breaking/route"
     }
 
+    fn rules(&self) -> &'static [RuleInfo] {
+        &[RuleInfo {
+            id: "builtin:breaking/route",
+            category: Category::Breaking,
+            severity: Severity::High,
+            summary: "An HTTP route in an OpenAPI document was removed, or its method, path or parameters changed in a way clients notice.",
+        }]
+    }
+
     fn detect(&self, cx: &Context) -> Vec<Finding> {
         let mut out = Vec::new();
         for file in &cx.diff.files {
@@ -946,6 +965,15 @@ impl Detector for ApiFields {
         "builtin:breaking/api-field"
     }
 
+    fn rules(&self) -> &'static [RuleInfo] {
+        &[RuleInfo {
+            id: "builtin:breaking/api-field",
+            category: Category::Breaking,
+            severity: Severity::High,
+            summary: "A field in an API request or response changed in the direction clients depend on: removed or retyped in a response, newly required in a request.",
+        }]
+    }
+
     fn detect(&self, cx: &Context) -> Vec<Finding> {
         let mut out = Vec::new();
         for file in &cx.diff.files {
@@ -1187,6 +1215,15 @@ pub struct Migrations;
 impl Detector for Migrations {
     fn id(&self) -> &'static str {
         "builtin:breaking/migration"
+    }
+
+    fn rules(&self) -> &'static [RuleInfo] {
+        &[RuleInfo {
+            id: "builtin:breaking/migration",
+            category: Category::Breaking,
+            severity: Severity::High,
+            summary: "A SQL migration drops or rewrites something running code still reads, or changes a column in a way existing rows or queries break on.",
+        }]
     }
 
     fn detect(&self, cx: &Context) -> Vec<Finding> {

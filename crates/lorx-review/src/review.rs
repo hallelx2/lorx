@@ -9,6 +9,7 @@ use crate::{FACTS_VERSION, FactDiff, FileFacts, Finding};
 /// A package (a Cargo crate, an npm package) the changed files belong to, and whether anything
 /// outside the repository can depend on it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
 pub struct Package {
     /// The directory holding its manifest, relative to the repository root (`""` for the root).
     pub root: String,
@@ -57,7 +58,31 @@ impl Context<'_> {
 pub trait Detector: Sync {
     /// `builtin:<name>`: the rule its findings carry.
     fn id(&self) -> &'static str;
+    /// Every rule its findings can carry, for the catalog people read (`/review/rules`). A
+    /// finding whose rule isn't listed here is a bug: the corpus test checks it.
+    fn rules(&self) -> &'static [RuleInfo];
     fn detect(&self, cx: &Context) -> Vec<Finding>;
+}
+
+/// One rule a detector reports: what the catalog shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
+pub struct RuleInfo {
+    /// The rule findings carry: `builtin:data-leak/no-secrets-in-logs`.
+    pub id: &'static str,
+    pub category: crate::Category,
+    /// The most severe it reports. Findings can be milder (less certain, internal code, tests).
+    pub severity: crate::Severity,
+    /// What it looks for, in one sentence.
+    pub summary: &'static str,
+}
+
+/// Every built-in rule, in detector order.
+pub fn rules() -> Vec<RuleInfo> {
+    detectors()
+        .iter()
+        .flat_map(|d| d.rules().iter().copied())
+        .collect()
 }
 
 /// The built-in detectors, run on every review.
@@ -75,6 +100,7 @@ pub fn detectors() -> &'static [&'static dyn Detector] {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
 pub struct Review {
     pub facts_version: u32,
     pub diff: FactDiff,
@@ -126,6 +152,9 @@ mod tests {
     impl Detector for ApiChanges {
         fn id(&self) -> &'static str {
             "builtin:test-api"
+        }
+        fn rules(&self) -> &'static [RuleInfo] {
+            &[]
         }
         fn detect(&self, cx: &Context) -> Vec<Finding> {
             cx.diff

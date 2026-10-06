@@ -30,6 +30,10 @@ pub struct RunOut {
     pub actor: Option<String>,
     pub commit: String,
     pub branch: Option<String>,
+    /// What a review of this run compares against (the push's previous head, or where a new
+    /// branch left the default branch), as its runner's `LORX_BASE`. None for runs with nothing
+    /// to compare against.
+    pub base: Option<String>,
     /// `queued`, `running`, `passed`, `failed`, `cancelled` or `error` (the workflow could not
     /// be planned: see `problems`).
     pub status: String,
@@ -102,6 +106,7 @@ async fn run_out(state: &AppState, r: Run) -> RunOut {
         None => None,
     };
     RunOut {
+        base: super::runners::run_base(&r.trigger_detail),
         problems: serde_json::from_str(&r.problems).unwrap_or_default(),
         number: r.number,
         workflow: r.workflow,

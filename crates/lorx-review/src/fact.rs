@@ -13,6 +13,7 @@ pub const MAX_FILE_BYTES: usize = 2 * 1024 * 1024;
 
 /// What a fact is about. Facts are listed in this order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum FactKind {
     /// Any named item: a function, type, constant, trait, class, method. The value is its
@@ -65,6 +66,7 @@ pub enum FactKind {
 
 /// One thing known about a file.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
 pub struct Fact {
     pub kind: FactKind,
     /// Unique within a file and kind.
@@ -77,6 +79,7 @@ pub struct Fact {
 
 /// Everything known about one version of one file.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
 pub struct FileFacts {
     pub path: String,
     /// git's blob id for the content, so facts can be cached by what git already knows.

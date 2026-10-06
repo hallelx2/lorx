@@ -7,6 +7,7 @@ use sha1::{Digest, Sha1};
 use crate::fact::FactKind;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum Severity {
     Info,
@@ -40,6 +41,7 @@ impl Severity {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum Category {
     /// Something other code depends on changed: API, route, schema, wire type.
@@ -71,6 +73,7 @@ impl Category {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
 pub struct Location {
     pub path: String,
     /// 1-based; 0 when the finding is about the file as a whole.
@@ -88,6 +91,7 @@ impl Location {
 
 /// Why a finding is true, in a form that can be checked.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Evidence {
     /// A fact that changed (or appeared, or went), before and after.
@@ -125,12 +129,14 @@ pub enum Evidence {
 /// A suggested change, as a unified diff. `verified` is set once CI has run it: a fix is only
 /// offered as one when it is `Some(true)`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
 pub struct Patch {
     pub diff: String,
     pub verified: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
 pub struct Finding {
     /// Stable across runs and reformatting: the rule, the file and what the finding is about.
     pub id: String,

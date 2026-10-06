@@ -14,13 +14,16 @@ pub mod diff;
 pub mod fact;
 pub mod finding;
 pub mod lang;
+pub mod report;
 pub mod review;
 
 pub use diff::{Changed, FactDiff, FileDiff, FileStatus};
 pub use fact::{FACTS_VERSION, Fact, FactKind, FileFacts, MAX_FILE_BYTES, blob_id};
 pub use finding::{Category, Evidence, Finding, Location, Patch, Severity};
+pub use report::Report;
 pub use review::{
-    Context, Detector, Package, Repo, Review, detectors, review, review_in, review_with,
+    Context, Detector, Package, Repo, Review, RuleInfo, detectors, review, review_in, review_with,
+    rules,
 };
 
 /// Everything known about one version of one file.

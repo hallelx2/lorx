@@ -106,6 +106,8 @@ pub fn api_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(code::commits))
         .routes(routes!(code::commit))
         .routes(routes!(code::compare))
+        .routes(routes!(code::review))
+        .routes(routes!(code::review_rules))
         .routes(routes!(code::blame))
         .routes(routes!(code::stats))
         .routes(routes!(contents::put, contents::delete))
