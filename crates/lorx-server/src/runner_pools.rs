@@ -1,7 +1,9 @@
 //! Cloud runners that cost only when used (HAL-1707). A pool is a set of stopped cloud machines,
 //! each a runner (named as its machine) that powers itself off after some idle time
-//! (`bit runner run --idle-exit`). Every few seconds this looks for work no runner has taken:
-//! jobs of the pool's owner that have waited past `start_after_secs`. A job starts a machine
+//! (`bit runner run --idle-exit`). This looks for work no runner has taken: jobs of the pool's
+//! owner that have waited past `start_after_secs`. A job queued in the owner's repositories wakes
+//! it for the moment that job has waited long enough (HAL-2079), a boot wakes it when the boot is
+//! due to be judged, and it also looks every 30 s in case it missed something. A job starts a machine
 //! only if that machine's runner could lease it (not draining, serving the job's repository,
 //! with the labels it asks for) and no runner that could is already up.
 //!
@@ -41,8 +43,10 @@ use crate::{
     state::AppState,
 };
 
-/// How often waiting work is looked for.
-const EVERY: Duration = Duration::from_secs(5);
+/// How often waiting work is looked for with nothing to wake it sooner.
+const BACKSTOP: Duration = Duration::from_secs(30);
+/// How soon a look is tried again while a machine waits to be stopped or holds a token.
+const STOP_RETRY: Duration = Duration::from_secs(5);
 /// The first wait after a start that led nowhere; it doubles each time, up to `BACKOFF_MAX`.
 const BACKOFF_FIRST: chrono::Duration = chrono::Duration::minutes(5);
 const BACKOFF_MAX: chrono::Duration = chrono::Duration::hours(6);
@@ -165,20 +169,108 @@ pub fn spawn(state: AppState) {
             let mut gce = Gce::new(pool.gce.clone());
             let mut memory = Memory::load(&state, &pool.name);
             tracing::info!(pool = %pool.name, machines = pool.gce.instances.len(), "runner pool watching for waiting jobs");
+            // Subscribed before the first look, so a job queued meanwhile still wakes it.
+            let mut events = state.live.subscribe();
+            // When to look next: each a moment some job will have waited long enough.
+            let mut wakes: std::collections::BTreeSet<tokio::time::Instant> = Default::default();
+            // The first look at once: jobs may be waiting from before a restart. One queued just
+            // before it, not yet waited long enough, is looked at again once it has.
+            let mut next = tokio::time::Instant::now();
+            wakes.insert(
+                next + Duration::from_secs(pool.start_after_secs) + Duration::from_millis(50),
+            );
             loop {
                 tokio::select! {
                     () = state.shutdown.cancelled() => return,
-                    () = tokio::time::sleep(EVERY) => {}
+                    () = tokio::time::sleep_until(next) => {}
+                    e = events.recv() => {
+                        match e {
+                            Ok(live) => {
+                                if let Some(at) = wake_for(&pool, &live) {
+                                    wakes.insert(at);
+                                    next = next.min(at);
+                                }
+                                continue;
+                            }
+                            // Fell behind: what it missed may have been a job. Look now.
+                            Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
+                            Err(tokio::sync::broadcast::error::RecvError::Closed) => {
+                                tokio::select! {
+                                    () = state.shutdown.cancelled() => return,
+                                    () = tokio::time::sleep_until(next) => {}
+                                }
+                            }
+                        }
+                    }
                 }
-                if let Err(e) = tick(&state, &pool, &mut gce, &mut memory).await {
+                let now = tokio::time::Instant::now();
+                wakes.retain(|at| *at > now);
+                let looked = tick(&state, &pool, &mut gce, &mut memory).await;
+                if let Err(e) = &looked {
                     tracing::warn!(pool = %pool.name, error = %format!("{e:#}"), "runner pool check failed");
                 }
                 if let Err(e) = memory.save(&state, &pool.name) {
                     tracing::warn!(pool = %pool.name, error = %format!("{e:#}"), "saving the runner pool's memory failed");
                 }
+                next = match looked {
+                    // Work still waits for a machine: looked at again soon.
+                    Ok(true) => next_look(&pool, &memory, &wakes)
+                        .min(tokio::time::Instant::now() + STOP_RETRY),
+                    Ok(false) => next_look(&pool, &memory, &wakes),
+                    // A look that failed (the owner gone, the database down) is tried again in
+                    // a few seconds: not at once, even with a boot overdue, and not as late as
+                    // the backstop, since the wake it answered is spent.
+                    Err(_) => tokio::time::Instant::now() + STOP_RETRY,
+                };
             }
         });
     }
+}
+
+/// When a `job_queued` for the pool's owner will have waited long enough to start a machine:
+/// `start_after_secs` from now, and a moment more so it is past the line. Nothing for other
+/// events or other accounts' jobs.
+fn wake_for(pool: &RunnerPoolConfig, live: &crate::live::Live) -> Option<tokio::time::Instant> {
+    let lorx_core::Event::JobQueued { repo, .. } = &live.event else {
+        return None;
+    };
+    (repo.owner == pool.owner).then(|| {
+        tokio::time::Instant::now()
+            + Duration::from_secs(pool.start_after_secs)
+            + Duration::from_millis(50)
+    })
+}
+
+/// When to look next after a look: the earliest of a job that will have waited long enough, a
+/// boot due to be judged, a stop to retry or a token to take back, and the backstop.
+fn next_look(
+    pool: &RunnerPoolConfig,
+    memory: &Memory,
+    wakes: &std::collections::BTreeSet<tokio::time::Instant>,
+) -> tokio::time::Instant {
+    let now = tokio::time::Instant::now();
+    let mut next = now + BACKSTOP;
+    if let Some(at) = wakes.first() {
+        next = next.min(*at);
+    }
+    let boot = chrono::Duration::seconds(pool.boot_secs as i64);
+    let utc_now = Utc::now();
+    for started in memory.started.values() {
+        let due = (*started + boot - utc_now).to_std().unwrap_or_default();
+        next = next.min(now + due + Duration::from_millis(50));
+    }
+    // A machine waiting to be stopped, or holding a registration token its runner may now have
+    // spent (to be taken back out of its metadata): looked at again soon, as before HAL-2079.
+    // A machine coming out of its backoff may be the one a waiting job needs.
+    for (_, until) in memory.backoff.values() {
+        if let Ok(due) = (*until - utc_now).to_std() {
+            next = next.min(now + due + Duration::from_millis(50));
+        }
+    }
+    if !memory.pending_stop.is_empty() || !memory.seeded.is_empty() {
+        next = next.min(now + STOP_RETRY);
+    }
+    next
 }
 
 /// Whether `runner` would lease `job`.
@@ -200,13 +292,16 @@ fn online(runner: &Runner) -> bool {
     runner.last_seen_at.is_some_and(|t| Utc::now() - t < ONLINE)
 }
 
-/// One look: which stopped machines the waiting jobs need, and start them.
+/// One look: which stopped machines the waiting jobs need, and start them. Whether a job that
+/// one of the pool's machines could serve is still waiting with none started for it (a machine
+/// still on its way down, a runner about to go offline, a lookup that failed): then the next
+/// look comes soon, as it always did before HAL-2079.
 async fn tick(
     state: &AppState,
     pool: &RunnerPoolConfig,
     gce: &mut Gce,
     memory: &mut Memory,
-) -> Result<()> {
+) -> Result<bool> {
     let Some(owner) = state.store.user_by_username(&pool.owner).await? else {
         bail!("the pool's owner {:?} has no account here", pool.owner);
     };
@@ -357,7 +452,17 @@ async fn tick(
             }
         }
     }
-    Ok(())
+    Ok(waiting.iter().any(|job| {
+        !memory.has_served(job)
+            && pool
+                .gce
+                .instances
+                .iter()
+                .any(|m| match machines.get(m.as_str()) {
+                    Some(r) => can_take(r, job),
+                    None => offers(pool, job),
+                })
+    }))
 }
 
 /// The instance metadata a machine's boot script reads to register itself (deploy/gcp/runner/
