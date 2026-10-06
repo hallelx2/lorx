@@ -5318,6 +5318,46 @@
         }
       }
     },
+    "/api/v1/runner/stream": {
+      "get": {
+        "tags": [
+          "runners"
+        ],
+        "summary": "Tells a runner, as it happens, to stop a job it holds (HAL-2181): the first event is `ready`,\nthen `cancel` (a `CancelOut`) whenever one of its jobs is cancelled or given away. The stream\nends if the runner is removed. A runner that never opens it, or loses it, still hears at its\nnext heartbeat.",
+        "operationId": "runners_stream",
+        "responses": {
+          "200": {
+            "description": "`text/event-stream`: `ready`, then `cancel` events.",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "$ref": "#/components/schemas/CancelOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "This server does not offer it (`actions.runner_stream` is off)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/user/identities": {
       "get": {
         "tags": [
@@ -6885,6 +6925,24 @@
           "sha": {
             "type": "string",
             "description": "Where it stood at the request's last update."
+          }
+        }
+      },
+      "CancelOut": {
+        "type": "object",
+        "description": "Why a runner should stop a job it holds.",
+        "required": [
+          "job",
+          "reason"
+        ],
+        "properties": {
+          "job": {
+            "type": "string",
+            "description": "The job to stop."
+          },
+          "reason": {
+            "type": "string",
+            "description": "`cancelled` (its run was cancelled, or failed fast), `given_away` (its lease ran out and\nit is queued for another runner), `finished` (it ended on the server some other way: its\nlast attempt's lease ran out), or `gone` (it stopped being this runner's while the stream\nwas behind). A runner ignores one about a job it has already reported."
           }
         }
       },

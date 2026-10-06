@@ -120,6 +120,7 @@ pub fn api_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(runners::register))
         .routes(routes!(runners::lease))
         .routes(routes!(runners::heartbeat))
+        .routes(routes!(runners::stream))
         .routes(routes!(runners::logs))
         .routes(routes!(runners::finish))
         .routes(routes!(runs::list, runs::create))

@@ -1314,6 +1314,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/runner/stream": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Tells a runner, as it happens, to stop a job it holds (HAL-2181): the first event is `ready`,
+         *     then `cancel` (a `CancelOut`) whenever one of its jobs is cancelled or given away. The stream
+         *     ends if the runner is removed. A runner that never opens it, or loses it, still hears at its
+         *     next heartbeat.
+         */
+        get: operations["runners_stream"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/user/identities": {
         parameters: {
             query?: never;
@@ -1821,6 +1843,18 @@ export interface components {
             ref: string;
             /** @description Where it stood at the request's last update. */
             sha: string;
+        };
+        /** @description Why a runner should stop a job it holds. */
+        CancelOut: {
+            /** @description The job to stop. */
+            job: string;
+            /**
+             * @description `cancelled` (its run was cancelled, or failed fast), `given_away` (its lease ran out and
+             *     it is queued for another runner), `finished` (it ended on the server some other way: its
+             *     last attempt's lease ran out), or `gone` (it stopped being this runner's while the stream
+             *     was behind). A runner ignores one about a job it has already reported.
+             */
+            reason: string;
         };
         /** @enum {string} */
         Category: "breaking" | "data_leak" | "security" | "efficiency" | "convention" | "correctness" | "testing";
@@ -6844,6 +6878,43 @@ export interface operations {
                 };
             };
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    runners_stream: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description `text/event-stream`: `ready`, then `cancel` events. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": components["schemas"]["CancelOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description This server does not offer it (`actions.runner_stream` is off) */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

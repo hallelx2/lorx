@@ -22,8 +22,15 @@ struct Fixture {
 
 impl Fixture {
     async fn new() -> Fixture {
+        Self::with(|_| {}).await
+    }
+
+    /// A fixture whose server's config is adjusted first.
+    async fn with(
+        configure: impl FnOnce(&mut lorx_server::config::Config) + Send + 'static,
+    ) -> Fixture {
         require_git();
-        let server = TestServer::start().await;
+        let server = TestServer::builder().configure(configure).start().await;
         let web = server.sign_up("anna").await;
         let res = web
             .post(
@@ -539,4 +546,84 @@ async fn a_slot_keeps_its_caches_between_jobs_and_nothing_else() {
         .map(|d| d.flatten().count())
         .unwrap_or(0);
     assert_eq!(left, 0, "{said}");
+}
+
+/// Cancels run 1 once its only job's step has printed `started`, and gives the moment it did.
+async fn cancel_when_started(f: &Fixture) -> Instant {
+    f.wait_for(1, &["running"], Duration::from_secs(20)).await;
+    let job = only_job(&f.run(1).await);
+    let t = Instant::now();
+    while !f.log(1, &job).await.contains("started") {
+        assert!(
+            t.elapsed() < Duration::from_secs(20),
+            "the step never started"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let res = f
+        .web
+        .post("/api/v1/repos/anna/app/runs/1/cancel", json!({}))
+        .await;
+    assert_eq!(res.status(), 200);
+    Instant::now()
+}
+
+/// HAL-2181: the runner hears of a cancel over its stream at once, not at its next heartbeat
+/// (every 15 s here, the default).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_cancel_reaches_the_runner_at_once_over_its_stream() {
+    let f = Fixture::new().await;
+    let r = f.runner("laptop").await;
+    f.push(&[(".lorx/actions/ci.yml", "slow: echo started && sleep 120\n")]);
+    let handle = tokio::task::spawn_blocking(move || r.once());
+    let cancelled = cancel_when_started(&f).await;
+    let out = handle.await.unwrap();
+    let took = cancelled.elapsed();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    eprintln!("cancelled to runner done: {took:?}");
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        stdout.contains("slow: cancelled on the server, stopping it"),
+        "{stdout}"
+    );
+    // The step stopped and the runner was done well inside one heartbeat interval.
+    assert!(took < Duration::from_secs(2), "took {took:?}");
+    let run = f.wait_for(1, &["cancelled"], Duration::from_secs(10)).await;
+    assert_eq!(run["status"], "cancelled");
+}
+
+/// A server that does not offer the stream (404) costs a runner nothing: it says nothing about
+/// it, and the cancel still arrives through the heartbeat.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn without_the_stream_a_cancel_arrives_through_the_heartbeat() {
+    let f = Fixture::with(|c| {
+        c.actions.runner_stream = false;
+        // Heartbeats every second, so the test does not wait 15 s for one.
+        c.actions.lease_secs = 4;
+    })
+    .await;
+    let r = f.runner("laptop").await;
+    f.push(&[(".lorx/actions/ci.yml", "slow: echo started && sleep 120\n")]);
+    let handle = tokio::task::spawn_blocking(move || r.once());
+    let cancelled = cancel_when_started(&f).await;
+    let out = handle.await.unwrap();
+    let took = cancelled.elapsed();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{stderr}");
+    assert!(
+        stdout.contains("slow: cancelled on the server, stopping it"),
+        "{stdout}"
+    );
+    assert!(
+        !format!("{stdout}{stderr}").contains("stream"),
+        "the missing stream was mentioned: {stdout}{stderr}"
+    );
+    assert!(took < Duration::from_secs(5), "took {took:?}");
+    let run = f.wait_for(1, &["cancelled"], Duration::from_secs(10)).await;
+    assert_eq!(run["status"], "cancelled");
 }

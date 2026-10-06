@@ -1076,3 +1076,192 @@ async fn a_heartbeat_keeps_the_job_and_costs_the_reaper_no_sweep() {
     assert_eq!(j.attempt, 1);
     assert_eq!(reaper_sweeps(&server) - before, 0);
 }
+
+// ---- HAL-2181: a runner's stream tells it at once to stop a job it holds ----------------------
+
+impl RunnerClient {
+    /// Opens `GET /runner/stream`, and reads it until `ready`.
+    async fn stream(&self) -> reqwest::Response {
+        let mut res = self
+            .http
+            .get(format!("{}/api/v1/runner/stream", self.base))
+            .bearer_auth(&self.credential)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let mut seen = String::new();
+        while !seen.contains("event: ready") {
+            let chunk = tokio::time::timeout(Duration::from_secs(5), res.chunk())
+                .await
+                .expect("ready")
+                .unwrap()
+                .expect("the stream stays open");
+            seen.push_str(&String::from_utf8_lossy(&chunk));
+        }
+        res
+    }
+}
+
+/// The next `cancel` on a runner's stream, as JSON.
+async fn next_cancel(res: &mut reqwest::Response, within: Duration) -> Value {
+    let mut seen = String::new();
+    let until = tokio::time::Instant::now() + within;
+    loop {
+        if let Some(at) = seen.find("event: cancel\n") {
+            let rest = &seen[at..];
+            if let Some(end) = rest.find("\n\n") {
+                let data = rest[..end]
+                    .lines()
+                    .find_map(|l| l.strip_prefix("data: "))
+                    .expect("a cancel carries data");
+                return serde_json::from_str(data).unwrap();
+            }
+        }
+        let chunk = tokio::time::timeout_at(until, res.chunk())
+            .await
+            .expect("a cancel on the stream")
+            .unwrap()
+            .expect("the stream stays open");
+        seen.push_str(&String::from_utf8_lossy(&chunk));
+    }
+}
+
+async fn job_id_and_run(server: &TestServer, runner: &RunnerClient) -> (String, i64) {
+    queue_job(server, "anna", &[]).await;
+    let job = runner.lease(5).await.expect("the queued job");
+    (
+        job["id"].as_str().unwrap().to_owned(),
+        job["run"]["number"].as_i64().unwrap(),
+    )
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_runner_is_told_at_once_when_its_job_is_cancelled() {
+    require_git();
+    let server = TestServer::start().await;
+    let anna = account(&server, "anna").await;
+    let runner = RunnerClient::new(
+        &server,
+        &anna
+            .registration_token("/api/v1/user/runners/registration-token")
+            .await,
+        "listening",
+    )
+    .await;
+    let mut stream = runner.stream().await;
+    let (id, number) = job_id_and_run(&server, &runner).await;
+    let asked = std::time::Instant::now();
+    let res = anna
+        .web
+        .post(
+            &format!("/api/v1/repos/anna/app/runs/{number}/cancel"),
+            json!({}),
+        )
+        .await;
+    assert_eq!(res.status(), StatusCode::OK);
+    let cancel = next_cancel(&mut stream, Duration::from_secs(2)).await;
+    eprintln!(
+        "cancel asked to cancel on the stream: {:?}",
+        asked.elapsed()
+    );
+    assert_eq!(cancel, json!({ "job": id, "reason": "cancelled" }));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_runner_is_told_when_its_job_is_given_away() {
+    require_git();
+    let server = short_leases().await;
+    let anna = account(&server, "anna").await;
+    let runner = RunnerClient::new(
+        &server,
+        &anna
+            .registration_token("/api/v1/user/runners/registration-token")
+            .await,
+        "late",
+    )
+    .await;
+    let mut stream = runner.stream().await;
+    // It leases, then never heartbeats: after the 2 s lease, the job is queued for another.
+    let (id, _) = job_id_and_run(&server, &runner).await;
+    let cancel = next_cancel(&mut stream, Duration::from_secs(6)).await;
+    assert_eq!(cancel, json!({ "job": id, "reason": "given_away" }));
+}
+
+/// A job it finished itself is said to be `finished` (a runner has let it go by then and takes
+/// no notice); another runner's job, whatever happens to it, is never mentioned.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn its_own_finished_job_is_finished_and_another_runner_s_is_never_mentioned() {
+    require_git();
+    let server = TestServer::start().await;
+    let anna = account(&server, "anna").await;
+    let quiet = RunnerClient::new(
+        &server,
+        &anna
+            .registration_token("/api/v1/user/runners/registration-token")
+            .await,
+        "quiet",
+    )
+    .await;
+    let busy = RunnerClient::new(
+        &server,
+        &anna
+            .registration_token("/api/v1/user/runners/registration-token")
+            .await,
+        "busy",
+    )
+    .await;
+    let mut stream = quiet.stream().await;
+    // Its own job, finished by itself: no cancel.
+    let (mine, _) = job_id_and_run(&server, &quiet).await;
+    let (s, _) = quiet
+        .post(
+            &format!("/runner/jobs/{mine}/finish"),
+            json!({ "outcome": "passed", "result": { "steps": [] } }),
+        )
+        .await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+    let finished = next_cancel(&mut stream, Duration::from_secs(2)).await;
+    assert_eq!(finished, json!({ "job": mine, "reason": "finished" }));
+    // Another runner's job, cancelled: not its business.
+    let (_, number) = job_id_and_run(&server, &busy).await;
+    let res = anna
+        .web
+        .post(
+            &format!("/api/v1/repos/anna/app/runs/{number}/cancel"),
+            json!({}),
+        )
+        .await;
+    assert_eq!(res.status(), StatusCode::OK);
+    let silent = tokio::time::timeout(Duration::from_secs(2), async {
+        next_cancel(&mut stream, Duration::from_secs(3)).await
+    })
+    .await;
+    assert!(silent.is_err(), "a cancel it should not get: {silent:?}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_stream_is_not_found_where_it_is_switched_off() {
+    require_git();
+    let server = TestServer::builder()
+        .configure(|c| c.actions.runner_stream = false)
+        .start()
+        .await;
+    let anna = account(&server, "anna").await;
+    let runner = RunnerClient::new(
+        &server,
+        &anna
+            .registration_token("/api/v1/user/runners/registration-token")
+            .await,
+        "old",
+    )
+    .await;
+    let res = runner
+        .http
+        .get(format!("{}/api/v1/runner/stream", runner.base))
+        .bearer_auth(&runner.credential)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::NOT_FOUND);
+}

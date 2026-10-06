@@ -175,6 +175,18 @@ impl Store {
         Ok(Some(runner(m, None)))
     }
 
+    /// The jobs `runner_id` holds now: running, leased to it.
+    pub async fn jobs_held_by(&self, runner_id: &str) -> Result<Vec<String>, Error> {
+        Ok(run_jobs::Entity::find()
+            .filter(run_jobs::Column::RunnerId.eq(runner_id))
+            .filter(run_jobs::Column::Status.eq(JobStatus::Running.as_str()))
+            .all(&self.db)
+            .await?
+            .into_iter()
+            .map(|j| j.id)
+            .collect())
+    }
+
     async fn job_of(&self, runner_id: &str) -> Result<Option<String>, Error> {
         Ok(run_jobs::Entity::find()
             .filter(run_jobs::Column::RunnerId.eq(runner_id))

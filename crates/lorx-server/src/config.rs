@@ -84,6 +84,10 @@ pub struct ActionsConfig {
     /// The reaper sleeps until the next lease runs out, woken early by a job starting. This
     /// often, in seconds, it also sweeps for expired leases anyway, in case it missed a start.
     pub reap_backstop_secs: u64,
+    /// Whether runners may hold `GET /runner/stream` open to be told at once when a job they
+    /// hold is cancelled or given away (HAL-2181). Off, the endpoint answers 404 and runners
+    /// hear at their next heartbeat, as older ones always do.
+    pub runner_stream: bool,
 }
 
 impl Default for ActionsConfig {
@@ -92,6 +96,7 @@ impl Default for ActionsConfig {
             lease_backstop_secs: 10,
             lease_secs: 60,
             reap_backstop_secs: 60,
+            runner_stream: true,
         }
     }
 }
