@@ -68,7 +68,11 @@ export function RunView({ repo, run, job: asked, now, log = false, review = null
   const selected = pickJob(run.jobs, asked);
   const levels = groupLevels(run.jobs);
   const took = elapsed(run.started_at, run.finished_at, now);
-  const wait = elapsed(run.created_at, run.started_at, now);
+  // From when this attempt's jobs were queued: a re-run's wait is not the hours since the run
+  // was first created.
+  const queued = run.jobs.map((j) => j.queued_at).filter((q): q is string => !!q).sort()[0] ?? run.created_at;
+  const wait = elapsed(queued, run.started_at, now);
+  const reviewJob = run.jobs.find((j) => isReviewJob(j.steps));
   const cached = run.jobs.filter((j) => j.status === "cached").length;
   const hasFailed = run.jobs.some((j) => ["failed", "cancelled", "not_run"].includes(j.status));
   const problems = (run.problems as Problem[]) ?? [];
@@ -95,7 +99,7 @@ export function RunView({ repo, run, job: asked, now, log = false, review = null
         {canRun ? <RunControls owner={owner} repo={name} run={run.number} status={run.status} hasFailed={hasFailed} /> : null}
       </div>
 
-      <section className="box summary" data-od-id="run-summary">
+      <section className={`box summary${reviewJob ? " six" : ""}`} data-od-id="run-summary">
         <div>
           Status
           <b className={look === "ok" ? "ok" : look === "bad" ? "bad" : undefined}>{statusWord(run.status)}</b>
@@ -127,10 +131,20 @@ export function RunView({ repo, run, job: asked, now, log = false, review = null
         <div>
           {run.started_at ? "Started in" : "Queued"}
           <b>
-            {run.started_at ? duration(wait) : ago(run.created_at, now)}
+            {run.started_at ? duration(wait) : ago(queued, now)}
             {cached ? <span className="muted" style={{ fontWeight: 400 }}> · {cached} cached</span> : null}
           </b>
         </div>
+        {reviewJob ? (
+          <div>
+            Review
+            <b>
+              <Link href={runPath(owner, name, run.number, reviewJob.key)} scroll={false} style={{ textDecoration: "underline", textUnderlineOffset: "3px" }}>
+                {reviewWord(reviewJob, run.base, review)}
+              </Link>
+            </b>
+          </div>
+        ) : null}
       </section>
 
       {problems.length ? (
@@ -235,6 +249,18 @@ export function RunView({ repo, run, job: asked, now, log = false, review = null
       <PollWhileActive active={!finished(run.status) || run.jobs.some((j) => !finished(j.status))} />
     </CodePage>
   );
+}
+
+/** The Review cell: what the review job found, or why it has nothing to show yet. */
+function reviewWord(job: Job, base: string | null | undefined, review: ReviewResult | null): string {
+  if (!finished(job.status)) return statusWord(job.status);
+  if (job.status === "not_run") return "Not run";
+  if (!base) return "Nothing to review";
+  if (!review?.report) return statusWord(job.status);
+  const n = review.report.findings.length;
+  if (!n) return "No findings";
+  const top = review.report.findings[0].severity;
+  return `${n} finding${n === 1 ? "" : "s"} · ${review.report.findings.filter((f) => f.severity === top).length} ${top}`;
 }
 
 function JobButton({ job, href, current, now, jobs }: { job: Job; href: string; current: boolean; now: number; jobs: Job[] }) {

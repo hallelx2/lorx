@@ -46,6 +46,9 @@ const extra = String.raw`
   .rrow .t .sub a { font-size: inherit; font-weight: inherit; color: inherit; }
   .rrow .t .sub a:hover { color: var(--fg); }
   .no-runs { margin-top: 18px; padding: 0; }
+  /* A run with a review job has a sixth summary cell, Review (HAL-2270). */
+  .summary.six { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  @media (max-width: 980px) { .summary.six { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
   .no-runs > summary { cursor: pointer; padding: 14px 20px; font-size: 14px; color: var(--muted); list-style: none; }
   .no-runs > summary::-webkit-details-marker { display: none; }
   .no-runs > summary::before { content: "▸"; display: inline-block; width: 16px; transition: transform .15s; }

@@ -473,6 +473,11 @@ fn run_job(api: &Api, job: &Value, slot: &Path, stop_now: &AtomicBool) -> Result
             )]);
         }
         spec.env.insert("LORX_BASE".into(), base.to_owned());
+    } else {
+        // Empty, not left out: a job inherits the runner's environment, and a runner started
+        // inside another CI job (Lorx's own tests) or a shell that exported one would hand this
+        // job someone else's base. `bit review --ci` reads empty as none.
+        spec.env.insert("LORX_BASE".into(), String::new());
     }
     // A job in a container gets its caches as volumes (the engine's); one in this machine's
     // shell gets them linked from the slot.

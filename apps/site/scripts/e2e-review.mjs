@@ -211,6 +211,9 @@ await page.goto(`${SITE}/anna/shop/actions/runs/${onHead.number}?job=review`);
 await page.waitForSelector(".rf-panel");
 const got = await shownFindings(".rf-panel");
 check(JSON.stringify(got) === JSON.stringify(want), `the run page shows bit review's findings (${got.length})`);
+const cellText = async () => (await page.locator(".summary.six > div").last().innerText()).replace(/\s+/g, " ");
+const reviewCell = await cellText();
+check(reviewCell === `Review ${want.length} findings · ${want.filter((w) => w.startsWith("high ")).length} high`, `the run summary has a Review cell: "${reviewCell}"`);
 const sum = await page.locator(".rf-sum").innerText();
 check(sum.includes(`${want.length} findings`) && sum.includes(base.slice(0, 7)), `the summary counts them against the base: "${sum.replace(/\s+/g, " ")}"`);
 check((await page.locator(".rf-detail:not([hidden])").count()) === 1, "the first finding starts open");
@@ -232,6 +235,7 @@ check((await page.locator(".log").innerText()).includes("review"), "Raw log show
 await page.goto(`${SITE}/anna/shop/actions/runs/${onMain.number}?job=review`);
 await page.waitForSelector("text=Nothing to review");
 ok("the first push says there was nothing to review");
+check((await cellText()) === "Review Nothing to review", "and its Review cell says so too");
 
 // ── 2. the change request's Review tab ──
 await page.goto(`${SITE}/anna/shop/cr/${cr}#review`);

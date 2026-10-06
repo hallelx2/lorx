@@ -234,7 +234,9 @@ export function RunRow({
       </div>
       <div className="when">
         <b>{run.status === "queued" ? "queued" : duration(took)}</b>
-        {ago(run.created_at, now)}
+        {/* The latest attempt's time, beside its duration: a re-run is when it ran again, not
+            when the run was first created. */}
+        <span title={`Created ${new Date(run.created_at).toUTCString()}`}>{ago(run.finished_at ?? run.started_at ?? run.created_at, now)}</span>
       </div>
       <div className="dd">
         <button className="icon-btn sm" data-dd={menuId} aria-label="Run actions" aria-expanded="false">

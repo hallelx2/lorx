@@ -5,7 +5,9 @@ import { runPath } from "@/lib/paths";
 import { gate } from "@/module/code/loaders.server";
 import { getRepo } from "@/module/code/data.server";
 import { getRun } from "@/module/actions/data.server";
-import { pickJob, RunView, showsFindings } from "@/module/actions/views/RunView";
+import { RunView } from "@/module/actions/views/RunView";
+import { finished } from "@/module/actions/format";
+import { isReviewJob } from "@/module/review/format";
 import { loadReview } from "@/module/review/data.server";
 
 type Params = { owner: string; repo: string; n: string };
@@ -21,10 +23,11 @@ export default async function Page({ params, searchParams }: { params: Promise<P
   if (!/^\d+$/.test(n)) notFound();
   const { owner, repo } = await gate(params, (o, r) => runPath(o, r, n));
   const [r, run] = await Promise.all([getRepo(owner, repo), getRun(owner, repo, Number(n))]);
-  // A finished review job shows its findings: the server's review of the run's two commits, the
-  // same report the job printed (HAL-2270).
+  // A finished review job's findings: the server's review of the run's two commits, the same
+  // report the job printed (HAL-2270). The summary's Review cell shows them on every job's view,
+  // and the job's panel when it is selected.
   const raw = log === "1";
-  const selected = pickJob(run.jobs, job ?? null);
-  const review = showsFindings(selected, raw) && run.base ? await loadReview(owner, repo, run.commit, run.base) : null;
+  const reviewJob = run.jobs.find((j) => isReviewJob(j.steps));
+  const review = reviewJob && finished(reviewJob.status) && reviewJob.status !== "not_run" && run.base ? await loadReview(owner, repo, run.commit, run.base) : null;
   return <RunView repo={r} run={run} job={job ?? null} now={Date.now()} log={raw} review={review} />;
 }
