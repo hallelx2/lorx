@@ -19,7 +19,8 @@ filter = "binary(code_api) & test(a_ten_thousand_file_tree_lists_quickly)"
 threads-required = "num-test-threads"
 
 # Tests that run git against a server need the `lorx` binary as the receive hooks. lorx-server's
-# tests get the one cargo built with them; bit's is built once, before the run.
+# tests get the one cargo built with them; bit's, the runner's and the testkit's own harness tests'
+# is built once, before the run (a cold build inside a test outran its 240 s timeout, HAL-2156).
 [scripts.setup.lorx-hook-program]
 command = "scripts/nextest-build-lorx.sh"
 # A cold build in a fresh worktree, beside other builds, can take most of an hour. Stopping it
@@ -27,5 +28,5 @@ command = "scripts/nextest-build-lorx.sh"
 slow-timeout = { period = "60s", terminate-after = 60 }
 
 [[profile.default.scripts]]
-filter = "package(bit) | package(lorx-runner)"
+filter = "package(bit) | package(lorx-runner) | package(lorx-testkit)"
 setup = "lorx-hook-program"
