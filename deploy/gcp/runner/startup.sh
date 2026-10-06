@@ -125,6 +125,12 @@ Environment=CARGO_INCREMENTAL=0
 ExecStartPre=+-/sbin/shutdown -c
 # A shared target directory must not fill the disk: past 80% it is cleared, and rebuilt.
 ExecStartPre=/bin/sh -c 'u=$(df --output=pcent /home | tail -1 | tr -dc 0-9); if [ "$u" -gt 80 ]; then rm -rf /home/runner/.cache/lorx-ci/target; fi'
+# The newest bit before taking jobs. The service is enabled, so it starts at boot alongside this
+# script, before the script's own upgrade: an upgrade there replaced the file but not the running
+# runner, and every boot's first jobs ran on the previous release (measured 2026-10-06: run 30's
+# review job ran at 11:03:15 on 0.1.5; the script upgraded to 0.1.6 at 11:03:20). Offline or
+# failing, the runner starts on the bit it has.
+ExecStartPre=-/home/runner/.local/bin/bit upgrade
 ExecStart=/home/runner/.local/bin/bit runner run --idle-exit 15m
 Restart=on-failure
 RestartSec=15
