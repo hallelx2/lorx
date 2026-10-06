@@ -16,9 +16,10 @@ use axum::{
     http::{HeaderMap, StatusCode, header},
 };
 use chrono::{DateTime, Duration, Utc};
-use lorx_core::Actor;
+use lorx_core::{Actor, Event};
 use lorx_db::{JobStatus, NewRunner, Runner, RunnerScope};
 use serde::{Deserialize, Serialize};
+use tokio::sync::broadcast;
 use utoipa::ToSchema;
 
 use super::repos::load;
@@ -31,6 +32,7 @@ use crate::{
     },
     authz::{Action, Principal},
     error::{ApiError, ApiResult, ErrorBody},
+    live::Live,
     state::AppState,
 };
 
@@ -307,6 +309,8 @@ pub async fn remove(
 ) -> ApiResult<StatusCode> {
     let r = my_runner(&state, &principal, &id).await?;
     state.store.delete_runner(&r.id).await?;
+    // A lease it is waiting on ends now. Nobody waiting is fine.
+    let _ = state.runner_changes.send(r.id.clone());
     audit::record_after(
         &state,
         &ctx,
@@ -345,6 +349,7 @@ pub async fn drain(
 ) -> ApiResult<Json<RunnerOut>> {
     let r = my_runner(&state, &principal, &id).await?;
     state.store.set_runner_draining(&r.id, req.draining).await?;
+    let _ = state.runner_changes.send(r.id.clone());
     let r = my_runner(&state, &principal, &id).await?;
     Ok(Json(runner_out(r)))
 }
@@ -611,11 +616,25 @@ pub async fn lease(
             &short(req.version.trim(), 64),
         )
         .await?;
-    if runner.draining {
+    // A draining runner, or a server that has begun to stop, hands out nothing new.
+    if runner.draining || state.draining.is_cancelled() {
         return Ok(StatusCode::NO_CONTENT.into_response());
     }
     let deadline =
-        std::time::Instant::now() + StdDuration::from_secs(req.wait_secs.min(MAX_WAIT_SECS));
+        tokio::time::Instant::now() + StdDuration::from_secs(req.wait_secs.min(MAX_WAIT_SECS));
+    let backstop = StdDuration::from_secs(state.config.actions.lease_backstop_secs.max(1));
+    // Subscribed before the first look, so a job queued between that look and the wait still
+    // wakes it (HAL-2179).
+    let mut events = state.live.subscribe();
+    let mut changes = state.runner_changes.subscribe();
+    // Whose repositories an account runner serves, to tell its jobs apart from others' without
+    // asking the database on every event.
+    let owner = match &runner.scope {
+        RunnerScope::Account { owner_id } => {
+            state.store.user_by_id(owner_id).await?.map(|u| u.username)
+        }
+        RunnerScope::Repo { .. } => None,
+    };
     loop {
         // Asked afresh each time: a runner removed or drained while it waits gets no job, and a
         // repository created or deleted meanwhile counts. (The lease checks the runner again as
@@ -630,6 +649,9 @@ pub async fn lease(
         }
         let repos = state.store.runner_repos(&runner.scope).await?;
         let token = new_secret(SecretKind::Job);
+        state
+            .lease_queries
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         if let Some(l) = state
             .store
             .lease_job(&runner.id, &labels, &repos, LEASE, &sha256_hex(&token))
@@ -670,10 +692,80 @@ pub async fn lease(
             })
             .into_response());
         }
-        if std::time::Instant::now() >= deadline {
+        if tokio::time::Instant::now() >= deadline {
             return Ok(StatusCode::NO_CONTENT.into_response());
         }
-        tokio::time::sleep(StdDuration::from_millis(500)).await;
+        // Nothing for it now: wait for a job it could take, a change to the runner, or the
+        // backstop, whichever comes first. Reaching the deadline instead ends the wait: no job.
+        let look_again = tokio::time::Instant::now() + backstop;
+        let wait = Wake {
+            runner: &runner,
+            owner: owner.as_deref(),
+            repos: &repos,
+            labels: &labels,
+        };
+        loop {
+            tokio::select! {
+                () = tokio::time::sleep_until(deadline) => {
+                    return Ok(StatusCode::NO_CONTENT.into_response());
+                }
+                () = tokio::time::sleep_until(look_again) => break,
+                () = state.draining.cancelled() => {
+                    return Ok(StatusCode::NO_CONTENT.into_response());
+                }
+                e = events.recv() => match e {
+                    Ok(live) if wait.by(&live) => break,
+                    Ok(_) => {}
+                    // Fell behind: what it missed may have been its job. Look once, carry on.
+                    Err(broadcast::error::RecvError::Lagged(_)) => break,
+                    // The fan-out is gone (the server is stopping): only the backstop is left.
+                    Err(broadcast::error::RecvError::Closed) => {
+                        tokio::time::sleep_until(look_again.min(deadline)).await;
+                        break;
+                    }
+                },
+                c = changes.recv() => match c {
+                    Ok(id) if id == runner.id => break,
+                    Ok(_) => {}
+                    Err(broadcast::error::RecvError::Lagged(_)) => break,
+                    Err(broadcast::error::RecvError::Closed) => {
+                        tokio::time::sleep_until(look_again.min(deadline)).await;
+                        break;
+                    }
+                },
+            }
+        }
+    }
+}
+
+/// What a waiting lease wakes for: a `job_queued` it could take.
+struct Wake<'a> {
+    runner: &'a Runner,
+    /// The username whose repositories an account runner serves.
+    owner: Option<&'a str>,
+    /// The repositories it served when it last looked.
+    repos: &'a [String],
+    labels: &'a [String],
+}
+
+impl Wake<'_> {
+    fn by(&self, live: &Live) -> bool {
+        let Event::JobQueued { repo, labels, .. } = &live.event else {
+            return false;
+        };
+        // Every label the job asks for, the runner has (what `lease_job` requires too).
+        if !labels.iter().all(|l| self.labels.contains(l)) {
+            return false;
+        }
+        let known = live
+            .repo_id
+            .as_ref()
+            .is_some_and(|id| self.repos.contains(id));
+        match &self.runner.scope {
+            RunnerScope::Repo { .. } => known,
+            // Or a repository of the account's made since it looked: the next look finds it.
+            RunnerScope::Account { .. } => known || self.owner == Some(repo.owner.as_str()),
+        }
     }
 }
 

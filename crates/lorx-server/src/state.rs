@@ -35,6 +35,11 @@ pub struct AppState {
     pub live: Arc<crate::live::Fanout>,
     /// Where git over SSH is listening, once it is (unset when SSH is off).
     pub ssh_addr: Arc<std::sync::OnceLock<std::net::SocketAddr>>,
+    /// Runners removed or drained on this server, by id: a lease waiting for one of them ends
+    /// now rather than at its next look (HAL-2179).
+    pub runner_changes: tokio::sync::broadcast::Sender<String>,
+    /// How many times `POST /runner/lease` has asked the database for a job, since start.
+    pub lease_queries: Arc<std::sync::atomic::AtomicU64>,
 }
 
 impl AppState {
@@ -53,6 +58,8 @@ impl AppState {
             shutdown: tokio_util::sync::CancellationToken::new(),
             draining: tokio_util::sync::CancellationToken::new(),
             ssh_addr: Arc::new(std::sync::OnceLock::new()),
+            runner_changes: tokio::sync::broadcast::channel(256).0,
+            lease_queries: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             live: Arc::new(crate::live::Fanout::new(&config.live)),
             config: Arc::new(config),
             store,

@@ -48,6 +48,8 @@ git push ──> lorx-server ──> Event ──┬──> lorx-actions ──>
 - The outbox lock is taken last, after the run's, in every transaction that holds both, so the two cannot deadlock.
 - A commit through the store that wrote events wakes the bus's subscribers in this process at once (`Store::on_events_committed`), so no call site has to remember to.
 
+**A runner waiting for work is woken, not polled (HAL-2179).** `POST /runner/lease` subscribes to the server's event fan-out before it first looks, so a job queued between that look and the wait still wakes it. It looks again only for a `job_queued` it could take (a repository it serves, every label the job asks for), for its own removal or drain, after falling behind the fan-out, or every `actions.lease_backstop_secs` (10 s). Every server tails the shared outbox, so a job queued through another server still wakes it, within that server's two-second outbox poll. The backstop is for what stays in one process: a runner removed or drained through another server. HAL-2183 replaces both with `LISTEN/NOTIFY`. Reaching `wait_secs` ends the wait with no further look. Measured on 2026-10-06 against a test server: queued to leased p95 42 ms over 20 trials, and an idle runner asks the database once per wait, where before it asked every 500 ms.
+
 ## Review engine
 
 - Triggered by `ChangeRequestOpened` / `ChangeRequestUpdated`, and locally by `bit review`.
