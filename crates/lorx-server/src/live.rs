@@ -74,6 +74,14 @@ impl Fanout {
     }
 }
 
+impl Fanout {
+    /// New events from now on, for something in this server that waits on them (a runner's
+    /// lease). Falling more than the fan-out's buffer behind reports `Lagged`.
+    pub fn subscribe(&self) -> broadcast::Receiver<Arc<Live>> {
+        self.tx.subscribe()
+    }
+}
+
 /// A stream's hold on the limits; released when it ends.
 struct StreamSlot {
     _global: tokio::sync::OwnedSemaphorePermit,

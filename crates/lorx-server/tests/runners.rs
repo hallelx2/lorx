@@ -758,3 +758,185 @@ async fn a_runner_removed_while_it_waits_for_work_gets_none() {
     let job = other.lease(10).await.expect("the job");
     assert_eq!(job["attempt"], 1);
 }
+
+// ---- HAL-2179: a waiting lease wakes on a job it could take, not on a 500 ms poll --------------
+
+/// A server whose waiting leases look again only every 60 s on their own, so that within a test
+/// only an event can explain a prompt lease.
+async fn slow_backstop() -> TestServer {
+    TestServer::builder()
+        .configure(|c| c.actions.lease_backstop_secs = 60)
+        .start()
+        .await
+}
+
+/// Queues one job in `owner`/app straight in the store, as a planned run does, asking for
+/// `labels`. The store writes its `job_queued` event in the same transaction.
+async fn queue_job(server: &TestServer, owner: &str, labels: &[&str]) {
+    let store = &server.state.store;
+    let repo = store.repo_by_slug(owner, "app").await.unwrap().unwrap();
+    store
+        .create_run(lorx_db::NewRun {
+            repo_id: repo.id,
+            workflow: ".lorx/ci.yml".into(),
+            trigger: "manual".into(),
+            trigger_detail: "{}".into(),
+            actor_id: None,
+            commit_sha: "0".repeat(40),
+            branch: Some("main".into()),
+            problems: "[]".into(),
+            keep_going: false,
+            jobs: vec![lorx_db::NewRunJob {
+                key: "hello".into(),
+                job: "hello".into(),
+                level: 0,
+                needs: Vec::new(),
+                spec: "{}".into(),
+                labels: labels.iter().map(|l| l.to_string()).collect(),
+            }],
+        })
+        .await
+        .unwrap();
+}
+
+fn lease_queries(server: &TestServer) -> u64 {
+    server
+        .state
+        .lease_queries
+        .load(std::sync::atomic::Ordering::Relaxed)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_waiting_runner_gets_a_job_queued_later_at_once() {
+    require_git();
+    let server = slow_backstop().await;
+    let anna = account(&server, "anna").await;
+    let runner = std::sync::Arc::new(
+        RunnerClient::new(
+            &server,
+            &anna
+                .registration_token("/api/v1/user/runners/registration-token")
+                .await,
+            "quick",
+        )
+        .await,
+    );
+    let mut took = Vec::new();
+    for _ in 0..20 {
+        let waiting = {
+            let runner = runner.clone();
+            tokio::spawn(async move { runner.lease(20).await })
+        };
+        // Well into its wait: its first look found nothing.
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        let queued = std::time::Instant::now();
+        queue_job(&server, "anna", &[]).await;
+        let job = waiting
+            .await
+            .unwrap()
+            .expect("the job queued while it waited");
+        took.push(queued.elapsed());
+        let id = job["id"].as_str().unwrap();
+        let (s, body) = runner
+            .post(
+                &format!("/runner/jobs/{id}/finish"),
+                json!({ "outcome": "passed", "result": { "steps": [] } }),
+            )
+            .await;
+        assert_eq!(s, StatusCode::NO_CONTENT, "{body}");
+    }
+    took.sort();
+    // The 19th of 20: the 95th percentile.
+    let p95 = took[18];
+    eprintln!(
+        "queued to leased over 20 trials: p95 {p95:?}, max {:?}",
+        took[19]
+    );
+    assert!(
+        p95 < Duration::from_millis(250),
+        "queued to leased, p95 {p95:?} (all: {took:?})"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_idle_waiting_runner_asks_for_a_job_once() {
+    require_git();
+    let server = slow_backstop().await;
+    let anna = account(&server, "anna").await;
+    let runner = RunnerClient::new(
+        &server,
+        &anna
+            .registration_token("/api/v1/user/runners/registration-token")
+            .await,
+        "idle",
+    )
+    .await;
+    let before = lease_queries(&server);
+    assert!(runner.lease(5).await.is_none());
+    assert_eq!(lease_queries(&server) - before, 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn jobs_a_runner_cannot_take_do_not_wake_it() {
+    require_git();
+    let server = slow_backstop().await;
+    let anna = account(&server, "anna").await;
+    let _bob = account(&server, "bob").await;
+    let runner = RunnerClient::new(
+        &server,
+        &anna
+            .registration_token("/api/v1/user/runners/registration-token")
+            .await,
+        "plain",
+    )
+    .await;
+    let before = lease_queries(&server);
+    let waiting = tokio::spawn(async move { runner.lease(4).await });
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    // A label it lacks, and another account's repository.
+    queue_job(&server, "anna", &["gpu"]).await;
+    queue_job(&server, "bob", &[]).await;
+    assert!(waiting.await.unwrap().is_none());
+    assert_eq!(lease_queries(&server) - before, 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_runner_drained_while_it_waits_is_answered_at_once() {
+    require_git();
+    let server = slow_backstop().await;
+    let anna = account(&server, "anna").await;
+    let runner = RunnerClient::new(
+        &server,
+        &anna
+            .registration_token("/api/v1/user/runners/registration-token")
+            .await,
+        "drained",
+    )
+    .await;
+    let list: Value = anna
+        .web
+        .get("/api/v1/user/runners")
+        .await
+        .json()
+        .await
+        .unwrap();
+    let id = list["items"][0]["id"].as_str().unwrap().to_owned();
+    let waiting = tokio::spawn(async move { runner.lease(20).await });
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let drained = std::time::Instant::now();
+    let res = anna
+        .web
+        .post(
+            &format!("/api/v1/user/runners/{id}/drain"),
+            json!({ "draining": true }),
+        )
+        .await;
+    assert_eq!(res.status(), StatusCode::OK);
+    assert!(waiting.await.unwrap().is_none());
+    // Told by the drain itself, not the 60 s backstop or the 20 s wait.
+    assert!(
+        drained.elapsed() < Duration::from_secs(2),
+        "{:?}",
+        drained.elapsed()
+    );
+}

@@ -64,6 +64,26 @@ pub struct Config {
     /// Cloud machines Lorx starts when jobs wait (HAL-1707). Each stops itself when idle, so
     /// it costs nothing between runs.
     pub runner_pools: Vec<RunnerPoolConfig>,
+    /// The actions engine's waits.
+    pub actions: ActionsConfig,
+}
+
+/// How the actions engine waits for work.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ActionsConfig {
+    /// A runner waiting on `POST /runner/lease` is woken by a `job_queued` event it could take
+    /// (HAL-2179). It also looks again this often, in seconds, in case a wake-up was missed:
+    /// one that only reaches another server, or a runner change made there.
+    pub lease_backstop_secs: u64,
+}
+
+impl Default for ActionsConfig {
+    fn default() -> Self {
+        Self {
+            lease_backstop_secs: 10,
+        }
+    }
 }
 
 /// A set of stopped cloud machines, each registered as a runner named as its machine, that Lorx
@@ -470,6 +490,7 @@ impl Default for Config {
             live: LiveConfig::default(),
             github: None,
             runner_pools: Vec::new(),
+            actions: ActionsConfig::default(),
         }
     }
 }
