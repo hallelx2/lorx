@@ -12,7 +12,7 @@ if (!BIT) {
   console.error("usage: node scripts/bit-reference.mjs <path to bit>");
   process.exit(2);
 }
-/** Listed in bit's help but not implemented (HAL-1717). */
+/** Commands listed in bit's help that don't work yet, left out of the page (none today). */
 const NOT_YET = new Set([]);
 
 const help = (path) => execFileSync(BIT, [...path, "--help"], { encoding: "utf8" });
