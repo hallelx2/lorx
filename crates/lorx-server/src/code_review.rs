@@ -3,11 +3,12 @@
 //! the pages that show a review read exactly what the engine found.
 //!
 //! Synchronous (gix); callers run it in `with_repo`. Facts are a pure function of a file's path
-//! and bytes, so they are kept in memory by path, blob id and `FACTS_VERSION`: a file reviewed
-//! before costs nothing, across requests and repositories.
+//! and bytes, so they are kept in memory by path, blob id and `FACTS_VERSION`, up to 64 MiB
+//! estimated, oldest out first: a file reviewed before costs nothing, across requests and
+//! repositories.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     sync::{Mutex, OnceLock},
     time::Instant,
 };
@@ -19,12 +20,58 @@ use crate::code::{self, CodeError, budget};
 
 type Result<T> = std::result::Result<T, CodeError>;
 
-/// Facts kept in memory, by (path, blob id). Bounded: past this many it starts afresh.
-const CACHE_ENTRIES: usize = 50_000;
+/// What the facts kept in memory may take, all repositories together: estimated bytes, not
+/// entries, since one file's facts can be a few hundred bytes or megabytes. The oldest go first.
+const CACHE_BYTES: usize = 64 << 20;
+/// Facts estimated larger than this are never kept: one generated file must not push out the rest.
+const ENTRY_BYTES: usize = 4 << 20;
 
-fn cache() -> &'static Mutex<HashMap<(String, ObjectId), FileFacts>> {
-    static CACHE: OnceLock<Mutex<HashMap<(String, ObjectId), FileFacts>>> = OnceLock::new();
-    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+type Key = (String, ObjectId);
+
+/// The facts kept, by (path, blob id), with the order they came in and what they take.
+#[derive(Default)]
+struct Cache {
+    entries: HashMap<Key, (FileFacts, usize)>,
+    order: VecDeque<Key>,
+    bytes: usize,
+}
+
+impl Cache {
+    fn get(&self, key: &Key) -> Option<FileFacts> {
+        self.entries.get(key).map(|(f, _)| f.clone())
+    }
+
+    fn put(&mut self, key: Key, facts: FileFacts) {
+        let size = estimate(&facts);
+        if size > ENTRY_BYTES || self.entries.contains_key(&key) {
+            return;
+        }
+        while self.bytes + size > CACHE_BYTES {
+            let Some(old) = self.order.pop_front() else {
+                break;
+            };
+            if let Some((_, n)) = self.entries.remove(&old) {
+                self.bytes -= n;
+            }
+        }
+        self.bytes += size;
+        self.order.push_back(key.clone());
+        self.entries.insert(key, (facts, size));
+    }
+}
+
+/// About what a file's facts take in memory: their strings plus a fixed cost per fact.
+fn estimate(f: &FileFacts) -> usize {
+    256 + f.path.len()
+        + f.facts
+            .iter()
+            .map(|x| 64 + x.key.len() + x.value.len())
+            .sum::<usize>()
+}
+
+fn cache() -> &'static Mutex<Cache> {
+    static CACHE: OnceLock<Mutex<Cache>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(Cache::default()))
 }
 
 /// One changed file: its path and the blob before and after (`None`: not there).
@@ -108,7 +155,7 @@ fn changed(repo: &Repository, base: Option<ObjectId>, head: ObjectId) -> Result<
 /// The facts of one blob, from the cache when it has them: (facts, from cache).
 fn facts(repo: &Repository, path: &str, id: ObjectId) -> Result<(FileFacts, bool)> {
     let key = (path.to_owned(), id);
-    if let Some(f) = cache().lock().ok().and_then(|c| c.get(&key).cloned())
+    if let Some(f) = cache().lock().ok().and_then(|c| c.get(&key))
         && f.version == FACTS_VERSION
     {
         return Ok((f, true));
@@ -116,10 +163,7 @@ fn facts(repo: &Repository, path: &str, id: ObjectId) -> Result<(FileFacts, bool
     let bytes = code::blob_bytes(repo, id)?;
     let fresh = lorx_review::facts(path, &bytes);
     if let Ok(mut c) = cache().lock() {
-        if c.len() >= CACHE_ENTRIES {
-            c.clear();
-        }
-        c.insert(key, fresh.clone());
+        c.put(key, fresh.clone());
     }
     Ok((fresh, false))
 }
@@ -169,4 +213,38 @@ pub fn review(repo: &Repository, base: Option<ObjectId>, head: ObjectId) -> Resu
         ms: started.elapsed().as_millis() as u64,
         review,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn file(path: &str, facts: usize, value: usize) -> FileFacts {
+        let mut f = lorx_review::facts(path, b"");
+        f.facts = (0..facts)
+            .map(|i| lorx_review::Fact {
+                kind: lorx_review::FactKind::Symbol,
+                key: format!("k{i}"),
+                value: "v".repeat(value),
+                line: 1,
+            })
+            .collect();
+        f
+    }
+
+    #[test]
+    fn the_cache_stays_within_its_bytes_and_drops_the_oldest_first() {
+        let mut c = Cache::default();
+        let id = |n: u8| ObjectId::from_bytes_or_panic(&[n; 20]);
+        // About 1 MiB each: 64 fit, the 65th pushes out the first.
+        for n in 0..65u8 {
+            c.put((format!("f{n}.rs"), id(n)), file("a.rs", 1000, 1000));
+        }
+        assert!(c.bytes <= CACHE_BYTES, "{}", c.bytes);
+        assert!(c.get(&("f0.rs".into(), id(0))).is_none());
+        assert!(c.get(&("f64.rs".into(), id(64))).is_some());
+        // One file estimated over 4 MiB is never kept.
+        c.put(("big.rs".into(), id(200)), file("big.rs", 5000, 1000));
+        assert!(c.get(&("big.rs".into(), id(200))).is_none());
+    }
 }
