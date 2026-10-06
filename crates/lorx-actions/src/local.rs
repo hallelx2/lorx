@@ -9,7 +9,10 @@ use std::{
     io::{BufRead, BufReader},
     path::PathBuf,
     process::{Command, Stdio},
-    sync::mpsc,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
     time::{Duration, Instant},
 };
 
@@ -60,6 +63,14 @@ pub fn step_keys(
 
 /// What a job's step keys need beyond its commands and files (HAL-2272): a container job's
 /// image by digest, or, for a job in this machine's shell, the tools its steps call.
+/// When a running step must end early: its job's timeout passes, or (`stop`) the job is cancelled
+/// or its workflow fails fast.
+#[derive(Clone, Copy)]
+struct Halt<'a> {
+    deadline: Option<Instant>,
+    stop: &'a AtomicBool,
+}
+
 struct KeyInputs<'a> {
     image: Option<String>,
     toolbox: Option<crate::tools::Toolbox<'a>>,
@@ -318,6 +329,12 @@ pub fn container_tool() -> Option<String> {
         .map(str::to_owned)
 }
 
+/// The workflow a job of a plan belongs to: the part before `workflow:job`, or "" when the plan
+/// is of one workflow and its jobs are not qualified.
+fn workflow_of(job: &str) -> &str {
+    job.split_once(crate::workflows::SEP).map_or("", |(w, _)| w)
+}
+
 pub struct LocalRunner {
     /// The checkout.
     pub root: PathBuf,
@@ -347,10 +364,14 @@ impl LocalRunner {
             .unwrap_or_else(|| self.root.display().to_string())
     }
 
-    fn cancelled(&self) -> bool {
-        self.cancel
-            .as_ref()
-            .is_some_and(|c| c.load(std::sync::atomic::Ordering::Relaxed))
+    /// Whether to stop: the runner cancelled the job, or (`stop`) another job of its workflow
+    /// failed and the workflow fails fast.
+    fn cancelled(&self, stop: &AtomicBool) -> bool {
+        stop.load(Ordering::Relaxed)
+            || self
+                .cancel
+                .as_ref()
+                .is_some_and(|c| c.load(Ordering::Relaxed))
     }
 
     /// Runs one job as the server planned it (what a runner leases), telling `events` as it
@@ -376,7 +397,14 @@ impl LocalRunner {
             .cache
             .as_ref()
             .map(|_| cache::files_digest(&self.root, None).map_err(|e| e.to_string()));
-        self.run_job(&job, &inst, digest, events, &Flights::default())
+        self.run_job(
+            &job,
+            &inst,
+            digest,
+            events,
+            &Flights::default(),
+            &AtomicBool::new(false),
+        )
     }
 
     /// Runs `plan` (made from `workflow`), telling `events` as it goes.
@@ -392,20 +420,41 @@ impl LocalRunner {
             .cache
             .as_ref()
             .map(|_| cache::files_digest(&self.root, None).map_err(|e| e.to_string()));
-        // Jobs that did not pass: what needs them does not run. Only what needs them: jobs of
-        // another workflow (or with no link to a failure) run on, as they would on the server.
+        // Jobs that did not pass: what needs them does not run. Each workflow is its own run, as on
+        // the server: a failure never stops another workflow's jobs. Within a workflow that fails
+        // fast (the default, HAL-2145) the first failure stops the rest of it, running jobs
+        // included; with `fail_fast: false`, only what needs the failed job.
         let mut not_passed: std::collections::BTreeSet<String> = Default::default();
+        // Each workflow's stop flag, and the job whose failure raised it.
+        let stops: BTreeMap<&str, AtomicBool> = workflow
+            .jobs
+            .keys()
+            .map(|j| (workflow_of(j), AtomicBool::new(false)))
+            .collect();
+        let first_failure: std::sync::Mutex<BTreeMap<String, String>> = Default::default();
+        let stopped_by = |inst: &Instance| -> Option<String> {
+            first_failure
+                .lock()
+                .expect("never poisoned")
+                .get(workflow_of(&inst.job))
+                .cloned()
+        };
         for level in &plan.levels {
-            let (blocked, ready): (Vec<&Instance>, Vec<&Instance>) = level
-                .iter()
-                .partition(|inst| inst.needs.iter().any(|n| not_passed.contains(n)));
+            let (blocked, ready): (Vec<&Instance>, Vec<&Instance>) =
+                level.iter().partition(|inst| {
+                    inst.needs.iter().any(|n| not_passed.contains(n)) || stopped_by(inst).is_some()
+                });
             for inst in blocked {
+                let error = match stopped_by(inst) {
+                    Some(failed) => format!("the run failed: {failed} failed"),
+                    None => "a job it needs did not pass".to_owned(),
+                };
                 let r = JobResult {
                     id: inst.id.clone(),
                     outcome: JobOutcome::NotRun,
                     steps: Vec::new(),
                     seconds: 0.0,
-                    error: Some("a job it needs did not pass".to_owned()),
+                    error: Some(error),
                 };
                 not_passed.insert(inst.id.clone());
                 let _ = events.send(Event::JobFinished { result: r.clone() });
@@ -418,7 +467,21 @@ impl LocalRunner {
                         let job = &workflow.jobs[&inst.job];
                         let digest = digest.clone();
                         let tx = events.clone();
-                        s.spawn(move || self.run_job(job, inst, digest, &tx, flights))
+                        let stop = &stops[workflow_of(&inst.job)];
+                        let first_failure = &first_failure;
+                        s.spawn(move || {
+                            let r = self.run_job(job, inst, digest, &tx, flights, stop);
+                            // Fails fast: stop the workflow's other jobs now, not at the level's end.
+                            if r.outcome == JobOutcome::Failed && !job.keep_going {
+                                first_failure
+                                    .lock()
+                                    .expect("never poisoned")
+                                    .entry(workflow_of(&inst.job).to_owned())
+                                    .or_insert_with(|| inst.id.clone());
+                                stop.store(true, Ordering::Relaxed);
+                            }
+                            r
+                        })
                     })
                     .collect();
                 handles
@@ -426,6 +489,21 @@ impl LocalRunner {
                     .map(|h| h.join().expect("a job thread never panics"))
                     .collect()
             });
+            // A job stopped because another failed says which.
+            let level_results: Vec<JobResult> = level_results
+                .into_iter()
+                .map(|mut r| {
+                    if r.outcome == JobOutcome::Cancelled
+                        && r.error.is_none()
+                        && let Some(inst) = ready.iter().find(|i| i.id == r.id)
+                        && let Some(failed) = stopped_by(inst)
+                        && failed != r.id
+                    {
+                        r.error = Some(format!("stopped: the run failed: {failed} failed"));
+                    }
+                    r
+                })
+                .collect();
             let failures: Vec<String> = level_results
                 .iter()
                 .filter(|r| r.outcome == JobOutcome::Failed)
@@ -452,6 +530,7 @@ impl LocalRunner {
         digest: Option<Result<String, String>>,
         events: &mpsc::Sender<Event>,
         flights: &Flights,
+        stop: &AtomicBool,
     ) -> JobResult {
         let started = Instant::now();
         let _ = events.send(Event::JobStarted {
@@ -521,7 +600,7 @@ impl LocalRunner {
                 })
                 .unwrap_or_default();
             previous = key.clone();
-            if !broken && self.cancelled() {
+            if !broken && self.cancelled(stop) {
                 broken = true;
                 cancelled = true;
             }
@@ -608,7 +687,8 @@ impl LocalRunner {
                 id: inst.id.clone(),
                 step: step.name.clone(),
             });
-            let outcome = self.run_step(job, inst, &step.run, &env, deadline, events);
+            let outcome =
+                self.run_step(job, inst, &step.run, &env, events, Halt { deadline, stop });
             if let StepOutcome::Passed { seconds } = outcome
                 && !key.is_empty()
                 && let Some(store) = &self.cache
@@ -657,8 +737,8 @@ impl LocalRunner {
         inst: &Instance,
         script: &str,
         env: &BTreeMap<String, String>,
-        deadline: Option<Instant>,
         events: &mpsc::Sender<Event>,
+        halt: Halt<'_>,
     ) -> StepOutcome {
         let started = Instant::now();
         // A container gets a name, so a timeout can stop the container itself (killing the
@@ -746,8 +826,8 @@ impl LocalRunner {
                 Ok(None) => {}
                 Err(_) => break None,
             }
-            let cancelled = self.cancelled();
-            if cancelled || deadline.is_some_and(|d| Instant::now() >= d) {
+            let cancelled = self.cancelled(halt.stop);
+            if cancelled || halt.deadline.is_some_and(|d| Instant::now() >= d) {
                 if let (Some(_), Some(tool)) = (&job.image, &self.container) {
                     let _ = Command::new(tool)
                         .args(["kill", &container_name])

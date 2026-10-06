@@ -10,6 +10,9 @@ use serde::Serialize;
 
 use crate::yaml::{self, Key, Node, Pos};
 
+/// The one top-level key that is not a job: a workflow setting (HAL-2145).
+pub const FAIL_FAST: &str = "fail_fast";
+
 /// The keys a job may have.
 pub const JOB_KEYS: &[&str] = &[
     "run",
@@ -83,6 +86,9 @@ pub struct Job {
     pub cache_inputs: Vec<String>,
     /// A condition the job runs under (kept as written; evaluated by the planner).
     pub condition: Option<String>,
+    /// Its workflow's `fail_fast: false`: a failure here stops only what needs this job, not
+    /// the rest of the run. Carried by each job so it survives [`crate::workflows::Set::combined`].
+    pub keep_going: bool,
 }
 
 impl Job {
@@ -105,6 +111,7 @@ impl Job {
             cache: Vec::new(),
             cache_inputs: Vec::new(),
             condition: None,
+            keep_going: false,
         }
     }
 
@@ -117,6 +124,10 @@ impl Job {
 #[derive(Debug, Clone, PartialEq, Default, Serialize)]
 pub struct Workflow {
     pub jobs: IndexMap<String, Job>,
+    /// `fail_fast: false`. By default (fail fast) the first job to fail ends its run: jobs not
+    /// started don't run and running ones are stopped. Kept going, a failure stops only the jobs
+    /// that need it.
+    pub keep_going: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -198,6 +209,18 @@ pub fn parse(text: &str) -> Parsed {
         return finish(workflow, cx);
     }
     for (key, value) in entries {
+        if key.name == FAIL_FAST {
+            match &value {
+                Node::Scalar { value: v, quoted: false, .. } if v == "true" || v == "false" => {
+                    workflow.keep_going = v == "false";
+                }
+                other => cx.err(
+                    other.pos(),
+                    "“fail_fast” is a workflow setting, not a job: write “fail_fast: true” (the default: the first failure stops the run) or “fail_fast: false” (a failure stops only what needs it).",
+                ),
+            }
+            continue;
+        }
         if !valid_job_name(&key.name) {
             cx.err(
                 key.pos,
@@ -214,6 +237,9 @@ pub fn parse(text: &str) -> Parsed {
         }
         let job = job(&mut cx, &key, value);
         workflow.jobs.insert(key.name.clone(), job);
+    }
+    for j in workflow.jobs.values_mut() {
+        j.keep_going = workflow.keep_going;
     }
     // Across jobs: what each needs must exist.
     let names: Vec<String> = workflow.jobs.keys().cloned().collect();

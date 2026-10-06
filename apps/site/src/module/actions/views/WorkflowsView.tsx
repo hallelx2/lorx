@@ -153,6 +153,11 @@ function Reference() {
           <code>env</code>, <code>matrix</code>, <code>timeout</code>, <code>if</code>, <code>paths</code>, <code>branches</code>{" "}
           and <code>cache</code>.
         </p>
+        <p style={{ marginBottom: "10px" }}>
+          <b>The first failure ends the run:</b> jobs not started don&apos;t run, and running ones are stopped, so no
+          machine time goes on a run that has already failed. Write <code>fail_fast: false</code> at the top of the file
+          to keep going instead, and a failure then stops only the jobs that need it.
+        </p>
         <p style={{ marginBottom: "14px" }}>
           <b>Not yet:</b> <code>uses:</code> actions, <code>services</code>, <code>secrets</code> and <code>artifacts</code> (they are
           read but not provided yet), and <code>schedule</code> triggers (accepted, not fired yet). Without <code>image</code>, steps

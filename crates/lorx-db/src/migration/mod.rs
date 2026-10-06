@@ -24,6 +24,7 @@ mod m20260926_000018_runs;
 mod m20260927_000019_free_and_pro;
 mod m20260927_000020_runners;
 mod m20261006_000021_merge_gate;
+mod m20261006_000022_fail_fast;
 
 pub struct Migrator;
 
@@ -52,6 +53,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20260927_000019_free_and_pro::Migration),
             Box::new(m20260927_000020_runners::Migration),
             Box::new(m20261006_000021_merge_gate::Migration),
+            Box::new(m20261006_000022_fail_fast::Migration),
         ]
     }
 }
