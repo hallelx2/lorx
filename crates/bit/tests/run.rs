@@ -291,6 +291,36 @@ fn a_failure_stops_the_rest_of_the_run() {
     assert_eq!(error("e"), "the run failed: a failed");
 }
 
+/// Each workflow is its own run: one failing fast never stops another's jobs, even ones running
+/// alongside at the same level (HAL-2145).
+#[test]
+fn a_failure_never_stops_another_workflow() {
+    let r = Repo::new("legacy: echo old\n");
+    std::fs::remove_file(r.path().join(".lorx/ci.yml")).unwrap();
+    r.write(
+        ".lorx/actions/ci.yml",
+        "broken: exit 3\nslow: sleep 3\nafter:\n  needs: [slow]\n  run: echo never\n",
+    );
+    r.write(
+        ".lorx/actions/docs.yml",
+        "slow: sleep 3\nafter:\n  needs: [slow]\n  run: echo built\n",
+    );
+    r.git(&["add", "-A"]);
+    r.git(&["commit", "-qm", "workflows"]);
+    let (code, report) = r.run_json(&["--all", "--no-cache"]);
+    assert_eq!(code, 1, "{report}");
+    assert_eq!(
+        outcomes(&report),
+        pairs(&[
+            ("ci:broken", "failed"),
+            ("ci:slow", "cancelled"),
+            ("docs:slow", "passed"),
+            ("ci:after", "not_run"),
+            ("docs:after", "passed"),
+        ])
+    );
+}
+
 #[test]
 fn fail_fast_is_true_or_false() {
     let r = Repo::new("fail_fast: maybe\na: echo\n");

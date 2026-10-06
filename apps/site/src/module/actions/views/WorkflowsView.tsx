@@ -156,7 +156,8 @@ function Reference() {
         <p style={{ marginBottom: "10px" }}>
           <b>The first failure ends the run:</b> jobs not started don&apos;t run, and running ones are stopped, so no
           machine time goes on a run that has already failed. Write <code>fail_fast: false</code> at the top of the file
-          to keep going instead, and a failure then stops only the jobs that need it.
+          to keep going instead, and a failure then stops only the jobs that need it. (Being a setting,{" "}
+          <code>fail_fast</code> can&apos;t name a job.)
         </p>
         <p style={{ marginBottom: "14px" }}>
           <b>Not yet:</b> <code>uses:</code> actions, <code>services</code>, <code>secrets</code> and <code>artifacts</code> (they are

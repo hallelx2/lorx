@@ -406,12 +406,20 @@ fn print_event(ev: &Event, width: usize, style: Style) {
             eprintln!("{} {} {}", tag(id), style.dim("│"), ui::clean_line(line))
         }
         Event::JobFinished { .. } => {}
-        Event::Stopping { failed } => eprintln!(
-            "{} {} failed: the jobs after {} will not run",
-            style.red("✗"),
-            failed.join(", "),
-            if failed.len() == 1 { "it" } else { "them" }
-        ),
+        Event::Stopping { failed, fail_fast } => {
+            let them = if failed.len() == 1 { "it" } else { "them" };
+            eprintln!(
+                "{} {} failed: {}",
+                style.red("✗"),
+                failed.join(", "),
+                if *fail_fast {
+                    // HAL-2145: the first failure ends the run, running jobs included.
+                    "the rest of the run stops (fail_fast: false keeps it going)".to_owned()
+                } else {
+                    format!("the jobs that need {them} will not run")
+                }
+            )
+        }
     }
 }
 

@@ -1,6 +1,7 @@
 // Renders ActionsHomeView (/actions) with crafted data: counts cut off by one repository's
 // 100-run limit, repositories whose runs could not be read, and a ?repo= that matches nothing
-// (the review of PR #76). Run: bun run test:actions-view
+// (the review of PR #76), and which job a run's page opens on (RunView's pickJob). Run: bun run
+// test:actions-view
 // @ts-expect-error bun:test is Bun's own module; the site does not install Bun's type declarations.
 import { mock } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -9,7 +10,8 @@ import type { RepoRuns } from "@/module/actions/data.server";
 // Rendered outside Next: the client leaves' router is a stub.
 mock.module("next/navigation", () => ({ useRouter: () => ({ refresh() {}, push() {} }) }));
 const { ActionsHomeView } = await import("@/module/actions/views/ActionsHomeView");
-import type { Run } from "@/module/actions/format";
+const { pickJob } = await import("@/module/actions/views/RunView");
+import type { Job, Run } from "@/module/actions/format";
 
 const now = Date.parse("2026-09-28T12:00:00Z");
 const run = (n: number, hoursAgo: number, status = "passed"): Run =>
@@ -91,5 +93,13 @@ const edge = repo("edge", [run(3, 1), run(2, 24 * 6.9)]);
 const eh = renderToStaticMarkup(<ActionsHomeView repos={[edge]} query={{}} now={now} />);
 const eb = [...[...eh.matchAll(/<div class="spark"[^>]*>(.*?)<\/div>/g)][0][1].matchAll(/data-value="([^"]*)"/g)].map((m) => Number(m[1] || 0));
 check(eb.reduce((a, b) => a + b, 0) === 2 && /Runs this week\s+2/.test(text(eh)), `the bars add up to the week's count (${eb.join(",")})`);
+
+// A run that failed fast (HAL-2145): its page opens on the job that failed, not on one planned
+// before it that the failure cancelled.
+const job = (key: string, status: string) => ({ key, status }) as Job;
+const failedFast = [job("lint", "passed"), job("test (os=linux)", "cancelled"), job("test (os=macos)", "failed"), job("deploy", "not_run")];
+check(pickJob(failedFast, null)?.key === "test (os=macos)", "a run that failed fast opens on the job that failed");
+check(pickJob(failedFast, "lint")?.key === "lint", "the job asked for still wins");
+check(pickJob([job("a", "passed"), job("b", "cancelled"), job("c", "running")], null)?.key === "b", "with nothing failed, a cancelled job comes first");
 
 process.exit(bad ? 1 : 0);

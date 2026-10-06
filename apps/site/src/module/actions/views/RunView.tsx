@@ -49,11 +49,17 @@ export function showsFindings(job: Job | undefined, log: boolean): job is Job {
   return !!job && !log && isReviewJob(job.steps) && finished(job.status) && job.status !== "not_run";
 }
 
-/** The job to show: the one asked for, else the first failed, running or queued one, else the first. */
+/**
+ * The job to show: the one asked for, else the first failed one, else the first cancelled,
+ * running or queued one, else the first. A failed job comes before a cancelled one even when it
+ * is planned later, because when a run fails fast its other jobs are cancelled, and the job that
+ * failed is the one worth reading (HAL-2145).
+ */
 export function pickJob(jobs: Job[], asked: string | null): Job | undefined {
   return (
     jobs.find((j) => j.key === asked) ??
-    jobs.find((j) => ["failed", "cancelled"].includes(j.status)) ??
+    jobs.find((j) => j.status === "failed") ??
+    jobs.find((j) => j.status === "cancelled") ??
     jobs.find((j) => j.status === "running") ??
     jobs.find((j) => j.status === "queued") ??
     jobs[0]
