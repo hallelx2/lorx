@@ -541,9 +541,14 @@ fn run_job(api: &Api, job: &Value, slot: &Path, stop_now: &AtomicBool) -> Result
     let result: JobResult = loop {
         match rx.recv_timeout(Duration::from_millis(250)) {
             Ok(Event::StepStarted { step, .. }) => out.lines.push(format!("▶ {step}")),
-            Ok(Event::StepCached { step, .. }) => out.lines.push(format!(
-                "▶ {step}: skipped, it passed before with the same inputs"
-            )),
+            Ok(Event::StepCached { step, inputs, .. }) => out.lines.push(if inputs.is_empty() {
+                format!("▶ {step}: skipped, it passed before with the same inputs")
+            } else {
+                format!(
+                    "▶ {step}: skipped, it passed before with the same inputs ({})",
+                    inputs.join(", ")
+                )
+            }),
             Ok(Event::Line { line, .. }) => out.lines.push(line),
             Ok(Event::JobFinished { result }) => {
                 for s in &result.steps {

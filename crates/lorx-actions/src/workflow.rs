@@ -78,6 +78,9 @@ pub struct Job {
     pub artifacts: Vec<String>,
     /// Directories kept between runs.
     pub cache: Vec<String>,
+    /// Commands whose output is part of each step's cache key (HAL-2272): what the files don't
+    /// pin, such as `clang --version`. Well-known tools a step calls are measured anyway.
+    pub cache_inputs: Vec<String>,
     /// A condition the job runs under (kept as written; evaluated by the planner).
     pub condition: Option<String>,
 }
@@ -100,6 +103,7 @@ impl Job {
             secrets: Vec::new(),
             artifacts: Vec::new(),
             cache: Vec::new(),
+            cache_inputs: Vec::new(),
             condition: None,
         }
     }
@@ -559,6 +563,12 @@ fn job_key(cx: &mut Ctx, j: &mut Job, k: &Key, v: Node) {
             }
         }
         "cache" => j.cache = names(cx, &v, "cache").into_iter().map(|(n, _)| n).collect(),
+        "cache_inputs" => {
+            j.cache_inputs = names(cx, &v, "cache_inputs")
+                .into_iter()
+                .map(|(n, _)| n)
+                .collect()
+        }
         "if" => {
             if let Some(c) = text(cx, &v, "if") {
                 // Its syntax is checked now, whatever the trigger: a scheduled job's condition,

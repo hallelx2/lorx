@@ -389,11 +389,18 @@ fn print_event(ev: &Event, width: usize, style: Style) {
         Event::StepStarted { id, step } => {
             eprintln!("{} {} {}", tag(id), style.dim("▶"), style.bold(step))
         }
-        Event::StepCached { id, step } => eprintln!(
+        Event::StepCached { id, step, inputs } => eprintln!(
             "{} {} {step} {}",
             tag(id),
             style.green("✓"),
-            style.dim("(cached: these inputs passed before)")
+            style.dim(&if inputs.is_empty() {
+                "(cached: these inputs passed before)".to_owned()
+            } else {
+                format!(
+                    "(cached: these inputs passed before, with {})",
+                    inputs.join(", ")
+                )
+            })
         ),
         Event::Line { id, line } => {
             eprintln!("{} {} {}", tag(id), style.dim("│"), ui::clean_line(line))
@@ -504,7 +511,14 @@ fn list(
     for (n, level) in plan.levels.iter().enumerate() {
         for inst in level {
             let job = &workflow.jobs[&inst.job];
-            let keys = step_keys(job, inst, &digest, single);
+            let keys = step_keys(
+                job,
+                inst,
+                &digest,
+                single,
+                root,
+                container_tool().as_deref(),
+            );
             let cached: Vec<bool> = keys
                 .iter()
                 .map(|k| store.is_some_and(|s| is_cached(s, k)))
@@ -597,6 +611,7 @@ pub fn graph(opts: GraphOptions) -> Result<()> {
         Some(_) => files_digest(&root, None).ok(),
         None => None,
     };
+    let container = container_tool();
     let state = |key: &str| -> NodeState {
         let (Some(store), Some(digest)) = (&store, &digest) else {
             return NodeState::Runs;
@@ -604,7 +619,14 @@ pub fn graph(opts: GraphOptions) -> Result<()> {
         let Some(inst) = plan.instances().find(|i| i.id == key) else {
             return NodeState::Runs;
         };
-        let keys = step_keys(&combined.jobs[&inst.job], inst, digest, set.only_name());
+        let keys = step_keys(
+            &combined.jobs[&inst.job],
+            inst,
+            digest,
+            set.only_name(),
+            &root,
+            container.as_deref(),
+        );
         let cached = keys.iter().filter(|k| is_cached(store, k)).count();
         match cached {
             0 => NodeState::Runs,

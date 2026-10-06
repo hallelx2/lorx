@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 /// Bump when what goes into a key changes, so old entries stop matching.
-const KEY_VERSION: &str = "lorx-step-key/2";
+const KEY_VERSION: &str = "lorx-step-key/3";
 
 /// Environment variables Lorx sets that describe where a step runs, not what it does: left out
 /// of keys, so the same step in two jobs or workflows is the same step. `LORX_HEAD` (the
@@ -37,9 +37,14 @@ pub struct StepInputs<'a> {
     pub command: &'a str,
     /// The matrix values reach a step as `MATRIX_*` variables, so they are here too.
     pub env: &'a BTreeMap<String, String>,
+    /// The image a container step runs in, by digest when it can be resolved (a moved tag is
+    /// another image).
     pub image: Option<&'a str>,
     /// [`files_digest`] of the files it reads.
     pub files: &'a str,
+    /// The versions of the tools it calls and its job's `cache_inputs`, measured on the machine
+    /// ([`crate::tools::Measured::text`]): what the files don't pin (HAL-2272).
+    pub tools: &'a str,
 }
 
 /// The step's key: a SHA-256, hex.
@@ -61,6 +66,7 @@ pub fn step_key(i: &StepInputs<'_>) -> String {
     }
     field("image", i.image.unwrap_or(""));
     field("files", i.files);
+    field("tools", i.tools);
     hex::encode(h.finalize())
 }
 
@@ -205,6 +211,7 @@ mod tests {
             env,
             image: None,
             files,
+            tools: "",
         })
     }
 
