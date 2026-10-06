@@ -494,6 +494,28 @@ fn run_job(api: &Api, job: &Value, slot: &Path, stop_now: &AtomicBool) -> Result
     // 2. The job, on its own thread; this one sends the log and keeps the lease.
     let cancel = Arc::new(AtomicBool::new(false));
     let cache = Some(Store::new(data_dir()?.join("cache")));
+    // A container job's caches are volumes named after the repository (HAL-1739): every job
+    // of it finds them again, whatever checkout it got. Their last use is noted here, and
+    // volumes unused for a week go.
+    let scope = run["repo"].as_str().map(str::to_owned);
+    if in_container
+        && let (Some(tool), Some(image), Some(scope)) = (&container, &spec.image, &scope)
+    {
+        let names: Vec<String> = spec
+            .cache
+            .iter()
+            .map(|d| lorx_actions::local::volume_name(scope, d, image))
+            .collect();
+        let dir = data_dir()?.join("volumes");
+        if let Err(e) = space::note_volumes(&dir, &names) {
+            send_lines(&mut vec![format!(
+                "(lorx-runner: could not note the cache volumes: {e:#})"
+            )]);
+        }
+        for gone in space::prune_volumes(&dir, tool, space::VOLUME_KEEP) {
+            println!("  removed the cache volume {gone}, unused for a week");
+        }
+    }
     let runner = LocalRunner {
         root: work.clone(),
         cache,
@@ -502,6 +524,7 @@ fn run_job(api: &Api, job: &Value, slot: &Path, stop_now: &AtomicBool) -> Result
         cancel: Some(cancel.clone()),
         // run_spec names the job `workflow:job` itself.
         workflow: None,
+        cache_scope: scope,
     };
     let workflow = run["workflow"].as_str().map(str::to_owned);
     let (tx, rx) = mpsc::channel::<Event>();
