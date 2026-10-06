@@ -230,9 +230,12 @@ fn what_a_push_would_run_follows_its_changes() {
     );
 }
 
+/// With `fail_fast: false`, a failure stops only what needs it.
 #[test]
-fn a_failure_stops_the_levels_after_it() {
-    let r = Repo::new("a: exit 3\nb: echo alongside\nc:\n  needs: [a]\n  run: echo never\n");
+fn a_kept_going_failure_stops_only_what_needs_it() {
+    let r = Repo::new(
+        "fail_fast: false\na: exit 3\nb: echo alongside\nc:\n  needs: [a]\n  run: echo never\n",
+    );
     let (code, report) = r.run_json(&[]);
     assert_eq!(code, 1);
     assert_eq!(
@@ -247,6 +250,86 @@ fn a_failure_stops_the_levels_after_it() {
     // A failed step is not remembered: it runs again.
     let (_, report) = r.run_json(&[]);
     assert_eq!(outcomes(&report)[0], ("a".into(), "failed".into()));
+}
+
+/// By default the first failure ends the run (HAL-2145): a job running alongside is stopped at
+/// once, and nothing after it runs. Each says which job's failure stopped it.
+#[test]
+fn a_failure_stops_the_rest_of_the_run() {
+    let r = Repo::new(
+        "a: sleep 1; exit 3\nb: sleep 30\nc:\n  needs: [b]\n  run: echo never\nd: echo alone\ne:\n  needs: [d]\n  run: echo never\n",
+    );
+    let started = std::time::Instant::now();
+    let (code, report) = r.run_json(&[]);
+    assert_eq!(code, 1);
+    assert!(
+        started.elapsed().as_secs() < 15,
+        "b was stopped, not waited for: {:?}",
+        started.elapsed()
+    );
+    assert_eq!(
+        outcomes(&report),
+        pairs(&[
+            ("a", "failed"),
+            ("b", "cancelled"),
+            ("d", "passed"),
+            ("c", "not_run"),
+            ("e", "not_run"),
+        ])
+    );
+    let error = |id: &str| {
+        report["report"]["jobs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|j| j["id"] == id)
+            .map(|j| j["error"].clone())
+            .unwrap()
+    };
+    assert_eq!(error("b"), "stopped: the run failed: a failed");
+    assert_eq!(error("c"), "the run failed: a failed");
+    assert_eq!(error("e"), "the run failed: a failed");
+}
+
+/// Each workflow is its own run: one failing fast never stops another's jobs, even ones running
+/// alongside at the same level (HAL-2145).
+#[test]
+fn a_failure_never_stops_another_workflow() {
+    let r = Repo::new("legacy: echo old\n");
+    std::fs::remove_file(r.path().join(".lorx/ci.yml")).unwrap();
+    r.write(
+        ".lorx/actions/ci.yml",
+        "broken: exit 3\nslow: sleep 3\nafter:\n  needs: [slow]\n  run: echo never\n",
+    );
+    r.write(
+        ".lorx/actions/docs.yml",
+        "slow: sleep 3\nafter:\n  needs: [slow]\n  run: echo built\n",
+    );
+    r.git(&["add", "-A"]);
+    r.git(&["commit", "-qm", "workflows"]);
+    let (code, report) = r.run_json(&["--all", "--no-cache"]);
+    assert_eq!(code, 1, "{report}");
+    assert_eq!(
+        outcomes(&report),
+        pairs(&[
+            ("ci:broken", "failed"),
+            ("ci:slow", "cancelled"),
+            ("docs:slow", "passed"),
+            ("ci:after", "not_run"),
+            ("docs:after", "passed"),
+        ])
+    );
+}
+
+#[test]
+fn fail_fast_is_true_or_false() {
+    let r = Repo::new("fail_fast: maybe\na: echo\n");
+    let (code, out, err) = r.bit(&["ci", "check"]);
+    assert_ne!(code, 0);
+    assert!(
+        format!("{out}{err}").contains("“fail_fast” is a workflow setting"),
+        "{out}{err}"
+    );
 }
 
 #[test]

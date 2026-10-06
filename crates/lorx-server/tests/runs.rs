@@ -1,6 +1,7 @@
 //! HAL-1611: runs of .lorx/ci.yml on the server: started by pushes and by hand, jobs queued as
 //! what they need passes, leased with heartbeats, requeued when a lease runs out, cancelled
-//! and run again; logs kept per job; private repositories' runs private.
+//! and run again; logs kept per job; private repositories' runs private. HAL-2145: a run fails
+//! fast unless its workflow says `fail_fast: false`.
 
 use std::time::Duration;
 
@@ -127,25 +128,23 @@ deploy:
 ";
 
 /// The runners these tests lease as, by name: each is registered on anna's account the first
-/// time it leases (a lease needs a runner that exists).
-static RUNNERS: std::sync::Mutex<std::collections::BTreeMap<String, String>> =
+/// time it is asked for (a lease needs a runner that exists). Keyed by anna's id as well as the
+/// name, because every test has its own server and database: a runner registered in one test does
+/// not exist in another's, even though the tests share this process.
+static RUNNERS: std::sync::Mutex<std::collections::BTreeMap<(String, String), String>> =
     std::sync::Mutex::new(std::collections::BTreeMap::new());
 
-/// The id of the runner the tests call `name`.
-fn rid(name: &str) -> String {
-    RUNNERS
-        .lock()
-        .unwrap()
-        .get(name)
-        .cloned()
-        .expect("that runner has leased before")
+/// The id of the runner the tests call `name`, in `store`'s database.
+async fn rid(store: &lorx_db::Store, name: &str) -> String {
+    runner_named(store, name).await
 }
 
 async fn runner_named(store: &lorx_db::Store, name: &str) -> String {
-    if let Some(id) = RUNNERS.lock().unwrap().get(name) {
+    let anna = store.user_by_username("anna").await.unwrap().expect("anna");
+    let key = (anna.id.clone(), name.to_owned());
+    if let Some(id) = RUNNERS.lock().unwrap().get(&key) {
         return id.clone();
     }
-    let anna = store.user_by_username("anna").await.unwrap().expect("anna");
     let scope = lorx_db::RunnerScope::Account {
         owner_id: anna.id.clone(),
     };
@@ -174,10 +173,7 @@ async fn runner_named(store: &lorx_db::Store, name: &str) -> String {
         .await
         .unwrap()
         .expect("registered");
-    RUNNERS
-        .lock()
-        .unwrap()
-        .insert(name.to_owned(), r.id.clone());
+    RUNNERS.lock().unwrap().insert(key, r.id.clone());
     r.id
 }
 
@@ -211,7 +207,12 @@ async fn take(f: &Fixture, runner: &str, labels: &[&str], status: JobStatus) -> 
         f.server
             .state
             .store
-            .finish_job(&leased.job.id, &rid(runner), status, r#"{"steps":[]}"#)
+            .finish_job(
+                &leased.job.id,
+                &rid(&f.server.state.store, runner).await,
+                status,
+                r#"{"steps":[]}"#
+            )
             .await
             .unwrap()
     );
@@ -219,10 +220,12 @@ async fn take(f: &Fixture, runner: &str, labels: &[&str], status: JobStatus) -> 
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_push_runs_the_workflow_in_levels_and_failures_stop_what_depends_on_them() {
+async fn a_push_runs_the_workflow_in_levels_and_kept_going_failures_stop_only_what_depends_on_them()
+{
     require_git();
     let f = fixture("private").await;
-    let sha = f.commit(&[(".lorx/ci.yml", CI), ("docs/a.md", "a\n")], "start");
+    let ci = format!("fail_fast: false\n{CI}");
+    let sha = f.commit(&[(".lorx/ci.yml", &ci), ("docs/a.md", "a\n")], "start");
     f.push();
 
     let run = f.run(1).await;
@@ -396,7 +399,7 @@ async fn a_lease_that_runs_out_goes_back_to_the_queue_three_times_then_fails() {
             !store
                 .heartbeat_job(
                     &leased.job.id,
-                    &rid(&format!("r{attempt}")),
+                    &rid(store, &format!("r{attempt}")).await,
                     chrono::Duration::seconds(60)
                 )
                 .await
@@ -406,7 +409,7 @@ async fn a_lease_that_runs_out_goes_back_to_the_queue_three_times_then_fails() {
             !store
                 .finish_job(
                     &leased.job.id,
-                    &rid(&format!("r{attempt}")),
+                    &rid(store, &format!("r{attempt}")).await,
                     JobStatus::Passed,
                     "{}"
                 )
@@ -515,7 +518,11 @@ async fn by_hand_cancel_and_logs() {
     assert!(statuses(&run).iter().all(|(_, s)| s == "cancelled"));
     assert!(
         !store
-            .heartbeat_job(&leased.job.id, &rid("r1"), chrono::Duration::seconds(60))
+            .heartbeat_job(
+                &leased.job.id,
+                &rid(store, "r1").await,
+                chrono::Duration::seconds(60)
+            )
             .await
             .unwrap()
     );
@@ -544,6 +551,120 @@ async fn a_private_repository_s_runs_are_its_readers_only() {
     assert_eq!(res.status(), 404);
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_failure_stops_the_rest_of_its_run() {
+    require_git();
+    let f = fixture("private").await;
+    f.commit(&[(".lorx/ci.yml", CI), ("docs/a.md", "a\n")], "start");
+    f.push();
+    f.run(1).await;
+    let store = &f.server.state.store;
+    assert_eq!(
+        take(&f, "r1", &[], JobStatus::Passed).await.as_deref(),
+        Some("lint")
+    );
+    // r1 is running test (os=linux) when r2's test (os=macos) fails.
+    let running = lease(store, "r1", &[], chrono::Duration::seconds(60))
+        .await
+        .unwrap()
+        .expect("test (os=linux) is queued");
+    assert_eq!(running.job.key, "test (os=linux)");
+    assert_eq!(
+        take(&f, "r2", &[], JobStatus::Failed).await.as_deref(),
+        Some("test (os=macos)")
+    );
+
+    // The run is over: the running job is cancelled, and nothing queued or waiting runs.
+    let run = f.run_now(1).await;
+    assert_eq!(run["status"], "failed");
+    assert!(run["finished_at"].is_string());
+    assert_eq!(
+        statuses(&run),
+        pairs(&[
+            ("lint", "passed"),
+            ("test (os=linux)", "cancelled"),
+            ("test (os=macos)", "failed"),
+            ("docs", "not_run"),
+            ("deploy", "not_run"),
+        ])
+    );
+    assert_eq!(
+        run["jobs"][1]["error"],
+        "stopped: the run failed: test (os=macos) failed"
+    );
+    assert_eq!(
+        run["jobs"][3]["error"],
+        "the run failed: test (os=macos) failed"
+    );
+    assert_eq!(
+        run["jobs"][4]["error"],
+        "the run failed: test (os=macos) failed"
+    );
+    // r1 learns at its next heartbeat that the job is no longer its to run, and its result
+    // changes nothing.
+    assert!(
+        !store
+            .heartbeat_job(
+                &running.job.id,
+                &rid(store, "r1").await,
+                chrono::Duration::seconds(60)
+            )
+            .await
+            .unwrap()
+    );
+    assert!(
+        !store
+            .finish_job(
+                &running.job.id,
+                &rid(store, "r1").await,
+                JobStatus::Passed,
+                "{}"
+            )
+            .await
+            .unwrap()
+    );
+    assert_eq!(take(&f, "r1", &["prod"], JobStatus::Passed).await, None);
+
+    // Run again, failed jobs only: everything the failure stopped comes back with it.
+    let res = f
+        .anna
+        .post(
+            "/api/v1/repos/anna/app/runs/1/rerun",
+            json!({ "failed_only": true }),
+        )
+        .await;
+    assert_eq!(res.status(), 200);
+    let run: Value = res.json().await.unwrap();
+    assert_eq!(
+        statuses(&run),
+        pairs(&[
+            ("lint", "passed"),
+            ("test (os=linux)", "queued"),
+            ("test (os=macos)", "queued"),
+            ("docs", "queued"),
+            ("deploy", "waiting"),
+        ])
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn fail_fast_takes_only_true_or_false() {
+    require_git();
+    let f = fixture("private").await;
+    f.commit(
+        &[(".lorx/ci.yml", "fail_fast: sometimes\nlint: echo\n")],
+        "start",
+    );
+    f.push();
+    let run = f.run(1).await;
+    assert_eq!(run["status"], "error");
+    let problems = run["problems"].to_string();
+    assert!(
+        problems.contains("“fail_fast” is a workflow setting, not a job"),
+        "{problems}"
+    );
+}
+
 fn new_run(repo_id: &str, jobs: Vec<lorx_db::NewRunJob>) -> lorx_db::NewRun {
     lorx_db::NewRun {
         repo_id: repo_id.to_owned(),
@@ -554,6 +675,7 @@ fn new_run(repo_id: &str, jobs: Vec<lorx_db::NewRunJob>) -> lorx_db::NewRun {
         commit_sha: "0".repeat(40),
         branch: Some("main".into()),
         problems: "[]".into(),
+        keep_going: false,
         jobs,
     }
 }
@@ -612,11 +734,11 @@ async fn what_happens_at_once_is_neither_lost_nor_stuck() {
         let (s1, s2) = (store.clone(), store.clone());
         let (a, b) = tokio::join!(
             async move {
-                s1.finish_job(&x.job.id, &rid("r1"), JobStatus::Passed, "{}")
+                s1.finish_job(&x.job.id, &rid(&s1, "r1").await, JobStatus::Passed, "{}")
                     .await
             },
             async move {
-                s2.finish_job(&y.job.id, &rid("r2"), JobStatus::Passed, "{}")
+                s2.finish_job(&y.job.id, &rid(&s2, "r2").await, JobStatus::Passed, "{}")
                     .await
             },
         );
@@ -633,7 +755,7 @@ async fn what_happens_at_once_is_neither_lost_nor_stuck() {
             .unwrap();
         assert!(
             store
-                .finish_job(&c.job.id, &rid("r1"), JobStatus::Passed, "{}")
+                .finish_job(&c.job.id, &rid(&store, "r1").await, JobStatus::Passed, "{}")
                 .await
                 .unwrap()
         );

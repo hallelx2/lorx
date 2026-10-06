@@ -98,6 +98,9 @@ pub struct Run {
     pub created_at: DateTime<Utc>,
     pub started_at: Option<DateTime<Utc>>,
     pub finished_at: Option<DateTime<Utc>>,
+    /// Its workflow's `fail_fast: false`: a failure stops only what needs it. Otherwise (the
+    /// default) the first job to fail ends the run (HAL-2145).
+    pub keep_going: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -133,6 +136,8 @@ pub struct NewRun {
     pub branch: Option<String>,
     /// JSON array; non-empty (with no jobs) records a run that could not be planned.
     pub problems: String,
+    /// Its workflow's `fail_fast: false`.
+    pub keep_going: bool,
     pub jobs: Vec<NewRunJob>,
 }
 
@@ -182,6 +187,7 @@ fn run(m: runs::Model) -> Run {
         created_at: m.created_at,
         started_at: m.started_at,
         finished_at: m.finished_at,
+        keep_going: m.keep_going,
     }
 }
 
@@ -425,11 +431,21 @@ impl Store {
 
 /// Moves a run's waiting jobs on: queued once all they need succeeded, not run once any of it
 /// did not; then brings the run's own status up to date. Returns the run's status.
+///
+/// A run fails fast unless its workflow says `fail_fast: false` (HAL-2145): once a job has
+/// failed, nothing else of the run is worth a machine's time. Jobs not started don't run, and
+/// running ones are cancelled, which their runners learn at their next heartbeat. Each says which
+/// job's failure stopped it.
 async fn settle(
     db: &impl ConnectionTrait,
     run_id: &str,
     now: DateTime<Utc>,
 ) -> Result<String, Error> {
+    let keep_going = runs::Entity::find_by_id(run_id.to_owned())
+        .one(db)
+        .await?
+        .ok_or(Error::RunNotFound)?
+        .keep_going;
     loop {
         let jobs: Vec<RunJob> = run_jobs::Entity::find()
             .filter(run_jobs::Column::RunId.eq(run_id))
@@ -440,6 +456,50 @@ async fn settle(
             .collect();
         let status_of = |k: &str| jobs.iter().find(|j| j.key == k).map(|j| j.status);
         let mut moved = false;
+        // The first job to fail, by when it finished.
+        let failed = jobs
+            .iter()
+            .filter(|j| j.status == JobStatus::Failed)
+            .min_by_key(|j| (j.finished_at, j.key.clone()));
+        if !keep_going && let Some(failed) = failed {
+            let why = format!("the run failed: {} failed", failed.key);
+            let not_run = serde_json::json!({ "error": why }).to_string();
+            let stopped = serde_json::json!({ "error": format!("stopped: {why}") }).to_string();
+            for j in jobs.iter().filter(|j| !j.status.finished()) {
+                moved |= if j.status == JobStatus::Running {
+                    set_job_status(
+                        db,
+                        &j.id,
+                        &[JobStatus::Running],
+                        JobStatus::Cancelled,
+                        |q| {
+                            q.col_expr(run_jobs::Column::FinishedAt, Expr::value(now))
+                                .col_expr(
+                                    run_jobs::Column::LeaseUntil,
+                                    Expr::value(Option::<DateTime<Utc>>::None),
+                                )
+                                .col_expr(run_jobs::Column::Result, Expr::value(stopped.as_str()))
+                        },
+                    )
+                    .await?
+                } else {
+                    set_job_status(
+                        db,
+                        &j.id,
+                        &[JobStatus::Waiting, JobStatus::Queued],
+                        JobStatus::NotRun,
+                        |q| {
+                            q.col_expr(run_jobs::Column::FinishedAt, Expr::value(now))
+                                .col_expr(run_jobs::Column::Result, Expr::value(not_run.as_str()))
+                        },
+                    )
+                    .await?
+                };
+            }
+            if moved {
+                continue;
+            }
+        }
         for j in jobs.iter().filter(|j| j.status == JobStatus::Waiting) {
             let needs: Vec<Option<JobStatus>> = j.needs.iter().map(|n| status_of(n)).collect();
             if needs
@@ -548,6 +608,7 @@ impl Store {
                 created_at: Set(now),
                 started_at: Set(None),
                 finished_at: Set(new.jobs.is_empty().then_some(now)),
+                keep_going: Set(new.keep_going),
             }
             .insert(&txn)
             .await;

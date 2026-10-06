@@ -256,6 +256,7 @@ pub async fn start(
             commit_sha: commit.to_owned(),
             branch: branch.map(str::to_owned),
             problems: "[]".to_owned(),
+            keep_going: w.parsed.workflow.keep_going,
             jobs: Vec::new(),
         };
         if !problems.is_empty() {

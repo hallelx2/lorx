@@ -38,6 +38,7 @@ git push ──> lorx-server ──> Event ──┬──> lorx-actions ──>
 ## Actions engine
 
 - Workflows live in `.lorx/ci.yml`: one file whose top-level keys are jobs, as the designs' workflows editor and templates use. `.github/workflows/*.yml` also runs, through the GitHub Actions compatibility layer (HAL-1508). Accept a large subset of GitHub Actions syntax (`on`, `jobs`, `needs`, `steps`, `run`, matrix, `env`, `secrets`) so existing workflows port with minimal edits.
+- A run fails fast (HAL-2145): the first job to fail ends it. Jobs not started don't run, running ones are cancelled at their runner's next heartbeat, and each names the job whose failure stopped it. `fail_fast: false`, the one top-level key that is not a job, keeps a workflow going instead: a failure then stops only what needs it. Each workflow is its own run, so a failure never stops another workflow, and `bit run` follows the same rule.
 - `bit run <workflow>` executes the same planner and runner locally, so "works on my machine" and "works in CI" are the same code path.
 - Isolation: containers first, Firecracker microVMs for untrusted forks.
 

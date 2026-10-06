@@ -19,6 +19,8 @@ pub struct Model {
     pub created_at: DateTimeUtc,
     pub started_at: Option<DateTimeUtc>,
     pub finished_at: Option<DateTimeUtc>,
+    /// `fail_fast: false` (HAL-2145).
+    pub keep_going: bool,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
