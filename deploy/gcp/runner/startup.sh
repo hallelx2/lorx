@@ -14,6 +14,10 @@ set -eu
 
 RUNNER_HOME=/home/runner
 as_runner() { su - runner -c "$1"; }
+meta() {
+  curl -fsS -H 'Metadata-Flavor: Google' \
+    "http://metadata.google.internal/computeMetadata/v1/instance/attributes/$1" 2>/dev/null || true
+}
 
 if ! id runner >/dev/null 2>&1; then
   apt-get update -qq
@@ -24,6 +28,18 @@ fi
 if ! command -v cc >/dev/null 2>&1 || ! command -v node >/dev/null 2>&1; then
   apt-get update -qq
   apt-get install -y -qq build-essential pkg-config unzip nodejs npm >/dev/null
+fi
+
+# git at the version production runs, built from source (HAL-2156): Lorx's own tests need what the
+# server needs (`git init --ref-format`, 2.45+, and a recent `git replay`), and Debian's git lags.
+# deploy.sh and create.sh put the build script and the version in the metadata; /usr/local/bin is
+# first on the runner's PATH. Built once per version.
+git_version=$(meta lorx-git-version)
+if [ -n "$git_version" ] && [ "$(/usr/local/bin/git --version 2>/dev/null)" != "git version $git_version" ]; then
+  meta lorx-build-git > /root/build-git.sh
+  if [ -s /root/build-git.sh ]; then
+    bash /root/build-git.sh "$git_version" || echo "Building git $git_version failed; jobs get Debian's." >&2
+  fi
 fi
 
 if [ ! -x "$RUNNER_HOME/.local/bin/bit" ]; then
@@ -57,10 +73,6 @@ fi
 # one: the server writes one only for a machine it has no runner for (it was never registered, or
 # its runner was deleted), so it is redeemed even over an existing registration, which bit replaces.
 # A token already spent (a reboot before the server removed it) is refused and changes nothing.
-meta() {
-  curl -fsS -H 'Metadata-Flavor: Google' \
-    "http://metadata.google.internal/computeMetadata/v1/instance/attributes/$1" 2>/dev/null || true
-}
 host=$(meta lorx-host)
 labels=$(meta lorx-runner-labels)
 token=$(meta lorx-registration-token)
