@@ -807,8 +807,10 @@ async fn a_queued_job_starts_a_machine_at_once() {
     let server = server_with(config).await;
     let anna = server.sign_up("anna").await;
     machine_runner(&server, &anna, "lorx-runner-a", None).await;
-    // Past the scheduler's first look, so only the queued job can wake it.
-    tokio::time::sleep(Duration::from_secs(1)).await;
+    // The scheduler's first look came before anna existed and failed, so it looks again 5 s
+    // later. Past that, with nothing waiting, its next look is the 30 s backstop, and only the
+    // queued job can explain a start within seconds.
+    tokio::time::sleep(Duration::from_secs(6)).await;
     push_workflow(&server, &anna, "anna", "check: echo hi\n").await;
     let pushed = std::time::Instant::now();
     while cloud.starts().is_empty() {
@@ -820,6 +822,8 @@ async fn a_queued_job_starts_a_machine_at_once() {
     }
     let took = pushed.elapsed();
     eprintln!("pushed to machine started: {took:?}");
-    assert!(took < Duration::from_secs(1), "took {took:?}");
+    // Under 1 s measured; 2.5 s leaves room on a loaded machine and still rules out any
+    // periodic look.
+    assert!(took < Duration::from_millis(2500), "took {took:?}");
     assert_eq!(cloud.starts(), ["lorx-runner-a"]);
 }

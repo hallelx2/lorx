@@ -173,8 +173,12 @@ pub fn spawn(state: AppState) {
             let mut events = state.live.subscribe();
             // When to look next: each a moment some job will have waited long enough.
             let mut wakes: std::collections::BTreeSet<tokio::time::Instant> = Default::default();
-            // The first look at once: jobs may be waiting from before a restart.
+            // The first look at once: jobs may be waiting from before a restart. One queued just
+            // before it, not yet waited long enough, is looked at again once it has.
             let mut next = tokio::time::Instant::now();
+            wakes.insert(
+                next + Duration::from_secs(pool.start_after_secs) + Duration::from_millis(50),
+            );
             loop {
                 tokio::select! {
                     () = state.shutdown.cancelled() => return,
@@ -191,26 +195,33 @@ pub fn spawn(state: AppState) {
                             // Fell behind: what it missed may have been a job. Look now.
                             Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
                             Err(tokio::sync::broadcast::error::RecvError::Closed) => {
-                                tokio::time::sleep_until(next).await;
+                                tokio::select! {
+                                    () = state.shutdown.cancelled() => return,
+                                    () = tokio::time::sleep_until(next) => {}
+                                }
                             }
                         }
                     }
                 }
                 let now = tokio::time::Instant::now();
                 wakes.retain(|at| *at > now);
-                let failed = tick(&state, &pool, &mut gce, &mut memory).await.err();
-                if let Some(e) = &failed {
+                let looked = tick(&state, &pool, &mut gce, &mut memory).await;
+                if let Err(e) = &looked {
                     tracing::warn!(pool = %pool.name, error = %format!("{e:#}"), "runner pool check failed");
                 }
                 if let Err(e) = memory.save(&state, &pool.name) {
                     tracing::warn!(pool = %pool.name, error = %format!("{e:#}"), "saving the runner pool's memory failed");
                 }
-                next = next_look(&pool, &memory, &wakes);
-                if failed.is_some() {
-                    // A look that failed (the owner gone, the database down) is not retried at
-                    // once, even with a boot overdue.
-                    next = next.max(tokio::time::Instant::now() + STOP_RETRY);
-                }
+                next = match looked {
+                    // Work still waits for a machine: looked at again soon.
+                    Ok(true) => next_look(&pool, &memory, &wakes)
+                        .min(tokio::time::Instant::now() + STOP_RETRY),
+                    Ok(false) => next_look(&pool, &memory, &wakes),
+                    // A look that failed (the owner gone, the database down) is tried again in
+                    // a few seconds: not at once, even with a boot overdue, and not as late as
+                    // the backstop, since the wake it answered is spent.
+                    Err(_) => tokio::time::Instant::now() + STOP_RETRY,
+                };
             }
         });
     }
@@ -250,6 +261,12 @@ fn next_look(
     }
     // A machine waiting to be stopped, or holding a registration token its runner may now have
     // spent (to be taken back out of its metadata): looked at again soon, as before HAL-2079.
+    // A machine coming out of its backoff may be the one a waiting job needs.
+    for (_, until) in memory.backoff.values() {
+        if let Ok(due) = (*until - utc_now).to_std() {
+            next = next.min(now + due + Duration::from_millis(50));
+        }
+    }
     if !memory.pending_stop.is_empty() || !memory.seeded.is_empty() {
         next = next.min(now + STOP_RETRY);
     }
@@ -275,13 +292,16 @@ fn online(runner: &Runner) -> bool {
     runner.last_seen_at.is_some_and(|t| Utc::now() - t < ONLINE)
 }
 
-/// One look: which stopped machines the waiting jobs need, and start them.
+/// One look: which stopped machines the waiting jobs need, and start them. Whether a job that
+/// one of the pool's machines could serve is still waiting with none started for it (a machine
+/// still on its way down, a runner about to go offline, a lookup that failed): then the next
+/// look comes soon, as it always did before HAL-2079.
 async fn tick(
     state: &AppState,
     pool: &RunnerPoolConfig,
     gce: &mut Gce,
     memory: &mut Memory,
-) -> Result<()> {
+) -> Result<bool> {
     let Some(owner) = state.store.user_by_username(&pool.owner).await? else {
         bail!("the pool's owner {:?} has no account here", pool.owner);
     };
@@ -432,7 +452,17 @@ async fn tick(
             }
         }
     }
-    Ok(())
+    Ok(waiting.iter().any(|job| {
+        !memory.has_served(job)
+            && pool
+                .gce
+                .instances
+                .iter()
+                .any(|m| match machines.get(m.as_str()) {
+                    Some(r) => can_take(r, job),
+                    None => offers(pool, job),
+                })
+    }))
 }
 
 /// The instance metadata a machine's boot script reads to register itself (deploy/gcp/runner/
