@@ -5,7 +5,8 @@ import { runPath } from "@/lib/paths";
 import { gate } from "@/module/code/loaders.server";
 import { getRepo } from "@/module/code/data.server";
 import { getRun } from "@/module/actions/data.server";
-import { RunView } from "@/module/actions/views/RunView";
+import { pickJob, RunView, showsFindings } from "@/module/actions/views/RunView";
+import { loadReview } from "@/module/review/data.server";
 
 type Params = { owner: string; repo: string; n: string };
 
@@ -14,11 +15,16 @@ export async function generateMetadata({ params }: { params: Promise<Params> }):
   return { title: `Run #${decodeURIComponent(n)} · ${decodeURIComponent(owner)}/${decodeURIComponent(repo)} · Lorx` };
 }
 
-export default async function Page({ params, searchParams }: { params: Promise<Params>; searchParams: Promise<{ job?: string }> }) {
+export default async function Page({ params, searchParams }: { params: Promise<Params>; searchParams: Promise<{ job?: string; log?: string }> }) {
   const { n } = await params;
-  const { job } = await searchParams;
+  const { job, log } = await searchParams;
   if (!/^\d+$/.test(n)) notFound();
   const { owner, repo } = await gate(params, (o, r) => runPath(o, r, n));
   const [r, run] = await Promise.all([getRepo(owner, repo), getRun(owner, repo, Number(n))]);
-  return <RunView repo={r} run={run} job={job ?? null} now={Date.now()} />;
+  // A finished review job shows its findings: the server's review of the run's two commits, the
+  // same report the job printed (HAL-2270).
+  const raw = log === "1";
+  const selected = pickJob(run.jobs, job ?? null);
+  const review = showsFindings(selected, raw) && run.base ? await loadReview(owner, repo, run.commit, run.base) : null;
+  return <RunView repo={r} run={run} job={job ?? null} now={Date.now()} log={raw} review={review} />;
 }

@@ -23,4 +23,6 @@ export const crPath = (owner: string, repo: string, n: number | string) => `${re
 export const actionsPath = (owner: string, repo: string) => `${repoPath(owner, repo)}/actions`;
 export const runPath = (owner: string, repo: string, n: number | string, job?: string) =>
   `${actionsPath(owner, repo)}/runs/${seg(String(n))}${job ? `?job=${seg(job)}` : ""}`;
+/** The review rules a repository's reviews run (HAL-2270). */
+export const reviewRulesPath = (owner: string, repo: string) => `${repoPath(owner, repo)}/review/rules`;
 export const workflowsPath = (owner: string, repo: string) => `${actionsPath(owner, repo)}/workflows`;
