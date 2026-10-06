@@ -45,17 +45,25 @@ pub enum Event {
         #[serde(default)]
         ref_update_id: Option<String>,
     },
+    /// `head` and `base` are branch names; `head_sha` the head's commit when the event was
+    /// written (absent in events from before HAL-1737).
     ChangeRequestOpened {
         repo: RepoSlug,
         number: u64,
         head: String,
         base: String,
+        #[serde(default)]
+        head_sha: Option<String>,
     },
+    /// See [`Event::ChangeRequestOpened`]. CI acts on one only while its `head_sha` is still the
+    /// request's head: an event a later push has overtaken is left to that push's own.
     ChangeRequestUpdated {
         repo: RepoSlug,
         number: u64,
         head: String,
         base: String,
+        #[serde(default)]
+        head_sha: Option<String>,
     },
     /// A comment on a change request written, edited, deleted, or its thread resolved or
     /// reopened (`action`). Not a change to the request itself: nothing that runs on pushes

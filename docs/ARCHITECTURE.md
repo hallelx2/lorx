@@ -68,6 +68,17 @@ git push ──> lorx-server ──> Event ──┬──> lorx-actions ──>
   - the run's new status shows 410 ms after the job is reported;
   - before, these took up to 1.5 s and 3 s.
 
+**Change requests run their workflows (HAL-1737).** When a change request is opened, or `change_request_updated` arrives (a new head, a new base, reopened), its workflows are planned at its head with a `change_request` trigger.
+- **Which jobs:** what a push to the head branch would run. `branches: [main]` keeps a deploy out of a request into main.
+- **Paths:** judged against the request's **whole** change, from where it left its base. A job its branch's last push skipped still runs for the request.
+- **What isn't run again:**
+  - a run this request already started at that head, which makes retitles and redelivered events free;
+  - a push run at the head that already has every job the request needs;
+  - a push run that found the workflow broken.
+- **Linking:** runs count for a request by its head commit (HAL-2340 shows them as checks), so a push run covering the request needs no link of its own.
+- **Review:** a request's run compares, in review, against the request's own merge base.
+- **In conditions:** `event == 'change_request'` tells such a run apart from a push.
+
 **A runner pool starts a machine when a job needs one (HAL-2079).** A `job_queued` in the pool owner's repositories wakes the pool's scheduler for the moment that job will have waited `start_after_secs`. After each look it also wakes when the next boot is due to be judged, and every 5 s while a machine waits to be stopped or holds a registration token. Otherwise it looks every 30 s, where before it looked every 5 s. Measured on 2026-10-06 with `start_after_secs: 0`: pushed to machine started in 85 ms, where the 5 s poll added 0 to 5 s.
 
 ## Review engine

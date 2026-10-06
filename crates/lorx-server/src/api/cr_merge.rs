@@ -321,6 +321,7 @@ pub(crate) async fn perform(
         number: cr.number as u64,
         head: cr.head_ref.clone(),
         base: cr.base_ref.clone(),
+        head_sha: Some(cr.head_sha.clone()),
     };
     // The base holds it now: the request is merged, even if it was closed meanwhile. Only a
     // request already recorded as merged (the push's own sync can get there first when the

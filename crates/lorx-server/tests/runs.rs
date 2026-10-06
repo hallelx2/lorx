@@ -956,3 +956,228 @@ async fn a_branch_is_reviewed_against_where_it_left_main_and_main_against_its_la
     f.push();
     assert_eq!(f.run(4).await["base"], root.as_str());
 }
+
+/// Every run of the repository, oldest first, as (number, trigger, commit).
+async fn all_runs(f: &Fixture) -> Vec<(i64, String, String)> {
+    let mut out: Vec<(i64, String, String)> = f.runs().await["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| {
+            (
+                r["number"].as_i64().unwrap(),
+                r["trigger"].as_str().unwrap().to_owned(),
+                r["commit"].as_str().unwrap().to_owned(),
+            )
+        })
+        .collect();
+    out.sort();
+    out
+}
+
+/// Waits until the repository has `n` runs, then a moment more, so a run that should not start
+/// would have.
+async fn settle_at(f: &Fixture, n: usize) -> Vec<(i64, String, String)> {
+    for _ in 0..100 {
+        if all_runs(f).await.len() >= n {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    all_runs(f).await
+}
+
+async fn open_cr(f: &Fixture, head: &str) {
+    let res = f
+        .anna
+        .post(
+            "/api/v1/repos/anna/app/crs",
+            json!({ "head": head, "title": "The change", "body": "why" }),
+        )
+        .await;
+    assert_eq!(res.status(), 201, "{}", res.text().await.unwrap());
+}
+
+/// HAL-1737: a change request whose head already ran in full on its push starts nothing more,
+/// and each push to its branch starts one run, not two.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_change_request_runs_once_with_its_pushes_not_twice() {
+    require_git();
+    let f = fixture("private").await;
+    f.commit(&[(".lorx/ci.yml", "check: echo hi\n")], "start");
+    f.push();
+    f.work.run(&["switch", "-q", "-c", "feature"]);
+    let one = f.commit(&[("a.txt", "1\n")], "one");
+    f.work.run(&["push", "-q", "origin", "HEAD:feature"]);
+    assert_eq!(settle_at(&f, 2).await.len(), 2);
+    // Opened on a head its push already ran in full: nothing new.
+    open_cr(&f, "feature").await;
+    let runs = settle_at(&f, 2).await;
+    assert_eq!(runs.len(), 2, "{runs:?}");
+    assert_eq!(runs[1], (2, "push".into(), one));
+    // A push to the request's branch: one run.
+    let two = f.commit(&[("a.txt", "2\n")], "two");
+    f.work.run(&["push", "-q", "origin", "HEAD:feature"]);
+    let runs = settle_at(&f, 3).await;
+    assert_eq!(runs.len(), 3, "{runs:?}");
+    assert_eq!(runs[2], (3, "push".into(), two));
+}
+
+/// A job its branch's last push left out (nothing under its paths changed in that push) still
+/// runs for the request, judged against the request's whole change, in a run of its own that
+/// compares, in review, with where the request left main.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_change_request_runs_what_its_whole_change_needs() {
+    require_git();
+    let f = fixture("private").await;
+    let root = f.commit(
+        &[(
+            ".lorx/ci.yml",
+            "check: echo hi\ndocs:\n  paths: [docs/**]\n  run: echo docs\n",
+        )],
+        "start",
+    );
+    f.push();
+    f.work.run(&["switch", "-q", "-c", "feature"]);
+    f.commit(&[("docs/guide.md", "1\n")], "docs");
+    f.work.run(&["push", "-q", "origin", "HEAD:feature"]);
+    let head = f.commit(&[("src.txt", "1\n")], "code");
+    f.work.run(&["push", "-q", "origin", "HEAD:feature"]);
+    let runs = settle_at(&f, 3).await;
+    assert_eq!(runs.len(), 3, "{runs:?}");
+    // The last push changed only src.txt: its run has `check`, not `docs`.
+    let pushed = f.run(3).await;
+    let keys: Vec<&str> = pushed["jobs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|j| j["key"].as_str().unwrap())
+        .collect();
+    assert_eq!(keys, ["check"]);
+
+    open_cr(&f, "feature").await;
+    let runs = settle_at(&f, 4).await;
+    assert_eq!(runs.len(), 4, "{runs:?}");
+    let run = f.run(4).await;
+    assert_eq!(run["trigger"], "change_request");
+    assert_eq!(run["commit"], head.as_str());
+    assert_eq!(run["branch"], "feature");
+    assert_eq!(run["base"], root.as_str(), "where the request left main");
+    let mut keys: Vec<&str> = run["jobs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|j| j["key"].as_str().unwrap())
+        .collect();
+    keys.sort();
+    assert_eq!(keys, ["check", "docs"]);
+
+    // Retitling the request, which updates it, starts nothing more.
+    let res = f
+        .anna
+        .send(
+            reqwest::Method::PATCH,
+            "/api/v1/repos/anna/app/crs/1",
+            Some(json!({ "title": "A better title" })),
+        )
+        .await;
+    assert!(res.status().is_success(), "{}", res.status());
+    assert_eq!(settle_at(&f, 4).await.len(), 4);
+}
+
+/// A request moved to another base plans again, against its new merge base: the run it already
+/// has at that head was judged against the old one.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_change_request_moved_to_another_base_runs_against_it() {
+    require_git();
+    let f = fixture("private").await;
+    f.commit(&[(".lorx/ci.yml", "check: echo hi\n")], "start");
+    f.push();
+    // `release` branches off main one commit later.
+    let release = f.commit(&[("r.txt", "1\n")], "release point");
+    f.work.run(&["push", "-q", "origin", "HEAD:release"]);
+    f.work.run(&["switch", "-q", "-c", "feature"]);
+    f.commit(&[("docs/a.md", "1\n")], "feature");
+    f.work.run(&["push", "-q", "origin", "HEAD:feature"]);
+    let before = settle_at(&f, 3).await.len();
+    open_cr(&f, "feature").await;
+    let after_open = settle_at(&f, before).await.len();
+    let res = f
+        .anna
+        .send(
+            reqwest::Method::PATCH,
+            "/api/v1/repos/anna/app/crs/1",
+            Some(json!({ "base": "release" })),
+        )
+        .await;
+    assert!(res.status().is_success(), "{}", res.text().await.unwrap());
+    let runs = settle_at(&f, after_open + 1).await;
+    assert_eq!(runs.len(), after_open + 1, "{runs:?}");
+    let run = f.run(runs.last().unwrap().0).await;
+    assert_eq!(run["trigger"], "change_request");
+    assert_eq!(
+        run["base"],
+        release.as_str(),
+        "where the request now leaves release"
+    );
+}
+
+/// An update written for a head the request has since moved past starts nothing. This checks
+/// the outcome, not the guard on its own: here the push's own update has already started the
+/// request's run at the new head, so the stale one would find it covered either way. The race
+/// the guard is for (a stale update handled before the push that moved the head) needs one
+/// consumer held back mid-stream, which these tests cannot do; the guard compares the event's
+/// `head_sha` with the request's head (`actions::handle_change_request`).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_update_for_an_old_head_starts_nothing() {
+    require_git();
+    let f = fixture("private").await;
+    f.commit(
+        &[(
+            ".lorx/ci.yml",
+            "check: echo hi\ndocs:\n  paths: [docs/**]\n  run: echo docs\n",
+        )],
+        "start",
+    );
+    f.push();
+    f.work.run(&["switch", "-q", "-c", "feature"]);
+    let old = f.commit(&[("docs/a.md", "1\n")], "one");
+    f.work.run(&["push", "-q", "origin", "HEAD:feature"]);
+    open_cr(&f, "feature").await;
+    let settled = settle_at(&f, 2).await.len();
+    // The head moves on; then an update arrives that still names the old head.
+    f.commit(&[("src.txt", "1\n")], "two");
+    f.work.run(&["push", "-q", "origin", "HEAD:feature"]);
+    let after_push = settle_at(&f, settled + 1).await.len();
+    let repo = f
+        .server
+        .state
+        .store
+        .repo_by_slug("anna", "app")
+        .await
+        .unwrap()
+        .unwrap();
+    let stale = lorx_core::Event::ChangeRequestUpdated {
+        repo: lorx_core::RepoSlug {
+            owner: "anna".into(),
+            name: "app".into(),
+        },
+        number: 1,
+        head: "feature".into(),
+        base: "main".into(),
+        head_sha: Some(old),
+    };
+    f.server
+        .state
+        .store
+        .append_events(vec![lorx_db::NewEvent {
+            kind: stale.kind().to_owned(),
+            repo_id: Some(repo.id),
+            payload: serde_json::to_string(&stale).unwrap(),
+        }])
+        .await
+        .unwrap();
+    let runs = settle_at(&f, after_push).await;
+    assert_eq!(runs.len(), after_push, "{runs:?}");
+}

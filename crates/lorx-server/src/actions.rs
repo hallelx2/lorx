@@ -11,7 +11,7 @@ use lorx_actions::{
     workflows::{self, Set},
 };
 use lorx_core::{Event, Repo};
-use lorx_db::{NewRun, NewRunJob, Run};
+use lorx_db::{CrState, NewRun, NewRunJob, Run, RunFilter};
 use serde_json::json;
 
 use crate::{git, state::AppState};
@@ -55,7 +55,7 @@ pub fn spawn(state: AppState) {
                         _ => 1,
                     };
                     if tries < ATTEMPTS {
-                        tracing::warn!(error = %e, event = %delivered.id, attempt = tries, "starting CI for a push failed; retrying");
+                        tracing::warn!(error = %e, event = %delivered.id, attempt = tries, "starting CI for an event failed; retrying");
                         failing = Some((delivered.seq, tries));
                         tokio::select! {
                             () = state.shutdown.cancelled() => return,
@@ -63,7 +63,7 @@ pub fn spawn(state: AppState) {
                         }
                         break;
                     }
-                    tracing::error!(error = %e, event = %delivered.id, "giving up starting CI for a push");
+                    tracing::error!(error = %e, event = %delivered.id, "giving up starting CI for an event");
                 }
                 failing = None;
                 if let Err(e) = sub.ack(delivered.seq).await {
@@ -80,6 +80,143 @@ fn is_zero(sha: &str) -> bool {
 }
 
 async fn handle(state: &AppState, delivered: &crate::events::Delivered) -> anyhow::Result<()> {
+    match &delivered.event {
+        Event::Push { .. } => handle_push(state, delivered).await,
+        Event::ChangeRequestOpened {
+            number, head_sha, ..
+        }
+        | Event::ChangeRequestUpdated {
+            number, head_sha, ..
+        } => handle_change_request(state, delivered, *number, head_sha.as_deref()).await,
+        _ => Ok(()),
+    }
+}
+
+/// A change request opened, or moved on (a new head, a new base, back from closed): its
+/// workflows run at its head, judged against its whole change (HAL-1737). What already runs at
+/// that commit is not run again:
+/// - a run this request started at this head against this merge base (the event delivered
+///   twice, or a retitle; a new base plans again);
+/// - a push run of the head branch at this commit, compared in review against the same merge
+///   base, that has every job the request needs (a request into `release` gets its own run, so
+///   its review compares against `release`);
+/// - a push run there that found the workflow broken (a run for the request would only say so
+///   again).
+///
+/// An event written for an older head is skipped: the push that moved the head is still ahead in
+/// the outbox, and that push's own event follows it. A run for the request compares, in review,
+/// against where the request left its base.
+async fn handle_change_request(
+    state: &AppState,
+    delivered: &crate::events::Delivered,
+    number: u64,
+    event_head: Option<&str>,
+) -> anyhow::Result<()> {
+    let Some(repo_id) = &delivered.repo_id else {
+        return Ok(());
+    };
+    let Some(repo) = state.store.repo_by_id(repo_id).await? else {
+        return Ok(());
+    };
+    if repo.deleted_at.is_some() {
+        return Ok(());
+    }
+    let Some(cr) = state.store.change_request(&repo.id, number as i64).await? else {
+        return Ok(());
+    };
+    if !matches!(cr.state, CrState::Open | CrState::Draft) || cr.head_deleted {
+        return Ok(());
+    }
+    if event_head.is_some_and(|h| h != cr.head_sha) {
+        return Ok(());
+    }
+    let head = cr.head_sha.clone();
+    let dir = state.data.repo(&repo.id);
+    let set = workflows_at(&dir, &head).await?;
+    if set.is_empty() {
+        return Ok(());
+    }
+    // Everything the request changes, against where it left its base: `None` (everything) when
+    // that cannot be read.
+    let changed = git::changed_paths(&dir, &cr.merge_base_sha, &head)
+        .await
+        .ok();
+    let trigger = Trigger::ChangeRequest {
+        branch: cr.head_ref.clone(),
+        changed,
+    };
+    let at_head = state
+        .store
+        .runs_of_repo(
+            &repo.id,
+            &RunFilter {
+                commit: Some(head.clone()),
+                ..Default::default()
+            },
+            200,
+        )
+        .await?;
+    let mut covered = Vec::new();
+    for w in &set.workflows {
+        let wanted: std::collections::BTreeSet<String> =
+            lorx_actions::plan(&w.parsed.workflow, &trigger)
+                .instances()
+                .map(|i| i.id.clone())
+                .collect();
+        for r in &at_head {
+            let name = workflows::workflow_name(&r.workflow).unwrap_or_else(|| r.workflow.clone());
+            if name != w.name {
+                continue;
+            }
+            let detail: serde_json::Value =
+                serde_json::from_str(&r.trigger_detail).unwrap_or_default();
+            let this_request = r.trigger == "change_request"
+                && detail["change_request"].as_u64() == Some(number)
+                && detail["base"].as_str() == Some(cr.merge_base_sha.as_str());
+            // The same review base too: a push run compares against where the branch left the
+            // default branch, which is not the request's when it targets another branch.
+            let push_covers = r.trigger == "push"
+                && r.branch.as_deref() == Some(cr.head_ref.as_str())
+                && detail["base"].as_str() == Some(cr.merge_base_sha.as_str())
+                && (r.problems != "[]" || {
+                    let jobs: std::collections::BTreeSet<String> = state
+                        .store
+                        .run_jobs(&r.id)
+                        .await?
+                        .into_iter()
+                        .map(|j| j.key)
+                        .collect();
+                    wanted.is_subset(&jobs)
+                });
+            if this_request || push_covers {
+                covered.push(w.name.clone());
+                break;
+            }
+        }
+    }
+    let detail = json!({
+        "event": delivered.id,
+        "change_request": number,
+        "head_ref": cr.head_ref,
+        "base_ref": cr.base_ref,
+        "base": cr.merge_base_sha,
+    });
+    start(
+        state,
+        &repo,
+        &head,
+        Some(&cr.head_ref),
+        "change_request",
+        detail,
+        None,
+        |_| Some(trigger.clone()),
+        &covered,
+    )
+    .await?;
+    Ok(())
+}
+
+async fn handle_push(state: &AppState, delivered: &crate::events::Delivered) -> anyhow::Result<()> {
     let Event::Push {
         r#ref,
         before,

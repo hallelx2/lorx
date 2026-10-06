@@ -18,6 +18,14 @@ pub enum Trigger {
         branch: String,
         changed: Option<Vec<String>>,
     },
+    /// A change request opened or moved on (HAL-1737): its head branch, `branch`, and the files
+    /// its whole change touches, against where it left its base (`None`: everything). Jobs run
+    /// as on a push to the head branch: a job kept to `branches: [main]` (a deploy, say) does not
+    /// run for a request into main.
+    ChangeRequest {
+        branch: String,
+        changed: Option<Vec<String>>,
+    },
     /// A schedule firing: only the scheduled job runs (with what it needs).
     Schedule { job: String },
     /// Asked for by name (`bit run a b`), with what they need; filters do not apply.
@@ -28,6 +36,7 @@ impl Trigger {
     fn event(&self) -> &'static str {
         match self {
             Trigger::Push { .. } => "push",
+            Trigger::ChangeRequest { .. } => "change_request",
             Trigger::Schedule { .. } => "schedule",
             Trigger::Manual { .. } => "manual",
         }
@@ -35,7 +44,9 @@ impl Trigger {
 
     fn branch(&self) -> Option<&str> {
         match self {
-            Trigger::Push { branch, .. } | Trigger::Manual { branch, .. } => Some(branch),
+            Trigger::Push { branch, .. }
+            | Trigger::ChangeRequest { branch, .. }
+            | Trigger::Manual { branch, .. } => Some(branch),
             Trigger::Schedule { .. } => None,
         }
     }
@@ -145,7 +156,7 @@ pub fn plan(workflow: &Workflow, trigger: &Trigger) -> Plan {
     let wanted: BTreeSet<String> = match trigger {
         Trigger::Manual { jobs, .. } => closure(workflow, jobs),
         Trigger::Schedule { job } => closure(workflow, std::slice::from_ref(job)),
-        Trigger::Push { .. } => workflow
+        Trigger::Push { .. } | Trigger::ChangeRequest { .. } => workflow
             .jobs
             .values()
             .filter(|j| j.schedule.is_none())
@@ -155,7 +166,9 @@ pub fn plan(workflow: &Workflow, trigger: &Trigger) -> Plan {
 
     let mut runs: Vec<&Job> = Vec::new();
     for j in workflow.jobs.values().filter(|j| wanted.contains(&j.name)) {
-        if let Trigger::Push { branch, changed } = trigger {
+        if let Trigger::Push { branch, changed } | Trigger::ChangeRequest { branch, changed } =
+            trigger
+        {
             if let Some(branches) = &j.branches
                 && !matches_any(branches, std::slice::from_ref(branch))
             {
@@ -500,5 +513,42 @@ mod tests {
             },
         );
         assert_eq!(level_ids(&p), vec![vec!["a"]]);
+    }
+
+    /// HAL-1737: a change request runs what a push to its head branch would, judged against its
+    /// whole change: a job kept to `branches: [main]` stays out, `paths` look at every file the
+    /// request touches, and conditions see `event == 'change_request'`.
+    #[test]
+    fn a_change_request_runs_what_its_head_branch_would_against_its_whole_change() {
+        let w = parse(
+            "lint: echo\n\
+             docs:\n  paths: [docs/**]\n  run: echo\n\
+             deploy:\n  branches: [main]\n  run: echo\n\
+             only-requests:\n  if: event == 'change_request'\n  run: echo\n\
+             nightly:\n  on: schedule 0 3 * * *\n  run: echo\n",
+        )
+        .workflow;
+        let p = plan(
+            &w,
+            &Trigger::ChangeRequest {
+                branch: "feature".into(),
+                changed: Some(vec!["src/a.rs".into(), "docs/guide.md".into()]),
+            },
+        );
+        assert!(p.problems.is_empty(), "{:?}", p.problems);
+        let ran: Vec<&str> = p.instances().map(|i| i.id.as_str()).collect();
+        assert_eq!(ran, ["lint", "docs", "only-requests"]);
+        let skipped: Vec<&str> = p.skipped.iter().map(|s| s.job.as_str()).collect();
+        assert_eq!(skipped, ["deploy"]);
+        // The same file list on a push: the request-only job is left out.
+        let push = plan(
+            &w,
+            &Trigger::Push {
+                branch: "feature".into(),
+                changed: Some(vec!["src/a.rs".into()]),
+            },
+        );
+        let ran: Vec<&str> = push.instances().map(|i| i.id.as_str()).collect();
+        assert_eq!(ran, ["lint"]);
     }
 }
