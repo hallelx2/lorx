@@ -52,6 +52,8 @@ git push ──> lorx-server ──> Event ──┬──> lorx-actions ──>
 
 **A lease runs out on a timer (HAL-2180).** The reaper reads the earliest `lease_until` among running jobs (one read of the `run_jobs_lease` index) and sleeps until just past it. A `job_started` event wakes it to read again, since the new lease may now be the earliest. A heartbeat only moves a lease later, so the timer may fire early; then it reads again and goes back to sleep without sweeping. Every `actions.reap_backstop_secs` (60 s) it sweeps anyway. Leases last `actions.lease_secs` (60 s), and runners are told to heartbeat four times in that span. Measured on 2026-10-06 with 2 s leases: a job whose runner went silent was back in the queue 9 to 16 ms after its lease ended, where before it waited for the next 10 s scan. With nothing running, the reaper makes no sweeps at all between backstops.
 
+**A runner pool starts a machine when a job needs one (HAL-2079).** A `job_queued` in the pool owner's repositories wakes the pool's scheduler for the moment that job will have waited `start_after_secs`. After each look it also wakes when the next boot is due to be judged, and every 5 s while a machine waits to be stopped or holds a registration token. Otherwise it looks every 30 s, where before it looked every 5 s. Measured on 2026-10-06 with `start_after_secs: 0`: pushed to machine started in 85 ms, where the 5 s poll added 0 to 5 s.
+
 ## Review engine
 
 - Triggered by `ChangeRequestOpened` / `ChangeRequestUpdated`, and locally by `bit review`.

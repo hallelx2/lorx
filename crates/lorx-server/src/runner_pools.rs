@@ -1,7 +1,9 @@
 //! Cloud runners that cost only when used (HAL-1707). A pool is a set of stopped cloud machines,
 //! each a runner (named as its machine) that powers itself off after some idle time
-//! (`bit runner run --idle-exit`). Every few seconds this looks for work no runner has taken:
-//! jobs of the pool's owner that have waited past `start_after_secs`. A job starts a machine
+//! (`bit runner run --idle-exit`). This looks for work no runner has taken: jobs of the pool's
+//! owner that have waited past `start_after_secs`. A job queued in the owner's repositories wakes
+//! it for the moment that job has waited long enough (HAL-2079), a boot wakes it when the boot is
+//! due to be judged, and it also looks every 30 s in case it missed something. A job starts a machine
 //! only if that machine's runner could lease it (not draining, serving the job's repository,
 //! with the labels it asks for) and no runner that could is already up.
 //!
@@ -41,8 +43,10 @@ use crate::{
     state::AppState,
 };
 
-/// How often waiting work is looked for.
-const EVERY: Duration = Duration::from_secs(5);
+/// How often waiting work is looked for with nothing to wake it sooner.
+const BACKSTOP: Duration = Duration::from_secs(30);
+/// How soon a look is tried again while a machine waits to be stopped or holds a token.
+const STOP_RETRY: Duration = Duration::from_secs(5);
 /// The first wait after a start that led nowhere; it doubles each time, up to `BACKOFF_MAX`.
 const BACKOFF_FIRST: chrono::Duration = chrono::Duration::minutes(5);
 const BACKOFF_MAX: chrono::Duration = chrono::Duration::hours(6);
@@ -165,20 +169,91 @@ pub fn spawn(state: AppState) {
             let mut gce = Gce::new(pool.gce.clone());
             let mut memory = Memory::load(&state, &pool.name);
             tracing::info!(pool = %pool.name, machines = pool.gce.instances.len(), "runner pool watching for waiting jobs");
+            // Subscribed before the first look, so a job queued meanwhile still wakes it.
+            let mut events = state.live.subscribe();
+            // When to look next: each a moment some job will have waited long enough.
+            let mut wakes: std::collections::BTreeSet<tokio::time::Instant> = Default::default();
+            // The first look at once: jobs may be waiting from before a restart.
+            let mut next = tokio::time::Instant::now();
             loop {
                 tokio::select! {
                     () = state.shutdown.cancelled() => return,
-                    () = tokio::time::sleep(EVERY) => {}
+                    () = tokio::time::sleep_until(next) => {}
+                    e = events.recv() => {
+                        match e {
+                            Ok(live) => {
+                                if let Some(at) = wake_for(&pool, &live) {
+                                    wakes.insert(at);
+                                    next = next.min(at);
+                                }
+                                continue;
+                            }
+                            // Fell behind: what it missed may have been a job. Look now.
+                            Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
+                            Err(tokio::sync::broadcast::error::RecvError::Closed) => {
+                                tokio::time::sleep_until(next).await;
+                            }
+                        }
+                    }
                 }
-                if let Err(e) = tick(&state, &pool, &mut gce, &mut memory).await {
+                let now = tokio::time::Instant::now();
+                wakes.retain(|at| *at > now);
+                let failed = tick(&state, &pool, &mut gce, &mut memory).await.err();
+                if let Some(e) = &failed {
                     tracing::warn!(pool = %pool.name, error = %format!("{e:#}"), "runner pool check failed");
                 }
                 if let Err(e) = memory.save(&state, &pool.name) {
                     tracing::warn!(pool = %pool.name, error = %format!("{e:#}"), "saving the runner pool's memory failed");
                 }
+                next = next_look(&pool, &memory, &wakes);
+                if failed.is_some() {
+                    // A look that failed (the owner gone, the database down) is not retried at
+                    // once, even with a boot overdue.
+                    next = next.max(tokio::time::Instant::now() + STOP_RETRY);
+                }
             }
         });
     }
+}
+
+/// When a `job_queued` for the pool's owner will have waited long enough to start a machine:
+/// `start_after_secs` from now, and a moment more so it is past the line. Nothing for other
+/// events or other accounts' jobs.
+fn wake_for(pool: &RunnerPoolConfig, live: &crate::live::Live) -> Option<tokio::time::Instant> {
+    let lorx_core::Event::JobQueued { repo, .. } = &live.event else {
+        return None;
+    };
+    (repo.owner == pool.owner).then(|| {
+        tokio::time::Instant::now()
+            + Duration::from_secs(pool.start_after_secs)
+            + Duration::from_millis(50)
+    })
+}
+
+/// When to look next after a look: the earliest of a job that will have waited long enough, a
+/// boot due to be judged, a stop to retry or a token to take back, and the backstop.
+fn next_look(
+    pool: &RunnerPoolConfig,
+    memory: &Memory,
+    wakes: &std::collections::BTreeSet<tokio::time::Instant>,
+) -> tokio::time::Instant {
+    let now = tokio::time::Instant::now();
+    let mut next = now + BACKSTOP;
+    if let Some(at) = wakes.first() {
+        next = next.min(*at);
+    }
+    let boot = chrono::Duration::seconds(pool.boot_secs as i64);
+    let utc_now = Utc::now();
+    for started in memory.started.values() {
+        let due = (*started + boot - utc_now).to_std().unwrap_or_default();
+        next = next.min(now + due + Duration::from_millis(50));
+    }
+    // A machine waiting to be stopped, or holding a registration token its runner may now have
+    // spent (to be taken back out of its metadata): looked at again soon, as before HAL-2079.
+    if !memory.pending_stop.is_empty() || !memory.seeded.is_empty() {
+        next = next.min(now + STOP_RETRY);
+    }
+    next
 }
 
 /// Whether `runner` would lease `job`.

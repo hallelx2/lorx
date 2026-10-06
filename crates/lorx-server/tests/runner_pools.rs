@@ -793,3 +793,33 @@ async fn a_start_compute_engine_refuses_is_backed_off_and_mints_no_more_tokens()
         token
     );
 }
+
+/// HAL-2079: a job queued with no runner up starts a machine as soon as it has waited
+/// `start_after_secs`, not at the scheduler's next periodic look (every 5 s before, a 30 s
+/// backstop now).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_queued_job_starts_a_machine_at_once() {
+    require_git();
+    let (cloud, base) = Cloud::serve(&["lorx-runner-a"]).await;
+    let mut config = pool(&base, "anna", &["lorx-runner-a"]);
+    config.start_after_secs = 0;
+    config.boot_secs = 600;
+    let server = server_with(config).await;
+    let anna = server.sign_up("anna").await;
+    machine_runner(&server, &anna, "lorx-runner-a", None).await;
+    // Past the scheduler's first look, so only the queued job can wake it.
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    push_workflow(&server, &anna, "anna", "check: echo hi\n").await;
+    let pushed = std::time::Instant::now();
+    while cloud.starts().is_empty() {
+        assert!(
+            pushed.elapsed() < Duration::from_secs(10),
+            "no machine started"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let took = pushed.elapsed();
+    eprintln!("pushed to machine started: {took:?}");
+    assert!(took < Duration::from_secs(1), "took {took:?}");
+    assert_eq!(cloud.starts(), ["lorx-runner-a"]);
+}
