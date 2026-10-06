@@ -247,6 +247,7 @@ pub async fn revert(
         number: original.number as u64,
         head: original.head_ref.clone(),
         base: original.base_ref.clone(),
+        head_sha: Some(original.head_sha.clone()),
     };
     // The revert exists now: a note that cannot be written is logged, not answered as a
     // failure (a retry would open a second one).

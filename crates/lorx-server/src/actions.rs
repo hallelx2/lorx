@@ -82,9 +82,12 @@ fn is_zero(sha: &str) -> bool {
 async fn handle(state: &AppState, delivered: &crate::events::Delivered) -> anyhow::Result<()> {
     match &delivered.event {
         Event::Push { .. } => handle_push(state, delivered).await,
-        Event::ChangeRequestOpened { number, .. } | Event::ChangeRequestUpdated { number, .. } => {
-            handle_change_request(state, delivered, *number).await
+        Event::ChangeRequestOpened {
+            number, head_sha, ..
         }
+        | Event::ChangeRequestUpdated {
+            number, head_sha, ..
+        } => handle_change_request(state, delivered, *number, head_sha.as_deref()).await,
         _ => Ok(()),
     }
 }
@@ -92,15 +95,22 @@ async fn handle(state: &AppState, delivered: &crate::events::Delivered) -> anyho
 /// A change request opened, or moved on (a new head, a new base, back from closed): its
 /// workflows run at its head, judged against its whole change (HAL-1737). What already runs at
 /// that commit is not run again:
-/// - a run this request started at this head (the event delivered twice, or a retitle);
-/// - a push run of the head that has every job the request needs;
-/// - a push run that found the workflow broken (a run for the request would only say so again).
+/// - a run this request started at this head against this merge base (the event delivered
+///   twice, or a retitle; a new base plans again);
+/// - a push run of the head branch at this commit, compared in review against the same merge
+///   base, that has every job the request needs (a request into `release` gets its own run, so
+///   its review compares against `release`);
+/// - a push run there that found the workflow broken (a run for the request would only say so
+///   again).
 ///
-/// A run for the request compares, in review, against where the request left its base.
+/// An event written for an older head is skipped: the push that moved the head is still ahead in
+/// the outbox, and that push's own event follows it. A run for the request compares, in review,
+/// against where the request left its base.
 async fn handle_change_request(
     state: &AppState,
     delivered: &crate::events::Delivered,
     number: u64,
+    event_head: Option<&str>,
 ) -> anyhow::Result<()> {
     let Some(repo_id) = &delivered.repo_id else {
         return Ok(());
@@ -115,6 +125,9 @@ async fn handle_change_request(
         return Ok(());
     };
     if !matches!(cr.state, CrState::Open | CrState::Draft) || cr.head_deleted {
+        return Ok(());
+    }
+    if event_head.is_some_and(|h| h != cr.head_sha) {
         return Ok(());
     }
     let head = cr.head_sha.clone();
@@ -157,9 +170,14 @@ async fn handle_change_request(
             }
             let detail: serde_json::Value =
                 serde_json::from_str(&r.trigger_detail).unwrap_or_default();
-            let this_request =
-                r.trigger == "change_request" && detail["change_request"].as_u64() == Some(number);
+            let this_request = r.trigger == "change_request"
+                && detail["change_request"].as_u64() == Some(number)
+                && detail["base"].as_str() == Some(cr.merge_base_sha.as_str());
+            // The same review base too: a push run compares against where the branch left the
+            // default branch, which is not the request's when it targets another branch.
             let push_covers = r.trigger == "push"
+                && r.branch.as_deref() == Some(cr.head_ref.as_str())
+                && detail["base"].as_str() == Some(cr.merge_base_sha.as_str())
                 && (r.problems != "[]" || {
                     let jobs: std::collections::BTreeSet<String> = state
                         .store

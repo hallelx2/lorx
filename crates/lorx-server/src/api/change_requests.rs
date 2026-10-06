@@ -506,12 +506,13 @@ async fn pair(
     ))
 }
 
-fn opened_event(repo: &Repo, number: i64, head: &str, base: &str) -> NewEvent {
+fn opened_event(repo: &Repo, number: i64, head: &str, base: &str, head_sha: &str) -> NewEvent {
     let event = Event::ChangeRequestOpened {
         repo: repo.slug(),
         number: number as u64,
         head: head.to_owned(),
         base: base.to_owned(),
+        head_sha: Some(head_sha.to_owned()),
     };
     NewEvent {
         kind: event.kind().to_owned(),
@@ -614,7 +615,7 @@ pub(super) async fn open_request(
                 head_sha: &head_sha,
                 merge_base_sha: &merge_base,
             },
-            |n| vec![opened_event(repo, n, head, base)],
+            |n| vec![opened_event(repo, n, head, base, &head_sha)],
         )
         .await;
     let cr = match opened {

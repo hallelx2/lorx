@@ -1085,3 +1085,99 @@ async fn a_change_request_runs_what_its_whole_change_needs() {
     assert!(res.status().is_success(), "{}", res.status());
     assert_eq!(settle_at(&f, 4).await.len(), 4);
 }
+
+/// A request moved to another base plans again, against its new merge base: the run it already
+/// has at that head was judged against the old one.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_change_request_moved_to_another_base_runs_against_it() {
+    require_git();
+    let f = fixture("private").await;
+    f.commit(&[(".lorx/ci.yml", "check: echo hi\n")], "start");
+    f.push();
+    // `release` branches off main one commit later.
+    let release = f.commit(&[("r.txt", "1\n")], "release point");
+    f.work.run(&["push", "-q", "origin", "HEAD:release"]);
+    f.work.run(&["switch", "-q", "-c", "feature"]);
+    f.commit(&[("docs/a.md", "1\n")], "feature");
+    f.work.run(&["push", "-q", "origin", "HEAD:feature"]);
+    let before = settle_at(&f, 3).await.len();
+    open_cr(&f, "feature").await;
+    let after_open = settle_at(&f, before).await.len();
+    let res = f
+        .anna
+        .send(
+            reqwest::Method::PATCH,
+            "/api/v1/repos/anna/app/crs/1",
+            Some(json!({ "base": "release" })),
+        )
+        .await;
+    assert!(res.status().is_success(), "{}", res.text().await.unwrap());
+    let runs = settle_at(&f, after_open + 1).await;
+    assert_eq!(runs.len(), after_open + 1, "{runs:?}");
+    let run = f.run(runs.last().unwrap().0).await;
+    assert_eq!(run["trigger"], "change_request");
+    assert_eq!(
+        run["base"],
+        release.as_str(),
+        "where the request now leaves release"
+    );
+}
+
+/// An update written for a head the request has since moved past starts nothing. This checks
+/// the outcome, not the guard on its own: here the push's own update has already started the
+/// request's run at the new head, so the stale one would find it covered either way. The race
+/// the guard is for (a stale update handled before the push that moved the head) needs one
+/// consumer held back mid-stream, which these tests cannot do; the guard compares the event's
+/// `head_sha` with the request's head (`actions::handle_change_request`).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_update_for_an_old_head_starts_nothing() {
+    require_git();
+    let f = fixture("private").await;
+    f.commit(
+        &[(
+            ".lorx/ci.yml",
+            "check: echo hi\ndocs:\n  paths: [docs/**]\n  run: echo docs\n",
+        )],
+        "start",
+    );
+    f.push();
+    f.work.run(&["switch", "-q", "-c", "feature"]);
+    let old = f.commit(&[("docs/a.md", "1\n")], "one");
+    f.work.run(&["push", "-q", "origin", "HEAD:feature"]);
+    open_cr(&f, "feature").await;
+    let settled = settle_at(&f, 2).await.len();
+    // The head moves on; then an update arrives that still names the old head.
+    f.commit(&[("src.txt", "1\n")], "two");
+    f.work.run(&["push", "-q", "origin", "HEAD:feature"]);
+    let after_push = settle_at(&f, settled + 1).await.len();
+    let repo = f
+        .server
+        .state
+        .store
+        .repo_by_slug("anna", "app")
+        .await
+        .unwrap()
+        .unwrap();
+    let stale = lorx_core::Event::ChangeRequestUpdated {
+        repo: lorx_core::RepoSlug {
+            owner: "anna".into(),
+            name: "app".into(),
+        },
+        number: 1,
+        head: "feature".into(),
+        base: "main".into(),
+        head_sha: Some(old),
+    };
+    f.server
+        .state
+        .store
+        .append_events(vec![lorx_db::NewEvent {
+            kind: stale.kind().to_owned(),
+            repo_id: Some(repo.id),
+            payload: serde_json::to_string(&stale).unwrap(),
+        }])
+        .await
+        .unwrap();
+    let runs = settle_at(&f, after_push).await;
+    assert_eq!(runs.len(), after_push, "{runs:?}");
+}

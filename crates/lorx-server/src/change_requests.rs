@@ -34,6 +34,7 @@ pub fn updated_event(repo: &Repo, cr: &ChangeRequest) -> NewEvent {
         number: cr.number as u64,
         head: cr.head_ref.clone(),
         base: cr.base_ref.clone(),
+        head_sha: Some(cr.head_sha.clone()),
     };
     NewEvent {
         kind: event.kind().to_owned(),
