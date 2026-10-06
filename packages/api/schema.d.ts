@@ -1155,6 +1155,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/repos/{owner}/{repo}/runs/{number}/jobs/{job}/log/stream": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A job's log as it is written (HAL-2182): Server-Sent Events. `lines` carries new lines in
+         *     order, its id the last line's `seq`; `finished` says the job is done and nothing more will
+         *     come, and ends the stream. It starts after `after`, or after `Last-Event-ID` when the browser
+         *     reconnects, so a dropped connection loses nothing and repeats nothing.
+         */
+        get: operations["log_stream"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/repos/{owner}/{repo}/runs/{number}/rerun": {
         parameters: {
             query?: never;
@@ -2740,7 +2762,7 @@ export interface components {
             seq: number;
         };
         LogLines: {
-            lines: string[];
+            lines: components["schemas"]["LogLine"][];
         };
         /** @description The signed-in account. */
         Me: {
@@ -6539,6 +6561,47 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["JobLog"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    log_stream: {
+        parameters: {
+            query?: {
+                /** @description Lines after this sequence number (the last one you have); from the start by default. */
+                after?: number | null;
+                /** @description Up to 5000; 1000 by default. */
+                limit?: number | null;
+            };
+            header?: {
+                /** @description Resume after this line's seq (EventSource sends it on reconnecting). */
+                "Last-Event-ID"?: string | null;
+            };
+            path: {
+                job: string;
+                number: number;
+                owner: string;
+                repo: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description `text/event-stream`: `lines` events, then `finished`. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": components["schemas"]["LogLines"];
                 };
             };
             404: {

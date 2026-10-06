@@ -22,9 +22,11 @@ import {
   type Job,
   type Problem,
   type RunDetail,
+  RUN_KINDS,
 } from "../format";
 import css from "../styles";
-import { GraphWires, PollWhileActive } from "../client/Live";
+import { LiveRefresh } from "@/components/LiveRefresh";
+import { GraphWires } from "../client/Live";
 import { JobLog } from "../client/JobLog";
 import { RunControls } from "../client/RunActions";
 import { ReviewPanel } from "@/module/review/components/ReviewPanel";
@@ -252,7 +254,12 @@ export function RunView({ repo, run, job: asked, now, log = false, review = null
       ) : null}
 
       {canRun ? <StepUpDialog /> : null}
-      <PollWhileActive active={!finished(run.status) || run.jobs.some((j) => !finished(j.status))} />
+      <LiveRefresh
+        topics={[`run:${owner}/${name}#${run.number}`]}
+        kinds={RUN_KINDS}
+        active={!finished(run.status) || run.jobs.some((j) => !finished(j.status))}
+        fallbackEvery={30_000}
+      />
     </CodePage>
   );
 }

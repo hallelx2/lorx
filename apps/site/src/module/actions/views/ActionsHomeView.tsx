@@ -9,9 +9,10 @@ import { AppPageBehaviors } from "@/module/app/behaviors/AppPageBehaviors";
 import { StepUpDialog } from "@/module/cr/client/StepUpDialog";
 import { actionsPath, newRepoPath } from "@/lib/paths";
 import type { RepoRuns, StatusFilter } from "../data.server";
-import { finished, type Run } from "../format";
+import { finished, type Run, RUN_KINDS } from "../format";
 import css from "../styles";
-import { PollWhileActive, RowFilter } from "../client/Live";
+import { LiveRefresh } from "@/components/LiveRefresh";
+import { RowFilter } from "../client/Live";
 import { RunNow } from "../client/RunActions";
 import { completeSince, cutOffRecently, RunRow, Stats, StatusTabs, StuckNotice, stuckRuns } from "../components/RunParts";
 
@@ -228,7 +229,12 @@ export function ActionsHomeView({ repos, query, now }: Props) {
       </main>
       {canRunAny ? <StepUpDialog /> : null}
       <AppPageBehaviors page="code" body={{ nav: "actions", rtab: "" }} />
-      <PollWhileActive active={allRuns.some((r) => !finished(r.status))} every={5000} />
+      <LiveRefresh
+        topics={repos.filter((r) => !r.failed).map((r) => `repo:${r.owner}/${r.name}`)}
+        kinds={RUN_KINDS}
+        active={allRuns.some((r) => !finished(r.status))}
+        fallbackEvery={30_000}
+      />
     </>
   );
 }

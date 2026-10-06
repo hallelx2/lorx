@@ -16,6 +16,7 @@
     "test:e2e": "node scripts/e2e-auth.mjs",
     "test:e2e:repos": "node scripts/e2e-repos.mjs",
     "test:e2e:actions": "node scripts/e2e-actions.mjs",
+    "test:e2e:live-log": "node scripts/e2e-live-log.mjs",
     "test:actions-view": "bun run scripts/actions-view.test.tsx"
   },
   "dependencies": {

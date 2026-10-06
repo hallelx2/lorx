@@ -128,6 +128,7 @@ pub fn api_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(runs::cancel))
         .routes(routes!(runs::rerun))
         .routes(routes!(runs::log))
+        .routes(routes!(runs::log_stream))
         .routes(routes!(code::community))
         .routes(routes!(activity::contributions))
         .routes(routes!(activity::activity))

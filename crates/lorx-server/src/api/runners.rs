@@ -1014,6 +1014,8 @@ pub async fn logs(
         .store
         .append_runner_log(&id, &lines, MAX_LOG_LINES, MAX_LOG_BYTES)
         .await?;
+    // Open log streams read the new lines now (HAL-2182). Nobody watching is fine.
+    let _ = state.log_signals.send(id);
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -1070,5 +1072,6 @@ pub async fn finish(
             "That job isn't this runner's any more (cancelled, or given to another runner).",
         ));
     }
+    let _ = state.log_signals.send(id);
     Ok(StatusCode::NO_CONTENT)
 }

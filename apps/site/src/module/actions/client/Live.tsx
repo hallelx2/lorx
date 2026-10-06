@@ -1,38 +1,6 @@
 "use client";
 // Small client leaves for the Actions pages.
-import { useRouter } from "next/navigation";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-
-/**
- * Re-renders the page on the server every few seconds while something on it is still queued or
- * running, so statuses, timings and new runs appear without a reload. Slower in a hidden tab;
- * stops once everything shown has finished. Run events are not on the event stream yet
- * (HAL-1613), so this polls; it becomes a LiveRefresh subscription when they are.
- */
-export function PollWhileActive({ active, every = 3000 }: { active: boolean; every?: number }) {
-  const router = useRouter();
-  useEffect(() => {
-    if (!active) return;
-    let timer: number | undefined;
-    const tick = () => {
-      router.refresh();
-      timer = window.setTimeout(tick, document.visibilityState === "visible" ? every : every * 5);
-    };
-    timer = window.setTimeout(tick, every);
-    const onVisible = () => {
-      if (document.visibilityState === "visible") {
-        window.clearTimeout(timer);
-        tick();
-      }
-    };
-    document.addEventListener("visibilitychange", onVisible);
-    return () => {
-      window.clearTimeout(timer);
-      document.removeEventListener("visibilitychange", onVisible);
-    };
-  }, [active, every, router]);
-  return null;
-}
 
 /**
  * Draws the lines between jobs in the graph (the design's `svg.wires`): from each job it needs

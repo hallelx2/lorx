@@ -8,9 +8,10 @@ import { CodePage } from "@/module/code/components/CodePage";
 import { StepUpDialog } from "@/module/cr/client/StepUpDialog";
 import type { Repo } from "@/module/code/data.server";
 import type { RunsPage, RunsQuery } from "../data.server";
-import { finished, type Run } from "../format";
+import { finished, type Run, RUN_KINDS } from "../format";
 import css from "../styles";
-import { PollWhileActive, RowFilter } from "../client/Live";
+import { LiveRefresh } from "@/components/LiveRefresh";
+import { RowFilter } from "../client/Live";
 import { RunNow } from "../client/RunActions";
 import { RunRow, Stats, StatusTabs, StuckNotice, stuckRuns, TRIGGER_WORD } from "../components/RunParts";
 
@@ -181,7 +182,7 @@ export function RunsView({ repo, page, recent, query, now }: RunsViewProps) {
         </div>
       </div>
       {canRun ? <StepUpDialog /> : null}
-      <PollWhileActive active={active} />
+      <LiveRefresh topics={[`repo:${owner}/${name}`]} kinds={RUN_KINDS} active={active} fallbackEvery={30_000} />
     </CodePage>
   );
 }

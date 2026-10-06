@@ -54,6 +54,20 @@ git push ──> lorx-server ──> Event ──┬──> lorx-actions ──>
 
 **A runner hears at once to stop a job (HAL-2181).** Beside the jobs it holds, a runner keeps `GET /runner/stream` open, an SSE stream fed from the event fan-out. When the stream opens, the server reads the jobs the runner holds, then follows `job_started`. It sends `cancel {job, reason}` when one of those jobs finishes as `cancelled` (its run was cancelled, or failed fast) or is queued again (`given_away`: its lease ran out). The runner stops that job's step at once and reports nothing for it. The stream ends when the runner is removed, and its credential is checked again every minute. Heartbeats still keep the lease, and still say `continue: false`, so a runner whose stream is down, or one talking to a server with `actions.runner_stream` off (404, which the runner takes quietly), hears within one heartbeat as before. Measured on 2026-10-06: cancel asked to `cancel` on the stream in 26 ms, and to a real `lorx-runner`'s step stopped in a few ms, where before it took up to the 15 s heartbeat. New work needs no message of its own: since HAL-2179 a runner's waiting lease is woken by a job it can take.
 
+**The Actions pages and job logs are live, not polled (HAL-2182).**
+- **Pages:** the runs list, the Actions home and a run's page each hold one `LiveRefresh` subscription to `repo:` or `run:` topics. A burst of run and job events becomes one server re-render. This replaces a refresh every 3 s.
+- **Logs:** log lines stay out of the durable outbox, which would be too much volume. When a runner's lines are stored, or it finishes a job, the server sends the job's id on an in-memory broadcast (`log_signals`).
+  - `GET …/runs/{n}/jobs/{job}/log/stream` (SSE) answers each signal by reading `run_log_lines` after its cursor.
+  - It sends `lines` events, each with the last line's `seq` as its id, then `finished`.
+  - A reconnect resumes after `Last-Event-ID`, so nothing is lost or repeated.
+  - It also reads again every 5 s, or on a `job_finished` from the fan-out, for lines and finishes that went through another server.
+- **The log panel** catches up with paged reads, then follows the stream.
+- **Without EventSource**, both pages and logs fall back to a 30 s refresh.
+- **Measured on 2026-10-06** with a real server, runner and browser (`bun run test:e2e:live-log`):
+  - a line the runner prints shows on the open job page in about 20 ms once the stream is open;
+  - the run's new status shows 410 ms after the job is reported;
+  - before, these took up to 1.5 s and 3 s.
+
 **A runner pool starts a machine when a job needs one (HAL-2079).** A `job_queued` in the pool owner's repositories wakes the pool's scheduler for the moment that job will have waited `start_after_secs`. After each look it also wakes when the next boot is due to be judged, and every 5 s while a machine waits to be stopped or holds a registration token. Otherwise it looks every 30 s, where before it looked every 5 s. Measured on 2026-10-06 with `start_after_secs: 0`: pushed to machine started in 85 ms, where the 5 s poll added 0 to 5 s.
 
 ## Review engine

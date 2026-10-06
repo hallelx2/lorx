@@ -19,7 +19,7 @@ import { CrProvider, type CrInfo } from "../client/CrContext";
 import { Composer } from "../client/Composer";
 import { DiffView } from "../client/DiffView";
 import { BaseEditor, BodyEditor, DraftToggle, TitleEditor } from "../client/Editors";
-import { LiveRefresh } from "../client/LiveRefresh";
+import { LiveRefresh } from "@/components/LiveRefresh";
 import { MergeBox } from "../client/MergeBox";
 import { ReviewButton, ReviewDialog } from "../client/ReviewButton";
 import { RevisionPicker } from "../client/RevisionPicker";

@@ -11,7 +11,7 @@ import { SORTS, type CrList, type CrSummary, type ListState, type Repo, type Sor
 import type { ListQuery } from "../data";
 import { Initial } from "../components/Avatar";
 import { LiveRepoHeader } from "../components/LiveRepoHeader";
-import { LiveRefresh } from "../client/LiveRefresh";
+import { LiveRefresh } from "@/components/LiveRefresh";
 import crCss from "../styles";
 
 type Props = { repo: Repo; list: CrList; query: ListQuery; me: string | null };

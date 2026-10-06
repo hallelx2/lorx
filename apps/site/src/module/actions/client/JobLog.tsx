@@ -3,8 +3,10 @@
 // running step open, search that opens the steps it matches, expand all, and download.
 //
 // Lines come from GET /runs/{n}/jobs/{job}/log in order, `after` the last sequence number held,
-// so each poll fetches only what is new. While the job runs, it polls every 1.5s and keeps the
-// newest line in view unless the reader has scrolled up. The runner marks a step's start with
+// read a page at a time to catch up. While the job runs, its log stream (…/log/stream, Server-Sent
+// Events, HAL-2182) then brings each new line as the runner sends it; EventSource reconnects by
+// itself with the last line's seq, so nothing is lost or repeated. The newest line stays in view
+// unless the reader has scrolled up. Without EventSource it reads again every 30 s. The runner marks a step's start with
 // `▶ <step>` and, at the end, each step's outcome with `■ <step>: <outcome>`; those markers
 // structure the panel (the outcome lines stay in the download).
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -47,6 +49,19 @@ export function JobLog({ owner, repo, run, job }: Props) {
 
   const jobFinished = !["waiting", "queued", "running"].includes(job.status);
 
+  // Adds lines in order, merging by sequence number: a read and the stream can overlap, and the
+  // same line must never show twice.
+  const append = useCallback((fresh: LogLine[]) => {
+    if (!fresh.length) return;
+    const last = fresh[fresh.length - 1].seq;
+    if (lastSeq.current === undefined || last > lastSeq.current) lastSeq.current = last;
+    setLines((prev) => {
+      const top = prev.length ? prev[prev.length - 1].seq : -Infinity;
+      const add = fresh.filter((l) => l.seq > top);
+      return add.length ? [...prev, ...add] : prev;
+    });
+  }, []);
+
   const fetchMore = useCallback(async (): Promise<boolean> => {
     // Read pages until the log is caught up; true when the job's log is complete (or the job
     // changed while reading, which ends this read).
@@ -59,49 +74,69 @@ export function JobLog({ owner, repo, run, job }: Props) {
         }),
       );
       if (mine !== gen.current) return true;
-      if (page.lines.length) {
-        const last = page.lines[page.lines.length - 1].seq;
-        if (lastSeq.current === undefined || last > lastSeq.current) lastSeq.current = last;
-        // Merge by sequence number: a poll from before a re-render can land after the next one
-        // started from the same point, and must not add its lines twice.
-        setLines((prev) => {
-          const top = prev.length ? prev[prev.length - 1].seq : -Infinity;
-          const fresh = page.lines.filter((l) => l.seq > top);
-          return fresh.length ? [...prev, ...fresh] : prev;
-        });
-      }
+      append(page.lines);
       if (page.lines.length < 5000) return page.finished;
     }
     return false;
-  }, [owner, repo, run, job.id]);
+  }, [owner, repo, run, job.id, append]);
 
   useEffect(() => {
     // No log exists until a runner has taken the job; the page re-renders when it moves on.
     if (["waiting", "queued", "not_run"].includes(job.status) || (job.status === "cancelled" && !job.started_at)) return;
     let stopped = false;
+    let es: EventSource | undefined;
     let timer: number | undefined;
-    const tick = async () => {
+    const mine = gen.current;
+    const catchUp = async (): Promise<boolean> => {
       try {
         const complete = await fetchMore();
-        if (stopped) return;
-        setError(null);
-        if (complete) {
-          setDone(true);
-          return;
-        }
+        if (!stopped) setError(null);
+        return complete;
       } catch (e) {
-        if (stopped) return;
-        setError(messageOf(e));
+        if (!stopped) setError(messageOf(e));
+        return false;
       }
-      if (!stopped) timer = window.setTimeout(tick, document.visibilityState === "visible" ? 1500 : 6000);
     };
-    tick();
+    (async () => {
+      if (await catchUp()) {
+        if (!stopped) setDone(true);
+        return;
+      }
+      if (stopped) return;
+      if (typeof EventSource === "undefined") {
+        const poll = async () => {
+          if (await catchUp()) {
+            if (!stopped) setDone(true);
+            return;
+          }
+          if (!stopped) timer = window.setTimeout(poll, 30_000);
+        };
+        timer = window.setTimeout(poll, 30_000);
+        return;
+      }
+      const path = `/api/v1/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/runs/${run}/jobs/${encodeURIComponent(job.id)}/log/stream`;
+      es = new EventSource(`${path}?after=${lastSeq.current ?? 0}`, { withCredentials: true });
+      es.addEventListener("lines", (ev) => {
+        if (stopped || mine !== gen.current) return;
+        try {
+          append((JSON.parse((ev as MessageEvent).data) as { lines: LogLine[] }).lines);
+          setError(null);
+        } catch {
+          // A malformed event: the next one, or the next catch-up, carries on.
+        }
+      });
+      es.addEventListener("finished", () => {
+        es?.close();
+        if (!stopped && mine === gen.current) setDone(true);
+      });
+    })();
     return () => {
       stopped = true;
+      es?.close();
       window.clearTimeout(timer);
     };
-    // Re-poll when the job moves on (queued -> running -> finished), for the last lines.
-  }, [fetchMore, job.status, key]);
+    // Again when the job moves on (queued -> running -> finished), for the last lines.
+  }, [fetchMore, append, owner, repo, run, job.id, job.status, job.started_at, key]);
 
   const groups = useMemo(() => group(lines, job), [lines, job]);
 
