@@ -26,8 +26,16 @@ import { RevisionPicker } from "../client/RevisionPicker";
 import { StepUpDialog } from "../client/StepUpDialog";
 import { Tabs } from "../client/Tabs";
 import crCss from "../styles";
+import { CrReview } from "@/module/review/components/CrReview";
+import { SevIcons } from "@/module/review/components/SevIcons";
+import type { ReviewResult } from "@/module/review/data.server";
+import type { RunDetail } from "@/module/actions/format";
+import reviewCss from "@/module/review/styles";
 
-type Props = DetailData & { me: string | null; fq: FilesQuery };
+/** The Review tab's data: the engine's report for the merge base and head, the runs on the head. */
+export type CrReviewData = { result: ReviewResult | null; missing?: string; runs: RunDetail[] | { error: string }; now: number };
+
+type Props = DetailData & { me: string | null; fq: FilesQuery; review: CrReviewData };
 
 const STATE: Record<string, [string, string]> = {
   open: ["Open", "i-cr"],
@@ -114,7 +122,7 @@ function CommitsPanel({ owner, repo, commits, total }: { owner: string; repo: st
   );
 }
 
-export function CrDetailView({ repo, cr, files, commits, threads, reviews, branches, openCount, me, fq }: Props) {
+export function CrDetailView({ repo, cr, files, commits, threads, reviews, branches, openCount, me, fq, review }: Props) {
   const owner = repo.owner.username;
   const name = repo.name;
   const latestRev = cr.revisions[cr.revisions.length - 1];
@@ -310,7 +318,8 @@ export function CrDetailView({ repo, cr, files, commits, threads, reviews, branc
 
   return (
     <>
-      <style dangerouslySetInnerHTML={{ __html: css + crCss }} />
+      <style dangerouslySetInnerHTML={{ __html: css + crCss + reviewCss }} />
+      <SevIcons />
       <LiveRepoHeader repo={repo} rtab="crs" openCount={openCount} />
       <main id="main" className="wrap page">
         <CrProvider info={info}>
@@ -388,6 +397,28 @@ export function CrDetailView({ repo, cr, files, commits, threads, reviews, branc
                     <Icon id="d-fail" />
                     <span>Couldn’t load the commits: {commits.error.message}</span>
                   </p>
+                ),
+              },
+              {
+                id: "review",
+                label: (
+                  <>
+                    <Icon id="d-shield" />
+                    Review {review.result?.report ? <span className="n">{review.result.report.findings.length}</span> : null}
+                  </>
+                ),
+                panel: (
+                  <CrReview
+                    owner={owner}
+                    repo={name}
+                    result={review.result}
+                    missing={review.missing}
+                    runs={review.runs}
+                    files={files.data && showingLatest ? files.data.files.map((f) => ({ path: f.path, additions: f.additions, deletions: f.deletions })) : []}
+                    additions={files.data && showingLatest ? files.data.additions : undefined}
+                    deletions={files.data && showingLatest ? files.data.deletions : undefined}
+                    now={review.now}
+                  />
                 ),
               },
               {

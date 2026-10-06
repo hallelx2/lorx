@@ -27,8 +27,27 @@ import css from "../styles";
 import { GraphWires, PollWhileActive } from "../client/Live";
 import { JobLog } from "../client/JobLog";
 import { RunControls } from "../client/RunActions";
+import { ReviewPanel } from "@/module/review/components/ReviewPanel";
+import { SevIcons } from "@/module/review/components/SevIcons";
+import { isReviewJob } from "@/module/review/format";
+import type { ReviewResult } from "@/module/review/data.server";
+import reviewCss from "@/module/review/styles";
 
-export type RunViewProps = { repo: Repo; run: RunDetail; job: string | null; now: number };
+export type RunViewProps = {
+  repo: Repo;
+  run: RunDetail;
+  job: string | null;
+  now: number;
+  /** The raw log asked for (`?log=1`), even for a review job. */
+  log?: boolean;
+  /** The review of the run's two commits, loaded when the selected job is a finished review. */
+  review?: ReviewResult | null;
+};
+
+/** Whether the selected job shows as findings: a finished review job, its log not asked for. */
+export function showsFindings(job: Job | undefined, log: boolean): job is Job {
+  return !!job && !log && isReviewJob(job.steps) && finished(job.status) && job.status !== "not_run";
+}
 
 /** The job to show: the one asked for, else the first failed, running or queued one, else the first. */
 export function pickJob(jobs: Job[], asked: string | null): Job | undefined {
@@ -41,7 +60,7 @@ export function pickJob(jobs: Job[], asked: string | null): Job | undefined {
   );
 }
 
-export function RunView({ repo, run, job: asked, now }: RunViewProps) {
+export function RunView({ repo, run, job: asked, now, log = false, review = null }: RunViewProps) {
   const owner = repo.owner.username;
   const name = repo.name;
   const canRun = repo.viewer.can.includes("push");
@@ -57,7 +76,8 @@ export function RunView({ repo, run, job: asked, now }: RunViewProps) {
   const file = `.lorx/actions/${run.workflow}.yml`;
 
   return (
-    <CodePage repo={repo} tab="actions" extraCss={css}>
+    <CodePage repo={repo} tab="actions" extraCss={css + reviewCss}>
+      <SevIcons />
       <Link href={actionsPath(owner, name)} className="back">
         <svg>
           <use href="#i-right" />
@@ -170,7 +190,11 @@ export function RunView({ repo, run, job: asked, now }: RunViewProps) {
             </div>
           </section>
 
-          {selected ? <JobLog owner={owner} repo={name} run={run.number} job={selected} /> : null}
+          {showsFindings(selected, log) ? (
+            <ReviewPanel owner={owner} repo={name} run={run.number} job={selected.key} status={selected.status} base={run.base} result={review} />
+          ) : selected ? (
+            <JobLog owner={owner} repo={name} run={run.number} job={selected} />
+          ) : null}
 
           <section className="box" data-od-id="annotations">
             <div className="box-h">
