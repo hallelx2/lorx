@@ -10,7 +10,7 @@ use axum::{
     http::{HeaderMap, StatusCode},
 };
 use chrono::{DateTime, Utc};
-use lorx_core::{Actor, BranchRule, Repo};
+use lorx_core::{Actor, BranchRule, Repo, ReviewLevel};
 use lorx_db::{BranchRuleFlags, RefUpdate};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -40,6 +40,12 @@ pub struct BranchRuleOut {
     pub block_deletion: bool,
     /// Refuse direct pushes that update the branch (creating it is allowed).
     pub require_change_request: bool,
+    /// A change request into the branch merges only once every CI run on its head has passed.
+    pub require_checks: bool,
+    /// `critical`, `high`, `medium`, `low` or `info`: a change request into the branch can't
+    /// merge while its review finds something at least this severe. Null: the review doesn't
+    /// block.
+    pub review_block_at: Option<String>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
@@ -52,6 +58,8 @@ impl From<BranchRule> for BranchRuleOut {
             block_force_push: r.block_force_push,
             block_deletion: r.block_deletion,
             require_change_request: r.require_change_request,
+            require_checks: r.require_checks,
+            review_block_at: r.review_block_at.map(|l| l.as_str().to_owned()),
             created_at: r.created_at,
             updated_at: r.updated_at,
         }
@@ -72,6 +80,10 @@ pub struct BranchRuleRequest {
     pub block_deletion: bool,
     #[serde(default)]
     pub require_change_request: bool,
+    #[serde(default)]
+    pub require_checks: bool,
+    /// `critical` … `info`, or `off` (or left out): see [`BranchRuleOut::review_block_at`].
+    pub review_block_at: Option<String>,
 }
 
 /// Only the fields given change.
@@ -80,6 +92,23 @@ pub struct BranchRuleUpdate {
     pub block_force_push: Option<bool>,
     pub block_deletion: Option<bool>,
     pub require_change_request: Option<bool>,
+    pub require_checks: Option<bool>,
+    /// `critical` … `info`, or `off` to stop the review blocking.
+    pub review_block_at: Option<String>,
+}
+
+/// A request's `review_block_at`: `None` left as it was, `Some(None)` off, `Some(level)` on.
+fn block_at(v: Option<&str>) -> ApiResult<Option<Option<ReviewLevel>>> {
+    match v {
+        None => Ok(None),
+        Some("off") => Ok(Some(None)),
+        Some(s) => ReviewLevel::parse(s).map(|l| Some(Some(l))).ok_or_else(|| {
+            ApiError::field(
+                "review_block_at",
+                "Use critical, high, medium, low, info or off.",
+            )
+        }),
+    }
 }
 
 /// Why a pattern is unusable, or None. Patterns name branches, so they follow git's branch
@@ -190,11 +219,14 @@ pub async fn create_rule(
     if let Some(why) = pattern_problem(&body.pattern) {
         return Err(ApiError::field("pattern", why));
     }
+    let review_block_at = block_at(body.review_block_at.as_deref())?.flatten();
     step_up::require(&state, &principal, &headers).await?;
     let flags = BranchRuleFlags {
         block_force_push: body.block_force_push,
         block_deletion: body.block_deletion,
         require_change_request: body.require_change_request,
+        require_checks: body.require_checks,
+        review_block_at,
     };
     let rule = match state
         .store
@@ -218,7 +250,8 @@ pub async fn create_rule(
         &repo,
         "repo.branch_rule.create",
         json!({ "rule": rule.id, "pattern": rule.pattern, "block_force_push": rule.block_force_push,
-                "block_deletion": rule.block_deletion, "require_change_request": rule.require_change_request }),
+                "block_deletion": rule.block_deletion, "require_change_request": rule.require_change_request,
+                "require_checks": rule.require_checks, "review_block_at": rule.review_block_at.map(ReviewLevel::as_str) }),
     )
     .await;
     Ok((StatusCode::CREATED, Json(rule.into())))
@@ -257,6 +290,7 @@ pub async fn update_rule(
 ) -> ApiResult<Json<BranchRuleOut>> {
     let repo = load_rules_repo(&state, &principal, &owner, &name, true).await?;
     let existing = rule_of(&state, &repo, &id).await?;
+    let review_block_at = block_at(body.review_block_at.as_deref())?;
     step_up::require(&state, &principal, &headers).await?;
     let flags = BranchRuleFlags {
         block_force_push: body.block_force_push.unwrap_or(existing.block_force_push),
@@ -264,6 +298,8 @@ pub async fn update_rule(
         require_change_request: body
             .require_change_request
             .unwrap_or(existing.require_change_request),
+        require_checks: body.require_checks.unwrap_or(existing.require_checks),
+        review_block_at: review_block_at.unwrap_or(existing.review_block_at),
     };
     // By id: a rule deleted in the meantime is not brought back.
     let rule = state
@@ -279,9 +315,13 @@ pub async fn update_rule(
         "repo.branch_rule.update",
         json!({ "rule": rule.id, "pattern": rule.pattern,
                 "before": { "block_force_push": existing.block_force_push, "block_deletion": existing.block_deletion,
-                            "require_change_request": existing.require_change_request },
+                            "require_change_request": existing.require_change_request,
+                            "require_checks": existing.require_checks,
+                            "review_block_at": existing.review_block_at.map(ReviewLevel::as_str) },
                 "after": { "block_force_push": rule.block_force_push, "block_deletion": rule.block_deletion,
-                           "require_change_request": rule.require_change_request } }),
+                           "require_change_request": rule.require_change_request,
+                           "require_checks": rule.require_checks,
+                           "review_block_at": rule.review_block_at.map(ReviewLevel::as_str) } }),
     )
     .await;
     Ok(Json(rule.into()))

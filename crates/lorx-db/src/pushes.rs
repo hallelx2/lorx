@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use chrono::{DateTime, Utc};
-use lorx_core::BranchRule;
+use lorx_core::{BranchRule, ReviewLevel};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseTransaction, EntityTrait, QueryFilter,
     QueryOrder, QuerySelect, Set, SqlErr,
@@ -126,6 +126,9 @@ fn branch_rule(m: branch_rules::Model) -> BranchRule {
         block_force_push: m.block_force_push,
         block_deletion: m.block_deletion,
         require_change_request: m.require_change_request,
+        require_checks: m.require_checks,
+        // An unknown level (written by a newer server) doesn't block rather than failing every read.
+        review_block_at: m.review_block_at.as_deref().and_then(ReviewLevel::parse),
         created_at: m.created_at,
         updated_at: m.updated_at,
     }
@@ -137,6 +140,8 @@ pub struct BranchRuleFlags {
     pub block_force_push: bool,
     pub block_deletion: bool,
     pub require_change_request: bool,
+    pub require_checks: bool,
+    pub review_block_at: Option<ReviewLevel>,
 }
 
 /// Any constant: the lock that makes events commit in `seq` order on Postgres.
@@ -211,6 +216,8 @@ impl Store {
             block_force_push: Set(flags.block_force_push),
             block_deletion: Set(flags.block_deletion),
             require_change_request: Set(flags.require_change_request),
+            require_checks: Set(flags.require_checks),
+            review_block_at: Set(flags.review_block_at.map(|l| l.as_str().to_owned())),
             created_at: Set(now),
             updated_at: Set(now),
         }
@@ -242,6 +249,14 @@ impl Store {
             .col_expr(
                 branch_rules::Column::RequireChangeRequest,
                 Expr::value(flags.require_change_request),
+            )
+            .col_expr(
+                branch_rules::Column::RequireChecks,
+                Expr::value(flags.require_checks),
+            )
+            .col_expr(
+                branch_rules::Column::ReviewBlockAt,
+                Expr::value(flags.review_block_at.map(|l| l.as_str().to_owned())),
             )
             .col_expr(branch_rules::Column::UpdatedAt, Expr::value(Utc::now()))
             .filter(branch_rules::Column::Id.eq(id))

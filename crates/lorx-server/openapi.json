@@ -3231,7 +3231,7 @@
             }
           },
           "409": {
-            "description": "`conflicts` (with the files), `draft`, `change_request_closed`, `moved`, `nothing_to_merge`, `unrelated`, `rebase_conflicts`, `rebase_merge_commits`, `refused` (a branch rule), `branch_missing`",
+            "description": "`conflicts` (with the files), `draft`, `change_request_closed`, `moved`, `nothing_to_merge`, `unrelated`, `rebase_conflicts`, `rebase_merge_commits`, `refused` (a branch rule), `branch_missing`, `checks` (the base's rules want CI to pass or the review to find nothing at a severity; the message names each reason)",
             "content": {
               "application/json": {
                 "schema": {
@@ -6707,6 +6707,36 @@
           }
         ]
       },
+      "Blocker": {
+        "type": "object",
+        "description": "One reason a change request can't merge yet.",
+        "required": [
+          "kind",
+          "pending",
+          "message",
+          "details"
+        ],
+        "properties": {
+          "details": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "What it rests on, one line each: the runs, or the findings with where they are."
+          },
+          "kind": {
+            "type": "string",
+            "description": "`checks` (CI on the head) or `review` (findings in the change)."
+          },
+          "message": {
+            "type": "string"
+          },
+          "pending": {
+            "type": "boolean",
+            "description": "It can clear by itself: CI still to run or finish, or the review still to be read."
+          }
+        }
+      },
       "BranchRuleList": {
         "type": "object",
         "required": [
@@ -6729,6 +6759,7 @@
           "block_force_push",
           "block_deletion",
           "require_change_request",
+          "require_checks",
           "created_at",
           "updated_at"
         ],
@@ -6756,6 +6787,17 @@
             "type": "boolean",
             "description": "Refuse direct pushes that update the branch (creating it is allowed)."
           },
+          "require_checks": {
+            "type": "boolean",
+            "description": "A change request into the branch merges only once every CI run on its head has passed."
+          },
+          "review_block_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`critical`, `high`, `medium`, `low` or `info`: a change request into the branch can't\nmerge while its review finds something at least this severe. Null: the review doesn't\nblock."
+          },
           "updated_at": {
             "type": "string",
             "format": "date-time"
@@ -6779,6 +6821,16 @@
           },
           "require_change_request": {
             "type": "boolean"
+          },
+          "require_checks": {
+            "type": "boolean"
+          },
+          "review_block_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`critical` … `info`, or `off` (or left out): see [`BranchRuleOut::review_block_at`]."
           }
         }
       },
@@ -6803,6 +6855,19 @@
               "boolean",
               "null"
             ]
+          },
+          "require_checks": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "review_block_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`critical` … `info`, or `off` to stop the review blocking."
           }
         }
       },
@@ -7561,6 +7626,7 @@
               "body",
               "revisions",
               "timeline",
+              "merge_blockers",
               "viewer"
             ],
             "properties": {
@@ -7584,6 +7650,13 @@
                   "null"
                 ],
                 "description": "`None` when the head and base share no history."
+              },
+              "merge_blockers": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/Blocker"
+                },
+                "description": "What the base's branch rules still want before it can merge (HAL-1504): CI to pass on\nthe head, the review to find nothing at their severity. Empty: nothing in the gate\nstops it. Open requests only; a `change_request_updated` event follows when a CI run on\nthe head finishes."
               },
               "merge_sha": {
                 "type": [

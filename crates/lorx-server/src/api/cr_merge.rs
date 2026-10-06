@@ -69,7 +69,7 @@ fn conflict(code: &'static str, message: impl Into<String>) -> ApiError {
         (status = 200, body = Merged),
         (status = 403, body = ErrorBody),
         (status = 404, body = ErrorBody),
-        (status = 409, description = "`conflicts` (with the files), `draft`, `change_request_closed`, `moved`, `nothing_to_merge`, `unrelated`, `rebase_conflicts`, `rebase_merge_commits`, `refused` (a branch rule), `branch_missing`", body = ErrorBody),
+        (status = 409, description = "`conflicts` (with the files), `draft`, `change_request_closed`, `moved`, `nothing_to_merge`, `unrelated`, `rebase_conflicts`, `rebase_merge_commits`, `refused` (a branch rule), `branch_missing`, `checks` (the base's rules want CI to pass or the review to find nothing at a severity; the message names each reason)", body = ErrorBody),
         (status = 422, body = ErrorBody),
     )
 )]
@@ -193,6 +193,13 @@ pub(crate) async fn perform(
             ),
         )
         .with_field("files", &files.join("\n")));
+    }
+    // The merge gate (HAL-1504): CI on the head and the review of the change, as the base's
+    // rules ask, judged on the tips just read.
+    let blockers =
+        crate::merge_gate::blockers(state, repo, &cr.base_ref, &head, Some(&merge_base)).await?;
+    if !blockers.is_empty() {
+        return Err(conflict("checks", crate::merge_gate::refusal(&blockers)));
     }
     let email = crate::repos::noreply_email(state, &user.username);
     let merger = git::Ident {

@@ -200,7 +200,7 @@ export function CrDetailView({ repo, cr, files, commits, threads, reviews, branc
           }
         />
         <MergeBox
-          mergeable={cr.mergeable ?? null}
+gate={cr.merge_blockers ?? []}           mergeable={cr.mergeable ?? null}
           autoMerge={cr.auto_merge ?? null}
           autoMergeKnown={"auto_merge" in cr}
           approvals={st.approvals}

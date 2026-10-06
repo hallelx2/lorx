@@ -1,10 +1,11 @@
 //! Auto-merge (HAL-1499): a change request armed to merge itself once everything required of it
 //! passes, done on the server, so it happens with every client closed.
 //!
-//! What is required today: open (not a draft), and merging cleanly into its base for the head
-//! and base as they stand. Checks (Steps 4 and 5) join here. It is looked at whenever that can
-//! have changed: when mergeability is worked out (after every push to either branch), when it
-//! is marked ready, when it is armed, and when the server starts.
+//! What is required: open (not a draft), merging cleanly into its base for the head and base as
+//! they stand, and the merge gate the base's rules set (HAL-1504: CI passed on the head, the
+//! review finds nothing at the rule's severity). It is looked at whenever that can have changed:
+//! when mergeability is worked out (after every push to either branch), when it is marked ready,
+//! when it is armed, when a CI run on its head finishes, and when the server starts.
 //!
 //! It merges as the one who armed it, with their access as it stands when it fires
 //! ([`Principal::OnBehalf`]), and only the head that was found to merge cleanly. What cannot
@@ -295,6 +296,11 @@ async fn attempt(state: &AppState, repo_id: &str, cr_id: &str, number: i64) {
         Err(e) if e.status().is_server_error() => {
             tracing::warn!(repo = %repo.id, number, code = e.code(), "auto-merge failed; it stays armed and is tried again");
             retry_later(state, repo, number);
+        }
+        Err(e) if e.code() == "checks" => {
+            // CI can still pass, be re-run or be fixed by a push, and findings by a push: wait,
+            // saying why once per arming.
+            note_waiting(state, repo, &cr, &arm, e.message()).await;
         }
         Err(e) if e.code() == "branch_missing" => {
             // It may come back (restored, or pushed again); meanwhile the timeline says why it

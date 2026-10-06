@@ -231,6 +231,12 @@ pub struct BranchRule {
     /// Refuse direct pushes that update the branch: it changes only by merging a change
     /// request. Creating it is still allowed, so the first push to an empty repository works.
     pub require_change_request: bool,
+    /// A change request into the branch merges only once every CI run on its head has passed
+    /// (HAL-1504).
+    pub require_checks: bool,
+    /// A change request into the branch can't merge while the review of its change finds
+    /// something at least this severe (HAL-1504). `None`: the review doesn't block.
+    pub review_block_at: Option<ReviewLevel>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
@@ -239,6 +245,47 @@ impl BranchRule {
     /// Whether this rule applies to `branch` (a name without `refs/heads/`).
     pub fn matches(&self, branch: &str) -> bool {
         glob_match(self.pattern.as_bytes(), branch.as_bytes())
+    }
+}
+
+/// A review finding's severity, as a branch rule names the least severe one that blocks a
+/// merge: the review engine's severities, most severe first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ReviewLevel {
+    Critical,
+    High,
+    Medium,
+    Low,
+    Info,
+}
+
+impl ReviewLevel {
+    pub const ALL: [ReviewLevel; 5] = [
+        ReviewLevel::Critical,
+        ReviewLevel::High,
+        ReviewLevel::Medium,
+        ReviewLevel::Low,
+        ReviewLevel::Info,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ReviewLevel::Critical => "critical",
+            ReviewLevel::High => "high",
+            ReviewLevel::Medium => "medium",
+            ReviewLevel::Low => "low",
+            ReviewLevel::Info => "info",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<ReviewLevel> {
+        ReviewLevel::ALL.into_iter().find(|l| l.as_str() == s)
+    }
+
+    /// Whether a finding of severity `found` is at least as severe as this level.
+    pub fn blocks(self, found: ReviewLevel) -> bool {
+        found <= self
     }
 }
 

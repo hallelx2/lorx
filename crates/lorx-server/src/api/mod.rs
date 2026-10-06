@@ -3,7 +3,7 @@
 mod activity;
 pub(crate) mod auth;
 mod change_requests;
-mod code;
+pub(crate) mod code;
 mod contents;
 mod cr_auto_merge;
 mod cr_comments;

@@ -159,6 +159,11 @@ pub struct CrDetail {
     pub mergeable: Option<MergeableOut>,
     /// Armed to merge itself once everything required of it passes.
     pub auto_merge: Option<AutoMergeOut>,
+    /// What the base's branch rules still want before it can merge (HAL-1504): CI to pass on
+    /// the head, the review to find nothing at their severity. Empty: nothing in the gate
+    /// stops it. Open requests only; a `change_request_updated` event follows when a CI run on
+    /// the head finishes.
+    pub merge_blockers: Vec<crate::merge_gate::Blocker>,
     pub viewer: CrViewer,
 }
 
@@ -281,6 +286,18 @@ pub(super) async fn detail(
             checked_at: cr.mergeability.at,
         }
     });
+    let merge_blockers = if cr.state.is_open() {
+        crate::merge_gate::blockers(
+            state,
+            repo,
+            &cr.base_ref,
+            &cr.head_sha,
+            opt_sha(&cr.merge_base_sha).as_deref(),
+        )
+        .await?
+    } else {
+        Vec::new()
+    };
     let auto_merge = match cr.auto_merge.clone() {
         Some(a) => Some(AutoMergeOut {
             enabled_by: names.of(state, Some(&a.by_id)).await?,
@@ -299,6 +316,7 @@ pub(super) async fn detail(
         merged_by: names.of(state, cr.merged_by_id.as_deref()).await?,
         merge_base: opt_sha(&cr.merge_base_sha),
         merge_sha: cr.merge_sha.clone(),
+        merge_blockers,
         body: cr.body,
         revisions,
         timeline,

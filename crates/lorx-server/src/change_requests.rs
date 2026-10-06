@@ -115,10 +115,49 @@ pub fn spawn(state: AppState) {
     });
 }
 
+/// A CI run finished (HAL-1504): the open requests whose head is its commit say so live, as
+/// their merge gate may have opened or closed, and an armed one looks at merging again.
+async fn run_finished(state: &AppState, run_id: &str) -> Result<(), anyhow::Error> {
+    let Some(run) = state.store.run_by_id(run_id).await? else {
+        return Ok(());
+    };
+    let Some(branch) = run.branch.as_deref() else {
+        return Ok(());
+    };
+    let Some(repo) = state.store.repo_by_id(&run.repo_id).await? else {
+        return Ok(());
+    };
+    let heads: Vec<ChangeRequest> = state
+        .store
+        .open_change_requests_on(&repo.id, branch)
+        .await?
+        .into_iter()
+        .filter(|cr| cr.head_ref == branch && cr.head_sha == run.commit_sha)
+        .collect();
+    if heads.is_empty() {
+        return Ok(());
+    }
+    state
+        .store
+        .append_events(heads.iter().map(|cr| updated_event(&repo, cr)).collect())
+        .await?;
+    state.events.notify();
+    for cr in heads.iter().filter(|cr| cr.auto_merge.is_some()) {
+        crate::auto_merge::schedule(state, &repo, cr.number);
+    }
+    Ok(())
+}
+
 async fn handle(
     state: &AppState,
     delivered: &crate::events::Delivered,
 ) -> Result<(), anyhow::Error> {
+    if let Event::RunUpdated { run, status, .. } = &delivered.event {
+        if matches!(status.as_str(), "passed" | "failed" | "cancelled" | "error") {
+            return run_finished(state, run).await;
+        }
+        return Ok(());
+    }
     let Event::Push {
         r#ref,
         before,

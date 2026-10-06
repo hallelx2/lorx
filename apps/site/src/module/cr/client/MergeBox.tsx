@@ -6,6 +6,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
+import type { components } from "@lorx/api";
 import { Icon } from "@/module/app/components/Icon";
 import { commitPath, crPath } from "@/lib/paths";
 import { ago, crConflictsPath, exact, METHOD_DONE, METHOD_LABEL, sha7 } from "../format";
@@ -13,8 +14,13 @@ import type { AutoMerge, Mergeable, MergeMethod } from "../types";
 import { crParams, useCr } from "./CrContext";
 import { api, LorxApiError, messageOf, send } from "./mutate";
 
+/** One reason the base's branch rules give for not merging yet (HAL-1504). */
+type GateBlocker = components["schemas"]["Blocker"];
+
 type Props = {
   mergeable: Mergeable | null;
+  /** The merge gate: CI on the head and the review's findings, as the base's rules ask. */
+  gate: GateBlocker[];
   autoMerge: AutoMerge | null;
   /** Whether the server knows about auto-merge at all (the field is in its answer). */
   autoMergeKnown: boolean;
@@ -103,6 +109,8 @@ export function MergeBox(p: Props) {
         return { text: "The branch holds a merge commit (resolving conflicts makes one), and merge commits can’t be rebased. Squash it or merge it with a merge commit instead." };
       case "refused":
         return { text: <>A branch rule refused the merge: {e.message}</> };
+      case "checks":
+        return { text: <>The branch rules on <code>{cr.baseRef}</code> stop it for now: {e.message}</>, action: reload };
       case "branch_missing":
         return { text: <>A branch is gone: {e.message} Push it again to merge.</> };
       case "unrelated":
@@ -327,7 +335,9 @@ export function MergeBox(p: Props) {
   if (m?.state === "conflicts") blockers.push("conflicts");
   if (m?.state === "unrelated") blockers.push("no shared history");
   if (p.headDeleted) blockers.push("the branch is deleted");
-  const canMerge = cr.canEdit && !draft && clean && !p.headDeleted;
+  if (p.gate.some((g) => g.kind === "checks")) blockers.push(p.gate.find((g) => g.kind === "checks")?.pending ? "CI still running" : "CI didn’t pass");
+  if (p.gate.some((g) => g.kind === "review")) blockers.push("review findings");
+  const canMerge = cr.canEdit && !draft && clean && !p.headDeleted && p.gate.length === 0;
 
   return (
     <div className="merge" style={{ marginTop: "20px" }} data-od-id="merge-box">
@@ -419,6 +429,31 @@ export function MergeBox(p: Props) {
           <span></span>
         )}
       </div>
+      {p.gate.map((g, i) => (
+        <div className="merge-row" key={`${g.kind}-${i}`} data-gate={g.kind} data-gate-pending={g.pending ? "" : undefined}>
+          {g.pending ? <Icon id="d-run" className="spin" /> : <Icon id="d-fail" className="bad" />}
+          <div>
+            <b>{g.kind === "checks" ? (g.pending ? "Waiting for CI" : "CI didn’t pass") : "The review found something to fix first"}</b>
+            <span className="d">{g.message}</span>
+            {g.details.length ? (
+              <ul className="gate-details" style={{ margin: "6px 0 0", paddingLeft: "18px", fontSize: "13px", color: "var(--muted)" }}>
+                {g.details.map((d) => (
+                  <li key={d}>
+                    <code style={{ fontSize: "12px" }}>{d}</code>
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+          </div>
+          {g.kind === "review" ? (
+            <Link className="btn btn-ghost btn-xs" href={`${crPath(cr.owner, cr.repo, cr.n)}#review`}>
+              See the review
+            </Link>
+          ) : (
+            <span></span>
+          )}
+        </div>
+      ))}
       {p.autoMerge ? (
         <div className="merge-row" data-auto-merge="on">
           <Icon id="d-clock" className="ok" />
@@ -498,7 +533,7 @@ export function MergeBox(p: Props) {
               </div>
             </div>
             {p.autoMergeKnown && !p.autoMerge ? (
-              <button type="button" className="btn btn-ghost btn-s" disabled={!!busy} onClick={() => void arm()} title="Merge by itself once it’s ready: not a draft, and merging cleanly">
+              <button type="button" className="btn btn-ghost btn-s" disabled={!!busy} onClick={() => void arm()} title="Merge by itself once it’s ready: not a draft, merging cleanly, and passing the branch rules’ checks">
                 <Icon id="d-clock" />
                 {busy === "arm" ? "Arming…" : "Merge when ready"}
               </button>
