@@ -946,6 +946,21 @@ impl Store {
         Ok(done)
     }
 
+    /// When the next lease runs out: the earliest `lease_until` among running jobs, or `None`
+    /// with nothing running (HAL-2180). One read of the `run_jobs_lease` index.
+    pub async fn next_lease_end(&self) -> Result<Option<DateTime<Utc>>, Error> {
+        Ok(run_jobs::Entity::find()
+            .select_only()
+            .column(run_jobs::Column::LeaseUntil)
+            .filter(run_jobs::Column::Status.eq(JobStatus::Running.as_str()))
+            .filter(run_jobs::Column::LeaseUntil.is_not_null())
+            .order_by_asc(run_jobs::Column::LeaseUntil)
+            .into_tuple::<Option<DateTime<Utc>>>()
+            .one(&self.db)
+            .await?
+            .flatten())
+    }
+
     /// Puts jobs whose lease has run out back in the queue (or fails them after
     /// [`MAX_ATTEMPTS`]). Returns the ids of the runs changed.
     pub async fn requeue_expired(&self, now: DateTime<Utc>) -> Result<Vec<String>, Error> {

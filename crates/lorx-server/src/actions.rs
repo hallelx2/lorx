@@ -21,30 +21,9 @@ const CONSUMER: &str = "actions";
 /// How many times an event is handled before it is skipped.
 const ATTEMPTS: u32 = 5;
 
-/// How often leases that ran out are looked for.
-const REAP_EVERY: Duration = Duration::from_secs(10);
-
 /// Starts CI's background work: the push consumer and the lease reaper.
 pub fn spawn(state: AppState) {
-    let reaper = state.clone();
-    tokio::spawn(async move {
-        loop {
-            tokio::select! {
-                () = reaper.shutdown.cancelled() => return,
-                () = tokio::time::sleep(REAP_EVERY) => {}
-            }
-            match reaper.store.requeue_expired(chrono::Utc::now()).await {
-                Ok(runs) if !runs.is_empty() => {
-                    tracing::info!(
-                        runs = runs.len(),
-                        "requeued jobs whose runner stopped answering"
-                    );
-                }
-                Ok(_) => {}
-                Err(e) => tracing::warn!(error = %e, "requeueing lost jobs failed"),
-            }
-        }
-    });
+    tokio::spawn(reap(state.clone()));
     tokio::spawn(async move {
         let mut failing: Option<(i64, u32)> = None;
         loop {
@@ -292,4 +271,89 @@ pub async fn start(
 /// The commit a branch, tag or sha names in `dir`.
 pub async fn resolve_commit(dir: &Path, r: &str) -> Option<String> {
     git::rev_parse(dir, &format!("{r}^{{commit}}")).await.ok()
+}
+
+/// Puts back in the queue the jobs whose runner stopped answering (HAL-2180). It sleeps until
+/// the next lease runs out, and a job starting wakes it to look again, since that lease may now
+/// be the next. Every `actions.reap_backstop_secs` it sweeps anyway, in case it missed a start.
+async fn reap(state: AppState) {
+    // Subscribed before the first look, so a job started meanwhile still wakes it.
+    let mut events = state.live.subscribe();
+    let backstop = Duration::from_secs(state.config.actions.reap_backstop_secs.max(1));
+    let mut next_sweep = tokio::time::Instant::now() + backstop;
+    // Consecutive sweeps that failed: each waits twice as long as the last, up to the backstop,
+    // so one job that cannot be moved never has the reaper hammering the database.
+    let mut failures: u32 = 0;
+    loop {
+        let lease_end = match state.store.next_lease_end().await {
+            Ok(t) => t,
+            Err(e) => {
+                tracing::warn!(error = %e, "reading when the next lease runs out failed");
+                None
+            }
+        };
+        let now = chrono::Utc::now();
+        if lease_end.is_some_and(|t| t < now) || tokio::time::Instant::now() >= next_sweep {
+            next_sweep = tokio::time::Instant::now() + backstop;
+            if sweep(&state).await {
+                failures = 0;
+            } else {
+                // An expired lease it could not move: not straight back to it.
+                let wait = Duration::from_millis(250)
+                    .saturating_mul(1 << failures.min(16))
+                    .min(backstop);
+                failures += 1;
+                tokio::select! {
+                    () = state.shutdown.cancelled() => return,
+                    () = tokio::time::sleep(wait) => {}
+                }
+            }
+            continue;
+        }
+        // Just past the lease's end, since a lease runs out once `lease_until` is behind now.
+        let until = lease_end
+            .map(|t| {
+                tokio::time::Instant::now()
+                    + (t - now).to_std().unwrap_or_default()
+                    + Duration::from_millis(5)
+            })
+            .map_or(next_sweep, |at| at.min(next_sweep));
+        loop {
+            tokio::select! {
+                () = state.shutdown.cancelled() => return,
+                () = tokio::time::sleep_until(until) => break,
+                e = events.recv() => match e {
+                    Ok(live) if matches!(live.event, Event::JobStarted { .. }) => break,
+                    Ok(_) => {}
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => break,
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => {
+                        tokio::time::sleep_until(until).await;
+                        break;
+                    }
+                },
+            }
+        }
+    }
+}
+
+/// Requeues every job whose lease ran out. Whether it went through.
+async fn sweep(state: &AppState) -> bool {
+    state
+        .reaper_sweeps
+        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    match state.store.requeue_expired(chrono::Utc::now()).await {
+        Ok(runs) => {
+            if !runs.is_empty() {
+                tracing::info!(
+                    runs = runs.len(),
+                    "requeued jobs whose runner stopped answering"
+                );
+            }
+            true
+        }
+        Err(e) => {
+            tracing::warn!(error = %e, "requeueing lost jobs failed");
+            false
+        }
+    }
 }

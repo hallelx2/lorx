@@ -77,13 +77,37 @@ pub struct ActionsConfig {
     /// again this often, in seconds, for what only one process hears: a runner removed or
     /// drained through another server.
     pub lease_backstop_secs: u64,
+    /// How long a runner holds a job without a heartbeat, in seconds. Runners are told to
+    /// heartbeat four times in that span. A runner that stops answering loses its job this long
+    /// after its last heartbeat, when the reaper's timer for that lease fires (HAL-2180).
+    pub lease_secs: u64,
+    /// The reaper sleeps until the next lease runs out, woken early by a job starting. This
+    /// often, in seconds, it also sweeps for expired leases anyway, in case it missed a start.
+    pub reap_backstop_secs: u64,
 }
 
 impl Default for ActionsConfig {
     fn default() -> Self {
         Self {
             lease_backstop_secs: 10,
+            lease_secs: 60,
+            reap_backstop_secs: 60,
         }
+    }
+}
+
+impl ActionsConfig {
+    /// See [`ActionsConfig::lease_secs`]. At least 2 s, so a 1 s heartbeat fits in it twice.
+    /// Below 4 s, runners heartbeat fewer than four times a lease: for tests, not for use.
+    pub fn lease(&self) -> chrono::Duration {
+        chrono::Duration::seconds(self.lease_secs.max(2) as i64)
+    }
+
+    /// How often a runner should heartbeat: four times a lease, so one or two lost requests never
+    /// cost it the job. At most every 20 s, however long the lease: a runner silent for a minute
+    /// shows as offline, and runner pools start machines for work they think nobody is taking.
+    pub fn heartbeat_every_secs(&self) -> u64 {
+        (self.lease_secs / 4).clamp(1, 20)
     }
 }
 
