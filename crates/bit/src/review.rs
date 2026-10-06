@@ -15,10 +15,8 @@ use std::{
 
 use anyhow::{Context, Result, anyhow, bail};
 use lorx_review::{
-    FACTS_VERSION, Fact, FactDiff, FactKind, FileDiff, FileFacts, Finding, Package, Repo, Review,
-    Severity,
+    FACTS_VERSION, Fact, FactDiff, FactKind, FileDiff, FileFacts, Finding, Repo, Severity,
 };
-use serde::Serialize;
 use sha2::{Digest, Sha256};
 
 use crate::ui::{self, Style};
@@ -59,20 +57,6 @@ const VISIBLE: &[FactKind] = &[
     FactKind::QueryTable,
     FactKind::Directive,
 ];
-
-#[derive(Serialize)]
-struct Report<'a> {
-    base: Option<&'a str>,
-    head: String,
-    files: usize,
-    /// File versions read (a modified file has two: before and after).
-    versions: usize,
-    /// Of those, how many came from the fact cache.
-    from_cache: usize,
-    ms: u128,
-    #[serde(flatten)]
-    review: &'a Review,
-}
 
 pub fn review(opts: ReviewOptions) -> Result<()> {
     let fail_on = match opts.fail_on.as_deref() {
@@ -162,7 +146,12 @@ pub fn review(opts: ReviewOptions) -> Result<()> {
     }
     let diff = FactDiff::new(pairs.iter().map(|(b, a)| (b.as_ref(), a.as_ref())));
     let heads: Vec<FileFacts> = pairs.iter().filter_map(|(_, a)| a.clone()).collect();
-    let packages = packages(&root, &head, &paths);
+    let packages = lorx_review::report::packages(&paths, |p| {
+        read_head(&root, &head, p)
+            .ok()
+            .flatten()
+            .map(|b| String::from_utf8_lossy(&b).into_owned())
+    });
     let result = lorx_review::review_in(
         diff,
         Repo {
@@ -179,14 +168,14 @@ pub fn review(opts: ReviewOptions) -> Result<()> {
         Head::Rev(r) => short(r),
     };
     if opts.json {
-        let report = Report {
-            base: base.as_deref(),
+        let report = lorx_review::Report {
+            base: base.clone(),
             head: head_name,
             files: paths.len(),
             versions,
             from_cache,
-            ms,
-            review: &result,
+            ms: ms as u64,
+            review: result.clone(),
         };
         println!("{}", serde_json::to_string_pretty(&report)?);
     } else {
@@ -451,97 +440,6 @@ fn read_head(root: &Path, head: &Head, path: &str) -> Result<Option<Vec<u8>>> {
         Head::Index => git_bytes(root, &["show", &format!(":{path}")]),
         Head::Rev(r) => git_bytes(root, &["show", &format!("{r}:{path}")]),
     })
-}
-
-/// The packages the changed files belong to: for each, the nearest `Cargo.toml` with a
-/// `[package]`, or `package.json`, above it, and whether it is marked never published
-/// (`publish = false`, `publish.workspace = true` under a workspace that says so, or
-/// `"private": true`).
-fn packages(root: &Path, head: &Head, paths: &[String]) -> Vec<Package> {
-    let read = |p: &str| {
-        read_head(root, head, p)
-            .ok()
-            .flatten()
-            .map(|b| String::from_utf8_lossy(&b).into_owned())
-    };
-    let workspace_internal =
-        read("Cargo.toml").is_some_and(|t| cargo_publish_false(&t, "[workspace.package]"));
-    let mut found: Vec<Package> = Vec::new();
-    let mut seen = std::collections::BTreeSet::new();
-    for path in paths {
-        let mut dir = Path::new(path).parent();
-        while let Some(d) = dir {
-            let at = d.to_string_lossy().replace('\\', "/");
-            if !seen.insert(at.clone()) {
-                break;
-            }
-            let join = |f: &str| {
-                if at.is_empty() {
-                    f.to_string()
-                } else {
-                    format!("{at}/{f}")
-                }
-            };
-            if let Some(toml) = read(&join("Cargo.toml"))
-                && toml.contains("[package]")
-            {
-                let internal = cargo_publish_false(&toml, "[package]")
-                    || (toml.contains("publish.workspace = true") && workspace_internal);
-                found.push(Package {
-                    root: at,
-                    name: toml_name(&toml).unwrap_or_default(),
-                    internal,
-                });
-                break;
-            }
-            if let Some(json) = read(&join("package.json"))
-                && let Ok(v) = serde_json::from_str::<serde_json::Value>(&json)
-            {
-                found.push(Package {
-                    root: at,
-                    name: v["name"].as_str().unwrap_or_default().to_string(),
-                    internal: v["private"].as_bool() == Some(true),
-                });
-                break;
-            }
-            dir = d.parent();
-        }
-    }
-    found
-}
-
-/// Whether a Cargo.toml section says `publish = false` (or an empty registry list).
-fn cargo_publish_false(toml: &str, section: &str) -> bool {
-    let mut inside = false;
-    for line in toml.lines().map(str::trim) {
-        if line.starts_with('[') {
-            inside = line == section;
-            continue;
-        }
-        if inside
-            && let Some(v) = line.strip_prefix("publish")
-            && let Some(v) = v.trim_start().strip_prefix('=')
-        {
-            let v = v.trim();
-            return v == "false" || v.replace(' ', "") == "[]";
-        }
-    }
-    false
-}
-
-fn toml_name(toml: &str) -> Option<String> {
-    let mut inside = false;
-    for line in toml.lines().map(str::trim) {
-        if line.starts_with('[') {
-            inside = line == "[package]";
-            continue;
-        }
-        if inside && let Some(v) = line.strip_prefix("name") {
-            let v = v.trim_start().strip_prefix('=')?.trim();
-            return Some(v.trim_matches('"').to_string());
-        }
-    }
-    None
 }
 
 fn git_bytes(root: &Path, args: &[&str]) -> Option<Vec<u8>> {

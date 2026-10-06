@@ -14,6 +14,12 @@ tree-sitter = "0.27.0"
 tree-sitter-rust = "0.24.2"
 tree-sitter-sequel = "0.3.11"
 tree-sitter-typescript = "0.23.2"
+# The OpenAPI schema of the report types, for the server's review API (feature `schema`).
+utoipa = { workspace = true, optional = true }
+
+[features]
+# Derives utoipa's ToSchema on the report types: the server turns it on; bit and the Worker don't.
+schema = ["dep:utoipa"]
 
 [lints]
 workspace = true

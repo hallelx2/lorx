@@ -4017,6 +4017,74 @@
         }
       }
     },
+    "/api/v1/repos/{owner}/{repo}/review": {
+      "get": {
+        "tags": [
+          "code"
+        ],
+        "summary": "Lorx Review of `head` against `base` (HAL-2269): findings ordered most severe first, and what\nchanged that other code can see. The same engine and report as `bit review --json` and the\nCI `review` job; facts are cached by blob, so files reviewed before cost nothing.",
+        "operationId": "code_review",
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "repo",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "base",
+            "in": "query",
+            "description": "What to compare against: a branch, tag or sha. By default, where `head` left the default\nbranch (their merge base); for a commit on the default branch itself, its parent.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "head",
+            "in": "query",
+            "description": "What to review: a branch, tag or sha.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Report"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/repos/{owner}/{repo}/rules": {
       "get": {
         "tags": [
@@ -4989,6 +5057,29 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/review/rules": {
+      "get": {
+        "tags": [
+          "code"
+        ],
+        "summary": "Every built-in Lorx Review rule: what it looks for, its category and the most severe it\nreports. From the engine itself, so it lists exactly what reviews can find.",
+        "operationId": "code_review_rules",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/RuleInfo"
+                  }
                 }
               }
             }
@@ -6732,6 +6823,54 @@
           }
         }
       },
+      "Category": {
+        "type": "string",
+        "enum": [
+          "breaking",
+          "data_leak",
+          "security",
+          "efficiency",
+          "convention",
+          "correctness",
+          "testing"
+        ]
+      },
+      "Changed": {
+        "type": "object",
+        "description": "A fact whose key is in both versions with a different value.",
+        "required": [
+          "kind",
+          "key",
+          "before",
+          "after",
+          "line_before",
+          "line_after"
+        ],
+        "properties": {
+          "after": {
+            "type": "string"
+          },
+          "before": {
+            "type": "string"
+          },
+          "key": {
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/FactKind"
+          },
+          "line_after": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "line_before": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          }
+        }
+      },
       "Check": {
         "type": "object",
         "required": [
@@ -8150,6 +8289,375 @@
           }
         }
       },
+      "Evidence": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "A fact that changed (or appeared, or went), before and after.",
+            "required": [
+              "kind",
+              "key",
+              "type"
+            ],
+            "properties": {
+              "after": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "before": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "key": {
+                "type": "string"
+              },
+              "kind": {
+                "$ref": "#/components/schemas/FactKind"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "fact_change"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Code as it stands at a place.",
+            "required": [
+              "at",
+              "text",
+              "type"
+            ],
+            "properties": {
+              "at": {
+                "$ref": "#/components/schemas/Location"
+              },
+              "text": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "code"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "A path data takes, source to sink.",
+            "required": [
+              "steps",
+              "type"
+            ],
+            "properties": {
+              "steps": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/Location"
+                }
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "flow"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Places that use what changed.",
+            "required": [
+              "at",
+              "type"
+            ],
+            "properties": {
+              "at": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/Location"
+                }
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "users"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "A test that fails because of the problem.",
+            "required": [
+              "name",
+              "output",
+              "type"
+            ],
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "output": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "failing_test"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "A measurement: base and head, with the interval the difference lies in.",
+            "required": [
+              "metric",
+              "base",
+              "head",
+              "type"
+            ],
+            "properties": {
+              "base": {
+                "type": "number",
+                "format": "double"
+              },
+              "head": {
+                "type": "number",
+                "format": "double"
+              },
+              "interval": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": false,
+                "prefixItems": [
+                  {
+                    "type": "number",
+                    "format": "double"
+                  },
+                  {
+                    "type": "number",
+                    "format": "double"
+                  }
+                ]
+              },
+              "metric": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "measurement"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "An existing tool's result (clippy, cargo-semver-checks, ...).",
+            "required": [
+              "tool",
+              "rule",
+              "message",
+              "type"
+            ],
+            "properties": {
+              "message": {
+                "type": "string"
+              },
+              "rule": {
+                "type": "string"
+              },
+              "tool": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "tool"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "What the repository's review history says.",
+            "required": [
+              "note",
+              "type"
+            ],
+            "properties": {
+              "note": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "history"
+                ]
+              }
+            }
+          }
+        ],
+        "description": "Why a finding is true, in a form that can be checked."
+      },
+      "Fact": {
+        "type": "object",
+        "description": "One thing known about a file.",
+        "required": [
+          "kind",
+          "key",
+          "value",
+          "line"
+        ],
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "Unique within a file and kind."
+          },
+          "kind": {
+            "$ref": "#/components/schemas/FactKind"
+          },
+          "line": {
+            "type": "integer",
+            "format": "int32",
+            "description": "1-based line where it starts, for pointing at it. Not part of its identity: moving code\ndoes not change its facts.",
+            "minimum": 0
+          },
+          "value": {
+            "type": "string"
+          }
+        }
+      },
+      "FactDiff": {
+        "type": "object",
+        "description": "The fact diff of a whole change: one entry per file whose facts differ.",
+        "required": [
+          "files"
+        ],
+        "properties": {
+          "files": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FileDiff"
+            }
+          }
+        }
+      },
+      "FactKind": {
+        "type": "string",
+        "description": "What a fact is about. Facts are listed in this order.",
+        "enum": [
+          "symbol",
+          "public_api",
+          "import",
+          "call",
+          "complexity",
+          "query",
+          "query_table",
+          "table",
+          "column",
+          "migration",
+          "route",
+          "api_schema",
+          "api_field",
+          "directive",
+          "sink",
+          "secret",
+          "dynamic_sql",
+          "dynamic_shell",
+          "loop_call",
+          "nested_loop"
+        ]
+      },
+      "FileDiff": {
+        "type": "object",
+        "required": [
+          "path",
+          "status",
+          "added",
+          "removed",
+          "changed",
+          "possibly_removed",
+          "possibly_added"
+        ],
+        "properties": {
+          "added": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Fact"
+            }
+          },
+          "blob_after": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "blob_before": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "changed": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Changed"
+            }
+          },
+          "path": {
+            "type": "string"
+          },
+          "possibly_added": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Fact"
+            }
+          },
+          "possibly_removed": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Fact"
+            },
+            "description": "Facts missing from a version the parser could only partly read: the code may still be\nthere, so these are not reported as removed (or, the other way round, added)."
+          },
+          "removed": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Fact"
+            }
+          },
+          "status": {
+            "$ref": "#/components/schemas/FileStatus"
+          },
+          "unreadable": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A version was not read at all (too large, not UTF-8), so nothing is compared: an\nunread file has no facts, and that would look like everything in it was deleted."
+          }
+        }
+      },
+      "FileStatus": {
+        "type": "string",
+        "enum": [
+          "added",
+          "deleted",
+          "modified"
+        ]
+      },
       "FileWritten": {
         "type": "object",
         "required": [
@@ -8174,6 +8682,57 @@
               "null"
             ],
             "description": "The file's blob; absent when it was deleted."
+          }
+        }
+      },
+      "Finding": {
+        "type": "object",
+        "required": [
+          "id",
+          "rule",
+          "category",
+          "severity",
+          "at",
+          "message",
+          "evidence"
+        ],
+        "properties": {
+          "at": {
+            "$ref": "#/components/schemas/Location"
+          },
+          "category": {
+            "$ref": "#/components/schemas/Category"
+          },
+          "evidence": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Evidence"
+            },
+            "description": "Never empty."
+          },
+          "fix": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Patch"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "id": {
+            "type": "string",
+            "description": "Stable across runs and reformatting: the rule, the file and what the finding is about."
+          },
+          "message": {
+            "type": "string"
+          },
+          "rule": {
+            "type": "string",
+            "description": "`builtin:<detector>`, `rule:<id>@<version>`, `tool:<tool>/<rule>` or `ai:<model>`."
+          },
+          "severity": {
+            "$ref": "#/components/schemas/Severity"
           }
         }
       },
@@ -9035,6 +9594,24 @@
           }
         }
       },
+      "Location": {
+        "type": "object",
+        "required": [
+          "path",
+          "line"
+        ],
+        "properties": {
+          "line": {
+            "type": "integer",
+            "format": "int32",
+            "description": "1-based; 0 when the finding is about the file as a whole.",
+            "minimum": 0
+          },
+          "path": {
+            "type": "string"
+          }
+        }
+      },
       "LogLine": {
         "type": "object",
         "required": [
@@ -9429,6 +10006,24 @@
           },
           "repo_scope": {
             "$ref": "#/components/schemas/RepoScopeRequest"
+          }
+        }
+      },
+      "Patch": {
+        "type": "object",
+        "description": "A suggested change, as a unified diff. `verified` is set once CI has run it: a fix is only\noffered as one when it is `Some(true)`.",
+        "required": [
+          "diff"
+        ],
+        "properties": {
+          "diff": {
+            "type": "string"
+          },
+          "verified": {
+            "type": [
+              "boolean",
+              "null"
+            ]
           }
         }
       },
@@ -9960,6 +10555,57 @@
           }
         }
       },
+      "Report": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Review"
+          },
+          {
+            "type": "object",
+            "required": [
+              "head",
+              "files",
+              "versions",
+              "from_cache",
+              "ms"
+            ],
+            "properties": {
+              "base": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The commit compared against; `None` when there was nothing before (a root commit)."
+              },
+              "files": {
+                "type": "integer",
+                "description": "Files a language pack reads that differ between the two.",
+                "minimum": 0
+              },
+              "from_cache": {
+                "type": "integer",
+                "description": "Of those, how many came from the fact cache.",
+                "minimum": 0
+              },
+              "head": {
+                "type": "string",
+                "description": "What was reviewed: a commit, or `working tree` / `staged changes` from `bit review`."
+              },
+              "ms": {
+                "type": "integer",
+                "format": "int64",
+                "minimum": 0
+              },
+              "versions": {
+                "type": "integer",
+                "description": "File versions read (a modified file has two: before and after).",
+                "minimum": 0
+              }
+            }
+          }
+        ],
+        "description": "One review of a change: what was compared, what it cost, and the review itself."
+      },
       "RerunRequest": {
         "type": "object",
         "properties": {
@@ -10076,6 +10722,39 @@
               "null"
             ],
             "description": "The new request's title: `Revert \"<title>\"` by default."
+          }
+        }
+      },
+      "Review": {
+        "type": "object",
+        "required": [
+          "facts_version",
+          "diff",
+          "findings",
+          "detectors"
+        ],
+        "properties": {
+          "detectors": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Detectors that ran."
+          },
+          "diff": {
+            "$ref": "#/components/schemas/FactDiff"
+          },
+          "facts_version": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "findings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Finding"
+            },
+            "description": "Most severe first, then by file and line. One per id."
           }
         }
       },
@@ -10223,6 +10902,33 @@
           }
         }
       },
+      "RuleInfo": {
+        "type": "object",
+        "description": "One rule a detector reports: what the catalog shows.",
+        "required": [
+          "id",
+          "category",
+          "severity",
+          "summary"
+        ],
+        "properties": {
+          "category": {
+            "$ref": "#/components/schemas/Category"
+          },
+          "id": {
+            "type": "string",
+            "description": "The rule findings carry: `builtin:data-leak/no-secrets-in-logs`."
+          },
+          "severity": {
+            "$ref": "#/components/schemas/Severity",
+            "description": "The most severe it reports. Findings can be milder (less certain, internal code, tests)."
+          },
+          "summary": {
+            "type": "string",
+            "description": "What it looks for, in one sentence."
+          }
+        }
+      },
       "RunDetail": {
         "allOf": [
           {
@@ -10290,6 +10996,13 @@
             "type": "integer",
             "format": "int32",
             "description": "1, then 2 after a re-run..."
+          },
+          "base": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What a review of this run compares against (the push's previous head, or where a new\nbranch left the default branch), as its runner's `LORX_BASE`. None for runs with nothing\nto compare against."
           },
           "branch": {
             "type": [
@@ -10498,6 +11211,16 @@
             ]
           }
         }
+      },
+      "Severity": {
+        "type": "string",
+        "enum": [
+          "info",
+          "low",
+          "medium",
+          "high",
+          "critical"
+        ]
       },
       "Signature": {
         "type": "object",

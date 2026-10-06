@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use crate::fact::{Fact, FactKind, FileFacts};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum FileStatus {
     Added,
@@ -17,6 +18,7 @@ pub enum FileStatus {
 
 /// A fact whose key is in both versions with a different value.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
 pub struct Changed {
     pub kind: FactKind,
     pub key: String,
@@ -27,6 +29,7 @@ pub struct Changed {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
 pub struct FileDiff {
     pub path: String,
     pub status: FileStatus,
@@ -57,6 +60,7 @@ impl FileDiff {
 
 /// The fact diff of a whole change: one entry per file whose facts differ.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
 pub struct FactDiff {
     pub files: Vec<FileDiff>,
 }

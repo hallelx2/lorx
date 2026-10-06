@@ -994,7 +994,7 @@ pub fn diff_text(old: &[u8], new: &[u8], with_hunks: bool) -> (u32, u32, Vec<Dif
 /// The most files one diff lists; a larger change says so (`files_truncated`).
 pub const MAX_DIFF_FILES: usize = 3000;
 
-fn blob_bytes(repo: &Repository, id: ObjectId) -> Result<Vec<u8>> {
+pub(crate) fn blob_bytes(repo: &Repository, id: ObjectId) -> Result<Vec<u8>> {
     if id.is_null() {
         return Ok(Vec::new());
     }

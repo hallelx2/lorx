@@ -666,6 +666,74 @@ pub async fn compare(
     Ok(Json(out))
 }
 
+#[derive(Deserialize, IntoParams)]
+pub struct ReviewQuery {
+    /// What to compare against: a branch, tag or sha. By default, where `head` left the default
+    /// branch (their merge base); for a commit on the default branch itself, its parent.
+    pub base: Option<String>,
+    /// What to review: a branch, tag or sha.
+    pub head: String,
+}
+
+/// Lorx Review of `head` against `base` (HAL-2269): findings ordered most severe first, and what
+/// changed that other code can see. The same engine and report as `bit review --json` and the
+/// CI `review` job; facts are cached by blob, so files reviewed before cost nothing.
+#[utoipa::path(
+    get,
+    path = "/repos/{owner}/{repo}/review",
+    operation_id = "code_review",
+    tag = "code",
+    params(("owner" = String, Path), ("repo" = String, Path), ReviewQuery),
+    responses((status = 200, body = lorx_review::Report), (status = 404, body = ErrorBody))
+)]
+pub async fn review(
+    State(state): State<AppState>,
+    principal: Principal,
+    Path((owner, name)): Path<(String, String)>,
+    Query(q): Query<ReviewQuery>,
+) -> ApiResult<Json<lorx_review::Report>> {
+    let repo = readable(&state, &principal, &owner, &name).await?;
+    let default = repo.default_branch.clone();
+    let out = with_repo(&state, &repo, move |r| {
+        let head = code::resolve(r, &default, Some(&q.head))?;
+        let base = match q.base.as_deref() {
+            Some(b) => Some(code::resolve(r, &default, Some(b))?),
+            None => {
+                let left = match code::resolve(r, &default, None) {
+                    Ok(tip) => code::merge_base_of(r, tip, head)?,
+                    Err(_) => None,
+                };
+                match left {
+                    Some(m) if m != head => Some(m),
+                    // On the default branch (or no shared history): against its parent.
+                    _ => r
+                        .find_commit(head)
+                        .map_err(|e| CodeError::Git(e.to_string()))?
+                        .parent_ids()
+                        .next()
+                        .map(|p| p.detach()),
+                }
+            }
+        };
+        crate::code_review::review(r, base, head)
+    })
+    .await?;
+    Ok(Json(out))
+}
+
+/// Every built-in Lorx Review rule: what it looks for, its category and the most severe it
+/// reports. From the engine itself, so it lists exactly what reviews can find.
+#[utoipa::path(
+    get,
+    path = "/review/rules",
+    operation_id = "code_review_rules",
+    tag = "code",
+    responses((status = 200, body = Vec<lorx_review::RuleInfo>))
+)]
+pub async fn review_rules() -> Json<Vec<lorx_review::RuleInfo>> {
+    Json(lorx_review::rules())
+}
+
 /// Which commit last changed each line of a file.
 #[utoipa::path(
     get,

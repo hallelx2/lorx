@@ -540,7 +540,7 @@ pub struct LeasedRun {
 }
 
 /// The `base` a run was started with, from its trigger detail.
-fn run_base(detail: &str) -> Option<String> {
+pub(super) fn run_base(detail: &str) -> Option<String> {
     serde_json::from_str::<serde_json::Value>(detail)
         .ok()
         .and_then(|d| d["base"].as_str().map(str::to_owned))

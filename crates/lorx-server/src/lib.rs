@@ -9,6 +9,7 @@ pub mod authz;
 pub mod auto_merge;
 pub mod change_requests;
 pub mod code;
+pub mod code_review;
 pub mod community;
 pub mod config;
 pub mod contributions;

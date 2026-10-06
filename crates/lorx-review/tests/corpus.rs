@@ -39,8 +39,20 @@ fn flagged(path: &Path, category: Category) -> (bool, Vec<String>) {
         .filter(|x| x.category == category && x.severity >= Severity::Low)
         .map(|x| format!("{} {}", x.rule, x.message))
         .collect();
-    // Every finding carries evidence.
+    // Every finding carries evidence, and a rule the catalog (`lorx_review::rules`) lists, with
+    // the category the catalog gives it: what people read about a rule is what it does.
     assert!(r.findings.iter().all(|x| !x.evidence.is_empty()));
+    let catalog = lorx_review::rules();
+    for x in &r.findings {
+        let listed = catalog.iter().find(|c| c.id == x.rule);
+        assert!(listed.is_some(), "{} is not in the rule catalog", x.rule);
+        assert_eq!(listed.unwrap().category, x.category, "{}", x.rule);
+        assert!(
+            x.severity <= listed.unwrap().severity,
+            "{} above its catalog severity",
+            x.rule
+        );
+    }
     (!hits.is_empty(), hits)
 }
 

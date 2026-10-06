@@ -17,6 +17,7 @@ otel = ["dep:opentelemetry", "dep:opentelemetry-otlp", "dep:opentelemetry_sdk", 
 [dependencies]
 lorx-core.workspace = true
 lorx-actions.workspace = true
+lorx-review = { workspace = true, features = ["schema"] }
 lorx-db.workspace = true
 anyhow.workspace = true
 argon2.workspace = true
