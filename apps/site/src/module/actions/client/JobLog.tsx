@@ -14,7 +14,14 @@ import { api, unwrap } from "@/lib/api";
 import { messageOf } from "@/module/cr/client/mutate";
 import { duration, iconClass, iconOf, lookOf, stepTime, waited, type Job, type LogLine, type Look } from "../format";
 
-type Props = { owner: string; repo: string; run: number; job: Job };
+type Props = {
+  owner: string;
+  repo: string;
+  run: number;
+  /** The run's attempt: a re-run starts each job's log afresh (from seq 1), under the same job id. */
+  runAttempt: number;
+  job: Job;
+};
 
 type Group = { name: string; lines: { n: number; text: string }[]; look: Look; time: string; setup: boolean };
 
@@ -22,7 +29,7 @@ const START = "▶ ";
 const END = "■ ";
 const CACHED_SUFFIX = ": skipped, it passed before with the same inputs";
 
-export function JobLog({ owner, repo, run, job }: Props) {
+export function JobLog({ owner, repo, run, runAttempt, job }: Props) {
   const [lines, setLines] = useState<LogLine[]>([]);
   const [done, setDone] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -34,7 +41,7 @@ export function JobLog({ owner, repo, run, job }: Props) {
   const gen = useRef(0);
   const box = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
-  const key = `${run}/${job.id}/${job.attempt}`;
+  const key = `${run}/${runAttempt}/${job.id}/${job.attempt}`;
 
   // A different job or attempt starts from nothing.
   useEffect(() => {
@@ -123,6 +130,13 @@ export function JobLog({ owner, repo, run, job }: Props) {
           setError(null);
         } catch {
           // A malformed event: the next one, or the next catch-up, carries on.
+        }
+      });
+      es.addEventListener("error", () => {
+        // EventSource retries a dropped connection by itself; closed means it gave up (the run
+        // is gone, or the reader may no longer see it).
+        if (!stopped && es?.readyState === EventSource.CLOSED && mine === gen.current) {
+          setError("The live log stopped. Reload the page to see the rest.");
         }
       });
       es.addEventListener("finished", () => {

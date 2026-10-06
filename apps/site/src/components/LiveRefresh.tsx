@@ -27,9 +27,14 @@ type Props = {
   fallbackEvery?: number;
   /** Whether anything on the page can still change, for the fallback. */
   active?: boolean;
+  /**
+   * Refresh every `fallbackEvery` while `active` even with EventSource: for a page that could
+   * only subscribe to some of what it shows (more repositories than one client may stream).
+   */
+  alsoPoll?: boolean;
 };
 
-export function LiveRefresh({ topics, kinds, onEvent, fallbackEvery, active = true }: Props) {
+export function LiveRefresh({ topics, kinds, onEvent, fallbackEvery, active = true, alsoPoll = false }: Props) {
   const router = useRouter();
   const timer = useRef<number | undefined>(undefined);
   const onEventRef = useRef(onEvent);
@@ -38,10 +43,10 @@ export function LiveRefresh({ topics, kinds, onEvent, fallbackEvery, active = tr
   const kindKey = kinds.join(",");
 
   useEffect(() => {
-    if (typeof EventSource !== "undefined" || !fallbackEvery || !active) return;
+    if ((typeof EventSource !== "undefined" && !alsoPoll) || !fallbackEvery || !active) return;
     const id = window.setInterval(() => router.refresh(), fallbackEvery);
     return () => window.clearInterval(id);
-  }, [fallbackEvery, active, router]);
+  }, [fallbackEvery, active, alsoPoll, router]);
 
   useEffect(() => {
     if (typeof EventSource === "undefined" || !key) return;

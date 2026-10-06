@@ -215,7 +215,7 @@ export function RunView({ repo, run, job: asked, now, log = false, review = null
           {showsFindings(selected, log) ? (
             <ReviewPanel owner={owner} repo={name} run={run.number} job={selected.key} status={selected.status} base={run.base} result={review} />
           ) : selected ? (
-            <JobLog owner={owner} repo={name} run={run.number} job={selected} />
+            <JobLog owner={owner} repo={name} run={run.number} runAttempt={run.attempt} job={selected} />
           ) : null}
 
           <section className="box" data-od-id="annotations">

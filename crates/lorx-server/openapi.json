@@ -4913,12 +4913,22 @@
             "content": {
               "text/event-stream": {
                 "schema": {
-                  "$ref": "#/components/schemas/LogLines"
+                  "$ref": "#/components/schemas/JobLogLines"
                 }
               }
             }
           },
           "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many streams open at once",
             "content": {
               "application/json": {
                 "schema": {
@@ -9427,6 +9437,21 @@
           }
         }
       },
+      "JobLogLines": {
+        "type": "object",
+        "description": "New lines of a job's log, as its stream sends them (named apart from the runner's\n`LogLines`, the plain strings a runner posts).",
+        "required": [
+          "lines"
+        ],
+        "properties": {
+          "lines": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LogLine"
+            }
+          }
+        }
+      },
       "JobOut": {
         "type": "object",
         "required": [
@@ -9877,7 +9902,7 @@
           "lines": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/LogLine"
+              "type": "string"
             }
           }
         }

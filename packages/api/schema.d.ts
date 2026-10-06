@@ -2605,6 +2605,13 @@ export interface components {
             finished: boolean;
             lines: components["schemas"]["LogLine"][];
         };
+        /**
+         * @description New lines of a job's log, as its stream sends them (named apart from the runner's
+         *     `LogLines`, the plain strings a runner posts).
+         */
+        JobLogLines: {
+            lines: components["schemas"]["LogLine"][];
+        };
         JobOut: {
             /** Format: int32 */
             attempt: number;
@@ -2762,7 +2769,7 @@ export interface components {
             seq: number;
         };
         LogLines: {
-            lines: components["schemas"]["LogLine"][];
+            lines: string[];
         };
         /** @description The signed-in account. */
         Me: {
@@ -6601,10 +6608,19 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "text/event-stream": components["schemas"]["LogLines"];
+                    "text/event-stream": components["schemas"]["JobLogLines"];
                 };
             };
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many streams open at once */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };

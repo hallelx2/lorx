@@ -34,6 +34,15 @@ const STATUS_OF: Record<StatusFilter, (r: Run) => boolean> = {
 
 export function ActionsHomeView({ repos, query, now }: Props) {
   const withRuns = repos.filter((r) => r.runs.length);
+  // One stream's worth of repositories (50), the most recently run first: a client may only hold
+  // so many streams, and an account with more repositories than that has the rest refreshed every
+  // 30 s instead.
+  const readableRepos = repos.filter((r) => !r.failed);
+  const lastRun = (r: RepoRuns) => r.runs.reduce((t, run) => Math.max(t, Date.parse(run.created_at)), 0);
+  const liveTopics = [...readableRepos]
+    .sort((a, b) => lastRun(b) - lastRun(a))
+    .slice(0, 50)
+    .map((r) => `repo:${r.owner}/${r.name}`);
   // Repositories whose runs could not be read are named, not filed under "no runs yet".
   const unreadable = repos.filter((r) => r.failed);
   const without = repos.filter((r) => !r.runs.length && !r.failed);
@@ -230,10 +239,11 @@ export function ActionsHomeView({ repos, query, now }: Props) {
       {canRunAny ? <StepUpDialog /> : null}
       <AppPageBehaviors page="code" body={{ nav: "actions", rtab: "" }} />
       <LiveRefresh
-        topics={repos.filter((r) => !r.failed).map((r) => `repo:${r.owner}/${r.name}`)}
+        topics={liveTopics}
         kinds={RUN_KINDS}
         active={allRuns.some((r) => !finished(r.status))}
         fallbackEvery={30_000}
+        alsoPoll={liveTopics.length < readableRepos.length}
       />
     </>
   );

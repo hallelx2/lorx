@@ -41,3 +41,60 @@ fn every_operation_id_is_unique_and_the_document_is_lorxs() {
         "Lorx isn't released under a licence"
     );
 }
+
+/// No two API types share a schema name. utoipa names a schema after its Rust type, and two types
+/// of the same name in different modules quietly become one schema, typing one with the other's
+/// fields (the review engine caught a stream's `LogLines` replacing the runner's, HAL-2182). Read
+/// from the sources, since the document only ever shows the one that won.
+#[test]
+fn every_api_type_has_its_own_schema_name() {
+    let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut seen = std::collections::BTreeMap::<String, String>::new();
+    let mut stack = vec![src];
+    while let Some(dir) = stack.pop() {
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                stack.push(path);
+                continue;
+            }
+            if path.extension().is_none_or(|e| e != "rs") {
+                continue;
+            }
+            let text = std::fs::read_to_string(&path).unwrap();
+            let lines: Vec<&str> = text.lines().collect();
+            for (i, line) in lines.iter().enumerate() {
+                if !(line.contains("#[derive(") && line.contains("ToSchema")) {
+                    continue;
+                }
+                // The type it derives for: the next `struct` or `enum` line, unless renamed with
+                // #[schema(as = ...)].
+                let mut renamed = None;
+                let Some(name) = lines[i + 1..].iter().find_map(|l| {
+                    let l = l.trim();
+                    if let Some(rest) = l.strip_prefix("#[schema(as = ") {
+                        renamed = rest.split([')', ',']).next().map(|s| s.trim().to_owned());
+                    }
+                    let rest = l
+                        .strip_prefix("pub struct ")
+                        .or_else(|| l.strip_prefix("pub enum "))
+                        .or_else(|| l.strip_prefix("struct "))
+                        .or_else(|| l.strip_prefix("enum "))?;
+                    Some(
+                        rest.split(|c: char| !c.is_alphanumeric() && c != '_')
+                            .next()?
+                            .to_owned(),
+                    )
+                }) else {
+                    continue;
+                };
+                let name = renamed.unwrap_or(name);
+                let at = format!("{}:{}", path.display(), i + 1);
+                if let Some(other) = seen.insert(name.clone(), at.clone()) {
+                    panic!("two API types are both named {name}: {other} and {at}; rename one");
+                }
+            }
+        }
+    }
+    assert!(seen.len() > 50, "found only {} API types", seen.len());
+}

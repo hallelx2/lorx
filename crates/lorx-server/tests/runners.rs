@@ -1466,3 +1466,107 @@ async fn a_status_change_reaches_the_run_page_s_stream_at_once() {
     assert!(got.iter().any(|(n, _, _)| n == "job_finished"), "{got:?}");
     assert!(took < Duration::from_secs(1), "{took:?}");
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn lines_sent_just_before_the_finish_arrive_before_finished() {
+    require_git();
+    let server = TestServer::start().await;
+    let anna = account(&server, "anna").await;
+    let runner = RunnerClient::new(
+        &server,
+        &anna
+            .registration_token("/api/v1/user/runners/registration-token")
+            .await,
+        "last-words",
+    )
+    .await;
+    let (job, number) = job_id_and_run(&server, &runner).await;
+    let mut stream = log_stream(&anna, number, &job, None).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    // The last lines and the finish, back to back, as a runner sends them.
+    send_lines(&runner, &job, &["■ build: failed", "(lorx-runner: exit 1)"]).await;
+    let (s, _) = runner
+        .post(
+            &format!("/runner/jobs/{job}/finish"),
+            json!({ "outcome": "failed", "result": { "steps": [] } }),
+        )
+        .await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+    let events = read_events(&mut stream, 1, "finished", Duration::from_secs(5)).await;
+    let finished_at = events
+        .iter()
+        .position(|(n, _, _)| n == "finished")
+        .expect("finished");
+    assert_eq!(
+        lines_of(&events[..finished_at]),
+        [
+            (1, "■ build: failed".into()),
+            (2, "(lorx-runner: exit 1)".into())
+        ]
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_log_stream_ends_when_its_reader_signs_out() {
+    require_git();
+    let server = TestServer::builder()
+        .configure(|c| c.live.recheck_secs = 1)
+        .start()
+        .await;
+    let anna = account(&server, "anna").await;
+    let runner = RunnerClient::new(
+        &server,
+        &anna
+            .registration_token("/api/v1/user/runners/registration-token")
+            .await,
+        "private",
+    )
+    .await;
+    let (job, number) = job_id_and_run(&server, &runner).await;
+    let mut stream = log_stream(&anna, number, &job, None).await;
+    let res = anna.web.post("/api/v1/auth/signout", json!({})).await;
+    assert!(res.status().is_success(), "{}", res.status());
+    // Lines keep coming; the signed-out reader's stream must end instead of carrying them.
+    let ended = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            send_lines(&runner, &job, &["still running"]).await;
+            match tokio::time::timeout(Duration::from_millis(300), stream.chunk()).await {
+                Ok(Ok(None)) | Ok(Err(_)) => return,
+                _ => {}
+            }
+        }
+    })
+    .await;
+    assert!(ended.is_ok(), "the stream outlived the session");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn log_streams_count_against_the_client_s_stream_limit() {
+    require_git();
+    let server = TestServer::builder()
+        .configure(|c| c.live.max_streams_per_client = 2)
+        .start()
+        .await;
+    let anna = account(&server, "anna").await;
+    let runner = RunnerClient::new(
+        &server,
+        &anna
+            .registration_token("/api/v1/user/runners/registration-token")
+            .await,
+        "popular",
+    )
+    .await;
+    let (job, number) = job_id_and_run(&server, &runner).await;
+    let _a = log_stream(&anna, number, &job, None).await;
+    let _b = log_stream(&anna, number, &job, None).await;
+    let third = anna
+        .web
+        .http_client()
+        .get(anna.web.url(&format!(
+            "/api/v1/repos/anna/app/runs/{number}/jobs/{job}/log/stream"
+        )))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(third.status(), StatusCode::TOO_MANY_REQUESTS);
+}
