@@ -9630,7 +9630,7 @@
               "string",
               "null"
             ],
-            "description": "What a review of this run compares against: a push's previous head, or where a new\nbranch left the default branch. Fetch it beside `commit`; it reaches steps as\n`LORX_BASE`. None for runs with nothing to compare against (started by hand, or the\ndefault branch's first push)."
+            "description": "What a review of this run compares against: for a branch, where it left the default\nbranch (HAL-2338); for the default branch, its previous head. Fetch it beside `commit`; it\nreaches steps as\n`LORX_BASE`. None for runs with nothing to compare against (started by hand, or the\ndefault branch's first push)."
           },
           "branch": {
             "type": [
