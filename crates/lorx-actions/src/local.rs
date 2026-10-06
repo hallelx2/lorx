@@ -27,24 +27,106 @@ pub fn is_cached(store: &Store, key: &str) -> bool {
 }
 
 /// The keys of a job instance's steps, as a run would compute them (`digest`: the job's
-/// [`cache::files_digest`]).
+/// [`cache::files_digest`]), for the checkout at `root` with `container` (`docker`/`podman`).
 /// `workflow` names the workflow when the plan is of one (its jobs are then not `workflow:job`).
-pub fn step_keys(job: &Job, inst: &Instance, digest: &str, workflow: Option<&str>) -> Vec<String> {
+/// An image not pulled yet is keyed by its tag here: nothing can have passed in it anyway.
+pub fn step_keys(
+    job: &Job,
+    inst: &Instance,
+    digest: &str,
+    workflow: Option<&str>,
+    root: &std::path::Path,
+    container: Option<&str>,
+) -> Vec<String> {
     let env = job_env(job, inst, workflow);
+    let inputs = KeyInputs::new(job, root, container, &env, false);
     let mut previous = String::new();
     job.steps
         .iter()
         .map(|step| {
+            let measured = inputs.measure(&step.run, job);
             previous = cache::step_key(&cache::StepInputs {
                 previous: &previous,
                 command: &step.run,
                 env: &env,
-                image: job.image.as_deref(),
+                image: inputs.image.as_deref(),
                 files: digest,
+                tools: &measured.text,
             });
             previous.clone()
         })
         .collect()
+}
+
+/// What a job's step keys need beyond its commands and files (HAL-2272): a container job's
+/// image by digest, or, for a job in this machine's shell, the tools its steps call.
+struct KeyInputs<'a> {
+    image: Option<String>,
+    toolbox: Option<crate::tools::Toolbox<'a>>,
+}
+
+impl<'a> KeyInputs<'a> {
+    /// `pull`: fetch an image that isn't here yet to learn its digest (a run is about to pull
+    /// it anyway); otherwise its tag stands in.
+    fn new(
+        job: &Job,
+        root: &'a std::path::Path,
+        container: Option<&str>,
+        env: &'a BTreeMap<String, String>,
+        pull: bool,
+    ) -> KeyInputs<'a> {
+        match (&job.image, container) {
+            (Some(image), Some(tool)) => KeyInputs {
+                image: Some(image_digest(tool, image, pull).unwrap_or_else(|| image.clone())),
+                toolbox: None,
+            },
+            // No container tool: the job can't run, and fails before any key matters.
+            (Some(image), None) => KeyInputs {
+                image: Some(image.clone()),
+                toolbox: None,
+            },
+            (None, _) => KeyInputs {
+                image: None,
+                toolbox: Some(crate::tools::Toolbox::new(root, env)),
+            },
+        }
+    }
+
+    fn measure(&self, script: &str, job: &Job) -> crate::tools::Measured {
+        self.toolbox
+            .as_ref()
+            .map(|t| t.measure(script, &job.cache_inputs))
+            .unwrap_or_default()
+    }
+}
+
+/// `image`'s id as `tool` has it (`sha256:…`), pulling it first when `pull` and it isn't here.
+/// `None` when it can't be had: the tag stands in.
+fn image_digest(tool: &str, image: &str, pull: bool) -> Option<String> {
+    let inspect = || {
+        Command::new(tool)
+            .args(["image", "inspect", "--format", "{{.Id}}", image])
+            .stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
+            .filter(|id| !id.is_empty())
+    };
+    inspect().or_else(|| {
+        if !pull {
+            return None;
+        }
+        let pulled = Command::new(tool)
+            .args(["pull", "-q", image])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success());
+        if pulled { inspect() } else { None }
+    })
 }
 
 /// Steps running now, by key: a job reaching a step another job is already running waits for
@@ -199,6 +281,8 @@ pub enum Event {
     StepCached {
         id: String,
         step: String,
+        /// The tool versions it matched on (`rustc 1.98.1`), when it called any (HAL-2272).
+        inputs: Vec<String>,
     },
     /// One line a step printed (stdout and stderr both).
     Line {
@@ -407,6 +491,10 @@ impl LocalRunner {
             );
         }
         let env = job_env(job, inst, self.workflow.as_deref());
+        // Only with a cache: no key, nothing to measure.
+        let inputs = digest
+            .is_some()
+            .then(|| KeyInputs::new(job, &self.root, self.container.as_deref(), &env, true));
         let deadline = job.timeout_secs.map(|s| started + Duration::from_secs(s));
         let mut steps = Vec::new();
         let mut broken = false;
@@ -415,6 +503,10 @@ impl LocalRunner {
         let mut previous = String::new();
         for step in &job.steps {
             // No key without a cache: nothing is looked up or remembered.
+            let measured = inputs
+                .as_ref()
+                .map(|i| i.measure(&step.run, job))
+                .unwrap_or_default();
             let key = digest
                 .as_deref()
                 .map(|files| {
@@ -422,8 +514,9 @@ impl LocalRunner {
                         previous: &previous,
                         command: &step.run,
                         env: &env,
-                        image: job.image.as_deref(),
+                        image: inputs.as_ref().and_then(|i| i.image.as_deref()),
                         files,
+                        tools: &measured.text,
                     })
                 })
                 .unwrap_or_default();
@@ -501,6 +594,7 @@ impl LocalRunner {
                 let _ = events.send(Event::StepCached {
                     id: inst.id.clone(),
                     step: step.name.clone(),
+                    inputs: measured.summary.clone(),
                 });
                 steps.push(StepResult {
                     name: step.name.clone(),
@@ -813,5 +907,158 @@ mod tests {
             ..runner("/home/anna/app")
         };
         assert_eq!(local.scope(), "/home/anna/app");
+    }
+
+    /// A checkout with one committed file, fake `cargo`/`rustc` reporting the version in
+    /// `bin/version`, and a step cache: for the HAL-2272 tests.
+    struct Bench {
+        dir: PathBuf,
+        bin: PathBuf,
+        runner: LocalRunner,
+    }
+
+    impl Bench {
+        fn new(name: &str) -> Bench {
+            let dir = std::env::temp_dir().join(format!("lorx-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            let repo = dir.join("repo");
+            let bin = dir.join("bin");
+            std::fs::create_dir_all(&repo).unwrap();
+            std::fs::create_dir_all(&bin).unwrap();
+            std::fs::write(repo.join("main.rs"), "fn main() {}\n").unwrap();
+            for args in [
+                &["init", "-q"][..],
+                &["add", "-A"],
+                &[
+                    "-c",
+                    "user.name=t",
+                    "-c",
+                    "user.email=t@lorx.test",
+                    "commit",
+                    "-qm",
+                    "c",
+                ],
+            ] {
+                assert!(
+                    Command::new("git")
+                        .args(args)
+                        .current_dir(&repo)
+                        .status()
+                        .unwrap()
+                        .success()
+                );
+            }
+            for tool in ["cargo", "rustc"] {
+                let p = bin.join(tool);
+                std::fs::write(
+                    &p,
+                    format!(
+                        "#!/bin/sh\nif [ \"$1\" = --version ]; then echo \"{tool} $(cat {})\"; else echo built; fi\n",
+                        bin.join("version").display()
+                    ),
+                )
+                .unwrap();
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+            }
+            std::fs::write(bin.join("version"), "1.98.0\n").unwrap();
+            let runner = LocalRunner {
+                root: repo,
+                cache: Some(Store::new(dir.join("cache"))),
+                reuse: true,
+                container: None,
+                cancel: None,
+                workflow: None,
+                cache_scope: None,
+            };
+            Bench { dir, bin, runner }
+        }
+
+        /// Runs a one-step job; the step's outcome and any skip note.
+        fn run(&self, command: &str, cache_inputs: &[&str]) -> (StepOutcome, Vec<String>) {
+            let mut env = BTreeMap::new();
+            env.insert(
+                "PATH".to_owned(),
+                format!(
+                    "{}:{}",
+                    self.bin.display(),
+                    std::env::var("PATH").unwrap_or_default()
+                ),
+            );
+            let spec = crate::spec::JobSpec {
+                id: "build".into(),
+                job: "build".into(),
+                matrix: BTreeMap::new(),
+                steps: vec![crate::spec::SpecStep {
+                    name: "build".into(),
+                    run: command.into(),
+                }],
+                env,
+                image: None,
+                timeout_secs: None,
+                cache: Vec::new(),
+                cache_inputs: cache_inputs.iter().map(|s| (*s).to_owned()).collect(),
+                artifacts: Vec::new(),
+                secrets: Vec::new(),
+                runner: None,
+            };
+            let (tx, rx) = mpsc::channel();
+            let r = self.runner.run_spec(&spec, None, &tx);
+            drop(tx);
+            let note = rx
+                .iter()
+                .find_map(|e| match e {
+                    Event::StepCached { inputs, .. } => Some(inputs),
+                    _ => None,
+                })
+                .unwrap_or_default();
+            (r.steps[0].outcome.clone(), note)
+        }
+    }
+
+    impl Drop for Bench {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    /// HAL-2272, done when: a new compiler on the machine, with no change to the repository,
+    /// runs the step again instead of reusing the old compiler's pass.
+    #[test]
+    fn a_new_compiler_on_the_machine_runs_the_step_again() {
+        let b = Bench::new("toolchain");
+        assert!(matches!(
+            b.run("cargo build", &[]).0,
+            StepOutcome::Passed { .. }
+        ));
+        let (again, note) = b.run("cargo build", &[]);
+        assert_eq!(again, StepOutcome::Cached);
+        assert_eq!(note, ["cargo 1.98.0", "rustc 1.98.0"]);
+
+        std::fs::write(b.bin.join("version"), "1.99.0\n").unwrap();
+        assert!(
+            matches!(b.run("cargo build", &[]).0, StepOutcome::Passed { .. }),
+            "the upgraded compiler's build must run"
+        );
+        assert_eq!(b.run("cargo build", &[]).0, StepOutcome::Cached);
+    }
+
+    /// `cache_inputs:` puts what the files don't pin into the key.
+    #[test]
+    fn a_jobs_cache_inputs_are_part_of_its_steps_keys() {
+        let b = Bench::new("inputs");
+        let stamp = b.dir.join("stamp");
+        std::fs::write(&stamp, "a\n").unwrap();
+        let input = format!("cat {}", stamp.display());
+        assert!(matches!(
+            b.run("echo hi", &[&input]).0,
+            StepOutcome::Passed { .. }
+        ));
+        assert_eq!(b.run("echo hi", &[&input]).0, StepOutcome::Cached);
+        std::fs::write(&stamp, "b\n").unwrap();
+        assert!(matches!(
+            b.run("echo hi", &[&input]).0,
+            StepOutcome::Passed { .. }
+        ));
     }
 }

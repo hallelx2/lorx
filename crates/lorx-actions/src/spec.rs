@@ -21,6 +21,9 @@ pub struct JobSpec {
     pub image: Option<String>,
     pub timeout_secs: Option<u64>,
     pub cache: Vec<String>,
+    /// See [`Job::cache_inputs`]. Absent in specs stored before it existed.
+    #[serde(default)]
+    pub cache_inputs: Vec<String>,
     pub artifacts: Vec<String>,
     pub secrets: Vec<String>,
     /// The runner label it asks for, if any.
@@ -51,6 +54,7 @@ impl JobSpec {
             image: job.image.clone(),
             timeout_secs: job.timeout_secs,
             cache: job.cache.clone(),
+            cache_inputs: job.cache_inputs.clone(),
             artifacts: job.artifacts.clone(),
             secrets: job.secrets.clone(),
             runner: job.runner.clone(),
@@ -78,6 +82,7 @@ impl JobSpec {
         j.image = self.image.clone();
         j.timeout_secs = self.timeout_secs;
         j.cache = self.cache.clone();
+        j.cache_inputs = self.cache_inputs.clone();
         j.artifacts = self.artifacts.clone();
         j.secrets = self.secrets.clone();
         j.runner = self.runner.clone();

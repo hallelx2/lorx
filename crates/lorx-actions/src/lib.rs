@@ -8,6 +8,7 @@ pub mod graph;
 pub mod local;
 pub mod plan;
 pub mod spec;
+pub mod tools;
 pub mod workflow;
 pub mod workflows;
 pub mod yaml;

@@ -39,15 +39,18 @@ On a push, Lorx runs the jobs whose `paths` the push touched (every job without 
 | `matrix` | axes and values | Run the job once per combination: `matrix: { os: [linux, macos], node: [20, 22] }` makes four instances. Each gets its values as environment variables named `MATRIX_<AXIS>`, such as `MATRIX_OS`. |
 | `env` | names and values | Environment variables for every step. |
 | `image` | an image name | Run the steps in this container image, with docker or podman, instead of on the machine itself. |
-| `cache` | directories | For jobs with an `image`: directories kept between runs on the same machine, as container volumes. |
+| `cache` | directories | Directories kept between runs on the same machine: container volumes for jobs with an `image`, shared by every job of the repository with the same image. |
+| `cache_inputs` | commands | Commands whose output is part of each step's cache key, for what the files don't pin, such as `clang --version`. See [The step cache](#the-step-cache). |
 | `runner` | a label | Only a runner with this label takes the job, such as `runner: gpu`. See [Runners](/docs/ci/runners). |
 | `timeout` | a duration | `30` or `30m` is minutes, `2h` hours, `90s` seconds, up to a day. The job is stopped when it runs over. |
 | `if` | a condition | Run only when it holds. See below. |
 | `on` | a schedule | `on: schedule 0 3 * * *` (five cron fields) makes a scheduled job, which never runs on pushes. See the note below. |
-| `secrets` | names | Accepted, but not acted on yet: secrets for workflows are coming. |
-| `artifacts` | paths | Accepted, but not acted on yet. |
+| `secrets` | names | Not supported yet: `bit ci check` and the run page warn, and the job runs without them. |
+| `artifacts` | paths | Not supported yet: a warning says the files aren't kept. |
 
-A key Lorx doesn't know is a warning, not an error: the rest of the workflow still runs.
+A key Lorx doesn't know is a warning, not an error: the rest of the workflow still runs. A GitHub Actions file (with top-level `on:` and `jobs:`) is an error that says so: Lorx's format is the one on this page.
+
+A command with `: ` in it needs the whole value quoted, as YAML requires: `lint: 'echo "lint: 0 warnings"'`, or a block with `lint: |` and the command on the next line. `bit ci check` shows both for the line in question.
 
 ## Conditions
 
@@ -74,6 +77,18 @@ deploy:
 | `MATRIX_<AXIS>` | Each matrix value |
 
 Your own `env` comes last, and wins.
+
+## The step cache
+
+A step that passed before with the same inputs is skipped, on your machine and on runners. Its inputs are:
+- its command, and the steps before it in its job;
+- its environment, matrix values included;
+- every file in the checkout, by content;
+- for a job with an `image`, the image by digest, so a moved `latest` is a new image;
+- for a job in the machine's own shell, the versions of the well-known tools its commands call, asked of each tool in the checkout: `cargo` and `rustc` (so a `rust-toolchain.toml` counts), `node`, `bun`, `go`, `python3`, `git`, `clang` and more. A new compiler on the runner runs the step again;
+- the output of the job's `cache_inputs`.
+
+A skipped step says what it matched on: `skipped, it passed before with the same inputs (cargo 1.98.0, rustc 1.98.0)`. `bit run --no-cache` runs every step anyway.
 
 ## Scheduled jobs
 
