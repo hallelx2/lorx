@@ -8,7 +8,7 @@
 # Used by both kinds of Lorx machine, so they run the git production runs: the server host
 # (host-setup.sh), because the server needs a recent `git replay` and Debian's is older; and the
 # runner machines (runner/startup.sh, which gets this script from its metadata), because Lorx's own
-# tests need what the server needs (`git init --ref-format`, git 2.45+, HAL-2156).
+# tests need what the server needs (`git replay --ref --ref-action`, git 2.54+, HAL-2156).
 set -euo pipefail
 
 GIT_VERSION="${1:?usage: build-git.sh VERSION (e.g. 2.55.0)}"

@@ -12,8 +12,10 @@ pub fn require_git() -> (u32, u32) {
     check_git_version(&String::from_utf8_lossy(&out.stdout)).unwrap_or_else(|why| panic!("{why}"))
 }
 
-/// The oldest git the server works with: it creates repositories with `git init --ref-format`.
-pub const MIN_GIT: (u32, u32) = (2, 45);
+/// The oldest git the server works with. It creates repositories with `git init --ref-format`
+/// (2.45) and rebases change requests with `git replay --ref … --ref-action=print`: measured
+/// 2026-10-06, git 2.47, 2.49 and 2.52 refuse `--ref`, 2.54 and 2.56 take it (2.53 unmeasured).
+pub const MIN_GIT: (u32, u32) = (2, 54);
 
 /// `git --version`'s output as (major, minor), or why it won't do. On an older git every test
 /// that makes a repository fails with an unrelated-looking 500 (HAL-2156): this says why, once.
@@ -31,8 +33,8 @@ pub fn check_git_version(text: &str) -> Result<(u32, u32), String> {
     } else {
         Err(format!(
             "git {version} is older than the {}.{} Lorx needs (the server runs `git init \
-             --ref-format`); install a newer git (the runner machines build it with \
-             deploy/gcp/build-git.sh)",
+             --ref-format` and `git replay --ref --ref-action`); install a newer git (the runner \
+             machines build it with deploy/gcp/build-git.sh)",
             MIN_GIT.0, MIN_GIT.1
         ))
     }
@@ -95,8 +97,10 @@ mod tests {
     #[test]
     fn a_git_older_than_the_server_needs_is_named_with_the_version() {
         let why = check_git_version("git version 2.39.5\n").unwrap_err();
-        assert!(why.contains("git 2.39.5 is older than the 2.45"), "{why}");
-        assert_eq!(check_git_version("git version 2.45.0"), Ok((2, 45)));
+        assert!(why.contains("git 2.39.5 is older than the 2.54"), "{why}");
+        assert!(check_git_version("git version 2.52.0").is_err());
+        assert!(check_git_version("git version 2.47.3").is_err());
+        assert_eq!(check_git_version("git version 2.54.0"), Ok((2, 54)));
         assert_eq!(
             check_git_version("git version 2.55.0.windows.1"),
             Ok((2, 55))

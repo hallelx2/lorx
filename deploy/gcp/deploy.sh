@@ -18,7 +18,9 @@ VM="${LORX_GCP_VM:-lorx-1}"
 REPO="$(cd "$(dirname "$0")/../.." && pwd)"
 HERE="$REPO/deploy/gcp"
 CONF="$HOME/.config/lorx"
-GIT_VERSION="${GIT_VERSION:-$(git --version | awk '{ print $3 }')}"
+# The git the server and the runner machines run, pinned (HAL-2254): not whatever git the machine
+# deploying happens to have. Raise it here, deploy, and both move.
+GIT_VERSION="${GIT_VERSION:-$(tr -d '[:space:]' < "$HERE/GIT_VERSION")}"
 fail() { echo "deploy: $*" >&2; exit 1; }
 
 # The admin sshd listens on 2222 once host-setup.sh has run, on 22 before.

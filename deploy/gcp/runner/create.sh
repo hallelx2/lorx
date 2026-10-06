@@ -12,15 +12,15 @@
 # e2-standard-8 by default (HAL-2254): measured on Lorx's own tests (HAL-1624), a warm `test` job
 # takes 4m 02s there against 11m 28s on an e2-standard-2, for $0.020 against $0.014 a job, and a
 # stopped machine costs only its disk. Debian 13, with git built at production's version from
-# build-git.sh (in the metadata, as is the version: GIT_VERSION, default the git here, as
-# deploy.sh uses), since Lorx's tests need what the server needs (HAL-2156).
+# build-git.sh (in the metadata, as is the version: deploy/gcp/GIT_VERSION, which deploy.sh uses
+# for the server too), since Lorx's tests need what the server needs (HAL-2156).
 set -euo pipefail
 NAME="${1:?usage: create.sh NAME [MACHINE_TYPE]}"
 TYPE="${2:-e2-standard-8}"
 PROJECT="${PROJECT:-hallelx2}"
 ZONE="${ZONE:-europe-west1-b}"
-GIT_VERSION="${GIT_VERSION:-$(git --version | awk '{ print $3 }')}"
 HERE="$(cd "$(dirname "$0")" && pwd)"
+GIT_VERSION="${GIT_VERSION:-$(tr -d '[:space:]' < "$HERE/../GIT_VERSION")}"
 case "$NAME" in lorx-runner-*) ;; *) echo "name it lorx-runner-…: lorx-server may start only those" >&2; exit 2 ;; esac
 gcloud compute instances create "$NAME" --project "$PROJECT" --zone "$ZONE" \
   --machine-type "$TYPE" --image-family debian-13 --image-project debian-cloud \

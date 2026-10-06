@@ -31,14 +31,21 @@ if ! command -v cc >/dev/null 2>&1 || ! command -v node >/dev/null 2>&1; then
 fi
 
 # git at the version production runs, built from source (HAL-2156): Lorx's own tests need what the
-# server needs (`git init --ref-format`, 2.45+, and a recent `git replay`), and Debian's git lags.
+# server needs (`git replay --ref --ref-action`, 2.54+), and Debian 13 has 2.47.
 # deploy.sh and create.sh put the build script and the version in the metadata; /usr/local/bin is
 # first on the runner's PATH. Built once per version.
 git_version=$(meta lorx-git-version)
 if [ -n "$git_version" ] && [ "$(/usr/local/bin/git --version 2>/dev/null)" != "git version $git_version" ]; then
   meta lorx-build-git > /root/build-git.sh
-  if [ -s /root/build-git.sh ]; then
-    bash /root/build-git.sh "$git_version" || echo "Building git $git_version failed; jobs get Debian's." >&2
+  if ! [ -s /root/build-git.sh ] || ! bash /root/build-git.sh "$git_version" \
+    || [ "$(/usr/local/bin/git --version 2>/dev/null)" != "git version $git_version" ]; then
+    # Debian's git can't run what Lorx's tests need: taking jobs would fail every one. Serve
+    # nothing and power off; lorx-server leaves a machine that booted without taking work alone
+    # for a while (5 minutes, doubling to 6 hours), so a lasting failure doesn't rebuild often.
+    echo "Building git $git_version failed: this machine takes no jobs, and powers off." >&2
+    systemctl disable --now lorx-runner.service 2>/dev/null || true
+    shutdown -h +1 "lorx-runner: git $git_version could not be built"
+    exit 1
   fi
 fi
 
