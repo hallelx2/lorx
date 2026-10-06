@@ -122,16 +122,18 @@ async fn handle(state: &AppState, delivered: &crate::events::Delivered) -> anyho
         // `before` gone (a force push after gc): everything counts as changed.
         git::changed_paths(&dir, before, after).await.ok()
     };
-    // What a review of this push compares against (HAL-2212): the branch's previous head, or, for
-    // a new branch (or one whose previous head is gone), where it left the default branch. The
-    // default branch's own first push has nothing to compare against.
-    let base = if !is_zero(before) && resolve_commit(&dir, before).await.is_some() {
-        Some(before.clone())
-    } else if branch != repo.default_branch {
+    // What a review of this push compares against (HAL-2212, HAL-2338).
+    // - Another branch: where it left the default branch, as when it is merged. Against its own
+    //   previous push, undoing an unmerged change would read as a breaking one.
+    // - The default branch: its previous head, so each push is reviewed for what it adds.
+    // - The default branch's first push (or a previous head that is gone): nothing.
+    let base = if branch != repo.default_branch {
         git::merge_base(&dir, &format!("refs/heads/{}", repo.default_branch), after)
             .await
             .ok()
             .flatten()
+    } else if !is_zero(before) && resolve_commit(&dir, before).await.is_some() {
+        Some(before.clone())
     } else {
         None
     };

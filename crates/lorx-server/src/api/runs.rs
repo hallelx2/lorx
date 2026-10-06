@@ -30,9 +30,9 @@ pub struct RunOut {
     pub actor: Option<String>,
     pub commit: String,
     pub branch: Option<String>,
-    /// What a review of this run compares against (the push's previous head, or where a new
-    /// branch left the default branch), as its runner's `LORX_BASE`. None for runs with nothing
-    /// to compare against.
+    /// What a review of this run compares against, as its runner's `LORX_BASE`: for a branch,
+    /// where it left the default branch (HAL-2338); for the default branch, its previous head.
+    /// None for runs with nothing to compare against.
     pub base: Option<String>,
     /// `queued`, `running`, `passed`, `failed`, `cancelled` or `error` (the workflow could not
     /// be planned: see `problems`).

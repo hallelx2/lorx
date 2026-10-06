@@ -2670,8 +2670,9 @@ export interface components {
         };
         LeasedRun: {
             /**
-             * @description What a review of this run compares against: a push's previous head, or where a new
-             *     branch left the default branch. Fetch it beside `commit`; it reaches steps as
+             * @description What a review of this run compares against: for a branch, where it left the default
+             *     branch (HAL-2338); for the default branch, its previous head. Fetch it beside `commit`; it
+             *     reaches steps as
              *     `LORX_BASE`. None for runs with nothing to compare against (started by hand, or the
              *     default branch's first push).
              */
@@ -3206,9 +3207,9 @@ export interface components {
              */
             attempt: number;
             /**
-             * @description What a review of this run compares against (the push's previous head, or where a new
-             *     branch left the default branch), as its runner's `LORX_BASE`. None for runs with nothing
-             *     to compare against.
+             * @description What a review of this run compares against, as its runner's `LORX_BASE`: for a branch,
+             *     where it left the default branch (HAL-2338); for the default branch, its previous head.
+             *     None for runs with nothing to compare against.
              */
             base?: string | null;
             branch?: string | null;

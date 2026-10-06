@@ -534,8 +534,9 @@ pub struct LeasedRun {
     pub commit: String,
     pub branch: Option<String>,
     pub trigger: String,
-    /// What a review of this run compares against: a push's previous head, or where a new
-    /// branch left the default branch. Fetch it beside `commit`; it reaches steps as
+    /// What a review of this run compares against: for a branch, where it left the default
+    /// branch (HAL-2338); for the default branch, its previous head. Fetch it beside `commit`; it
+    /// reaches steps as
     /// `LORX_BASE`. None for runs with nothing to compare against (started by hand, or the
     /// default branch's first push).
     pub base: Option<String>,
