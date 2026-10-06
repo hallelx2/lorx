@@ -63,6 +63,60 @@ pub fn touch(slot: &Path) -> Result<()> {
     Ok(())
 }
 
+/// How long a container job's cache volume is kept unused (HAL-1739).
+pub const VOLUME_KEEP: std::time::Duration = std::time::Duration::from_secs(7 * 24 * 3600);
+
+/// Notes that the cache volumes `names` are used now: one file per volume in `dir`, its
+/// modified time the last use.
+pub fn note_volumes(dir: &Path, names: &[String]) -> Result<()> {
+    std::fs::create_dir_all(dir)?;
+    for n in names {
+        std::fs::write(dir.join(n), b"")?;
+    }
+    Ok(())
+}
+
+/// Removes, with `tool` (`docker` or `podman`), the cache volumes noted in `dir` and unused for
+/// longer than `keep`; their names. A volume a running job holds is refused by the tool and
+/// kept for the next look; one already gone is forgotten.
+pub fn prune_volumes(dir: &Path, tool: &str, keep: std::time::Duration) -> Vec<String> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let now = SystemTime::now();
+    let mut gone = Vec::new();
+    for e in entries.flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        if !name.starts_with("lorx-cache-") {
+            continue;
+        }
+        let used = e
+            .metadata()
+            .and_then(|m| m.modified())
+            .unwrap_or(SystemTime::UNIX_EPOCH);
+        if now.duration_since(used).unwrap_or_default() <= keep {
+            continue;
+        }
+        let out = std::process::Command::new(tool)
+            .args(["volume", "rm", &name])
+            .stdin(std::process::Stdio::null())
+            .output();
+        let removed = match &out {
+            Ok(o) if o.status.success() => true,
+            // Already gone: nothing left to keep track of.
+            Ok(o) => String::from_utf8_lossy(&o.stderr)
+                .to_lowercase()
+                .contains("no such volume"),
+            Err(_) => false,
+        };
+        if removed {
+            let _ = std::fs::remove_file(e.path());
+            gone.push(name);
+        }
+    }
+    gone
+}
+
 fn last_used(slot: &Path) -> SystemTime {
     std::fs::metadata(slot.join(USED))
         .or_else(|_| std::fs::metadata(slot))
@@ -300,6 +354,33 @@ pub fn say_bytes(n: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// HAL-1739: a cache volume unused past the limit is removed, one used lately is kept, and
+    /// one the tool refuses (a job holds it) stays noted for the next look.
+    #[test]
+    fn cache_volumes_unused_for_a_week_go_and_the_rest_stay() {
+        let dir = std::env::temp_dir().join(format!("lorx-vol-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        note_volumes(&dir, &["lorx-cache-old".into(), "lorx-cache-new".into()]).unwrap();
+        let old = SystemTime::now() - VOLUME_KEEP - std::time::Duration::from_secs(60);
+        std::fs::File::options()
+            .write(true)
+            .open(dir.join("lorx-cache-old"))
+            .unwrap()
+            .set_modified(old)
+            .unwrap();
+        // A tool that refuses keeps everything.
+        assert!(prune_volumes(&dir, "false", VOLUME_KEEP).is_empty());
+        assert!(dir.join("lorx-cache-old").exists());
+        // One that removes: only the old one goes.
+        assert_eq!(
+            prune_volumes(&dir, "true", VOLUME_KEEP),
+            ["lorx-cache-old".to_owned()]
+        );
+        assert!(!dir.join("lorx-cache-old").exists());
+        assert!(dir.join("lorx-cache-new").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn repo_names_that_read_alike_get_their_own_directories() {

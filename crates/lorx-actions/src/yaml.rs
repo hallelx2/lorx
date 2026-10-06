@@ -178,18 +178,47 @@ pub fn parse(text: &str) -> Result<Option<Node>, SyntaxError> {
     let mut parser = Parser::new_from_str(text);
     if let Err(e) = parser.load(&mut b, false) {
         let m = e.marker();
+        let message = colon_in_value(text, m.line()).unwrap_or_else(|| tidy(e.info()));
         return Err(SyntaxError {
             pos: Pos {
                 line: m.line(),
                 column: m.col() + 1,
             },
-            message: tidy(e.info()),
+            message,
         });
     }
     if let Some(e) = b.error {
         return Err(e);
     }
     Ok(b.root)
+}
+
+/// HAL-1743: `lint: echo "lint: 0 warnings"` is invalid YAML (a plain value can't hold `: `,
+/// even between quotes that don't start it; libyaml and GitHub Actions refuse it too), and the
+/// scanner only says "mapping values are not allowed". When line `line` (1-based) is a
+/// `key: value` whose value holds `: `, say so, with the line written the two ways that work.
+fn colon_in_value(text: &str, line: usize) -> Option<String> {
+    let src = text.lines().nth(line.checked_sub(1)?)?;
+    let indent = &src[..src.len() - src.trim_start().len()];
+    let body = src
+        .trim_start()
+        .strip_prefix("- ")
+        .unwrap_or(src.trim_start());
+    let (key, value) = body.split_once(": ")?;
+    let value = value.trim_end();
+    if key.is_empty()
+        || key.contains([' ', '"', '\''])
+        || !value.contains(": ")
+        || value.starts_with(['"', '\'', '|', '>', '[', '{'])
+    {
+        return None;
+    }
+    let quoted = value.replace('\'', "''");
+    Some(format!(
+        "“{value}” holds “: ”, which YAML only allows inside a value quoted from its first character. \
+         Quote the whole value: {indent}{key}: '{quoted}' \
+         or write it as a block: {indent}{key}: | then the command on the next line, indented."
+    ))
 }
 
 /// The scanner's wording, as a sentence.
@@ -245,6 +274,51 @@ mod tests {
         let e = parse("a: &x 1\nb: *x\n").unwrap_err();
         assert_eq!(e.pos.line, 2);
         assert!(e.message.contains("aliases"));
+    }
+
+    /// HAL-1743: values quoted whole may hold `: `; a plain one can't (as in YAML itself), and
+    /// the error says how to write it.
+    #[test]
+    fn a_colon_in_a_value_parses_when_quoted_and_says_how_when_not() {
+        for (text, want) in [
+            ("a: \"x: y\"\n", "x: y"),
+            ("a: 'x: y'\n", "x: y"),
+            (
+                "run: 'curl -H \"Accept: application/json\" x'\n",
+                "curl -H \"Accept: application/json\" x",
+            ),
+            ("run: |\n  echo \"status: ok\"\n", "echo \"status: ok\"\n"),
+        ] {
+            let doc = parse(text).unwrap().unwrap();
+            let Node::Map { entries, .. } = doc else {
+                panic!("{text}")
+            };
+            assert_eq!(entries[0].1.as_str(), Some(want), "{text}");
+        }
+
+        let e = parse("lint: echo \"lint: 0 warnings\"\n").unwrap_err();
+        assert_eq!(e.pos.line, 1);
+        assert!(
+            e.message
+                .contains("Quote the whole value: lint: 'echo \"lint: 0 warnings\"'"),
+            "{}",
+            e.message
+        );
+        assert!(e.message.contains("lint: |"), "{}", e.message);
+        // Inside a job, the indentation and a single quote in the command carry over.
+        let e = parse("check:\n  run: echo 'it's: fine'\n").unwrap_err();
+        assert!(
+            e.message.contains("  run: 'echo ''it''s: fine'''"),
+            "{}",
+            e.message
+        );
+        // Other syntax errors keep the scanner's words.
+        let e = parse("a: [1, 2\nb: 3\n").unwrap_err();
+        assert!(
+            !e.message.contains("Quote the whole value"),
+            "{}",
+            e.message
+        );
     }
 
     #[test]

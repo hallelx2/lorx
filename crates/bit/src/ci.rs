@@ -350,6 +350,7 @@ pub fn run(opts: RunOptions) -> Result<()> {
         container: container_tool(),
         cancel: None,
         workflow: set.only_name().map(str::to_owned),
+        cache_scope: None,
     };
     let (tx, rx) = mpsc::channel();
     let report = std::thread::scope(|s| {

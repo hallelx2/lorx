@@ -7,7 +7,7 @@
 use std::{
     collections::BTreeMap,
     io::{BufRead, BufReader},
-    path::{Path, PathBuf},
+    path::PathBuf,
     process::{Command, Stdio},
     sync::mpsc,
     time::{Duration, Instant},
@@ -249,9 +249,20 @@ pub struct LocalRunner {
     /// The workflow every job belongs to, when the plan is of one: its jobs are not written
     /// `workflow:job` then, and steps still get `LORX_WORKFLOW` as on a runner.
     pub workflow: Option<String>,
+    /// What a container job's `cache:` volumes are named after, with the directory and the
+    /// image: on a runner, the repository, so every job of it shares them (its checkout is new
+    /// for each job, HAL-1739); `None` names them after the checkout, as `bit run` wants.
+    pub cache_scope: Option<String>,
 }
 
 impl LocalRunner {
+    /// See [`LocalRunner::cache_scope`].
+    fn scope(&self) -> String {
+        self.cache_scope
+            .clone()
+            .unwrap_or_else(|| self.root.display().to_string())
+    }
+
     fn cancelled(&self) -> bool {
         self.cancel
             .as_ref()
@@ -577,7 +588,7 @@ impl LocalRunner {
                 for dir in &job.cache {
                     c.arg("--volume").arg(format!(
                         "{}:/work/{}",
-                        volume_name(&self.root, dir),
+                        volume_name(&self.scope(), dir, image),
                         dir.trim_start_matches("./")
                     ));
                 }
@@ -746,10 +757,18 @@ fn job_env(job: &Job, inst: &Instance, workflow: Option<&str>) -> BTreeMap<Strin
 }
 
 /// The named volume a job's cache directory lives in, per checkout and directory.
-fn volume_name(root: &Path, dir: &str) -> String {
+/// The volume a container job's `cache:` directory `dir` lives in, for `scope` (the repository
+/// on a runner, the checkout locally) and `image`: the same for every job of that repository
+/// and image, so the cache is found again. The image is in it because a cache built in one
+/// toolchain's image is no use, or harm, in another's.
+pub fn volume_name(scope: &str, dir: &str, image: &str) -> String {
     use sha2::{Digest, Sha256};
     let h = hex::encode(Sha256::digest(
-        format!("{}\0{dir}", root.display()).as_bytes(),
+        format!(
+            "{scope}\0{}\0{image}",
+            dir.trim_start_matches("./").trim_end_matches('/')
+        )
+        .as_bytes(),
     ));
     format!("lorx-cache-{}", &h[..16])
 }
@@ -761,4 +780,38 @@ fn now() -> String {
         .map(|d| d.as_secs())
         .unwrap_or(0);
     s.to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// HAL-1739: on a runner every job has a checkout of its own; its cache volume must still
+    /// be the same one, found again, and a different image must not share it.
+    #[test]
+    fn a_cache_volume_is_named_after_the_repository_not_the_checkout() {
+        let a = volume_name("anna/app", "target", "rust:1");
+        assert_eq!(a, volume_name("anna/app", "./target/", "rust:1"));
+        assert_ne!(a, volume_name("anna/app", "target", "rust:2"));
+        assert_ne!(a, volume_name("anna/web", "target", "rust:1"));
+        assert_ne!(a, volume_name("anna/app", "node_modules", "rust:1"));
+        assert!(a.starts_with("lorx-cache-") && a.len() == "lorx-cache-".len() + 16);
+
+        // The runner names it from the repository whatever the work directory is.
+        let runner = |root: &str| LocalRunner {
+            root: PathBuf::from(root),
+            cache: None,
+            reuse: true,
+            container: None,
+            cancel: None,
+            workflow: None,
+            cache_scope: Some("anna/app".into()),
+        };
+        assert_eq!(runner("/w/job-1").scope(), runner("/w/job-2").scope());
+        let local = LocalRunner {
+            cache_scope: None,
+            ..runner("/home/anna/app")
+        };
+        assert_eq!(local.scope(), "/home/anna/app");
+    }
 }

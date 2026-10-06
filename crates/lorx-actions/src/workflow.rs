@@ -181,6 +181,18 @@ pub fn parse(text: &str) -> Parsed {
         );
         return finish(workflow, cx);
     };
+    // HAL-1740: a GitHub Actions file would otherwise read as jobs named `name`, `on` and
+    // `jobs`, each wrong in its own confusing way. Say what it is, once.
+    if let Some(pos) = github_format(&entries) {
+        cx.err(
+            pos,
+            "This looks like a GitHub Actions workflow (top-level “on:” and “jobs:”). \
+             In Lorx every top-level key is a job, such as “build: cargo build”, or “build:” \
+             with indented “run:”, “needs:” and “image:”. GitHub workflows can't be run or \
+             converted yet.",
+        );
+        return finish(workflow, cx);
+    }
     for (key, value) in entries {
         if !valid_job_name(&key.name) {
             cx.err(
@@ -214,6 +226,25 @@ pub fn parse(text: &str) -> Parsed {
         }
     }
     finish(workflow, cx)
+}
+
+/// Where a file shows itself to be GitHub Actions' format: a top-level `jobs:` holding jobs
+/// with `runs-on:` or `steps:`, or `jobs:` beside `on:`. A Lorx workflow could name a job `on`
+/// or `jobs`, but not with GitHub's shape under it.
+fn github_format(entries: &[(Key, Node)]) -> Option<Pos> {
+    let get = |name: &str| entries.iter().find(|(k, _)| k.name == name);
+    let jobs = get("jobs")?;
+    let github_jobs = match &jobs.1 {
+        Node::Map { entries, .. } => entries.iter().any(|(_, v)| match v {
+            Node::Map { entries, .. } => entries
+                .iter()
+                .any(|(k, _)| matches!(k.name.as_str(), "runs-on" | "steps" | "uses")),
+            _ => false,
+        }),
+        _ => false,
+    };
+    (github_jobs || get("on").is_some())
+        .then(|| get("on").map(|(k, _)| k.pos).unwrap_or(jobs.0.pos))
 }
 
 /// A tab in the indentation of `line` (or the line before, where the scanner may stop).
@@ -499,9 +530,33 @@ fn job_key(cx: &mut Ctx, j: &mut Job, k: &Key, v: Node) {
                 }
             }
         }
-        "secrets" => j.secrets = names(cx, &v, "secrets").into_iter().map(|(n, _)| n).collect(),
+        // HAL-1740: read, but nothing stores or hands them over yet; say so rather than let
+        // the job look as if it gets them.
+        "secrets" => {
+            j.secrets = names(cx, &v, "secrets").into_iter().map(|(n, _)| n).collect();
+            if !j.secrets.is_empty() {
+                cx.warn(
+                    k.pos,
+                    format!(
+                        "Secrets aren't supported yet: {} runs without {}.",
+                        j.name,
+                        j.secrets.join(", ")
+                    ),
+                );
+            }
+        }
         "artifacts" => {
-            j.artifacts = names(cx, &v, "artifacts").into_iter().map(|(n, _)| n).collect()
+            j.artifacts = names(cx, &v, "artifacts").into_iter().map(|(n, _)| n).collect();
+            if !j.artifacts.is_empty() {
+                cx.warn(
+                    k.pos,
+                    format!(
+                        "Artifacts aren't supported yet: {} is not kept after {} finishes.",
+                        j.artifacts.join(", "),
+                        j.name
+                    ),
+                );
+            }
         }
         "cache" => j.cache = names(cx, &v, "cache").into_iter().map(|(n, _)| n).collect(),
         "if" => {
@@ -562,7 +617,21 @@ nightly:
     #[test]
     fn the_sample_reads_as_the_editor_reads_it() {
         let p = parse(SAMPLE);
-        assert!(p.problems.is_empty(), "{:?}", p.problems);
+        // The design's sample keeps `artifacts:`, which nothing implements yet: the one
+        // problem is the warning that says so (HAL-1740).
+        let found: Vec<(Severity, usize, &str)> = p
+            .problems
+            .iter()
+            .map(|p| (p.severity, p.line, p.message.as_str()))
+            .collect();
+        assert_eq!(
+            found,
+            [(
+                Severity::Warning,
+                15,
+                "Artifacts aren't supported yet: target/release/bit is not kept after build-bit finishes."
+            )]
+        );
         let w = &p.workflow;
         assert_eq!(
             w.jobs.keys().collect::<Vec<_>>(),
@@ -594,6 +663,38 @@ nightly:
             .into_iter()
             .map(|p| (p.severity, p.line, p.message))
             .collect()
+    }
+
+    /// HAL-1740: what isn't implemented says so instead of being taken in silence.
+    #[test]
+    fn a_github_workflow_is_named_as_one_and_secrets_and_artifacts_warn() {
+        use Severity::*;
+        let gh = "name: CI\non: [push]\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - run: make\n";
+        let p = problems(gh);
+        assert_eq!(p.len(), 1, "{p:?}");
+        assert_eq!((p[0].0, p[0].1), (Error, 2));
+        assert!(
+            p[0].2
+                .starts_with("This looks like a GitHub Actions workflow"),
+            "{}",
+            p[0].2
+        );
+        // `jobs:` with GitHub's shape alone is enough; a Lorx job named `jobs` is not.
+        assert!(
+            problems("jobs:\n  build:\n    runs-on: ubuntu-latest\n")[0]
+                .2
+                .starts_with("This looks like")
+        );
+        assert!(problems("jobs: make all\n").is_empty());
+
+        assert_eq!(
+            problems("deploy:\n  run: make deploy\n  secrets: [TOKEN, KEY]\n"),
+            [(
+                Warning,
+                3,
+                "Secrets aren't supported yet: deploy runs without TOKEN, KEY.".to_owned()
+            )]
+        );
     }
 
     #[test]
