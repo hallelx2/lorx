@@ -1,9 +1,9 @@
 ---
 title: bit command reference
-description: Every bit command and option, from bit's own help (bit 0.1.5).
+description: Every bit command and option, from bit's own help (bit 0.1.6).
 ---
 
-This page is generated from `bit --help` (bit 0.1.5). Every command also prints its own help with `--help`.
+This page is generated from `bit --help` (bit 0.1.6). Every command also prints its own help with `--help`.
 
 Commands that talk to Lorx find the host the same way: the `--host` given, else `LORX_HOST`, else the host you signed in to, else `git.lorx.space`. Commands about a repository use this checkout's Lorx remote unless you pass `--repo owner/name`.
 
@@ -423,6 +423,25 @@ Options:
   -h, --help         Print help
 ```
 
+## bit review
+
+Review your changes here, before you push: what changed that other code can see (public API, routes, API fields, tables, migrations), and what the review engine found. The same engine the server runs; facts are cached, so unchanged files are not read again
+
+```text
+Usage: bit review [OPTIONS]
+
+Options:
+      --base <REV>          Compare against this commit instead of HEAD
+      --staged              Only the staged changes
+      --commit <REV>        A commit against its parent, instead of your changes
+      --json                Print the review as JSON
+      --all                 Show every fact change, internal ones (signatures, calls, complexity) too
+      --fail-on <SEVERITY>  Exit 1 when a finding is at least this severe (info, low, medium, high, critical)
+      --no-cache            Read every file again instead of using cached facts
+      --ci                  In a CI job: review the job's commit (LORX_HEAD) against the run's base (LORX_BASE), both set by the runner. With no base (a run started by hand, a default branch's first push) it says so and passes
+  -h, --help                Print help
+```
+
 ## bit runner
 
 Make this machine a runner: it takes CI jobs from your repositories on Lorx and runs them here, with the same engine as bit run
@@ -459,9 +478,12 @@ Take jobs and run them, until Ctrl-C (once: finish the job in hand; twice: stop 
 Usage: bit runner run [OPTIONS]
 
 Options:
-      --once                   Run one job, then stop
-      --idle-exit <IDLE_EXIT>  Stop after this long with no job (90s, 15m, 2h): for a cloud machine that powers off when idle, so it costs nothing until Lorx starts it again
-  -h, --help                   Print help
+      --once                           Run one job, then stop
+      --idle-exit <IDLE_EXIT>          Stop after this long with no job (90s, 15m, 2h): for a cloud machine that powers off when idle, so it costs nothing until Lorx starts it again
+      --slots <SLOTS>                  Jobs to run at once (default: a quarter of the cores, at most one per 8 GB of memory, at least one)
+      --disk-max <DISK_MAX>            The most the kept checkouts and caches may take on disk (500M, 30G, 1T); the least recently used go past it [default: 50G]
+      --disk-min-free <DISK_MIN_FREE>  Room to leave free on the disk: the least recently used checkouts and caches go to keep it [default: 10G]
+  -h, --help                           Print help
 ```
 
 ### bit runner status

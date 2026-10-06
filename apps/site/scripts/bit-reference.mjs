@@ -13,7 +13,7 @@ if (!BIT) {
   process.exit(2);
 }
 /** Listed in bit's help but not implemented (HAL-1717). */
-const NOT_YET = new Set(["review"]);
+const NOT_YET = new Set([]);
 
 const help = (path) => execFileSync(BIT, [...path, "--help"], { encoding: "utf8" });
 const version = execFileSync(BIT, ["--version"], { encoding: "utf8" }).trim();
