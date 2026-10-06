@@ -33,7 +33,8 @@ RUNNER_POOLS = [
         "gce": {
             "project": "hallelx2",
             "zone": "europe-west1-b",
-            "instances": ["lorx-runner-1"],
+            # e2-standard-8 on Debian 13 (HAL-2254); lorx-runner-1 (e2-standard-2) is retired.
+            "instances": ["lorx-runner-2", "lorx-runner-3"],
         },
     }
 ]

@@ -18,7 +18,9 @@ VM="${LORX_GCP_VM:-lorx-1}"
 REPO="$(cd "$(dirname "$0")/../.." && pwd)"
 HERE="$REPO/deploy/gcp"
 CONF="$HOME/.config/lorx"
-GIT_VERSION="${GIT_VERSION:-$(git --version | awk '{ print $3 }')}"
+# The git the server and the runner machines run, pinned (HAL-2254): not whatever git the machine
+# deploying happens to have. Raise it here, deploy, and both move.
+GIT_VERSION="${GIT_VERSION:-$(tr -d '[:space:]' < "$HERE/GIT_VERSION")}"
 fail() { echo "deploy: $*" >&2; exit 1; }
 
 # The admin sshd listens on 2222 once host-setup.sh has run, on 22 before.
@@ -66,6 +68,7 @@ put() { VM_STDIN=1 vm "sudo install -m ${3:-0644} /dev/stdin $2 && sudo test -s 
 case "${1:-}" in
   --setup)
     put "$HERE/host-setup.sh" /tmp/host-setup.sh 0700
+    put "$HERE/build-git.sh" /tmp/build-git.sh 0700
     vm "sudo GIT_VERSION=$GIT_VERSION bash /tmp/host-setup.sh"
     exit 0
     ;;
@@ -79,6 +82,7 @@ case "${1:-}" in
       sleep $((attempt * 5))
     done
     put "$HERE/host-setup.sh" /tmp/host-setup.sh 0700
+    put "$HERE/build-git.sh" /tmp/build-git.sh 0700
     PORT=2222
     vm "sudo GIT_VERSION=$GIT_VERSION bash /tmp/host-setup.sh --release-22 && sudo touch /etc/lorx/ssh-on-22"
     python3 "$HERE/server-config.py" --ssh "$CONF/lorx.toml" \
@@ -154,13 +158,15 @@ put "$HERE/Caddyfile" /etc/caddy/Caddyfile.new 0644
 vm "sudo caddy validate --config /etc/caddy/Caddyfile.new --adapter caddyfile --envfile /etc/caddy/lorx.env >/dev/null 2>&1 \
   || { echo 'the new Caddyfile does not validate; the running one stays' >&2; exit 1; }"
 # Each runner pool machine boots with the startup script in its metadata, which create.sh set
-# once: bring it up to date, or a machine keeps booting with whatever it was made with. Before the
-# restart, since the new server may start a machine as soon as it is up. add-metadata keeps every
-# other key, the registration token lorx-server may have written included.
+# once: bring it up to date, or a machine keeps booting with whatever it was made with. With it,
+# the git build and the version production runs, so the runners test against the server's git
+# (HAL-2156). Before the restart, since the new server may start a machine as soon as it is up.
+# add-metadata keeps every other key, the registration token lorx-server may have written included.
 python3 "$HERE/server-config.py" --runner-machines | while read -r project zone machine; do
   for attempt in 1 2 3 4; do
     gcloud compute instances add-metadata "$machine" --project "$project" --zone "$zone" \
-      --metadata-from-file startup-script="$HERE/runner/startup.sh" >/dev/null && break
+      --metadata-from-file startup-script="$HERE/runner/startup.sh",lorx-build-git="$HERE/build-git.sh" \
+      --metadata lorx-git-version="$GIT_VERSION" >/dev/null && break
     [ "$attempt" -lt 4 ] || fail "could not update $machine's startup script"
     sleep $((attempt * 5))
   done

@@ -14,6 +14,10 @@ set -eu
 
 RUNNER_HOME=/home/runner
 as_runner() { su - runner -c "$1"; }
+meta() {
+  curl -fsS -H 'Metadata-Flavor: Google' \
+    "http://metadata.google.internal/computeMetadata/v1/instance/attributes/$1" 2>/dev/null || true
+}
 
 if ! id runner >/dev/null 2>&1; then
   apt-get update -qq
@@ -24,6 +28,25 @@ fi
 if ! command -v cc >/dev/null 2>&1 || ! command -v node >/dev/null 2>&1; then
   apt-get update -qq
   apt-get install -y -qq build-essential pkg-config unzip nodejs npm >/dev/null
+fi
+
+# git at the version production runs, built from source (HAL-2156): Lorx's own tests need what the
+# server needs (`git replay --ref --ref-action`, 2.54+), and Debian 13 has 2.47.
+# deploy.sh and create.sh put the build script and the version in the metadata; /usr/local/bin is
+# first on the runner's PATH. Built once per version.
+git_version=$(meta lorx-git-version)
+if [ -n "$git_version" ] && [ "$(/usr/local/bin/git --version 2>/dev/null)" != "git version $git_version" ]; then
+  meta lorx-build-git > /root/build-git.sh
+  if ! [ -s /root/build-git.sh ] || ! bash /root/build-git.sh "$git_version" \
+    || [ "$(/usr/local/bin/git --version 2>/dev/null)" != "git version $git_version" ]; then
+    # Debian's git can't run what Lorx's tests need: taking jobs would fail every one. Serve
+    # nothing and power off; lorx-server leaves a machine that booted without taking work alone
+    # for a while (5 minutes, doubling to 6 hours), so a lasting failure doesn't rebuild often.
+    echo "Building git $git_version failed: this machine takes no jobs, and powers off." >&2
+    systemctl disable --now lorx-runner.service 2>/dev/null || true
+    shutdown -h +1 "lorx-runner: git $git_version could not be built"
+    exit 1
+  fi
 fi
 
 if [ ! -x "$RUNNER_HOME/.local/bin/bit" ]; then
@@ -57,10 +80,6 @@ fi
 # one: the server writes one only for a machine it has no runner for (it was never registered, or
 # its runner was deleted), so it is redeemed even over an existing registration, which bit replaces.
 # A token already spent (a reboot before the server removed it) is refused and changes nothing.
-meta() {
-  curl -fsS -H 'Metadata-Flavor: Google' \
-    "http://metadata.google.internal/computeMetadata/v1/instance/attributes/$1" 2>/dev/null || true
-}
 host=$(meta lorx-host)
 labels=$(meta lorx-runner-labels)
 token=$(meta lorx-registration-token)
