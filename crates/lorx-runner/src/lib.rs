@@ -4,7 +4,9 @@
 //! own credential (kept in a 0600 file). `run` then loops: lease a
 //! job, bring its slot's checkout to the job's commit with the job's own token, run it with the
 //! same engine as `bit run` (lorx-actions), send its log as it goes, keep the lease with
-//! heartbeats (stopping at once if the job is cancelled), and report how it went.
+//! heartbeats, and report how it went. Beside the jobs it holds `GET /runner/stream` open, so a
+//! job cancelled or given away on the server stops at once (HAL-2181); a heartbeat says so too,
+//! for when the stream is down or the server does not offer it.
 //!
 //! It runs up to `slots` jobs at once (HAL-2187): jobs the planner put in one level run side by
 //! side rather than one after another. Each slot keeps its checkout and the job's `cache:`
@@ -220,6 +222,33 @@ pub fn register(host: &str, token: &str, name: Option<String>, labels: Vec<Strin
 struct Api {
     http: reqwest::blocking::Client,
     config: Config,
+    /// The jobs in hand, by id: how the stream stops one.
+    jobs: std::sync::Mutex<HashMap<String, Arc<Control>>>,
+}
+
+/// One job in hand, as the stream and its own thread share it.
+struct Control {
+    key: String,
+    /// Set to stop the job's step now.
+    cancel: Arc<AtomicBool>,
+    /// The server no longer counts it as this runner's: nothing is reported for it.
+    lost: AtomicBool,
+}
+
+/// Takes a job out of [`Api::jobs`] when it ends, however it ends.
+struct Held<'a> {
+    api: &'a Api,
+    id: String,
+}
+
+impl Drop for Held<'_> {
+    fn drop(&mut self) {
+        self.api
+            .jobs
+            .lock()
+            .expect("never poisoned")
+            .remove(&self.id);
+    }
 }
 
 impl Api {
@@ -492,7 +521,20 @@ fn run_job(api: &Api, job: &Value, slot: &Path, stop_now: &AtomicBool) -> Result
     }
 
     // 2. The job, on its own thread; this one sends the log and keeps the lease.
-    let cancel = Arc::new(AtomicBool::new(false));
+    let control = Arc::new(Control {
+        key: key.clone(),
+        cancel: Arc::new(AtomicBool::new(false)),
+        lost: AtomicBool::new(false),
+    });
+    api.jobs
+        .lock()
+        .expect("never poisoned")
+        .insert(id.clone(), control.clone());
+    let _held = Held {
+        api,
+        id: id.clone(),
+    };
+    let cancel = control.cancel.clone();
     let cache = Some(Store::new(data_dir()?.join("cache")));
     // A container job's caches are volumes named after the repository (HAL-1739): every job
     // of it finds them again, whatever checkout it got. Their last use is noted here, and
@@ -537,7 +579,7 @@ fn run_job(api: &Api, job: &Value, slot: &Path, stop_now: &AtomicBool) -> Result
         last_sent: Instant::now(),
     };
     let mut last_beat = Instant::now();
-    let mut lost = false;
+    let mut lost_by_heartbeat = false;
     let result: JobResult = loop {
         match rx.recv_timeout(Duration::from_millis(250)) {
             Ok(Event::StepStarted { step, .. }) => out.lines.push(format!("▶ {step}")),
@@ -585,7 +627,7 @@ fn run_job(api: &Api, job: &Value, slot: &Path, stop_now: &AtomicBool) -> Result
                     let body: Value = res.json().unwrap_or(Value::Null);
                     if body["continue"] == Value::Bool(false) {
                         println!("  {key}: cancelled on the server, stopping it");
-                        lost = true;
+                        lost_by_heartbeat = true;
                         cancel.store(true, Ordering::Relaxed);
                     }
                 }
@@ -594,6 +636,7 @@ fn run_job(api: &Api, job: &Value, slot: &Path, stop_now: &AtomicBool) -> Result
             }
         }
     };
+    let lost = lost_by_heartbeat || control.lost.load(Ordering::Relaxed);
     if !out.lines.is_empty() && !lost {
         send_lines(&mut out.lines);
     }
@@ -785,11 +828,84 @@ impl Slots {
 
 /// Takes jobs until Ctrl-C, or (`once`) after one job, or (`idle_exit`) once that long has
 /// passed with no job running or offered.
+/// Holds `GET /runner/stream` open for as long as the runner runs, stopping each job the server
+/// says to stop (HAL-2181). It reconnects after a drop, waiting longer each time it fails, and
+/// gives up quietly on a server without the endpoint: heartbeats then carry the same news.
+fn listen(api: &Api) {
+    // Keepalives come every 15 s; this long with nothing read, the connection is gone.
+    let Ok(http) = reqwest::blocking::Client::builder()
+        .user_agent(format!("lorx-runner/{}", identity().version))
+        .connect_timeout(Duration::from_secs(10))
+        .timeout(Duration::from_secs(45))
+        .build()
+    else {
+        return;
+    };
+    let mut backoff = Duration::from_secs(1);
+    loop {
+        let res = http
+            .get(format!("{}/api/v1/runner/stream", api.config.host))
+            .bearer_auth(&api.config.credential)
+            .header("accept", "text/event-stream")
+            .send();
+        match res {
+            Ok(r) if r.status() == reqwest::StatusCode::NOT_FOUND => return,
+            // Removed or not yet trusted: leasing says why, and stops the runner.
+            Ok(r) if r.status() == reqwest::StatusCode::UNAUTHORIZED => return,
+            Ok(r) if r.status().is_success() => {
+                backoff = Duration::from_secs(1);
+                follow(api, r);
+            }
+            Ok(_) | Err(_) => {}
+        }
+        std::thread::sleep(backoff);
+        backoff = (backoff * 2).min(Duration::from_secs(60));
+    }
+}
+
+/// Reads one stream to its end: each `cancel` stops the job it names, if this runner holds it.
+fn follow(api: &Api, res: reqwest::blocking::Response) {
+    use std::io::BufRead;
+    let mut event = String::new();
+    let mut data = String::new();
+    for line in std::io::BufReader::new(res).lines() {
+        let Ok(line) = line else { return };
+        if let Some(v) = line.strip_prefix("event:") {
+            event = v.trim().to_owned();
+        } else if let Some(v) = line.strip_prefix("data:") {
+            data.push_str(v.trim_start());
+        } else if line.is_empty() {
+            if event == "cancel"
+                && let Ok(v) = serde_json::from_str::<Value>(&data)
+                && let Some(job) = v["job"].as_str()
+            {
+                let control = api.jobs.lock().expect("never poisoned").get(job).cloned();
+                if let Some(c) = control {
+                    let why = match v["reason"].as_str() {
+                        Some("given_away") => "given to another runner",
+                        _ => "cancelled on the server",
+                    };
+                    println!("  {}: {why}, stopping it", c.key);
+                    c.lost.store(true, Ordering::Relaxed);
+                    c.cancel.store(true, Ordering::Relaxed);
+                }
+            }
+            event.clear();
+            data.clear();
+        }
+    }
+}
+
 pub fn run(opts: RunOptions) -> Result<()> {
     let config = load_config()?;
     let api = Arc::new(Api {
         http: client()?,
         config,
+        jobs: Default::default(),
+    });
+    std::thread::spawn({
+        let api = api.clone();
+        move || listen(&api)
     });
     let data = data_dir()?;
     std::fs::create_dir_all(&data)?;

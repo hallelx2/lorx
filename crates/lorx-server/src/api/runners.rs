@@ -775,6 +775,135 @@ impl Wake<'_> {
     }
 }
 
+/// How often a runner's stream checks that the runner still exists, for a removal made through
+/// another server (one made through this one ends it at once).
+const STREAM_RECHECK: StdDuration = StdDuration::from_secs(60);
+
+/// Why a runner should stop a job it holds.
+#[derive(Serialize, ToSchema)]
+pub struct CancelOut {
+    /// The job to stop.
+    pub job: String,
+    /// `cancelled` (its run was cancelled, or failed fast) or `given_away` (its lease ran out,
+    /// or the runner was removed, and the job is queued for another).
+    pub reason: String,
+}
+
+/// Tells a runner, as it happens, to stop a job it holds (HAL-2181): the first event is `ready`,
+/// then `cancel` (a `CancelOut`) whenever one of its jobs is cancelled or given away. The stream
+/// ends if the runner is removed. A runner that never opens it, or loses it, still hears at its
+/// next heartbeat.
+#[utoipa::path(
+    get,
+    path = "/runner/stream",
+    operation_id = "runners_stream",
+    tag = "runners",
+    responses(
+        (status = 200, description = "`text/event-stream`: `ready`, then `cancel` events.", content_type = "text/event-stream", body = CancelOut),
+        (status = 401, body = ErrorBody),
+        (status = 404, description = "This server does not offer it (`actions.runner_stream` is off)", body = ErrorBody),
+    )
+)]
+pub async fn stream(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> ApiResult<
+    axum::response::sse::Sse<
+        impl futures_util::Stream<Item = Result<axum::response::sse::Event, std::convert::Infallible>>,
+    >,
+> {
+    use axum::response::sse::{Event as SseEvent, KeepAlive, Sse};
+    if !state.config.actions.runner_stream {
+        return Err(ApiError::not_found(
+            "This server does not stream to runners.",
+        ));
+    }
+    let runner = runner_from(&state, &headers).await?;
+    // Subscribed before reading what it holds, so a job it starts or loses in between is seen.
+    let mut events = state.live.subscribe();
+    let mut changes = state.runner_changes.subscribe();
+    let mut held: std::collections::HashSet<String> = state
+        .store
+        .jobs_held_by(&runner.id)
+        .await?
+        .into_iter()
+        .collect();
+    let (tx, rx) = tokio::sync::mpsc::channel::<SseEvent>(16);
+    let _ = tx.send(SseEvent::default().event("ready").data("{}")).await;
+    tokio::spawn(async move {
+        let mut recheck_at = tokio::time::Instant::now() + STREAM_RECHECK;
+        loop {
+            let cancel = tokio::select! {
+                () = state.draining.cancelled() => return,
+                () = state.shutdown.cancelled() => return,
+                () = tx.closed() => return,
+                () = tokio::time::sleep_until(recheck_at) => {
+                    // Removed through another server: its stream ends.
+                    if matches!(state.store.runner_by_id(&runner.id).await, Ok(None)) {
+                        return;
+                    }
+                    recheck_at = tokio::time::Instant::now() + STREAM_RECHECK;
+                    continue;
+                }
+                c = changes.recv() => match c {
+                    Ok(id) if id == runner.id => {
+                        if matches!(state.store.runner_by_id(&runner.id).await, Ok(None)) {
+                            return;
+                        }
+                        continue;
+                    }
+                    Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(broadcast::error::RecvError::Closed) => return,
+                },
+                e = events.recv() => match e {
+                    Ok(live) => match &live.event {
+                        Event::JobStarted { job, runner: by, .. } => {
+                            if *by == runner.id {
+                                held.insert(job.clone());
+                            } else {
+                                held.remove(job);
+                            }
+                            continue;
+                        }
+                        Event::JobFinished { job, status, .. } if held.remove(job) => {
+                            if status != "cancelled" {
+                                // It finished it itself: nothing to say.
+                                continue;
+                            }
+                            CancelOut { job: job.clone(), reason: "cancelled".into() }
+                        }
+                        Event::JobQueued { job, .. } if held.remove(job) => {
+                            CancelOut { job: job.clone(), reason: "given_away".into() }
+                        }
+                        _ => continue,
+                    },
+                    // Fell behind: what it holds is read again, and anything it lost meanwhile
+                    // reaches it at its next heartbeat.
+                    Err(broadcast::error::RecvError::Lagged(_)) => {
+                        if let Ok(now) = state.store.jobs_held_by(&runner.id).await {
+                            held = now.into_iter().collect();
+                        }
+                        continue;
+                    }
+                    Err(broadcast::error::RecvError::Closed) => return,
+                },
+            };
+            let Ok(ev) = SseEvent::default().event("cancel").json_data(&cancel) else {
+                continue;
+            };
+            if tx.send(ev).await.is_err() {
+                return;
+            }
+        }
+    });
+    let out = futures_util::stream::unfold(rx, |mut rx| async move {
+        rx.recv()
+            .await
+            .map(|ev| (Ok::<_, std::convert::Infallible>(ev), rx))
+    });
+    Ok(Sse::new(out).keep_alive(KeepAlive::new().interval(StdDuration::from_secs(15))))
+}
+
 /// The job, if this runner holds it.
 async fn held_job(state: &AppState, runner: &Runner, job_id: &str) -> ApiResult<lorx_db::RunJob> {
     state
