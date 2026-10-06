@@ -920,3 +920,39 @@ async fn every_workflow_in_lorx_actions_runs_on_its_own() {
         .await;
     assert_eq!(res.status(), 422);
 }
+
+/// HAL-2338: a review compares a branch with where it left the default branch, push after push,
+/// so undoing one of the branch's own unmerged changes is never read as breaking anything. The
+/// default branch is still reviewed push by push.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_branch_is_reviewed_against_where_it_left_main_and_main_against_its_last_push() {
+    require_git();
+    let f = fixture("private").await;
+    let ci = "check: echo hi\n";
+    let root = f.commit(&[(".lorx/ci.yml", ci), ("a.txt", "1\n")], "start");
+    f.push();
+    let run = f.run(1).await;
+    assert_eq!(run["base"], Value::Null, "the default branch's first push");
+
+    // Two pushes to a feature branch: both compare with `root`, where it left main.
+    f.work.run(&["switch", "-q", "-c", "feature"]);
+    let first = f.commit(&[("a.txt", "2\n")], "feature one");
+    f.work.run(&["push", "-q", "origin", "HEAD:feature"]);
+    assert_eq!(f.run(2).await["base"], root.as_str());
+    let second = f.commit(&[("a.txt", "1\n")], "feature two: undo one");
+    f.work.run(&["push", "-q", "origin", "HEAD:feature"]);
+    let run = f.run(3).await;
+    assert_eq!(run["commit"], second.as_str());
+    assert_ne!(
+        run["base"],
+        first.as_str(),
+        "not the branch's own previous push"
+    );
+    assert_eq!(run["base"], root.as_str());
+
+    // The default branch: each push against the one before.
+    f.work.run(&["switch", "-q", "main"]);
+    f.commit(&[("b.txt", "1\n")], "main two");
+    f.push();
+    assert_eq!(f.run(4).await["base"], root.as_str());
+}
