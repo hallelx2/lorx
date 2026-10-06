@@ -386,6 +386,9 @@ async fn a_job_gets_the_runs_base_commit_fetched_beside_its_own() {
         let out = r
             .command()
             .args(["run", "--once", "--disk-min-free", "0"])
+            // A base in the runner's own environment, as when Lorx's CI runs this test: a job
+            // must get its run's base, or none, never the runner's.
+            .env("LORX_BASE", "1111111111111111111111111111111111111111")
             .output()
             .unwrap();
         assert!(
