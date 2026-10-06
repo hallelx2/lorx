@@ -97,15 +97,17 @@ impl Default for ActionsConfig {
 }
 
 impl ActionsConfig {
-    /// See [`ActionsConfig::lease_secs`].
+    /// See [`ActionsConfig::lease_secs`]. At least 2 s, so a 1 s heartbeat fits in it twice.
+    /// Below 4 s, runners heartbeat fewer than four times a lease: for tests, not for use.
     pub fn lease(&self) -> chrono::Duration {
-        chrono::Duration::seconds(self.lease_secs.max(1) as i64)
+        chrono::Duration::seconds(self.lease_secs.max(2) as i64)
     }
 
     /// How often a runner should heartbeat: four times a lease, so one or two lost requests never
-    /// cost it the job.
+    /// cost it the job. At most every 20 s, however long the lease: a runner silent for a minute
+    /// shows as offline, and runner pools start machines for work they think nobody is taking.
     pub fn heartbeat_every_secs(&self) -> u64 {
-        (self.lease_secs / 4).max(1)
+        (self.lease_secs / 4).clamp(1, 20)
     }
 }
 

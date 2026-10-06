@@ -1043,3 +1043,36 @@ async fn with_nothing_running_the_reaper_does_not_sweep() {
     tokio::time::sleep(Duration::from_secs(5)).await;
     assert_eq!(reaper_sweeps(&server) - before, 0);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_heartbeat_keeps_the_job_and_costs_the_reaper_no_sweep() {
+    require_git();
+    let server = short_leases().await;
+    let anna = account(&server, "anna").await;
+    let runner = RunnerClient::new(
+        &server,
+        &anna
+            .registration_token("/api/v1/user/runners/registration-token")
+            .await,
+        "alive",
+    )
+    .await;
+    queue_job(&server, "anna", &[]).await;
+    let job = runner.lease(5).await.expect("the queued job");
+    let id = job["id"].as_str().unwrap().to_owned();
+    let before = reaper_sweeps(&server);
+    // Four leases' worth of time, heartbeating as told: the timer fires at each old lease end,
+    // finds the lease moved on, and sleeps again without sweeping.
+    for _ in 0..8 {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        let (s, body) = runner
+            .post(&format!("/runner/jobs/{id}/heartbeat"), json!({}))
+            .await;
+        assert_eq!(s, StatusCode::OK, "{body}");
+        assert_eq!(body["continue"], true, "{body}");
+    }
+    let j = server.state.store.run_job(&id).await.unwrap().unwrap();
+    assert_eq!(j.status, lorx_db::JobStatus::Running);
+    assert_eq!(j.attempt, 1);
+    assert_eq!(reaper_sweeps(&server) - before, 0);
+}

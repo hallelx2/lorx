@@ -281,6 +281,9 @@ async fn reap(state: AppState) {
     let mut events = state.live.subscribe();
     let backstop = Duration::from_secs(state.config.actions.reap_backstop_secs.max(1));
     let mut next_sweep = tokio::time::Instant::now() + backstop;
+    // Consecutive sweeps that failed: each waits twice as long as the last, up to the backstop,
+    // so one job that cannot be moved never has the reaper hammering the database.
+    let mut failures: u32 = 0;
     loop {
         let lease_end = match state.store.next_lease_end().await {
             Ok(t) => t,
@@ -291,14 +294,18 @@ async fn reap(state: AppState) {
         };
         let now = chrono::Utc::now();
         if lease_end.is_some_and(|t| t < now) || tokio::time::Instant::now() >= next_sweep {
-            let moved = sweep(&state).await;
             next_sweep = tokio::time::Instant::now() + backstop;
-            if !moved {
-                // An expired lease it could not move (a lock, a failed write): not straight
-                // back to it.
+            if sweep(&state).await {
+                failures = 0;
+            } else {
+                // An expired lease it could not move: not straight back to it.
+                let wait = Duration::from_millis(250)
+                    .saturating_mul(1 << failures.min(16))
+                    .min(backstop);
+                failures += 1;
                 tokio::select! {
                     () = state.shutdown.cancelled() => return,
-                    () = tokio::time::sleep(Duration::from_millis(250)) => {}
+                    () = tokio::time::sleep(wait) => {}
                 }
             }
             continue;
