@@ -19,8 +19,8 @@ pub const MIN_MASKED_CHARS: usize = 4;
 #[derive(Default, Clone)]
 pub struct Masker {
     /// Every form to replace, longest first, so a value inside a longer form is not masked
-    /// half-way first.
-    needles: Vec<String>,
+    /// half-way first. Wiped from memory when the masker goes.
+    needles: Vec<zeroize::Zeroizing<String>>,
 }
 
 impl std::fmt::Debug for Masker {
@@ -34,10 +34,10 @@ impl Masker {
     /// A masker for `values`: each as it is, its lines (a multi-line secret prints a line at a
     /// time), base64 (standard and URL-safe, padded or not) and URL-encoded.
     pub fn new<S: AsRef<str>>(values: impl IntoIterator<Item = S>) -> Masker {
-        let mut needles: Vec<String> = Vec::new();
+        let mut needles: Vec<zeroize::Zeroizing<String>> = Vec::new();
         let mut add = |s: String| {
-            if s.chars().count() >= MIN_MASKED_CHARS && !needles.contains(&s) {
-                needles.push(s);
+            if s.chars().count() >= MIN_MASKED_CHARS && !needles.iter().any(|n| **n == s) {
+                needles.push(zeroize::Zeroizing::new(s));
             }
         };
         for v in values {
@@ -52,6 +52,8 @@ impl Masker {
             }
             for e in [&STANDARD, &STANDARD_NO_PAD, &URL_SAFE, &URL_SAFE_NO_PAD] {
                 add(e.encode(v));
+                // `echo "$TOKEN" | base64` encodes it with its newline.
+                add(e.encode(format!("{v}\n")));
             }
             add(url_encode(v));
         }
@@ -102,6 +104,9 @@ mod tests {
         let url = URL_SAFE_NO_PAD.encode("s3cr3t/value+key");
         assert_eq!(m.mask(&url), "***");
         assert_eq!(m.mask("q=s3cr3t%2Fvalue%2Bkey&x=1"), "q=***&x=1");
+        // As `echo "$TOKEN" | base64` prints it, newline and all.
+        let piped = STANDARD.encode("s3cr3t/value+key\n");
+        assert_eq!(m.mask(&piped), "***");
         assert_eq!(m.mask("nothing here"), "nothing here");
         // Twice in a line: both.
         assert_eq!(m.mask("s3cr3t/value+key s3cr3t/value+key"), "*** ***");
