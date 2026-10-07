@@ -679,7 +679,7 @@ pub async fn lease(
             let names = serde_json::from_str::<lorx_actions::spec::JobSpec>(&l.job.spec)
                 .map(|s| s.secrets)
                 .unwrap_or_default();
-            let found = crate::secrets::for_job(&state, &repo, &names)
+            let found = crate::secrets::for_job(&state, &repo, &names, Some(&l.run.commit_sha))
                 .await
                 .map_err(ApiError::internal)?;
             if let Some(why) = found.unavailable {

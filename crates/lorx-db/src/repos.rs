@@ -217,6 +217,11 @@ impl Store {
                 .filter(crate::entity::secrets::Column::OwnerId.eq(id))
                 .exec(&txn)
                 .await?;
+            // And no account secret reaches it any more (HAL-2364).
+            crate::entity::secret_repos::Entity::delete_many()
+                .filter(crate::entity::secret_repos::Column::RepoId.eq(id))
+                .exec(&txn)
+                .await?;
         }
         txn.commit().await?;
         Ok(claimed)

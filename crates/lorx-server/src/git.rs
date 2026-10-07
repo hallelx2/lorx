@@ -646,6 +646,27 @@ pub async fn delete_ref_if(dir: &Path, name: &str, old: &str) -> Result<(), GitE
         .map(|_| ())
 }
 
+/// Whether `sha` is on a branch or tag: the tip of one, or in its history. A commit reachable
+/// only from other refs (`refs/imported/*`, a change request's own refs) is not.
+pub async fn on_branch_or_tag(dir: &Path, sha: &str) -> Result<bool, GitError> {
+    let out = run(
+        Some(dir),
+        &[
+            "for-each-ref",
+            "--count=1",
+            "--format=%(refname)",
+            "--contains",
+            sha,
+            "refs/heads/",
+            "refs/tags/",
+        ],
+        &[],
+        None,
+    )
+    .await?;
+    Ok(!out.trim().is_empty())
+}
+
 /// Every ref of the repository and what it points at (unpeeled).
 pub async fn list_refs(dir: &Path) -> Result<std::collections::HashMap<String, String>, GitError> {
     let out = run(

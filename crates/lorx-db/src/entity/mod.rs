@@ -26,6 +26,7 @@ pub mod run_log_lines;
 pub mod runner_registrations;
 pub mod runners;
 pub mod runs;
+pub mod secret_repos;
 pub mod secrets;
 pub mod sessions;
 pub mod ssh_keys;
