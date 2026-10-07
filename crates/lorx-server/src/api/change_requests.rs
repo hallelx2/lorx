@@ -246,9 +246,23 @@ pub(super) async fn detail(
     repo: &Repo,
     cr: ChangeRequest,
 ) -> ApiResult<CrDetail> {
+    // The request and its revisions as of one moment (HAL-2303). A push landing between the two
+    // reads would show its revision beside the old head, so the request is read again after its
+    // revisions, until it did not move meanwhile. A revision and its head are one commit.
+    let mut cr = cr;
+    let mut stored = state.store.cr_revisions(&cr.id).await?;
+    for _ in 0..3 {
+        match state.store.change_request(&cr.repo_id, cr.number).await? {
+            Some(now) if now.updated_at != cr.updated_at || now.head_sha != cr.head_sha => {
+                cr = now;
+                stored = state.store.cr_revisions(&cr.id).await?;
+            }
+            _ => break,
+        }
+    }
     let mut names = Names::new();
     let mut revisions = Vec::new();
-    for r in state.store.cr_revisions(&cr.id).await? {
+    for r in stored {
         revisions.push(RevisionOut {
             number: r.number,
             merge_base: opt_sha(&r.merge_base_sha),
