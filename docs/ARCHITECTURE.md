@@ -84,7 +84,13 @@ git push ──> lorx-server ──> Event ──┬──> lorx-actions ──>
   - **Missing:** a job that names a secret that isn't set, or one on a server with no key, isn't handed out. It fails at once, with a log line naming what's missing.
 - **Masking.** `lorx_actions::secrets::Masker` replaces each value with `***`, along with its lines, base64 forms (standard and URL-safe, padded or not) and URL-encoded form. Values under 4 characters aren't masked.
   - The server masks every log line and the job's result before storing them, whatever the runner did. It holds a running job's masker from its lease, or makes it again from the spec after a restart, and drops it when the job finishes.
-- **The runner, and `bit run`,** follow in HAL-2344 and HAL-2345.
+- **On the runner (HAL-2344).** `LocalRunner.secrets` holds the values from the lease.
+  - Each step gets only the secrets its job names, in its process environment, never in the environment its cache key is made from.
+  - A job that names secrets is never cached (the owner's decision): its steps get no key, so nothing is looked up, remembered, or shared with another job's run of the same step.
+  - Every line a step prints is masked before it becomes an event, which covers the runner's log and `bit`'s output alike.
+  - A job naming a secret the runner doesn't have fails before any step runs.
+  - Values live in memory for the job only.
+- **`bit run`** follows in HAL-2345.
 
 **Change requests run their workflows (HAL-1737).** When a change request is opened, or `change_request_updated` arrives (a new head, a new base, reopened), its workflows are planned at its head with a `change_request` trigger.
 - **Which jobs:** what a push to the head branch would run. `branches: [main]` keeps a deploy out of a request into main.

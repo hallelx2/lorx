@@ -627,3 +627,50 @@ async fn without_the_stream_a_cancel_arrives_through_the_heartbeat() {
     let run = f.wait_for(1, &["cancelled"], Duration::from_secs(10)).await;
     assert_eq!(run["status"], "cancelled");
 }
+
+/// HAL-2344, end to end: a secret set on the repository reaches the real runner's step, the
+/// step uses the real value, and every log line shows it masked.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_secret_reaches_the_step_and_the_log_shows_it_masked() {
+    let key = tempfile::tempdir().unwrap();
+    let key_file = key.path().join("secrets.key");
+    std::fs::write(&key_file, hex::encode([3u8; 32])).unwrap();
+    let f = Fixture::with(move |c| c.secrets.master_key_file = Some(key_file)).await;
+    let value = "tok-runner-1a2b3c4d";
+    let res = f
+        .web
+        .send(
+            reqwest::Method::PUT,
+            "/api/v1/repos/anna/app/secrets/DEPLOY_TOKEN",
+            Some(json!({ "value": value })),
+        )
+        .await;
+    assert_eq!(res.status(), 200);
+    let r = f.runner("laptop").await;
+    f.push(&[(
+        ".lorx/actions/ci.yml",
+        "deploy:\n  secrets: [DEPLOY_TOKEN]\n  run: echo \"token=$DEPLOY_TOKEN\" && printf %s \"$DEPLOY_TOKEN\" | sha256sum | cut -c1-64\n",
+    )]);
+    let out = tokio::task::spawn_blocking(move || r.once()).await.unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let (status, log) = status_and_log(&f, 1).await;
+    assert_eq!(status, "passed", "{log}");
+    assert!(log.contains("token=***"), "{log}");
+    assert!(!log.contains(value), "the value reached the log: {log}");
+    use sha2::Digest;
+    assert!(
+        log.contains(&hex::encode(sha2::Sha256::digest(value.as_bytes()))),
+        "the step did not have the real value: {log}"
+    );
+    // Nor did it reach the runner's own output.
+    let printed = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(!printed.contains(value), "{printed}");
+}
