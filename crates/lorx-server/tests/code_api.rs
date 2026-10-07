@@ -496,9 +496,13 @@ async fn a_ten_thousand_file_tree_lists_quickly() {
     commit(&f.work, &[], "ten thousand files");
     f.work.run(&["push", "-q", "origin", "main"]);
     let path = "/api/v1/repos/anna/app/tree?path=big";
+    let started = std::time::Instant::now();
     let first = get(&f.anna, path).await;
+    let cold = started.elapsed();
     assert_eq!(first["entries"].as_array().unwrap().len(), 10_000);
-    // Warm: the listing is cached. The median of five, so one scheduling hiccup does not decide it.
+    // Warm: the listing is cached. The fastest of five, since a loaded CI machine slows most
+    // tries (HAL-2373); and under half the cold listing, so it is the cache that made it fast
+    // (measured 2026-10-07: 254 ms cold, 71 ms warm).
     let mut times = Vec::new();
     for _ in 0..5 {
         let started = std::time::Instant::now();
@@ -506,10 +510,14 @@ async fn a_ten_thousand_file_tree_lists_quickly() {
         times.push(started.elapsed());
     }
     times.sort();
-    let took = times[2];
+    let took = times[0];
     assert!(
         took < std::time::Duration::from_millis(200),
-        "warm 10k-file tree took {took:?} (median of {times:?})"
+        "warm 10k-file tree took {took:?} (fastest of {times:?})"
+    );
+    assert!(
+        took * 2 < cold,
+        "warm {took:?} is not well under cold {cold:?}: is the listing cached?"
     );
 }
 
