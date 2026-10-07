@@ -45,6 +45,8 @@ pub struct AppState {
     /// Jobs whose log just grew or which just finished, by id: what wakes the log streams open
     /// on this server (HAL-2182). Not durable; a stream also looks again every few seconds.
     pub log_signals: tokio::sync::broadcast::Sender<String>,
+    /// The keys secrets are sealed with (HAL-2342); `None` when none is configured.
+    pub secret_keys: Option<Arc<crate::secrets::KeyRing>>,
 }
 
 impl AppState {
@@ -67,6 +69,7 @@ impl AppState {
             lease_queries: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             reaper_sweeps: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             log_signals: tokio::sync::broadcast::channel(4096).0,
+            secret_keys: None,
             live: Arc::new(crate::live::Fanout::new(&config.live)),
             config: Arc::new(config),
             store,

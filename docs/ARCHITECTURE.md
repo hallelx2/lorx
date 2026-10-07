@@ -68,6 +68,17 @@ git push ──> lorx-server ──> Event ──┬──> lorx-actions ──>
   - the run's new status shows 410 ms after the job is reported;
   - before, these took up to 1.5 s and 3 s.
 
+**Secrets are sealed, and never come back out (HAL-1622, HAL-2342).**
+- **Storage:** a repository or an account keeps named secrets for its jobs (`secrets` table).
+  - Each value is sealed with XChaCha20-Poly1305 under a data key of its own. The associated data names its scope, owner and name, so a ciphertext moved to another secret does not open.
+  - Each data key is sealed with the key-encryption key in `secrets.master_key_file`: 32 bytes, kept apart from the cookie key, and never in the database. On the managed server it comes from Secret Manager (HAL-2346).
+  - A key file that can't be read stops the server. With none configured, secrets are off (`503 secrets_unavailable`) and everything else runs.
+  - Rotation: `secrets.previous_key_files` still open what older keys sealed, while the data keys are re-sealed under the current one.
+- **Management:** a repository's admins manage its secrets, and an account its own, from a browser session with step-up. Tokens are refused.
+  - Listing gives names, when each was set and by whom, never a value.
+  - Every set and delete is audited by name.
+- **Delivery to jobs, masking and `bit run`** follow in HAL-2343 to HAL-2345.
+
 **Change requests run their workflows (HAL-1737).** When a change request is opened, or `change_request_updated` arrives (a new head, a new base, reopened), its workflows are planned at its head with a `change_request` trigger.
 - **Which jobs:** what a push to the head branch would run. `branches: [main]` keeps a deploy out of a request into main.
 - **Paths:** judged against the request's **whole** change, from where it left its base. A job its branch's last push skipped still runs for the request.

@@ -24,6 +24,7 @@ mod pushes;
 mod repos;
 mod runners;
 mod runs;
+mod secrets;
 mod ssh_keys;
 mod store;
 mod tokens;
@@ -50,6 +51,7 @@ pub use pushes::{
 pub use repos::NewRepo;
 pub use runners::{NewRunner, Runner, RunnerScope, WaitingJob};
 pub use runs::{JobStatus, Leased, MAX_ATTEMPTS, NewRun, NewRunJob, Run, RunFilter, RunJob};
+pub use secrets::{SealedSecret, SecretMeta, SecretScope};
 pub use ssh_keys::{AddKeyError, KeyUse, NewSshKey, SshKey};
 pub use store::{Backend, Error, Store};
 pub use tokens::NewToken;

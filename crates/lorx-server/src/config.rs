@@ -66,6 +66,20 @@ pub struct Config {
     pub runner_pools: Vec<RunnerPoolConfig>,
     /// The actions engine's waits.
     pub actions: ActionsConfig,
+    /// Secrets for actions (HAL-2342).
+    pub secrets: SecretsConfig,
+}
+
+/// Where the key that seals secrets' data keys lives. It never goes in the database.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SecretsConfig {
+    /// 32 bytes, raw or as 64 hex characters (`openssl rand -hex 32`), readable by the server
+    /// only. Unset: secrets cannot be set or given to jobs; everything else runs.
+    pub master_key_file: Option<PathBuf>,
+    /// Keys sealed with before the current one, kept while their secrets are re-sealed
+    /// (rotation): they open, never seal.
+    pub previous_key_files: Vec<PathBuf>,
 }
 
 /// How the actions engine waits for work.
@@ -521,6 +535,7 @@ impl Default for Config {
             github: None,
             runner_pools: Vec::new(),
             actions: ActionsConfig::default(),
+            secrets: SecretsConfig::default(),
         }
     }
 }
