@@ -496,6 +496,15 @@ impl Walk<'_> {
                     let full = canonical(f, self.source, &|_| false, false);
                     stats.loop_call(&callee, &full, line(node));
                     *stats.calls.entry(callee.clone()).or_default() += 1;
+                    if let Some(call) = self.api_call(&full, node) {
+                        let owner = stats.owner.clone();
+                        stats.flow.push(fact(
+                            FactKind::ApiCall,
+                            format!("{owner} -> {call}"),
+                            "",
+                            line(node),
+                        ));
+                    }
                     if let Some(sink) = sink_of(&full)
                         && let Some(args) = node.child_by_field_name("arguments")
                     {
@@ -690,6 +699,41 @@ impl Walk<'_> {
         }
     }
 
+    /// `api.GET("/api/v1/repos/{owner}/{repo}", ...)` (openapi-fetch) or
+    /// `fetch(`${origin}/api/v1/auth/csrf`, { method: "POST" })`: `METHOD /path`, with every
+    /// parameter written `{}`.
+    fn api_call(&self, callee: &str, call: Node) -> Option<String> {
+        let args = call.child_by_field_name("arguments")?;
+        let first = args.named_child(0)?;
+        let method = callee.rsplit('.').next().unwrap_or(callee);
+        if matches!(
+            method,
+            "GET" | "POST" | "PUT" | "PATCH" | "DELETE" | "HEAD" | "OPTIONS"
+        ) && callee.contains('.')
+        {
+            let path = api_path(first, self.source)?;
+            return path.starts_with('/').then(|| format!("{method} {path}"));
+        }
+        if callee == "fetch" || callee.ends_with(".fetch") {
+            let path = api_path(first, self.source)?;
+            let at = path.find("/api/")?;
+            let method = args
+                .named_child(1)
+                .map(|o| text(o, self.source))
+                .and_then(|o| {
+                    ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"]
+                        .into_iter()
+                        .find(|m| {
+                            o.contains(&format!("method: \"{m}\""))
+                                || o.contains(&format!("method: '{m}'"))
+                        })
+                })
+                .unwrap_or("GET");
+            return Some(format!("{method} {}", &path[at..]));
+        }
+        None
+    }
+
     fn callee(&self, f: Node) -> Option<String> {
         match f.kind() {
             "identifier" | "member_expression" | "super" | "import" => {
@@ -707,10 +751,25 @@ impl Walk<'_> {
     fn queries(&mut self, root: Node) {
         let mut found: Vec<(String, String, u32)> = Vec::new();
         let mut secrets: Vec<Fact> = Vec::new();
+        let mut urls: Vec<Fact> = Vec::new();
         collect_strings(root, self.source, &mut |node, content| {
             let owner = || owner_of(node, &self.owners).unwrap_or_else(|| "<file>".into());
             if looks_like_sql(content) {
                 found.push((owner(), content.to_string(), line(node)));
+            }
+            // An API URL built for an `EventSource`, a link or an image: a GET of that route.
+            // (One passed to `api.METHOD` or `fetch` is that call's, with its method.)
+            if content.contains("/api/")
+                && !is_request_argument(node, self.source)
+                && let Some(path) = api_path(node, self.source)
+                && path.starts_with("/api/")
+            {
+                urls.push(fact(
+                    FactKind::ApiCall,
+                    format!("{} -> GET {path}", owner()),
+                    "",
+                    line(node),
+                ));
             }
             if let Some(kind) = crate::lang::flow::secret_kind(content) {
                 let fp = crate::lang::flow::fingerprint(content);
@@ -723,6 +782,7 @@ impl Walk<'_> {
             }
         });
         self.facts.extend(secrets);
+        self.facts.extend(urls);
         let mut counts: HashMap<String, usize> = HashMap::new();
         for (owner, sql, at) in found {
             let n = counts.entry(owner.clone()).or_default();
@@ -730,6 +790,75 @@ impl Walk<'_> {
             query_facts(&owner, *n, &sql, at, &mut self.facts);
         }
     }
+}
+
+/// Whether a literal is the URL argument of a request call `api_call` already reads.
+fn is_request_argument(node: Node, source: &str) -> bool {
+    let Some(call) = node
+        .parent()
+        .filter(|p| p.kind() == "arguments")
+        .and_then(|a| a.parent())
+        .filter(|c| c.kind() == "call_expression")
+    else {
+        return false;
+    };
+    let f = call
+        .child_by_field_name("function")
+        .map(|f| text(f, source))
+        .unwrap_or("");
+    let method = f.rsplit('.').next().unwrap_or(f);
+    f == "fetch"
+        || f.ends_with(".fetch")
+        || (f.contains('.')
+            && matches!(
+                method,
+                "GET" | "POST" | "PUT" | "PATCH" | "DELETE" | "HEAD" | "OPTIONS"
+            ))
+}
+
+/// A string or template literal as a URL path: `${...}` and `{name}` both become `{}`, and any
+/// query string is dropped.
+fn api_path(node: Node, source: &str) -> Option<String> {
+    let raw = match node.kind() {
+        "string" => {
+            let t = text(node, source);
+            t.get(1..t.len().saturating_sub(1))?.to_string()
+        }
+        "template_string" => {
+            let mut out = String::new();
+            let mut c = node.walk();
+            for part in node.children(&mut c) {
+                match part.kind() {
+                    "template_substitution" => out.push_str("{}"),
+                    "`" => {}
+                    _ => out.push_str(text(part, source)),
+                }
+            }
+            out
+        }
+        _ => return None,
+    };
+    let path = raw.split(['?', '#']).next().unwrap_or("");
+    let mut out = String::with_capacity(path.len());
+    let mut in_param = false;
+    for ch in path.chars() {
+        match ch {
+            '{' => {
+                in_param = true;
+                out.push_str("{}");
+            }
+            '}' => in_param = false,
+            _ if in_param => {}
+            _ => out.push(ch),
+        }
+    }
+    // An origin in front (`${origin}/api/...`) is not part of the path.
+    Some(match out.find("/api/") {
+        Some(at) if at > 0 && out[..at].chars().all(|c| c == '{' || c == '}') => {
+            out[at..].to_string()
+        }
+        _ => out,
+    })
 }
 
 /// Where a call sends its arguments: `log` (console, a logger), or `response` (an HTTP

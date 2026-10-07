@@ -13,6 +13,7 @@ pub mod detect;
 pub mod diff;
 pub mod fact;
 pub mod finding;
+pub mod graph;
 pub mod lang;
 pub mod report;
 pub mod review;

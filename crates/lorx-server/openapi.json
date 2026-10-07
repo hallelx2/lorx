@@ -9246,7 +9246,10 @@
           "dynamic_sql",
           "dynamic_shell",
           "loop_call",
-          "nested_loop"
+          "nested_loop",
+          "handler",
+          "test",
+          "api_call"
         ]
       },
       "FileDiff": {

@@ -2491,7 +2491,7 @@ export interface components {
          * @description What a fact is about. Facts are listed in this order.
          * @enum {string}
          */
-        FactKind: "symbol" | "public_api" | "import" | "call" | "complexity" | "query" | "query_table" | "table" | "column" | "migration" | "route" | "api_schema" | "api_field" | "directive" | "sink" | "secret" | "dynamic_sql" | "dynamic_shell" | "loop_call" | "nested_loop";
+        FactKind: "symbol" | "public_api" | "import" | "call" | "complexity" | "query" | "query_table" | "table" | "column" | "migration" | "route" | "api_schema" | "api_field" | "directive" | "sink" | "secret" | "dynamic_sql" | "dynamic_shell" | "loop_call" | "nested_loop" | "handler" | "test" | "api_call";
         FileDiff: {
             added: components["schemas"]["Fact"][];
             blob_after?: string | null;

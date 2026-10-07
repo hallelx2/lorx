@@ -116,6 +116,13 @@ git push ──> lorx-server ──> Event ──┬──> lorx-actions ──>
 - Inputs: the diff, the files it touches, repository conventions (`.lorx/review.yml`, `AGENTS.md`), and prior review threads.
 - Output: inline comments with severity, plus a check status that branch protection can require.
 - Runs as a first-class check, alongside workflows, not a bolt-on bot.
+- **The code graph (HAL-2126, `lorx_review::graph`).** What depends on what across the repository and across languages, so a review can say what a change affects and what it missed (HAL-2127).
+  - **Nodes:** symbols (Rust items by full path, TypeScript items as `file#name`), HTTP routes from `openapi.json` (parameters written `{}`), and SQL tables.
+  - **Edges, from the dependent:** `calls` (`tests` when the caller is a test), `serves` (a handler's `#[utoipa::path]`, matched by operation id), `requests` (`api.GET("/api/v1/…")` with openapi-fetch, `fetch`, and `/api/` URLs built for links, images and `EventSource`), and `queries` (SQL in code naming a table).
+  - **Confidence:** every edge records how it was resolved: `exact` (the path as written), `imported` (through the file's `use` or `import`, including `@/` and relative specifiers), or `named` (a method or name that one item in the repository has). Detectors weigh guesses accordingly.
+  - **Incremental and pure.** Each file contributes an index of what it defines and refers to, made from its facts, which are cached by blob. A change re-indexes only its files, and edges are resolved over the whole index in one pass. A graph updated file by file therefore equals one rebuilt from scratch, which a test checks on Lorx itself. The index is serializable, so it can be kept in a file for `bit review` or in a Durable Object's SQLite.
+  - **Measured on Lorx (2026-10-07):** 582 files and 7,340 edges, resolved in 1.6 s (release build). All 108 routes link exactly to their axum handlers; 86 have a call from `apps/`. Of the 22 without one, the runner, OAuth and import routes are called from Rust, and the secrets routes await their pages (HAL-2346). The repository *Delete* and *Restore* actions are buttons that call nothing (HAL-1726).
+  - **Not yet:** protobuf, GraphQL, environment and config keys, column-level query edges, and Rust and Go clients of the API. Rust's method calls resolve only when the method's name is unique, since facts carry no types.
 
 ## Actions: speed and config
 

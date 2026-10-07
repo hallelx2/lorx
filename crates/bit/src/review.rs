@@ -352,6 +352,9 @@ fn label(kind: FactKind) -> &'static str {
         FactKind::DynamicShell => "formatted shell",
         FactKind::LoopCall => "call in loop",
         FactKind::NestedLoop => "nested loop",
+        FactKind::Handler => "handler",
+        FactKind::Test => "test",
+        FactKind::ApiCall => "api call",
     }
 }
 
