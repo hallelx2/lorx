@@ -5,6 +5,7 @@ edition.workspace = true
 publish.workspace = true
 
 [dependencies]
+base64.workspace = true
 croner = "4.0.0"
 globset = "0.4.20"
 hex.workspace = true

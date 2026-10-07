@@ -10131,7 +10131,8 @@
           "run",
           "clone",
           "lease_until",
-          "heartbeat_every_secs"
+          "heartbeat_every_secs",
+          "secrets"
         ],
         "properties": {
           "attempt": {
@@ -10160,6 +10161,16 @@
           },
           "run": {
             "$ref": "#/components/schemas/LeasedRun"
+          },
+          "secrets": {
+            "type": "object",
+            "description": "The secrets the job's spec names, by name (HAL-2343): only those, only to the runner\nholding the job. Put them in its steps' environment, mask them in its log, and keep them\nnowhere else.",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
           },
           "spec": {
             "type": "object",
