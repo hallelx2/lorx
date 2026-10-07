@@ -148,13 +148,16 @@ impl Store {
         repo_ids: &[String],
     ) -> Result<bool, Error> {
         let txn = self.begin_write().await?;
-        let Some(secret) = secrets::Entity::find()
+        let mut q = secrets::Entity::find()
             .filter(secrets::Column::Scope.eq(SecretScope::Account.as_str()))
             .filter(secrets::Column::OwnerId.eq(account_id))
-            .filter(secrets::Column::Name.eq(name))
-            .one(&txn)
-            .await?
-        else {
+            .filter(secrets::Column::Name.eq(name));
+        // Held until this commits, so a delete in between can't leave reach rows behind. SQLite
+        // has one writer at a time already (begin_write).
+        if self.backend() == crate::Backend::Postgres {
+            q = q.lock_exclusive();
+        }
+        let Some(secret) = q.one(&txn).await? else {
             return Ok(false);
         };
         secret_repos::Entity::delete_many()
@@ -174,6 +177,12 @@ impl Store {
         }
         txn.commit().await?;
         Ok(true)
+    }
+
+    /// How many reach rows there are, across every secret: none should outlive its secret.
+    pub async fn secret_reach_rows(&self) -> Result<u64, Error> {
+        use sea_orm::PaginatorTrait;
+        Ok(secret_repos::Entity::find().count(&self.db).await?)
     }
 
     /// The sealed secrets of an account with these names that reach this repository (a job of

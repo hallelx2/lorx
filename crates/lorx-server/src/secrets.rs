@@ -307,11 +307,22 @@ pub struct ForJob {
 /// Opens the secrets `names` for a job of `repo`: the repository's own first, then its owner's
 /// account's, so a repository can override an account-wide one. Only a database error is an
 /// error; a secret that is missing or does not open is reported in [`ForJob::unavailable`].
+/// What a job's secrets are opened for.
+#[derive(Debug, Clone, Copy)]
+pub enum Use<'a> {
+    /// Giving them to the job leased at this commit: only code on a branch or tag gets them,
+    /// and an account's secret only where it reaches (HAL-2364).
+    Deliver { commit: &'a str },
+    /// Masking what a job prints: everything it might have been given, whatever has changed
+    /// since (a secret's reach narrowed mid-job must not unmask its log).
+    Mask,
+}
+
 pub async fn for_job(
     state: &crate::state::AppState,
     repo: &lorx_core::Repo,
     names: &[String],
-    commit: Option<&str>,
+    usage: Use<'_>,
 ) -> anyhow::Result<ForJob> {
     let mut out = ForJob {
         values: Default::default(),
@@ -330,14 +341,26 @@ pub async fn for_job(
     // A run at code that isn't on a branch or tag gets none (HAL-2364): a run started by hand
     // can name any commit, an imported pull request's head included, and that code is nobody's
     // on the core team.
-    if let Some(sha) = commit {
+    if let Use::Deliver { commit: sha } = usage {
         let dir = state.data.repo(&repo.id);
-        if !crate::git::on_branch_or_tag(&dir, sha).await? {
-            out.unavailable = Some(format!(
-                "This run's commit {} is not on any branch or tag of the repository, so its jobs are given no secrets. Push it to a branch first.",
-                &sha[..sha.len().min(12)]
-            ));
-            return Ok(out);
+        let short = &sha[..sha.len().min(12)];
+        match crate::git::on_branch_or_tag(&dir, sha).await {
+            Ok(true) => {}
+            Ok(false) => {
+                out.unavailable = Some(format!(
+                    "This run's commit {short} is not on any branch or tag of the repository, so its jobs are given no secrets. Push it to a branch first."
+                ));
+                return Ok(out);
+            }
+            // A commit git can't find (force-pushed away and collected): the job fails here,
+            // rather than the lease failing and coming back forever.
+            Err(e) => {
+                tracing::warn!(repo = %repo.id, commit = %sha, error = %e, "could not tell whether a run's commit is on a branch");
+                out.unavailable = Some(format!(
+                    "This run's commit {short} could not be found in the repository, so its jobs are given no secrets."
+                ));
+                return Ok(out);
+            }
         }
     }
     let mut broken: Vec<String> = Vec::new();
@@ -353,12 +376,15 @@ pub async fn for_job(
         // An account's secret only where it is given (HAL-2364).
         let sealed_ones = match scope {
             SecretScope::Repo => state.store.sealed_secrets(scope, owner, &wanted).await?,
-            SecretScope::Account => {
-                state
-                    .store
-                    .sealed_account_secrets_for(owner, &repo.id, &wanted)
-                    .await?
-            }
+            SecretScope::Account => match usage {
+                Use::Deliver { .. } => {
+                    state
+                        .store
+                        .sealed_account_secrets_for(owner, &repo.id, &wanted)
+                        .await?
+                }
+                Use::Mask => state.store.sealed_secrets(scope, owner, &wanted).await?,
+            },
         };
         for sealed in sealed_ones {
             match keys.open(scope, owner, &sealed) {
@@ -476,8 +502,7 @@ pub async fn masker_for(
     let Some(repo) = state.store.repo_by_id(&run.repo_id).await? else {
         return Ok(Default::default());
     };
-    // Masking, not delivery: whatever the job could have been given, so no commit check.
-    let found = for_job(state, &repo, &names, None).await?;
+    let found = for_job(state, &repo, &names, Use::Mask).await?;
     let masker = lorx_actions::secrets::Masker::new(found.values.values().map(|s| s.as_str()));
     if !masker.is_empty() {
         state.job_masks.set(&job.id, masker.clone());

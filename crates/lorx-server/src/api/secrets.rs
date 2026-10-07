@@ -263,12 +263,10 @@ async fn set(
         .store
         .put_secret(scope, owner_id, &sealed, user_id)
         .await?;
-    if let Some(slugs) = repositories {
-        set_reach(state, ctx, owner_id, name, slugs).await?;
-    }
     let mut details = where_;
     details["name"] = json!(name);
     details["replaced"] = json!(!created);
+    // Audited as soon as the value is stored, whatever happens to its reach after.
     audit::record_after(
         state,
         ctx,
@@ -280,6 +278,9 @@ async fn set(
         details,
     )
     .await;
+    if let Some(slugs) = repositories {
+        set_reach(state, ctx, owner_id, name, slugs).await?;
+    }
     let meta = state
         .store
         .secrets_of(scope, owner_id)

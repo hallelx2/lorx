@@ -188,6 +188,12 @@ impl Store {
         Ok(())
     }
 
+    /// Rolls back the last `steps` migrations, to test what one does to existing rows.
+    pub async fn migrate_down(&self, steps: u32) -> Result<(), Error> {
+        Migrator::down(&self.db, Some(steps)).await?;
+        Ok(())
+    }
+
     /// Names of the migrations applied so far.
     pub async fn applied_migrations(&self) -> Result<Vec<String>, Error> {
         Ok(Migrator::get_applied_migrations(&self.db)

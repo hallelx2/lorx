@@ -649,6 +649,22 @@ pub async fn delete_ref_if(dir: &Path, name: &str, old: &str) -> Result<(), GitE
 /// Whether `sha` is on a branch or tag: the tip of one, or in its history. A commit reachable
 /// only from other refs (`refs/imported/*`, a change request's own refs) is not.
 pub async fn on_branch_or_tag(dir: &Path, sha: &str) -> Result<bool, GitError> {
+    // Most runs are at a branch's tip: one cheap read answers them without walking history.
+    let tips = run(
+        Some(dir),
+        &[
+            "for-each-ref",
+            "--format=%(objectname) %(*objectname)",
+            "refs/heads/",
+            "refs/tags/",
+        ],
+        &[],
+        None,
+    )
+    .await?;
+    if tips.split_whitespace().any(|oid| oid == sha) {
+        return Ok(true);
+    }
     let out = run(
         Some(dir),
         &[
@@ -879,6 +895,58 @@ mod tests {
         let err = run(Some(&broken), &["rev-parse", "--git-dir"], &[], None).await;
         assert!(err.is_err(), "resolved to {:?}", err.ok());
         assert!(!has_refs(&broken).await.unwrap());
+    }
+
+    /// HAL-2364: a branch's tip, a commit in its history and a tagged one are on a branch or
+    /// tag; one reachable from nothing else isn't; one git doesn't have is an error.
+    #[tokio::test]
+    async fn commits_on_a_branch_or_tag() {
+        let dir = tempfile::tempdir().unwrap();
+        let d = dir.path();
+        let git = |args: &[&str]| {
+            let out = std::process::Command::new("git")
+                .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+                .args(args)
+                .current_dir(d)
+                .output()
+                .unwrap();
+            assert!(
+                out.status.success(),
+                "{}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            String::from_utf8_lossy(&out.stdout).trim().to_owned()
+        };
+        git(&["init", "-qb", "main"]);
+        git(&["commit", "-q", "--allow-empty", "-m", "one"]);
+        let one = git(&["rev-parse", "HEAD"]);
+        git(&["commit", "-q", "--allow-empty", "-m", "two"]);
+        let two = git(&["rev-parse", "HEAD"]);
+        git(&["switch", "-qc", "side"]);
+        git(&["commit", "-q", "--allow-empty", "-m", "side"]);
+        let side = git(&["rev-parse", "HEAD"]);
+        git(&["switch", "-q", "main"]);
+        git(&["update-ref", "refs/imported/pull/1/head", &side]);
+        git(&["branch", "-qD", "side"]);
+        // The server keeps repositories bare: it reads the git directory itself.
+        let gd = d.join(".git");
+        assert!(on_branch_or_tag(&gd, &two).await.unwrap(), "a tip");
+        assert!(on_branch_or_tag(&gd, &one).await.unwrap(), "in history");
+        assert!(
+            !on_branch_or_tag(&gd, &side).await.unwrap(),
+            "only an imported ref has it"
+        );
+        git(&["tag", "-a", "v1", "-m", "v1", &side]);
+        assert!(
+            on_branch_or_tag(&gd, &side).await.unwrap(),
+            "an annotated tag's commit"
+        );
+        assert!(
+            on_branch_or_tag(&gd, "0123456789abcdef0123456789abcdef01234567")
+                .await
+                .is_err(),
+            "a commit git doesn't have"
+        );
     }
 
     #[tokio::test]

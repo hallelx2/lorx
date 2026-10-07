@@ -1775,6 +1775,36 @@ async fn an_account_secret_reaches_only_the_repositories_it_is_given_to() {
     anna.push(&[("README.md", "again\n")]);
     let job = runner.lease(10).await.expect("the publish job");
     assert_eq!(job["secrets"], json!({ "NPM_TOKEN": "account-npm-value" }));
+    // The secret stops reaching app mid-job, and the server forgets the job's masker (as after a
+    // restart): what the job prints is still masked.
+    let id = job["id"].as_str().unwrap().to_owned();
+    let res = anna
+        .web
+        .send(
+            Method::PUT,
+            "/api/v1/user/secrets/NPM_TOKEN/repositories",
+            Some(json!({ "repositories": ["anna/site"] })),
+        )
+        .await;
+    assert_eq!(res.status(), StatusCode::OK);
+    server.state.job_masks.forget(&id);
+    let (s, _) = runner
+        .post(
+            &format!("/runner/jobs/{id}/logs"),
+            json!({ "lines": ["npm: account-npm-value"] }),
+        )
+        .await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+    let stored: Vec<String> = server
+        .state
+        .store
+        .log_lines(&id, 0, 10)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|(_, l, _)| l)
+        .collect();
+    assert_eq!(stored, ["npm: ***"]);
 
     // Replacing the value keeps the reach; deleting the secret takes it.
     set_secret(
@@ -1796,7 +1826,7 @@ async fn an_account_secret_reaches_only_the_repositories_it_is_given_to() {
         .iter()
         .find(|s| s["name"] == "NPM_TOKEN")
         .unwrap();
-    assert_eq!(npm["repositories"], json!(["anna/app", "anna/site"]));
+    assert_eq!(npm["repositories"], json!(["anna/site"]));
     let res = anna
         .web
         .send(Method::DELETE, "/api/v1/user/secrets/NPM_TOKEN", None)
@@ -1826,6 +1856,43 @@ async fn an_account_secret_reaches_only_the_repositories_it_is_given_to() {
         json!([]),
         "a new secret of the same name starts reaching nothing"
     );
+    // The deleted secret's reach went with it: no row is left (LONELY reaches nothing, and the
+    // new NPM_TOKEN nothing yet).
+    assert_eq!(server.state.store.secret_reach_rows().await.unwrap(), 0);
+
+    // A deleted repository can't be given one.
+    let res = anna
+        .web
+        .post(
+            "/api/v1/repos",
+            json!({ "name": "old", "visibility": "private" }),
+        )
+        .await;
+    assert_eq!(res.status(), 201);
+    let old = server
+        .state
+        .store
+        .repo_by_slug("anna", "old")
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(
+        server
+            .state
+            .store
+            .soft_delete_repo(&old.id, chrono::Duration::days(30))
+            .await
+            .unwrap()
+    );
+    let res = anna
+        .web
+        .send(
+            Method::PUT,
+            "/api/v1/user/secrets/NPM_TOKEN/repositories",
+            Some(json!({ "repositories": ["anna/old"] })),
+        )
+        .await;
+    assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
 
     let anna_id = server
         .state
@@ -1923,6 +1990,24 @@ async fn a_run_at_a_commit_on_no_branch_or_tag_gets_no_secrets() {
     let (status, lines) = only_job_log(&server, &runs[0]).await;
     assert_eq!(status, lorx_db::JobStatus::Failed);
     assert!(lines[0].contains("not on any branch or tag"), "{lines:?}");
+    let anna_id = server
+        .state
+        .store
+        .user_by_username("anna")
+        .await
+        .unwrap()
+        .unwrap()
+        .id;
+    let audit = server
+        .state
+        .store
+        .audit_for_user(&anna_id, None, 100)
+        .await
+        .unwrap();
+    assert!(
+        audit.iter().any(|e| e.action == "secret.withheld"),
+        "{audit:?}"
+    );
 
     // Tagged, it is the core team's again.
     anna.work.run(&["tag", "v1", &sha]);
@@ -2321,4 +2406,44 @@ async fn masking_survives_a_restart_a_deleted_secret_and_a_stray_finish() {
         .map(|(_, l, _)| l)
         .collect();
     assert_eq!(stored, ["kept: ***"]);
+}
+
+/// HAL-2364: the migration gives every account secret that existed before it every repository
+/// its account owned then, so nothing that ran stops running.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn account_secrets_from_before_reach_every_repository_their_account_owned() {
+    let (server, _key) = keeps_secrets().await;
+    let anna = account(&server, "anna").await;
+    let res = anna
+        .web
+        .post(
+            "/api/v1/repos",
+            json!({ "name": "site", "visibility": "private" }),
+        )
+        .await;
+    assert_eq!(res.status(), 201);
+    let bob = server.sign_up("bob").await;
+    let res = bob
+        .post(
+            "/api/v1/repos",
+            json!({ "name": "x", "visibility": "public" }),
+        )
+        .await;
+    assert_eq!(res.status(), 201);
+    set_account_secret(&anna, "NPM_TOKEN", "account-npm-value", &[]).await;
+    // Back to before the migration, which drops every reach, then forward again.
+    server.state.store.migrate_down(1).await.unwrap();
+    server.state.store.migrate().await.unwrap();
+    let list: Value = anna
+        .web
+        .get("/api/v1/user/secrets")
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(
+        list["items"][0]["repositories"],
+        json!(["anna/app", "anna/site"]),
+        "{list}"
+    );
 }

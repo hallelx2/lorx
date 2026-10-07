@@ -80,7 +80,8 @@ git push ──> lorx-server ──> Event ──┬──> lorx-actions ──>
   - A new secret reaches none until some are given, and the answer says so. Replacing the value keeps the list. Deleting the secret drops it, so a new secret of the same name starts at none.
   - Secrets that existed before were given every repository their account owned then, so nothing that ran stopped running.
   - A purged repository leaves every list.
-- **Only code on a branch or tag gets secrets (HAL-2364).** A run started by hand can name any commit, including an imported pull request's head (`refs/imported/*`), which is nobody's on the core team. When a job is leased, its run's commit must be on a branch or tag of the repository (`git for-each-ref --contains`), or the job fails saying so, with no secrets.
+- **Only code on a branch or tag gets secrets (HAL-2364).** A run started by hand can name any commit, including an imported pull request's head (`refs/imported/*`), which is nobody's on the core team. When a job is leased, its run's commit must be on a branch or tag of the repository (`git for-each-ref --contains`), or the job fails saying so, with no secrets. A commit git can't find fails the job the same way, rather than the lease. Every job refused its secrets, for whatever reason, is audited as `secret.withheld`, beside `secret.deliver`.
+  - Masking ignores reach: a masker rebuilt after a restart masks every value the job could have been given, even if a secret's list narrowed mid-job.
   - Listing gives names, when each was set and by whom, never a value.
   - Every set and delete is audited by name.
 - **Purge:** a repository that is purged takes its secrets with it, in the same transaction.
