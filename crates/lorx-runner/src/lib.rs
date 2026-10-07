@@ -585,6 +585,15 @@ fn run_job(api: &Api, job: &Value, slot: &Path, stop_now: &AtomicBool) -> Result
         // run_spec names the job `workflow:job` itself.
         workflow: None,
         cache_scope: scope,
+        // From the lease: only what the job names (HAL-2343). Kept in memory for the job only.
+        secrets: job["secrets"]
+            .as_object()
+            .map(|m| {
+                m.iter()
+                    .filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_owned())))
+                    .collect()
+            })
+            .unwrap_or_default(),
     };
     let workflow = run["workflow"].as_str().map(str::to_owned);
     let (tx, rx) = mpsc::channel::<Event>();
