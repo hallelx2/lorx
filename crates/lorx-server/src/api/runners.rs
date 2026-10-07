@@ -573,6 +573,10 @@ pub struct LeasedJob {
     pub clone: CloneAccess,
     pub lease_until: DateTime<Utc>,
     pub heartbeat_every_secs: u64,
+    /// The secrets the job's spec names, by name (HAL-2343): only those, only to the runner
+    /// holding the job. Put them in its steps' environment, mask them in its log, and keep them
+    /// nowhere else.
+    pub secrets: std::collections::BTreeMap<String, String>,
 }
 
 /// Asks for a job: the oldest queued one it can take (its labels include the job's) from the
@@ -591,6 +595,7 @@ pub struct LeasedJob {
 )]
 pub async fn lease(
     State(state): State<AppState>,
+    ctx: RequestContext,
     headers: HeaderMap,
     Json(req): Json<LeaseRequest>,
 ) -> ApiResult<axum::response::Response> {
@@ -669,6 +674,58 @@ pub async fn lease(
                     ApiError::internal(anyhow::anyhow!("a leased job's repository is gone"))
                 })?;
             let full_name = format!("{}/{}", repo.owner_username, repo.name);
+            // The secrets it names (HAL-2343). One that is not set, or a server with no key,
+            // fails the job here with a line saying which: it never starts without them.
+            let names = serde_json::from_str::<lorx_actions::spec::JobSpec>(&l.job.spec)
+                .map(|s| s.secrets)
+                .unwrap_or_default();
+            let found = crate::secrets::for_job(&state, &repo, &names)
+                .await
+                .map_err(ApiError::internal)?;
+            if let Some(why) = found.unavailable {
+                state
+                    .store
+                    .append_runner_log(
+                        &l.job.id,
+                        &[format!("(lorx: {why})")],
+                        MAX_LOG_LINES,
+                        MAX_LOG_BYTES,
+                    )
+                    .await?;
+                state
+                    .store
+                    .finish_job(
+                        &l.job.id,
+                        &runner.id,
+                        JobStatus::Failed,
+                        &serde_json::json!({ "steps": [], "error": why }).to_string(),
+                    )
+                    .await?;
+                let _ = state.log_signals.send(l.job.id.clone());
+                // Look for another job for this runner.
+                continue;
+            }
+            let secrets = found.values;
+            if !secrets.is_empty() {
+                state.job_masks.set(
+                    &l.job.id,
+                    lorx_actions::secrets::Masker::new(secrets.values().map(|v| v.as_str())),
+                );
+                audit::record_after(
+                    &state,
+                    &ctx,
+                    Actor::System,
+                    "secret.deliver",
+                    Some(&repo.owner_id),
+                    serde_json::json!({
+                        "repo": repo.id,
+                        "job": l.job.id,
+                        "runner": runner.id,
+                        "names": secrets.keys().collect::<Vec<_>>(),
+                    }),
+                )
+                .await;
+            }
             let spec: serde_json::Value =
                 serde_json::from_str(&l.job.spec).unwrap_or(serde_json::Value::Null);
             let base = run_base(&l.run.trigger_detail);
@@ -696,6 +753,10 @@ pub async fn lease(
                     .lease_until
                     .unwrap_or_else(|| Utc::now() + state.config.actions.lease()),
                 heartbeat_every_secs: state.config.actions.heartbeat_every_secs(),
+                secrets: secrets
+                    .iter()
+                    .map(|(k, v)| (k.clone(), v.as_str().to_owned()))
+                    .collect(),
             })
             .into_response());
         }
@@ -1005,10 +1066,15 @@ pub async fn logs(
             &format!("At most {MAX_LINES_PER_CALL} lines a call."),
         ));
     }
+    // Masked again here (HAL-2343), whatever the runner did: a line is stored without the
+    // job's secrets in it.
+    let masker = crate::secrets::masker_for(&state, &job)
+        .await
+        .map_err(ApiError::internal)?;
     let lines: Vec<String> = req
         .lines
         .iter()
-        .map(|l| l.chars().take(MAX_LINE_CHARS).collect())
+        .map(|l| masker.mask(&l.chars().take(MAX_LINE_CHARS).collect::<String>()))
         .collect();
     state
         .store
@@ -1057,7 +1123,16 @@ pub async fn finish(
             ));
         }
     };
-    let result = serde_json::to_string(&req.result).unwrap_or_else(|_| "{}".to_owned());
+    // Its errors and step names are stored, and shown: masked too (HAL-2343), string by string
+    // before it is serialised, so an escaped secret is still found.
+    let mut value = req.result.clone();
+    if let Ok(job) = held_job(&state, &runner, &id).await {
+        let masker = crate::secrets::masker_for(&state, &job)
+            .await
+            .map_err(ApiError::internal)?;
+        crate::secrets::mask_json(&masker, &mut value);
+    }
+    let result = serde_json::to_string(&value).unwrap_or_else(|_| "{}".to_owned());
     if result.len() > 1_000_000 {
         return Err(ApiError::field("result", "The result is too large."));
     }
@@ -1072,6 +1147,9 @@ pub async fn finish(
             "That job isn't this runner's any more (cancelled, or given to another runner).",
         ));
     }
+    // Only now, finished by the runner that held it: a stray finish from anyone else never lets
+    // go of a running job's masker.
+    state.job_masks.forget(&id);
     let _ = state.log_signals.send(id);
     Ok(StatusCode::NO_CONTENT)
 }

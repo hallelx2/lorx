@@ -2764,6 +2764,14 @@ export interface components {
             /** Format: date-time */
             lease_until: string;
             run: components["schemas"]["LeasedRun"];
+            /**
+             * @description The secrets the job's spec names, by name (HAL-2343): only those, only to the runner
+             *     holding the job. Put them in its steps' environment, mask them in its log, and keep them
+             *     nowhere else.
+             */
+            secrets: {
+                [key: string]: string;
+            };
             /** @description What to run: steps, env, image, timeout (lorx-actions' `JobSpec`). */
             spec: Record<string, never>;
         };

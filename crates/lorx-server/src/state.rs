@@ -47,6 +47,8 @@ pub struct AppState {
     pub log_signals: tokio::sync::broadcast::Sender<String>,
     /// The keys secrets are sealed with (HAL-2342); `None` when none is configured.
     pub secret_keys: Option<Arc<crate::secrets::KeyRing>>,
+    /// What running jobs' log lines are masked with (HAL-2343).
+    pub job_masks: Arc<crate::secrets::JobMasks>,
 }
 
 impl AppState {
@@ -70,6 +72,7 @@ impl AppState {
             reaper_sweeps: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             log_signals: tokio::sync::broadcast::channel(4096).0,
             secret_keys: None,
+            job_masks: Default::default(),
             live: Arc::new(crate::live::Fanout::new(&config.live)),
             config: Arc::new(config),
             store,

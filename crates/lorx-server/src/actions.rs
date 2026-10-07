@@ -477,6 +477,8 @@ async fn reap(state: AppState) {
 
 /// Requeues every job whose lease ran out. Whether it went through.
 async fn sweep(state: &AppState) -> bool {
+    // Maskers of jobs that stopped without finishing (HAL-2343) go with them.
+    crate::secrets::forget_finished(state).await;
     state
         .reaper_sweeps
         .fetch_add(1, std::sync::atomic::Ordering::Relaxed);

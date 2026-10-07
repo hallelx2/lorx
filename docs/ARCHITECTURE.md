@@ -80,7 +80,11 @@ git push ──> lorx-server ──> Event ──┬──> lorx-actions ──>
 - **Purge:** a repository that is purged takes its secrets with it, in the same transaction.
 - **What the key does not prevent:** someone who can write to the database can put back an older sealed copy of a secret under the same name; it still opens. Guarding against that means keeping the database itself safe.
 - **In memory:** the key file, data keys and opened values are wiped when dropped (`zeroize`). The key must be 32 random bytes, or 64 hex characters; 32 characters of text are refused.
-- **Delivery to jobs, masking and `bit run`** follow in HAL-2343 to HAL-2345.
+- **Delivery (HAL-2343).** A job's spec names its secrets (`secrets:`). When it is leased, the server opens just those: the repository's first, then its owner's account's, so a repository overrides an account-wide one. The lease answer carries them (`secrets: {NAME: value}`), only to the runner that holds the job. Each delivery is audited (`secret.deliver`, by name).
+  - **Missing:** a job that names a secret that isn't set, or one on a server with no key, isn't handed out. It fails at once, with a log line naming what's missing.
+- **Masking.** `lorx_actions::secrets::Masker` replaces each value with `***`, along with its lines, base64 forms (standard and URL-safe, padded or not) and URL-encoded form. Values under 4 characters aren't masked.
+  - The server masks every log line and the job's result before storing them, whatever the runner did. It holds a running job's masker from its lease, or makes it again from the spec after a restart, and drops it when the job finishes.
+- **The runner, and `bit run`,** follow in HAL-2344 and HAL-2345.
 
 **Change requests run their workflows (HAL-1737).** When a change request is opened, or `change_request_updated` arrives (a new head, a new base, reopened), its workflows are planned at its head with a `change_request` trigger.
 - **Which jobs:** what a push to the head branch would run. `branches: [main]` keeps a deploy out of a request into main.
