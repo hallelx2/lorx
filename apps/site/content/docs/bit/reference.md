@@ -1,9 +1,9 @@
 ---
 title: bit command reference
-description: Every bit command and option, from bit's own help (bit 0.1.6).
+description: Every bit command and option, from bit's own help (bit 0.1.7).
 ---
 
-This page is generated from `bit --help` (bit 0.1.6). Every command also prints its own help with `--help`.
+This page is generated from `bit --help` (bit 0.1.7). Every command also prints its own help with `--help`.
 
 Commands that talk to Lorx find the host the same way: the `--host` given, else `LORX_HOST`, else the host you signed in to, else `git.lorx.space`. Commands about a repository use this checkout's Lorx remote unless you pass `--repo owner/name`.
 
