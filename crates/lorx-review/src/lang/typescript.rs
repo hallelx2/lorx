@@ -794,8 +794,12 @@ fn fetch_method(options: Node, source: &str) -> Option<String> {
     }
     let mut c = options.walk();
     for pair in options.named_children(&mut c) {
-        if pair.kind() != "pair" {
-            continue;
+        match pair.kind() {
+            "pair" => {}
+            // `{ ...opts }` could carry any method, and `{ method }` names it elsewhere.
+            "spread_element" => return None,
+            "shorthand_property_identifier" if text(pair, source) == "method" => return None,
+            _ => continue,
         }
         let key = pair
             .child_by_field_name("key")

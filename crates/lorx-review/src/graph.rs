@@ -1463,7 +1463,7 @@ mod tests {
         );
         let web = crate::facts(
             "apps/w/src/f.ts",
-            b"export async function a() { await fetch(\"/api/v1/t\", {method:'post'}); }\nexport async function b() { await fetch(\"/api/v1/t\", { method: \"POST\" }); }\nexport async function c(opts: RequestInit) { await fetch(\"/api/v1/t\", opts); }\nexport async function d() { await fetch(\"/api/v1/t\"); }\n",
+            b"export async function a() { await fetch(\"/api/v1/t\", {method:'post'}); }\nexport async function b() { await fetch(\"/api/v1/t\", { method: \"POST\" }); }\nexport async function c(opts: RequestInit) { await fetch(\"/api/v1/t\", opts); }\nexport async function d() { await fetch(\"/api/v1/t\"); }\nexport async function e() { const method = \"POST\"; await fetch(\"/api/v1/t\", { method }); }\nexport async function f(o: RequestInit) { await fetch(\"/api/v1/t\", { ...o }); }\n",
         );
         let g = Graph::build(&[doc, web]).resolve();
         let callers = |m: &str| {
@@ -1475,7 +1475,11 @@ mod tests {
             v
         };
         assert_eq!(callers("POST"), ["a", "b"]);
-        assert_eq!(callers("GET"), ["d"], "c's method can't be read: no edge");
+        assert_eq!(
+            callers("GET"),
+            ["d"],
+            "c, e and f name their method elsewhere: no edge"
+        );
     }
 
     #[test]
