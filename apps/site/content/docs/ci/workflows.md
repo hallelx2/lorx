@@ -45,7 +45,7 @@ On a push, Lorx runs the jobs whose `paths` the push touched (every job without 
 | `timeout` | a duration | `30` or `30m` is minutes, `2h` hours, `90s` seconds, up to a day. The job is stopped when it runs over. |
 | `if` | a condition | Run only when it holds. See below. |
 | `on` | a schedule | `on: schedule 0 3 * * *` (five cron fields) makes a scheduled job, which never runs on pushes. See the note below. |
-| `secrets` | names | Not supported yet: `bit ci check` and the run page warn, and the job runs without them. |
+| `secrets` | names | The secrets the job is given, as environment variables. See [Secrets](#secrets). |
 | `artifacts` | paths | Not supported yet: a warning says the files aren't kept. |
 
 A key Lorx doesn't know is a warning, not an error: the rest of the workflow still runs. A GitHub Actions file (with top-level `on:` and `jobs:`) is an error that says so: Lorx's format is the one on this page.
@@ -89,6 +89,16 @@ A step that passed before with the same inputs is skipped, on your machine and o
 - the output of the job's `cache_inputs`.
 
 A skipped step says what it matched on: `skipped, it passed before with the same inputs (cargo 1.98.0, rustc 1.98.0)`. `bit run --no-cache` runs every step anyway.
+
+## Secrets
+
+`secrets: [DEPLOY_TOKEN]` gives the job's steps `$DEPLOY_TOKEN`, and only the secrets it names.
+
+- **On a runner**, they come from the repository's secrets, then its owner's account's: a repository's secret overrides an account's of the same name. They are encrypted at rest and sent only to the runner that holds the job.
+- **With `bit run`**, they come from your environment, then from `.lorx/secrets.env` in the checkout. See [Run jobs on your machine](/docs/ci/run-locally#secrets).
+- Every value is replaced with `***` in the job's log, along with its base64 and URL-encoded forms. Values under 4 characters aren't masked, so keep secrets longer than that.
+- A job with secrets is never cached: its steps run every time, and a container job mounts no shared cache volume.
+- A job that names a secret nobody set fails before its first step, naming it.
 
 ## Scheduled jobs
 

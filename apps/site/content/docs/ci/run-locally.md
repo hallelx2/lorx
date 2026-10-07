@@ -32,6 +32,18 @@ Every step remembers what it ran with: the files it reads, its command and its s
 
 Jobs with an `image` run in that container with docker or podman: bit uses `LORX_CONTAINER` if set, otherwise whichever is installed.
 
+## Secrets
+
+A job's `secrets:` come from your environment first, then from `.lorx/secrets.env` in the checkout, one `NAME=value` per line:
+
+```
+# .lorx/secrets.env
+DEPLOY_TOKEN=tok-...
+export API_KEY="with spaces"
+```
+
+bit never fetches them from Lorx. It reads the file only if git ignores it, so add `.lorx/secrets.env` to `.gitignore`; a file git would commit is refused, and so is one already tracked. They are masked in the output as `***`, and steps of a job with secrets are never cached. A secret found in neither place fails its job, naming it.
+
 ## See the pipeline
 
 ```sh

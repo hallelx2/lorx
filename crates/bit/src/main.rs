@@ -5,6 +5,7 @@ use lorx_core::RepoSlug;
 mod api;
 mod auth;
 mod ci;
+mod ci_secrets;
 mod cr;
 mod hosts;
 mod import;

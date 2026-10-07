@@ -61,8 +61,14 @@ impl Repo {
 
     /// Runs bit here: (exit code, stdout, stderr).
     fn bit(&self, args: &[&str]) -> (i32, String, String) {
+        self.bit_with(args, &[])
+    }
+
+    /// Runs bit here with these extra environment variables.
+    fn bit_with(&self, args: &[&str], env: &[(&str, &str)]) -> (i32, String, String) {
         let out = Command::new(env!("CARGO_BIN_EXE_bit"))
             .args(args)
+            .envs(env.iter().copied())
             .current_dir(self.path())
             .env("XDG_CACHE_HOME", self.cache.path())
             .env("HOME", self.cache.path())
@@ -651,4 +657,71 @@ fn a_step_knows_its_workflow_even_when_there_is_only_one() {
     let (code, out, err) = r.bit(&["run", "wf", "--no-cache"]);
     assert_eq!(code, 0, "{out}{err}");
     assert!(format!("{out}{err}").contains("wf=ci job=wf"), "{out}{err}");
+}
+
+/// HAL-2345: `bit run` gives a job the secrets it names from the environment, else from a
+/// gitignored `.lorx/secrets.env`. They are masked in its output and never cached; a tracked or
+/// unignored file is refused, and a secret found nowhere fails its job, naming it.
+#[test]
+fn bit_run_takes_secrets_from_the_environment_or_an_ignored_file() {
+    let r = Repo::new(
+        "deploy:\n  secrets: [DEPLOY_TOKEN, API_KEY]\n  steps:\n    - name: deploy\n      run: echo \"token=$DEPLOY_TOKEN key=$API_KEY\"; printf %s \"$DEPLOY_TOKEN$API_KEY\" | wc -c\n",
+    );
+    let token = "tok-9f8e7d6c5b4a";
+    let key = "key-from-the-file-31";
+    let unset = &[("DEPLOY_TOKEN", token)];
+
+    // Found nowhere: the job fails, naming what it lacks.
+    let (code, _, err) = r.bit_with(&["run", "--all"], unset);
+    assert_eq!(code, 1, "{err}");
+    assert!(err.contains("API_KEY"), "{err}");
+    assert!(!err.contains(token), "{err}");
+
+    // In the file, but git doesn't ignore it: refused, and the run never starts.
+    r.write(
+        ".lorx/secrets.env",
+        &format!("# local only\nAPI_KEY=\"{key}\"\n"),
+    );
+    let (code, _, err) = r.bit_with(&["run", "--all"], unset);
+    assert_ne!(code, 0);
+    assert!(
+        err.contains("not ignored by git") && err.contains(".gitignore"),
+        "{err}"
+    );
+    assert!(!err.contains(key), "{err}");
+
+    // Ignored: the environment's and the file's both reach the step, masked.
+    r.write(".gitignore", ".lorx/secrets.env\n");
+    r.git(&["add", ".gitignore"]);
+    r.git(&["commit", "-qm", "ignore secrets"]);
+    let (code, out, err) = r.bit_with(&["run", "--all"], unset);
+    assert_eq!(code, 0, "{out}{err}");
+    assert!(err.contains("token=*** key=***"), "{err}");
+    let len = (token.len() + key.len()).to_string();
+    assert!(err.contains(&len), "the step had the real values: {err}");
+    assert!(!err.contains(token) && !err.contains(key), "{err}");
+
+    // The environment wins over the file.
+    let (code, _, err) = r.bit_with(
+        &["run", "--all"],
+        &[
+            ("DEPLOY_TOKEN", token),
+            ("API_KEY", "key-from-the-environment"),
+        ],
+    );
+    assert_eq!(code, 0, "{err}");
+    assert!(err.contains(&(token.len() + 24).to_string()), "{err}");
+
+    // Never cached: a second run runs the step again.
+    assert!(!err.contains("cached"), "{err}");
+
+    // Tracked: refused, with how to fix it.
+    r.git(&["add", "-f", ".lorx/secrets.env"]);
+    let (code, _, err) = r.bit_with(&["run", "--all"], unset);
+    assert_ne!(code, 0);
+    assert!(
+        err.contains("tracked by git") && err.contains("git rm --cached"),
+        "{err}"
+    );
+    assert!(!err.contains(key), "{err}");
 }
