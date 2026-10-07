@@ -20,6 +20,7 @@ mod pushes;
 pub(crate) mod repos;
 pub(crate) mod runners;
 mod runs;
+mod secrets;
 mod step_up;
 mod tokens;
 mod user;
@@ -78,6 +79,10 @@ pub fn api_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(cr_import::import))
         .routes(routes!(cr_auto_merge::arm, cr_auto_merge::disarm))
         .routes(routes!(keys::update, keys::delete))
+        .routes(routes!(secrets::account_list))
+        .routes(routes!(secrets::account_set, secrets::account_delete))
+        .routes(routes!(secrets::repo_list))
+        .routes(routes!(secrets::repo_set, secrets::repo_delete))
         .routes(routes!(tokens::renew))
         .routes(routes!(tokens::delete))
         .routes(routes!(device::device_code))

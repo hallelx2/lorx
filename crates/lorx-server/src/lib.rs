@@ -28,6 +28,7 @@ pub mod openapi;
 pub mod reaper;
 pub mod repos;
 pub mod runner_pools;
+pub mod secrets;
 pub mod signatures;
 pub mod ssh;
 pub mod ssh_keys;
@@ -126,7 +127,15 @@ pub async fn build(config: Config, opts: BuildOptions) -> anyhow::Result<App> {
         Some(p) => p.clone(),
         None => std::env::current_exe()?,
     };
-    let state = AppState::new(config, store, data, mailer, http, secret);
+    // Secrets' key-encryption key (HAL-2342): a configured key that cannot be read stops the
+    // server, rather than leaving every secret unreadable; none configured, secrets are off.
+    let secret_keys = secrets::KeyRing::load(&config.secrets)?;
+    match &secret_keys {
+        Some(k) => tracing::info!(kek = k.current_id(), "secrets are on"),
+        None => tracing::info!("secrets are off: no secrets.master_key_file"),
+    }
+    let mut state = AppState::new(config, store, data, mailer, http, secret);
+    state.secret_keys = secret_keys.map(std::sync::Arc::new);
     // Pushes are checked and recorded through git's receive hooks (HAL-1491). A server whose
     // hooks git would not run does not start: its pushes would go unchecked.
     state.hooks.install(&hook_program).await?;

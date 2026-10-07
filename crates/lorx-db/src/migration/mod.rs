@@ -26,6 +26,7 @@ mod m20260927_000020_runners;
 mod m20261006_000021_merge_gate;
 mod m20261006_000022_fail_fast;
 mod m20261006_000023_lease_index;
+mod m20261007_000024_secrets;
 
 pub struct Migrator;
 
@@ -56,6 +57,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261006_000021_merge_gate::Migration),
             Box::new(m20261006_000022_fail_fast::Migration),
             Box::new(m20261006_000023_lease_index::Migration),
+            Box::new(m20261007_000024_secrets::Migration),
         ]
     }
 }
