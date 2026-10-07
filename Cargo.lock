@@ -3948,6 +3948,7 @@ dependencies = [
  "signal-hook",
  "tempfile",
  "tokio",
+ "zeroize",
 ]
 
 [[package]]

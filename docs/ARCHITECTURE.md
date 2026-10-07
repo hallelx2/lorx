@@ -86,10 +86,12 @@ git push ──> lorx-server ──> Event ──┬──> lorx-actions ──>
   - The server masks every log line and the job's result before storing them, whatever the runner did. It holds a running job's masker from its lease, or makes it again from the spec after a restart, and drops it when the job finishes.
 - **On the runner (HAL-2344).** `LocalRunner.secrets` holds the values from the lease.
   - Each step gets only the secrets its job names, in its process environment, never in the environment its cache key is made from.
+  - A container step gets them as `--env NAME`, with the value in docker's own environment. A value on a command line could be read by any local user (`ps`).
   - A job that names secrets is never cached (the owner's decision): its steps get no key, so nothing is looked up, remembered, or shared with another job's run of the same step.
+  - It mounts none of the repository's cache volumes either. A job from any branch can write to them, so they could hand a secret-bearing job something planted, or keep what it wrote with a secret in hand.
   - Every line a step prints is masked before it becomes an event, which covers the runner's log and `bit`'s output alike.
   - A job naming a secret the runner doesn't have fails before any step runs.
-  - Values live in memory for the job only.
+  - Values are taken out of the lease rather than copied, live in memory for the job only, and are wiped when it ends. A value that isn't a string is named in the log, not silently dropped.
 - **`bit run`** follows in HAL-2345.
 
 **Change requests run their workflows (HAL-1737).** When a change request is opened, or `change_request_updated` arrives (a new head, a new base, reopened), its workflows are planned at its head with a `change_request` trigger.

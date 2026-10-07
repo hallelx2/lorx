@@ -6,6 +6,7 @@ publish.workspace = true
 
 [dependencies]
 lorx-actions.workspace = true
+zeroize.workspace = true
 anyhow.workspace = true
 clap.workspace = true
 dirs.workspace = true
