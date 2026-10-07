@@ -6,6 +6,7 @@ publish.workspace = true
 
 [dependencies]
 lorx-actions.workspace = true
+zeroize.workspace = true
 anyhow.workspace = true
 clap.workspace = true
 dirs.workspace = true
@@ -15,6 +16,8 @@ serde_json.workspace = true
 signal-hook = "0.3"
 
 [dev-dependencies]
+hex.workspace = true
+sha2.workspace = true
 chrono.workspace = true
 lorx-core.workspace = true
 lorx-testkit.workspace = true

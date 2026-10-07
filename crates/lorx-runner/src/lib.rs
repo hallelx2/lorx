@@ -18,7 +18,7 @@
 pub mod space;
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     path::{Path, PathBuf},
     process::Command,
     sync::{
@@ -37,6 +37,7 @@ use lorx_actions::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use zeroize::Zeroizing;
 
 /// How the program embedding the runner names itself: its command (`bit runner`,
 /// `lorx-runner`) in what the runner tells people, and its version in what it tells the server.
@@ -435,7 +436,10 @@ fn step_word(o: &StepOutcome) -> String {
 }
 
 /// Runs one leased job to the end, in `slot`, and reports it.
-fn run_job(api: &Api, job: &Value, slot: &Path, stop_now: &AtomicBool) -> Result<()> {
+fn run_job(api: &Api, mut job: Value, slot: &Path, stop_now: &AtomicBool) -> Result<()> {
+    // From the lease: only what the job names (HAL-2343). Taken out of it, so the values live
+    // only in the runner's map, which wipes them when the job is done.
+    let (secrets, unreadable) = take_secrets(&mut job);
     let id = job["id"]
         .as_str()
         .context("a job without an id")?
@@ -488,6 +492,13 @@ fn run_job(api: &Api, job: &Value, slot: &Path, stop_now: &AtomicBool) -> Result
     };
 
     let send_lines = |lines: &mut Vec<String>| send_log(api, &id, lines);
+    if !unreadable.is_empty() {
+        // The job then fails for want of them; this says it was not the server's choice.
+        send_lines(&mut vec![format!(
+            "(lorx-runner: the lease carried {} in a form this runner can't read)",
+            unreadable.join(", ")
+        )]);
+    }
     let finish = |outcome: &str, result: Value| -> Result<()> {
         let res = api.post(
             &format!("/runner/jobs/{id}/finish"),
@@ -558,7 +569,9 @@ fn run_job(api: &Api, job: &Value, slot: &Path, stop_now: &AtomicBool) -> Result
     // of it finds them again, whatever checkout it got. Their last use is noted here, and
     // volumes unused for a week go.
     let scope = run["repo"].as_str().map(str::to_owned);
+    // A job with secrets mounts no cache volume (HAL-2344), so there is none to note.
     if in_container
+        && spec.secrets.is_empty()
         && let (Some(tool), Some(image), Some(scope)) = (&container, &spec.image, &scope)
     {
         let names: Vec<String> = spec
@@ -585,6 +598,7 @@ fn run_job(api: &Api, job: &Value, slot: &Path, stop_now: &AtomicBool) -> Result
         // run_spec names the job `workflow:job` itself.
         workflow: None,
         cache_scope: scope,
+        secrets,
     };
     let workflow = run["workflow"].as_str().map(str::to_owned);
     let (tx, rx) = mpsc::channel::<Event>();
@@ -684,6 +698,24 @@ const LOG_BATCH_BYTES: usize = 1_000_000;
 const LOG_LINE_CHARS: usize = 8_192;
 /// Lines waiting while the server can't be reached. Past it the oldest go, with a note.
 const LOG_PENDING_MAX: usize = 20_000;
+
+/// Takes a lease's `secrets` out of it: the values that are strings, and the names of any that
+/// aren't.
+fn take_secrets(job: &mut Value) -> (BTreeMap<String, Zeroizing<String>>, Vec<String>) {
+    let mut values = BTreeMap::new();
+    let mut unreadable = Vec::new();
+    if let Some(Value::Object(map)) = job.get_mut("secrets").map(Value::take) {
+        for (name, v) in map {
+            match v {
+                Value::String(s) => {
+                    values.insert(name, Zeroizing::new(s));
+                }
+                _ => unreadable.push(name),
+            }
+        }
+    }
+    (values, unreadable)
+}
 
 /// Sends `lines` in batches, removing each batch once the server has it. A batch the server
 /// refuses (4xx) is dropped with a note rather than retried forever; one that couldn't be
@@ -1062,7 +1094,7 @@ pub fn run(opts: RunOptions) -> Result<()> {
                 };
                 std::thread::spawn(move || {
                     let _done = done;
-                    if let Err(e) = run_job(&api, &job, &dir, &stop_now) {
+                    if let Err(e) = run_job(&api, job, &dir, &stop_now) {
                         eprintln!("  job failed to report: {e:#}");
                     }
                 });
@@ -1128,4 +1160,32 @@ pub fn status() -> Result<()> {
         c.labels.join(", ")
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// HAL-2344: a lease's secrets are taken out of it, not copied, and one that is not a string
+    /// is named rather than dropped.
+    #[test]
+    fn secrets_are_taken_from_the_lease_and_odd_ones_named() {
+        let mut job = json!({
+            "id": "j",
+            "secrets": {"TOKEN": "tok-1234", "ODD": 7, "NULL": null},
+        });
+        let (values, mut unreadable) = take_secrets(&mut job);
+        assert_eq!(values.len(), 1);
+        assert_eq!(values["TOKEN"].as_str(), "tok-1234");
+        unreadable.sort();
+        assert_eq!(unreadable, ["NULL", "ODD"]);
+        assert!(
+            job["secrets"].is_null(),
+            "the lease still holds them: {job}"
+        );
+        assert_eq!(job["id"], "j");
+        // A lease without secrets.
+        let (values, unreadable) = take_secrets(&mut json!({"id": "j"}));
+        assert!(values.is_empty() && unreadable.is_empty());
+    }
 }

@@ -17,6 +17,7 @@ use std::{
 };
 
 use serde::Serialize;
+use zeroize::Zeroizing;
 
 use crate::{
     cache::{self, Passed, Store},
@@ -380,9 +381,19 @@ pub struct LocalRunner {
     /// image: on a runner, the repository, so every job of it shares them (its checkout is new
     /// for each job, HAL-1739); `None` names them after the checkout, as `bit run` wants.
     pub cache_scope: Option<String>,
+    /// Secret values by name (HAL-1622): a runner's from its lease, `bit run`'s from the
+    /// environment or `.lorx/secrets.env`. A job gets only the ones its `secrets:` names, in its
+    /// steps' environment and nowhere else; every value is masked in what the job prints.
+    /// Values are wiped when the runner is dropped.
+    pub secrets: BTreeMap<String, Zeroizing<String>>,
 }
 
 impl LocalRunner {
+    /// What every line a job prints is masked with: all the secrets this runner holds.
+    fn masker(&self) -> crate::secrets::Masker {
+        crate::secrets::Masker::new(self.secrets.values().map(|v| v.as_str()))
+    }
+
     /// See [`LocalRunner::cache_scope`].
     fn scope(&self) -> String {
         self.cache_scope
@@ -596,6 +607,39 @@ impl LocalRunner {
             );
         }
         let env = job_env(job, inst, self.workflow.as_deref());
+        // Secrets it names that this runner does not have: it does not start without them.
+        let missing: Vec<&String> = job
+            .secrets
+            .iter()
+            .filter(|n| !self.secrets.contains_key(*n))
+            .collect();
+        if !missing.is_empty() {
+            return finish(
+                JobOutcome::Failed,
+                Vec::new(),
+                Some(format!(
+                    "{} needs secrets that are not here: {}",
+                    job.name,
+                    missing
+                        .iter()
+                        .map(|n| n.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                )),
+            );
+        }
+        // A job with secrets is never cached (HAL-1622): its steps get no key, so nothing is
+        // looked up, remembered or shared with another job's run of the same step. Such steps
+        // deploy or publish, and a key made from a secret would be a fingerprint of it.
+        let digest = if job.secrets.is_empty() { digest } else { None };
+        // Nor does it mount the repository's cache volumes: any branch's job can write to them,
+        // so they could hand it something planted, or keep what it wrote with a secret in hand.
+        if !job.secrets.is_empty() && job.image.is_some() && !job.cache.is_empty() {
+            let _ = events.send(Event::Line {
+                id: inst.id.clone(),
+                line: "(cache: not mounted, since a job with secrets shares no cache)".into(),
+            });
+        }
         // Only with a cache: no key, nothing to measure.
         let inputs = digest
             .is_some()
@@ -776,6 +820,15 @@ impl LocalRunner {
         halt: Halt<'_>,
     ) -> StepOutcome {
         let started = Instant::now();
+        // Its secrets, beside the environment its cache key was made from, never in it; and on
+        // the step's own process environment, never on a command line, which any local user
+        // can read.
+        let secrets: Vec<(&String, &Zeroizing<String>)> = job
+            .secrets
+            .iter()
+            .filter_map(|n| Some((n, self.secrets.get(n)?)))
+            .collect();
+        let masker = self.masker();
         // A container gets a name, so a timeout can stop the container itself (killing the
         // docker client leaves it running), and an init, so signals reach its processes.
         let container_name = format!("lorx-step-{}-{}", std::process::id(), unique());
@@ -794,7 +847,8 @@ impl LocalRunner {
                 c.arg(&container_name);
                 c.arg("--volume")
                     .arg(format!("{}:/work", self.root.display()));
-                for dir in &job.cache {
+                // A job with secrets mounts none: see run_job.
+                for dir in job.cache.iter().filter(|_| job.secrets.is_empty()) {
                     c.arg("--volume").arg(format!(
                         "{}:/work/{}",
                         volume_name(&self.scope(), dir, image),
@@ -802,7 +856,13 @@ impl LocalRunner {
                     ));
                 }
                 for (k, v) in env {
-                    c.arg("--env").arg(format!("{k}={v}"));
+                    if !secrets.iter().any(|(n, _)| *n == k) {
+                        c.arg("--env").arg(format!("{k}={v}"));
+                    }
+                }
+                // By name only: docker and podman take the value from their own environment.
+                for (k, v) in &secrets {
+                    c.arg("--env").arg(k.as_str()).env(k, v.as_str());
                 }
                 c.args([image.as_str(), "sh", "-ec", script]);
                 c
@@ -810,6 +870,9 @@ impl LocalRunner {
             _ => {
                 let mut c = shell(script);
                 c.current_dir(&self.root).envs(env);
+                for (k, v) in &secrets {
+                    c.env(k, v.as_str());
+                }
                 c
             }
         };
@@ -845,11 +908,12 @@ impl LocalRunner {
             .map(|p| {
                 let tx = events.clone();
                 let id = inst.id.clone();
+                let masker = masker.clone();
                 std::thread::spawn(move || {
                     for line in BufReader::new(p).lines().map_while(Result::ok) {
                         let _ = tx.send(Event::Line {
                             id: id.clone(),
-                            line,
+                            line: masker.mask(&line),
                         });
                     }
                 })
@@ -1015,10 +1079,12 @@ mod tests {
             cancel: None,
             workflow: None,
             cache_scope: Some("anna/app".into()),
+            secrets: Default::default(),
         };
         assert_eq!(runner("/w/job-1").scope(), runner("/w/job-2").scope());
         let local = LocalRunner {
             cache_scope: None,
+            secrets: Default::default(),
             ..runner("/home/anna/app")
         };
         assert_eq!(local.scope(), "/home/anna/app");
@@ -1085,6 +1151,7 @@ mod tests {
                 cancel: None,
                 workflow: None,
                 cache_scope: None,
+                secrets: Default::default(),
             };
             Bench { dir, bin, runner }
         }
@@ -1175,5 +1242,185 @@ mod tests {
             b.run("echo hi", &[&input]).0,
             StepOutcome::Passed { .. }
         ));
+    }
+
+    /// HAL-2344: a job's secret reaches its step's environment, is masked in everything the job
+    /// prints, and keeps the step out of the cache; a secret the runner does not have fails the
+    /// job before anything runs.
+    #[test]
+    fn a_job_s_secrets_reach_its_steps_masked_and_never_cached() {
+        let mut b = Bench::new("secrets");
+        b.runner.secrets.insert(
+            "DEPLOY_TOKEN".into(),
+            Zeroizing::new("tok-9f8e7d6c5b4a".into()),
+        );
+        b.runner
+            .secrets
+            .insert("UNNAMED".into(), Zeroizing::new("not-for-this-job".into()));
+        let spec = |secrets: &[&str], run: &str| crate::spec::JobSpec {
+            id: "deploy".into(),
+            job: "deploy".into(),
+            matrix: BTreeMap::new(),
+            steps: vec![crate::spec::SpecStep {
+                name: "deploy".into(),
+                run: run.into(),
+            }],
+            env: BTreeMap::new(),
+            image: None,
+            timeout_secs: None,
+            cache: Vec::new(),
+            cache_inputs: Vec::new(),
+            artifacts: Vec::new(),
+            secrets: secrets.iter().map(|s| (*s).to_owned()).collect(),
+            runner: None,
+        };
+        let run = |spec: &crate::spec::JobSpec| {
+            let (tx, rx) = mpsc::channel();
+            let r = b.runner.run_spec(spec, None, &tx);
+            drop(tx);
+            let lines: Vec<String> = rx
+                .iter()
+                .filter_map(|e| match e {
+                    Event::Line { line, .. } => Some(line),
+                    _ => None,
+                })
+                .collect();
+            (r, lines)
+        };
+        let script = "echo \"token=$DEPLOY_TOKEN\"; echo \"other=${UNNAMED:-unset}\"; printf %s \"$DEPLOY_TOKEN\" | sha256sum | cut -c1-64";
+        let job = spec(&["DEPLOY_TOKEN"], script);
+        let (r, lines) = run(&job);
+        assert_eq!(r.outcome, JobOutcome::Passed, "{lines:?}");
+        assert_eq!(lines[0], "token=***");
+        // A secret the job does not name is not in its environment.
+        assert_eq!(lines[1], "other=unset");
+        // The step had the real value: its hash is the value's.
+        use sha2::Digest;
+        assert_eq!(
+            lines[2],
+            hex::encode(sha2::Sha256::digest(b"tok-9f8e7d6c5b4a"))
+        );
+        // Again, with a cache: it runs again, never taken from or written to the cache.
+        let (r, _) = run(&job);
+        assert!(
+            matches!(r.steps[0].outcome, StepOutcome::Passed { .. }),
+            "{:?}",
+            r.steps[0].outcome
+        );
+        assert!(
+            r.steps[0].key.is_empty(),
+            "a step with secrets has no cache key"
+        );
+        // A secret the runner does not have: the job fails before it starts, naming it.
+        let (r, lines) = run(&spec(&["DEPLOY_TOKEN", "NOT_HERE"], "echo never"));
+        assert_eq!(r.outcome, JobOutcome::Failed);
+        assert!(r.steps.is_empty() && lines.is_empty(), "{lines:?}");
+        assert!(
+            r.error.as_deref().unwrap_or_default().contains("NOT_HERE"),
+            "{:?}",
+            r.error
+        );
+    }
+
+    /// HAL-2344, in a container: a secret goes to docker by name, its value only in docker's own
+    /// environment (a command line is readable by every local user), and the repository's
+    /// cache volumes are not mounted for a job that has secrets.
+    #[cfg(unix)]
+    #[test]
+    fn a_container_step_gets_its_secrets_by_name_and_no_cache_volume() {
+        use std::os::unix::fs::PermissionsExt;
+        let mut b = Bench::new("secrets-container");
+        let args = b.dir.join("docker-args");
+        let docker = b.dir.join("docker");
+        std::fs::write(
+            &docker,
+            format!(
+                "#!/bin/sh\n{{ echo ---; printf '%s\\n' \"$@\"; }} >> '{}'\nprintf %s \"$DEPLOY_TOKEN\" | sha256sum | cut -c1-64\n",
+                args.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&docker, std::fs::Permissions::from_mode(0o755)).unwrap();
+        b.runner.container = Some(docker.display().to_string());
+        b.runner.secrets.insert(
+            "DEPLOY_TOKEN".into(),
+            Zeroizing::new("tok-9f8e7d6c5b4a".into()),
+        );
+        let spec = |secrets: &[&str]| crate::spec::JobSpec {
+            id: "deploy".into(),
+            job: "deploy".into(),
+            matrix: BTreeMap::new(),
+            steps: vec![crate::spec::SpecStep {
+                name: "deploy".into(),
+                run: "make deploy".into(),
+            }],
+            env: BTreeMap::from([("MODE".to_owned(), "prod".to_owned())]),
+            image: Some("alpine:3".into()),
+            timeout_secs: None,
+            cache: vec!["node_modules".into()],
+            cache_inputs: Vec::new(),
+            artifacts: Vec::new(),
+            secrets: secrets.iter().map(|s| (*s).to_owned()).collect(),
+            runner: None,
+        };
+        let run = |spec: &crate::spec::JobSpec| {
+            let (tx, rx) = mpsc::channel();
+            let r = b.runner.run_spec(spec, None, &tx);
+            drop(tx);
+            let lines: Vec<String> = rx
+                .iter()
+                .filter_map(|e| match e {
+                    Event::Line { line, .. } => Some(line),
+                    _ => None,
+                })
+                .collect();
+            // The last `docker run`: the cache key may have asked docker other things first.
+            let all = std::fs::read_to_string(&args).unwrap();
+            let argv: Vec<String> = all
+                .split("---\n")
+                .filter(|call| call.starts_with("run\n"))
+                .last()
+                .expect("docker run was called")
+                .lines()
+                .map(str::to_owned)
+                .collect();
+            (r, lines, argv)
+        };
+        let (r, lines, argv) = run(&spec(&["DEPLOY_TOKEN"]));
+        assert_eq!(r.outcome, JobOutcome::Passed, "{lines:?}");
+        assert!(
+            !argv.iter().any(|a| a.contains("tok-9f8e7d6c5b4a")),
+            "a secret value on docker's command line: {argv:?}"
+        );
+        assert!(
+            argv.windows(2)
+                .any(|w| w[0] == "--env" && w[1] == "DEPLOY_TOKEN"),
+            "{argv:?}"
+        );
+        assert!(
+            argv.windows(2)
+                .any(|w| w[0] == "--env" && w[1] == "MODE=prod"),
+            "{argv:?}"
+        );
+        // Docker had the value: its hash is the value's.
+        use sha2::Digest;
+        let hash = hex::encode(sha2::Sha256::digest(b"tok-9f8e7d6c5b4a"));
+        assert!(lines.contains(&hash), "{lines:?}");
+        assert!(
+            !argv.iter().any(|a| a.contains("node_modules")),
+            "a job with secrets mounted a cache volume: {argv:?}"
+        );
+        assert!(
+            lines.iter().any(|l| l.contains("cache: not mounted")),
+            "{lines:?}"
+        );
+        // The same job without secrets mounts its cache, as before.
+        let (r, _, argv) = run(&spec(&[]));
+        assert_eq!(r.outcome, JobOutcome::Passed);
+        assert!(
+            argv.windows(2)
+                .any(|w| w[0] == "--volume" && w[1].ends_with(":/work/node_modules")),
+            "{argv:?}"
+        );
     }
 }

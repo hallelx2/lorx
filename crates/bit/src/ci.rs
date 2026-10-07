@@ -351,6 +351,9 @@ pub fn run(opts: RunOptions) -> Result<()> {
         cancel: None,
         workflow: set.only_name().map(str::to_owned),
         cache_scope: None,
+        // None yet: until `bit run` reads them from the environment and .lorx/secrets.env
+        // (HAL-2345), a job that names secrets fails here, naming them.
+        secrets: Default::default(),
     };
     let (tx, rx) = mpsc::channel();
     let report = std::thread::scope(|s| {

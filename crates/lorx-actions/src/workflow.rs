@@ -560,20 +560,10 @@ fn job_key(cx: &mut Ctx, j: &mut Job, k: &Key, v: Node) {
                 }
             }
         }
-        // HAL-1740: read, but nothing stores or hands them over yet; say so rather than let
-        // the job look as if it gets them.
+        // HAL-1622: the secrets the job is given, by name, from its repository's or account's
+        // (on a runner) or the environment and `.lorx/secrets.env` (`bit run`).
         "secrets" => {
             j.secrets = names(cx, &v, "secrets").into_iter().map(|(n, _)| n).collect();
-            if !j.secrets.is_empty() {
-                cx.warn(
-                    k.pos,
-                    format!(
-                        "Secrets aren't supported yet: {} runs without {}.",
-                        j.name,
-                        j.secrets.join(", ")
-                    ),
-                );
-            }
         }
         "artifacts" => {
             j.artifacts = names(cx, &v, "artifacts").into_iter().map(|(n, _)| n).collect();
@@ -701,9 +691,10 @@ nightly:
             .collect()
     }
 
-    /// HAL-1740: what isn't implemented says so instead of being taken in silence.
+    /// HAL-1740: what isn't implemented says so instead of being taken in silence. Secrets are
+    /// given now (HAL-1622), so they no longer warn.
     #[test]
-    fn a_github_workflow_is_named_as_one_and_secrets_and_artifacts_warn() {
+    fn a_github_workflow_is_named_as_one_and_secrets_no_longer_warn() {
         use Severity::*;
         let gh = "name: CI\non: [push]\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - run: make\n";
         let p = problems(gh);
@@ -723,14 +714,7 @@ nightly:
         );
         assert!(problems("jobs: make all\n").is_empty());
 
-        assert_eq!(
-            problems("deploy:\n  run: make deploy\n  secrets: [TOKEN, KEY]\n"),
-            [(
-                Warning,
-                3,
-                "Secrets aren't supported yet: deploy runs without TOKEN, KEY.".to_owned()
-            )]
-        );
+        assert!(problems("deploy:\n  run: make deploy\n  secrets: [TOKEN, KEY]\n").is_empty());
     }
 
     #[test]
