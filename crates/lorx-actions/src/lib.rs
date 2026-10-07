@@ -7,6 +7,7 @@ pub mod condition;
 pub mod graph;
 pub mod local;
 pub mod plan;
+pub mod secrets;
 pub mod spec;
 pub mod tools;
 pub mod workflow;

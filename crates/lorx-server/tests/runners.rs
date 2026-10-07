@@ -1570,3 +1570,251 @@ async fn log_streams_count_against_the_client_s_stream_limit() {
         .unwrap();
     assert_eq!(third.status(), StatusCode::TOO_MANY_REQUESTS);
 }
+
+// ---- HAL-2343: a job is given the secrets it names, and they never reach a stored log --------
+
+/// A server that keeps secrets, and its key file's directory (kept alive with it).
+async fn keeps_secrets() -> (TestServer, tempfile::TempDir) {
+    let dir = tempfile::tempdir().unwrap();
+    let key = dir.path().join("secrets.key");
+    std::fs::write(&key, hex::encode([11u8; 32])).unwrap();
+    let server = TestServer::builder()
+        .configure(move |c| c.secrets.master_key_file = Some(key))
+        .start()
+        .await;
+    (server, dir)
+}
+
+async fn set_secret(a: &Account, path: &str, value: &str) {
+    let res = a
+        .web
+        .send(Method::PUT, path, Some(json!({ "value": value })))
+        .await;
+    assert_eq!(
+        res.status(),
+        StatusCode::OK,
+        "{}",
+        res.text().await.unwrap()
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_job_is_given_the_secrets_it_names_the_repository_s_first() {
+    require_git();
+    let (server, _key) = keeps_secrets().await;
+    let anna = account(&server, "anna").await;
+    set_secret(
+        &anna,
+        "/api/v1/repos/anna/app/secrets/DEPLOY_TOKEN",
+        "repo-deploy-value",
+    )
+    .await;
+    set_secret(
+        &anna,
+        "/api/v1/user/secrets/DEPLOY_TOKEN",
+        "account-deploy-value",
+    )
+    .await;
+    set_secret(&anna, "/api/v1/user/secrets/NPM_TOKEN", "account-npm-value").await;
+    set_secret(
+        &anna,
+        "/api/v1/repos/anna/app/secrets/UNNAMED",
+        "never-given-value",
+    )
+    .await;
+    let runner = RunnerClient::new(
+        &server,
+        &anna
+            .registration_token("/api/v1/user/runners/registration-token")
+            .await,
+        "deployer",
+    )
+    .await;
+    anna.push(&[(
+        ".lorx/actions/ci.yml",
+        "deploy:\n  secrets: [DEPLOY_TOKEN, NPM_TOKEN]\n  run: echo deploying\n",
+    )]);
+    let job = runner.lease(10).await.expect("the deploy job");
+    assert_eq!(
+        job["secrets"],
+        json!({ "DEPLOY_TOKEN": "repo-deploy-value", "NPM_TOKEN": "account-npm-value" }),
+        "only what it names, the repository's over the account's"
+    );
+    let id = job["id"].as_str().unwrap().to_owned();
+
+    // The runner sends a line with a value in it, as is and base64'd: stored masked.
+    let b64 = base64::Engine::encode(
+        &base64::engine::general_purpose::STANDARD,
+        "repo-deploy-value",
+    );
+    let (s, _) = runner
+        .post(
+            &format!("/runner/jobs/{id}/logs"),
+            json!({ "lines": [format!("token is repo-deploy-value, or {b64}"), "npm: account-npm-value"] }),
+        )
+        .await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+    let stored: Vec<String> = server
+        .state
+        .store
+        .log_lines(&id, 0, 100)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|(_, l, _)| l)
+        .collect();
+    assert_eq!(stored, ["token is ***, or ***", "npm: ***"]);
+
+    // The result it finishes with is masked too.
+    let (s, _) = runner
+        .post(
+            &format!("/runner/jobs/{id}/finish"),
+            json!({ "outcome": "failed", "result": { "steps": [], "error": "deploy refused repo-deploy-value" } }),
+        )
+        .await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+    let done = server.state.store.run_job(&id).await.unwrap().unwrap();
+    assert!(
+        !done.result.contains("repo-deploy-value"),
+        "{}",
+        done.result
+    );
+    assert!(
+        done.result.contains("deploy refused ***"),
+        "{}",
+        done.result
+    );
+
+    // Every delivery is audited, by name.
+    let audit = server
+        .state
+        .store
+        .audit_for_user(
+            &server
+                .state
+                .store
+                .user_by_username("anna")
+                .await
+                .unwrap()
+                .unwrap()
+                .id,
+            None,
+            50,
+        )
+        .await
+        .unwrap();
+    let delivered: Vec<_> = audit
+        .iter()
+        .filter(|e| e.action == "secret.deliver")
+        .collect();
+    assert_eq!(delivered.len(), 1, "{audit:?}");
+    let recorded = format!("{:?}", delivered[0]);
+    assert!(
+        recorded.contains("DEPLOY_TOKEN") && recorded.contains(&id),
+        "{recorded}"
+    );
+    assert!(!recorded.contains("repo-deploy-value"), "{recorded}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_job_naming_a_secret_that_is_not_set_fails_without_being_run() {
+    require_git();
+    let (server, _key) = keeps_secrets().await;
+    let anna = account(&server, "anna").await;
+    let runner = RunnerClient::new(
+        &server,
+        &anna
+            .registration_token("/api/v1/user/runners/registration-token")
+            .await,
+        "careful",
+    )
+    .await;
+    anna.push(&[(
+        ".lorx/actions/ci.yml",
+        "deploy:\n  secrets: [MISSING_TOKEN]\n  run: echo never\n",
+    )]);
+    // The run is planned; the lease finds its job, fails it, and has nothing to give.
+    for _ in 0..50 {
+        if server
+            .state
+            .store
+            .runs_of_repo(
+                &server
+                    .state
+                    .store
+                    .repo_by_slug("anna", "app")
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .id,
+                &Default::default(),
+                5,
+            )
+            .await
+            .unwrap()
+            .len()
+            == 1
+        {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(
+        runner.lease(2).await.is_none(),
+        "a job without its secrets was handed out"
+    );
+    let repo = server
+        .state
+        .store
+        .repo_by_slug("anna", "app")
+        .await
+        .unwrap()
+        .unwrap();
+    let run = &server
+        .state
+        .store
+        .runs_of_repo(&repo.id, &Default::default(), 5)
+        .await
+        .unwrap()[0];
+    let jobs = server.state.store.run_jobs(&run.id).await.unwrap();
+    assert_eq!(jobs[0].status, lorx_db::JobStatus::Failed);
+    assert!(
+        jobs[0].result.contains("MISSING_TOKEN"),
+        "{}",
+        jobs[0].result
+    );
+    let lines: Vec<String> = server
+        .state
+        .store
+        .log_lines(&jobs[0].id, 0, 10)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|(_, l, _)| l)
+        .collect();
+    assert!(lines[0].contains("not set: MISSING_TOKEN"), "{lines:?}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_job_naming_no_secrets_is_given_none() {
+    require_git();
+    let (server, _key) = keeps_secrets().await;
+    let anna = account(&server, "anna").await;
+    set_secret(
+        &anna,
+        "/api/v1/repos/anna/app/secrets/DEPLOY_TOKEN",
+        "repo-deploy-value",
+    )
+    .await;
+    let runner = RunnerClient::new(
+        &server,
+        &anna
+            .registration_token("/api/v1/user/runners/registration-token")
+            .await,
+        "plain",
+    )
+    .await;
+    anna.push(&[(".lorx/actions/ci.yml", CI)]);
+    let job = runner.lease(10).await.expect("the job");
+    assert_eq!(job["secrets"], json!({}));
+}

@@ -292,7 +292,113 @@ pub fn invalid_name(name: &str) -> Option<&'static str> {
 /// The longest value a secret holds.
 pub const MAX_VALUE_BYTES: usize = 48 * 1024;
 /// Shorter values cannot be masked in logs without masking everything.
-pub const MIN_MASKED_CHARS: usize = 4;
+pub use lorx_actions::secrets::MIN_MASKED_CHARS;
+
+/// What a job that names secrets is given (HAL-2343).
+pub enum ForJob {
+    /// Every name it asked for, opened.
+    Values(std::collections::BTreeMap<String, Zeroizing<String>>),
+    /// Names neither its repository nor its owner's account has.
+    Missing(Vec<String>),
+    /// This server has no key, so it keeps no secrets.
+    NoKey,
+}
+
+/// Opens the secrets `names` for a job of `repo`: the repository's own first, then its owner's
+/// account's, so a repository can override an account-wide one.
+pub async fn for_job(
+    state: &crate::state::AppState,
+    repo: &lorx_core::Repo,
+    names: &[String],
+) -> anyhow::Result<ForJob> {
+    if names.is_empty() {
+        return Ok(ForJob::Values(Default::default()));
+    }
+    let Some(keys) = state.secret_keys.clone() else {
+        return Ok(ForJob::NoKey);
+    };
+    let mut found: std::collections::BTreeMap<String, Zeroizing<String>> = Default::default();
+    for (scope, owner) in [
+        (SecretScope::Repo, repo.id.as_str()),
+        (SecretScope::Account, repo.owner_id.as_str()),
+    ] {
+        let wanted: Vec<String> = names
+            .iter()
+            .filter(|n| !found.contains_key(*n))
+            .cloned()
+            .collect();
+        for sealed in state.store.sealed_secrets(scope, owner, &wanted).await? {
+            let value = keys
+                .open(scope, owner, &sealed)
+                .map_err(|e| anyhow::anyhow!("the secret {} does not open: {e}", sealed.name))?;
+            let value = Zeroizing::new(String::from_utf8_lossy(&value).into_owned());
+            found.insert(sealed.name, value);
+        }
+    }
+    let missing: Vec<String> = names
+        .iter()
+        .filter(|n| !found.contains_key(*n))
+        .cloned()
+        .collect();
+    Ok(if missing.is_empty() {
+        ForJob::Values(found)
+    } else {
+        ForJob::Missing(missing)
+    })
+}
+
+/// The maskers of the jobs running with secrets, by job id: what the server masks their log
+/// lines and results with before storing them, as the runner already did before sending them.
+#[derive(Default)]
+pub struct JobMasks(
+    std::sync::Mutex<std::collections::HashMap<String, lorx_actions::secrets::Masker>>,
+);
+
+impl JobMasks {
+    pub fn set(&self, job: &str, masker: lorx_actions::secrets::Masker) {
+        self.0
+            .lock()
+            .expect("never poisoned")
+            .insert(job.to_owned(), masker);
+    }
+
+    pub fn get(&self, job: &str) -> Option<lorx_actions::secrets::Masker> {
+        self.0.lock().expect("never poisoned").get(job).cloned()
+    }
+
+    pub fn forget(&self, job: &str) {
+        self.0.lock().expect("never poisoned").remove(job);
+    }
+}
+
+/// The masker for a running job: held since its lease, or (after a restart) made again from the
+/// secrets its spec names. Empty for a job that names none.
+pub async fn masker_for(
+    state: &crate::state::AppState,
+    job: &lorx_db::RunJob,
+) -> anyhow::Result<lorx_actions::secrets::Masker> {
+    if let Some(m) = state.job_masks.get(&job.id) {
+        return Ok(m);
+    }
+    let names = serde_json::from_str::<lorx_actions::spec::JobSpec>(&job.spec)
+        .map(|s| s.secrets)
+        .unwrap_or_default();
+    if names.is_empty() {
+        return Ok(Default::default());
+    }
+    let Some(run) = state.store.run_by_id(&job.run_id).await? else {
+        return Ok(Default::default());
+    };
+    let Some(repo) = state.store.repo_by_id(&run.repo_id).await? else {
+        return Ok(Default::default());
+    };
+    let masker = match for_job(state, &repo, &names).await? {
+        ForJob::Values(v) => lorx_actions::secrets::Masker::new(v.values().map(|s| s.as_str())),
+        _ => Default::default(),
+    };
+    state.job_masks.set(&job.id, masker.clone());
+    Ok(masker)
+}
 
 #[cfg(test)]
 mod tests {
