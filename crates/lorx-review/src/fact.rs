@@ -5,7 +5,7 @@ use sha1::{Digest, Sha1};
 
 /// Bumped whenever an extractor changes what it produces, so facts cached under an older
 /// version are recomputed instead of compared against new ones.
-pub const FACTS_VERSION: u32 = 8;
+pub const FACTS_VERSION: u32 = 10;
 
 /// Files above this size are not parsed (generated code, bundles, lockfiles): their facts would
 /// cost more than they tell, and one of them could stall a review.
@@ -62,6 +62,16 @@ pub enum FactKind {
     LoopCall,
     /// `owner expr`: a loop over `expr` inside another loop over the same `expr`.
     NestedLoop,
+    /// `owner -> operation_id`: a function that serves an HTTP operation (Rust `#[utoipa::path]`).
+    /// The value is `METHOD /path` as the attribute writes it (without any prefix the router
+    /// nests it under).
+    Handler,
+    /// A test function (`#[test]`, `#[tokio::test]`): the key is its symbol.
+    Test,
+    /// `owner -> METHOD /path`: a call to an HTTP API (`api.GET("/api/v1/...")` with
+    /// openapi-fetch, or `fetch` of an `/api/` URL). Path parameters are written `{}`. `ANY`
+    /// for an `/api/` URL built for something else (a link, an image, an `EventSource`).
+    ApiCall,
 }
 
 /// One thing known about a file.

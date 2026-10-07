@@ -232,8 +232,9 @@ impl Walk<'_> {
                     if exported {
                         self.public(item, &format!("{prefix}::use {path}"), path.clone());
                     }
+                    // The module it is in: a `use` in `mod tests` is that module's alone.
                     self.facts
-                        .push(fact(FactKind::Import, path, "", line(item)));
+                        .push(fact(FactKind::Import, path, prefix, line(item)));
                 }
                 _ => {}
             }
@@ -291,6 +292,19 @@ impl Walk<'_> {
             self.public(item, key, signature.clone());
         }
         self.symbol(item, key, signature);
+        for attr in attribute_texts(item, self.source) {
+            let compact: String = attr.chars().filter(|c| !c.is_whitespace()).collect();
+            if let Some(op) = utoipa_operation(&compact, key) {
+                self.facts.push(fact(
+                    FactKind::Handler,
+                    format!("{key} -> {}", op.0),
+                    op.1,
+                    line(item),
+                ));
+            } else if is_test_attribute(&compact) {
+                self.facts.push(fact(FactKind::Test, key, "", line(item)));
+            }
+        }
         self.owners.insert(item.id(), key.to_string());
         if let Some(body) = body {
             let mut stats = BodyStats::new(key);
@@ -762,6 +776,75 @@ fn attributes(item: Node, source: &str) -> String {
     }
     found.reverse();
     found.iter().map(|a| format!("{a} ")).collect()
+}
+
+/// The text of each attribute on an item, in source order.
+fn attribute_texts(item: Node, source: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    let mut n = item.prev_named_sibling();
+    while let Some(a) = n {
+        if crate::lang::is_comment(a) {
+            n = a.prev_named_sibling();
+            continue;
+        }
+        if a.kind() != "attribute_item" {
+            break;
+        }
+        found.push(text(a, source).to_string());
+        n = a.prev_named_sibling();
+    }
+    found.reverse();
+    found
+}
+
+const HTTP_METHODS: [&str; 7] = ["get", "post", "put", "patch", "delete", "head", "options"];
+
+/// `#[utoipa::path(get, path = "/x", operation_id = "y", ...)]`, whitespace removed: the
+/// operation id (utoipa's default is the function's name) and `GET /x`.
+fn utoipa_operation(attr: &str, fn_key: &str) -> Option<(String, String)> {
+    let inner = attr
+        .strip_prefix("#[utoipa::path(")
+        .or_else(|| attr.strip_prefix("#[path("))?
+        .strip_suffix(")]")?;
+    // The top-level arguments, in any order: commas inside parentheses or quotes don't split.
+    let mut args = Vec::new();
+    let (mut depth, mut quoted, mut start) = (0i32, false, 0);
+    for (at, ch) in inner.char_indices() {
+        match ch {
+            '"' => quoted = !quoted,
+            '(' | '[' if !quoted => depth += 1,
+            ')' | ']' if !quoted => depth -= 1,
+            ',' if !quoted && depth == 0 => {
+                args.push(&inner[start..at]);
+                start = at + 1;
+            }
+            _ => {}
+        }
+    }
+    args.push(&inner[start..]);
+    let method = args.iter().copied().find(|a| HTTP_METHODS.contains(a))?;
+    let value = |name: &str| {
+        args.iter().find_map(|a| {
+            a.strip_prefix(name)?
+                .strip_prefix("=\"")?
+                .strip_suffix('"')
+                .map(str::to_string)
+        })
+    };
+    let path = value("path")?;
+    let id = value("operation_id")
+        .unwrap_or_else(|| fn_key.rsplit("::").next().unwrap_or(fn_key).to_string());
+    Some((id, format!("{} {path}", method.to_ascii_uppercase())))
+}
+
+/// `#[test]`, `#[tokio::test]`, `#[tokio::test(flavor = ...)]`, `#[rstest]`.
+fn is_test_attribute(attr: &str) -> bool {
+    let name = attr
+        .trim_start_matches("#[")
+        .split(['(', ']'])
+        .next()
+        .unwrap_or("");
+    name == "test" || name.ends_with("::test") || name == "rstest"
 }
 
 /// `Foo` from `Foo<T>`, `crate::a::Foo` or `&'a Foo`.
