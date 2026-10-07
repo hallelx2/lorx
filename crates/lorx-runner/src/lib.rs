@@ -699,9 +699,6 @@ const LOG_LINE_CHARS: usize = 8_192;
 /// Lines waiting while the server can't be reached. Past it the oldest go, with a note.
 const LOG_PENDING_MAX: usize = 20_000;
 
-/// Sends `lines` in batches, removing each batch once the server has it. A batch the server
-/// refuses (4xx) is dropped with a note rather than retried forever; one that couldn't be
-/// delivered (no answer, 5xx) stays, in front, for the next call.
 /// Takes a lease's `secrets` out of it: the values that are strings, and the names of any that
 /// aren't.
 fn take_secrets(job: &mut Value) -> (BTreeMap<String, Zeroizing<String>>, Vec<String>) {
@@ -720,6 +717,9 @@ fn take_secrets(job: &mut Value) -> (BTreeMap<String, Zeroizing<String>>, Vec<St
     (values, unreadable)
 }
 
+/// Sends `lines` in batches, removing each batch once the server has it. A batch the server
+/// refuses (4xx) is dropped with a note rather than retried forever; one that couldn't be
+/// delivered (no answer, 5xx) stays, in front, for the next call.
 fn send_log(api: &Api, id: &str, lines: &mut Vec<String>) {
     for l in lines.iter_mut() {
         // Bytes are at least characters: only a line this long can be over.
