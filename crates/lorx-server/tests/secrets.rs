@@ -98,7 +98,9 @@ async fn a_secret_is_set_listed_by_name_replaced_and_deleted_and_never_shown() {
     }
     let keys = server.state.secret_keys.as_ref().unwrap();
     assert_eq!(
-        keys.open(SecretScope::Repo, &r.id, &sealed[0]).unwrap(),
+        keys.open(SecretScope::Repo, &r.id, &sealed[0])
+            .unwrap()
+            .as_slice(),
         value.as_bytes()
     );
 
@@ -298,4 +300,76 @@ async fn a_key_file_that_cannot_be_read_stops_the_server() {
         .err()
         .expect("an unreadable key is an error");
     assert!(format!("{err:#}").contains("reading the secrets key"));
+}
+
+/// A repository purged takes its secrets with it: someone who deleted it to be rid of its
+/// credentials is rid of them. Its owner's account secrets stay.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn purging_a_repository_deletes_its_secrets() {
+    let dir = tempfile::tempdir().unwrap();
+    let key = dir.path().join("secrets.key");
+    std::fs::write(&key, hex::encode([5u8; 32])).unwrap();
+    let server = TestServer::builder()
+        .configure(move |c| {
+            c.secrets.master_key_file = Some(key);
+            c.repos.restore_days = 0;
+        })
+        .start()
+        .await;
+    let anna = server.sign_up("anna").await;
+    repo(&anna, "app").await;
+    assert_eq!(
+        put(
+            &anna,
+            "/api/v1/repos/anna/app/secrets/DEPLOY_TOKEN",
+            "value-1234"
+        )
+        .await
+        .status(),
+        StatusCode::OK
+    );
+    assert_eq!(
+        put(&anna, "/api/v1/user/secrets/NPM_TOKEN", "value-5678")
+            .await
+            .status(),
+        StatusCode::OK
+    );
+    let id = server
+        .state
+        .store
+        .repo_by_slug("anna", "app")
+        .await
+        .unwrap()
+        .unwrap()
+        .id;
+    let res = anna
+        .send(Method::DELETE, "/api/v1/repos/anna/app", None)
+        .await;
+    assert_eq!(res.status(), StatusCode::NO_CONTENT);
+    assert_eq!(
+        lorx_server::repos::purge_due(&server.state).await.unwrap(),
+        1
+    );
+    let left = server
+        .state
+        .store
+        .sealed_secrets(SecretScope::Repo, &id, &["DEPLOY_TOKEN".to_owned()])
+        .await
+        .unwrap();
+    assert!(left.is_empty(), "a purged repository's secret was kept");
+    let anna_id = server
+        .state
+        .store
+        .user_by_username("anna")
+        .await
+        .unwrap()
+        .unwrap()
+        .id;
+    let kept = server
+        .state
+        .store
+        .sealed_secrets(SecretScope::Account, &anna_id, &["NPM_TOKEN".to_owned()])
+        .await
+        .unwrap();
+    assert_eq!(kept.len(), 1);
 }

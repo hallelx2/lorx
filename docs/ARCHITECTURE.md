@@ -77,6 +77,9 @@ git push ──> lorx-server ──> Event ──┬──> lorx-actions ──>
 - **Management:** a repository's admins manage its secrets, and an account its own, from a browser session with step-up. Tokens are refused.
   - Listing gives names, when each was set and by whom, never a value.
   - Every set and delete is audited by name.
+- **Purge:** a repository that is purged takes its secrets with it, in the same transaction.
+- **What the key does not prevent:** someone who can write to the database can put back an older sealed copy of a secret under the same name; it still opens. Guarding against that means keeping the database itself safe.
+- **In memory:** the key file, data keys and opened values are wiped when dropped (`zeroize`). The key must be 32 random bytes, or 64 hex characters; 32 characters of text are refused.
 - **Delivery to jobs, masking and `bit run`** follow in HAL-2343 to HAL-2345.
 
 **Change requests run their workflows (HAL-1737).** When a change request is opened, or `change_request_updated` arrives (a new head, a new base, reopened), its workflows are planned at its head with a `change_request` trigger.

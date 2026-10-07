@@ -200,13 +200,26 @@ impl Store {
     /// between leaves an orphaned directory (garbage the sweep removes), never a live
     /// repository without data. True if this call claimed it.
     pub async fn claim_repo_purge(&self, id: &str, now: DateTime<Utc>) -> Result<bool, Error> {
+        // The row and its secrets go together (HAL-2342): someone who deleted a repository to
+        // be rid of its credentials is rid of them once it is purged, backups after that
+        // included. Restoring before then keeps them.
+        let txn = self.begin_write().await?;
         let res = repos::Entity::delete_many()
             .filter(repos::Column::Id.eq(id))
             .filter(repos::Column::DeletedAt.is_not_null())
             .filter(repos::Column::PurgeAfter.lte(now))
-            .exec(&self.db)
+            .exec(&txn)
             .await?;
-        Ok(res.rows_affected == 1)
+        let claimed = res.rows_affected == 1;
+        if claimed {
+            crate::entity::secrets::Entity::delete_many()
+                .filter(crate::entity::secrets::Column::Scope.eq("repo"))
+                .filter(crate::entity::secrets::Column::OwnerId.eq(id))
+                .exec(&txn)
+                .await?;
+        }
+        txn.commit().await?;
+        Ok(claimed)
     }
 
     // ---- step-up ---------------------------------------------------------------------------

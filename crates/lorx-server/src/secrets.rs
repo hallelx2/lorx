@@ -19,8 +19,9 @@ use chacha20poly1305::{
 };
 use lorx_db::{SealedSecret, SecretScope};
 use sha2::{Digest, Sha256};
+use zeroize::Zeroizing;
 
-/// A key-encryption key: 32 bytes, named by the first 8 bytes of its SHA-256.
+/// A key-encryption key: 32 bytes, named by the first 8 bytes of a SHA-256 of it.
 pub struct Kek {
     id: String,
     cipher: XChaCha20Poly1305,
@@ -40,13 +41,22 @@ impl Kek {
                 tracing::warn!(path = %path.display(), "the secrets key can be read by other users: chmod 600 it");
             }
         }
-        let text = String::from_utf8_lossy(&raw);
-        let key = if raw.len() == 32 {
-            raw
-        } else if let Ok(k) = hex::decode(text.trim())
+        let raw = Zeroizing::new(raw);
+        let text = Zeroizing::new(String::from_utf8_lossy(&raw).into_owned());
+        let key: Zeroizing<Vec<u8>> = if let Ok(k) = hex::decode(text.trim())
             && k.len() == 32
         {
-            k
+            Zeroizing::new(k)
+        } else if raw.len() == 32 && !raw.iter().all(|b| b.is_ascii_graphic() || *b == b' ') {
+            // 32 raw bytes. Text of that length is refused: random bytes are almost never all
+            // printable, so 32 printable characters are a short hex key or a passphrase, which
+            // would hold far less than 256 bits.
+            raw.clone()
+        } else if raw.len() == 32 {
+            bail!(
+                "the secrets key {} is 32 characters of text, not 32 random bytes; make one with: openssl rand -hex 32",
+                path.display()
+            );
         } else {
             bail!(
                 "the secrets key {} must be 32 bytes, or 64 hex characters (make one with: openssl rand -hex 32)",
@@ -57,7 +67,11 @@ impl Kek {
     }
 
     pub fn from_bytes(key: &[u8]) -> Kek {
-        let digest = Sha256::digest(key);
+        // Named by a hash kept apart from any other use of the key.
+        let digest = Sha256::new()
+            .chain_update(b"lorx-kek-id\0")
+            .chain_update(key)
+            .finalize();
         Kek {
             id: hex::encode(&digest[..8]),
             cipher: XChaCha20Poly1305::new_from_slice(key).expect("32 bytes"),
@@ -138,7 +152,7 @@ impl KeyRing {
         value: &[u8],
     ) -> SealedSecret {
         let aad = aad(scope, owner_id, name);
-        let data_key = <chacha20poly1305::Key as Generate>::generate();
+        let data_key = Zeroizing::new(<chacha20poly1305::Key as Generate>::generate());
         let cipher = XChaCha20Poly1305::new(&data_key);
         let nonce = XNonce::generate();
         let ciphertext = cipher
@@ -166,7 +180,7 @@ impl KeyRing {
         scope: SecretScope,
         owner_id: &str,
         sealed: &SealedSecret,
-    ) -> Result<Vec<u8>, OpenError> {
+    ) -> Result<Zeroizing<Vec<u8>>, OpenError> {
         let aad = aad(scope, owner_id, &sealed.name);
         let kek = self
             .kek(&sealed.kek_id)
@@ -187,6 +201,7 @@ impl KeyRing {
                     aad: aad.as_bytes(),
                 },
             )
+            .map(Zeroizing::new)
             .map_err(|_| OpenError::Tampered)
     }
 
@@ -224,7 +239,7 @@ impl KeyRing {
     }
 }
 
-fn unwrap(kek: &Kek, aad: &str, data_key: &str) -> Result<Vec<u8>, OpenError> {
+fn unwrap(kek: &Kek, aad: &str, data_key: &str) -> Result<Zeroizing<Vec<u8>>, OpenError> {
     let raw = B64.decode(data_key).map_err(|_| OpenError::Tampered)?;
     if raw.len() < 24 {
         return Err(OpenError::Tampered);
@@ -239,6 +254,7 @@ fn unwrap(kek: &Kek, aad: &str, data_key: &str) -> Result<Vec<u8>, OpenError> {
                 aad: key_aad(aad).as_bytes(),
             },
         )
+        .map(Zeroizing::new)
         .map_err(|_| OpenError::Tampered)
 }
 
@@ -291,7 +307,7 @@ mod tests {
         let r = ring();
         let s = r.seal(SecretScope::Repo, "repo1", "DEPLOY_TOKEN", b"hunter2-xyz");
         assert_eq!(
-            r.open(SecretScope::Repo, "repo1", &s).unwrap(),
+            r.open(SecretScope::Repo, "repo1", &s).unwrap().as_slice(),
             b"hunter2-xyz"
         );
         assert!(!s.ciphertext.contains("hunter2"));
@@ -337,14 +353,20 @@ mod tests {
         let s = old.seal(SecretScope::Account, "u", "TOKEN", b"value");
         let new = KeyRing::new(Kek::from_bytes(&[2; 32]), vec![Kek::from_bytes(&[1; 32])]);
         // Still opens with the old key held as a previous one.
-        assert_eq!(new.open(SecretScope::Account, "u", &s).unwrap(), b"value");
+        assert_eq!(
+            new.open(SecretScope::Account, "u", &s).unwrap().as_slice(),
+            b"value"
+        );
         // Re-sealed with the new key, it opens with only the new one.
         let mut moved = s.clone();
         moved.data_key = new.reseal_key(SecretScope::Account, "u", &s).unwrap();
         moved.kek_id = new.current_id().to_owned();
         let only_new = KeyRing::new(Kek::from_bytes(&[2; 32]), Vec::new());
         assert_eq!(
-            only_new.open(SecretScope::Account, "u", &moved).unwrap(),
+            only_new
+                .open(SecretScope::Account, "u", &moved)
+                .unwrap()
+                .as_slice(),
             b"value"
         );
         // And the old ciphertext under the old key is refused by a ring without it.
@@ -375,6 +397,10 @@ mod tests {
         std::fs::write(&hexed, format!("{}\n", hex::encode([9u8; 32]))).unwrap();
         let short = dir.join("short");
         std::fs::write(&short, b"too short").unwrap();
+        // 32 characters of text (a 16-byte hex key, or a passphrase): refused.
+        let text = dir.join("text");
+        std::fs::write(&text, hex::encode([9u8; 16])).unwrap();
+        assert!(format!("{:#}", Kek::load(&text).err().unwrap()).contains("32 characters of text"));
         assert_eq!(
             Kek::load(&raw).unwrap().id(),
             Kek::load(&hexed).unwrap().id()
