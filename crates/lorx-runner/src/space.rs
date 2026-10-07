@@ -270,9 +270,18 @@ pub fn free_bytes(path: &Path) -> Option<u64> {
 
 /// Removes idle slots, least recently used first, until the jobs directory is within
 /// `limits.max_bytes` and the disk has `limits.min_free` free (or no idle slot is left).
-/// `busy` are the slots running a job now, never touched. Returns what it removed, for the
-/// runner's output.
-pub fn make_room(data: &Path, busy: &HashSet<PathBuf>, limits: Limits) -> Vec<String> {
+/// `busy` are the slots running a job now, never touched.
+///
+/// Still short of room with no job running, it then clears `shared`: build directories every
+/// job writes to, outside the slots (the `CARGO_TARGET_DIR` a machine's runner service sets,
+/// HAL-2361). Only with nothing running, since every job may be building into them; the next
+/// build fills them again. Returns what it removed, for the runner's output.
+pub fn make_room(
+    data: &Path,
+    busy: &HashSet<PathBuf>,
+    limits: Limits,
+    shared: &[PathBuf],
+) -> Vec<String> {
     let jobs = data.join("jobs");
     let mut slots = Vec::new();
     for repo in std::fs::read_dir(&jobs).into_iter().flatten().flatten() {
@@ -314,7 +323,38 @@ pub fn make_room(data: &Path, busy: &HashSet<PathBuf>, limits: Limits) -> Vec<St
             }
         }
     }
+    if busy.is_empty() && short_of_room() {
+        for dir in shared.iter().filter(|d| d.is_dir()) {
+            let size = dir_size(dir);
+            if std::fs::remove_dir_all(dir).is_ok() {
+                said.push(format!(
+                    "Cleared the shared build directory {} ({}): the disk was short of room.",
+                    dir.display(),
+                    say_bytes(size)
+                ));
+            }
+            if !short_of_room() {
+                break;
+            }
+        }
+    }
     said
+}
+
+/// The build directories every job on this machine writes to outside its slot: the
+/// `CARGO_TARGET_DIR` the runner was started with, when set (and not inside a slot).
+pub fn shared_build_dirs(data: &Path) -> Vec<PathBuf> {
+    shared_from(std::env::var_os("CARGO_TARGET_DIR"), data)
+}
+
+/// [`shared_build_dirs`] from a given `CARGO_TARGET_DIR`: absolute, and not inside a slot (a
+/// relative one, or one in a checkout, is that job's own).
+fn shared_from(target: Option<std::ffi::OsString>, data: &Path) -> Vec<PathBuf> {
+    target
+        .map(PathBuf::from)
+        .filter(|d| d.is_absolute() && !d.starts_with(data.join("jobs")))
+        .into_iter()
+        .collect()
 }
 
 /// Reads `500M`, `30G`, `1T` (powers of 1024; a trailing `B` and plain bytes are fine).
@@ -503,10 +543,70 @@ mod tests {
             max_bytes: 6500,
             min_free: 0,
         };
-        let said = make_room(data, &HashSet::from([busy.clone()]), limits);
+        let said = make_room(data, &HashSet::from([busy.clone()]), limits, &[]);
         assert_eq!(said.len(), 1, "{said:?}");
         assert!(!old.exists() && busy.exists() && new.exists());
         // Already within the cap: nothing more goes.
-        assert!(make_room(data, &HashSet::new(), limits).is_empty());
+        assert!(make_room(data, &HashSet::new(), limits, &[]).is_empty());
+    }
+
+    /// HAL-2361: short of room with no job running, the shared build directory is cleared;
+    /// with a job running, it is left alone, as is everything when there is room.
+    #[test]
+    fn a_shared_build_directory_is_cleared_only_when_short_of_room_and_idle() {
+        let root = std::env::temp_dir().join(format!("lorx-shared-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let data = root.join("data");
+        let target = root.join("target");
+        std::fs::create_dir_all(data.join("jobs")).unwrap();
+        let fill = || {
+            std::fs::create_dir_all(target.join("debug")).unwrap();
+            std::fs::write(target.join("debug").join("big"), vec![0u8; 4096]).unwrap();
+        };
+        // No disk has this much free: always short of room.
+        let short = Limits {
+            max_bytes: u64::MAX,
+            min_free: u64::MAX,
+        };
+        let roomy = Limits {
+            max_bytes: u64::MAX,
+            min_free: 0,
+        };
+        let shared = [target.clone()];
+        fill();
+        // A job running: kept.
+        let busy = HashSet::from([data.join("jobs").join("r").join("0")]);
+        assert!(make_room(&data, &busy, short, &shared).is_empty());
+        assert!(target.exists());
+        // Room enough: kept.
+        assert!(make_room(&data, &HashSet::new(), roomy, &shared).is_empty());
+        assert!(target.exists());
+        // Idle and short of room: cleared, and said.
+        let said = make_room(&data, &HashSet::new(), short, &shared);
+        assert!(!target.exists());
+        assert_eq!(said.len(), 1, "{said:?}");
+        assert!(
+            said[0].contains("Cleared the shared build directory"),
+            "{said:?}"
+        );
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn the_shared_build_directory_is_the_runner_s_cargo_target_dir_outside_its_slots() {
+        let data = Path::new("/srv/lorx-runner");
+        // Through the same function, without touching this process's environment, which other
+        // tests share.
+        let pick = |v: Option<&str>| shared_from(v.map(std::ffi::OsString::from), data);
+        assert_eq!(
+            pick(Some("/home/runner/.cache/lorx-ci/target")),
+            [PathBuf::from("/home/runner/.cache/lorx-ci/target")]
+        );
+        assert!(
+            pick(Some("target")).is_empty(),
+            "a relative one is a job's own"
+        );
+        assert!(pick(Some("/srv/lorx-runner/jobs/x/0/checkout/target")).is_empty());
+        assert!(pick(None).is_empty());
     }
 }
