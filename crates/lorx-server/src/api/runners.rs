@@ -679,42 +679,33 @@ pub async fn lease(
             let names = serde_json::from_str::<lorx_actions::spec::JobSpec>(&l.job.spec)
                 .map(|s| s.secrets)
                 .unwrap_or_default();
-            let secrets = match crate::secrets::for_job(&state, &repo, &names)
+            let found = crate::secrets::for_job(&state, &repo, &names)
                 .await
-                .map_err(ApiError::internal)?
-            {
-                crate::secrets::ForJob::Values(v) => v,
-                other => {
-                    let why = match other {
-                        crate::secrets::ForJob::Missing(m) => format!(
-                            "This job names secrets that are not set: {}. Add them in the repository's (or the account's) settings, then re-run it.",
-                            m.join(", ")
-                        ),
-                        _ => "This job names secrets, and this server keeps none (it has no secrets.master_key_file).".to_owned(),
-                    };
-                    state
-                        .store
-                        .append_runner_log(
-                            &l.job.id,
-                            &[format!("(lorx: {why})")],
-                            MAX_LOG_LINES,
-                            MAX_LOG_BYTES,
-                        )
-                        .await?;
-                    state
-                        .store
-                        .finish_job(
-                            &l.job.id,
-                            &runner.id,
-                            JobStatus::Failed,
-                            &serde_json::json!({ "steps": [], "error": why }).to_string(),
-                        )
-                        .await?;
-                    let _ = state.log_signals.send(l.job.id.clone());
-                    // Look for another job for this runner.
-                    continue;
-                }
-            };
+                .map_err(ApiError::internal)?;
+            if let Some(why) = found.unavailable {
+                state
+                    .store
+                    .append_runner_log(
+                        &l.job.id,
+                        &[format!("(lorx: {why})")],
+                        MAX_LOG_LINES,
+                        MAX_LOG_BYTES,
+                    )
+                    .await?;
+                state
+                    .store
+                    .finish_job(
+                        &l.job.id,
+                        &runner.id,
+                        JobStatus::Failed,
+                        &serde_json::json!({ "steps": [], "error": why }).to_string(),
+                    )
+                    .await?;
+                let _ = state.log_signals.send(l.job.id.clone());
+                // Look for another job for this runner.
+                continue;
+            }
+            let secrets = found.values;
             if !secrets.is_empty() {
                 state.job_masks.set(
                     &l.job.id,
@@ -1132,16 +1123,16 @@ pub async fn finish(
             ));
         }
     };
-    let mut result = serde_json::to_string(&req.result).unwrap_or_else(|_| "{}".to_owned());
-    // Its errors and step names are stored, and shown: masked too (HAL-2343). The job's masker
-    // is then let go.
+    // Its errors and step names are stored, and shown: masked too (HAL-2343), string by string
+    // before it is serialised, so an escaped secret is still found.
+    let mut value = req.result.clone();
     if let Ok(job) = held_job(&state, &runner, &id).await {
         let masker = crate::secrets::masker_for(&state, &job)
             .await
             .map_err(ApiError::internal)?;
-        result = masker.mask(&result);
+        crate::secrets::mask_json(&masker, &mut value);
     }
-    state.job_masks.forget(&id);
+    let result = serde_json::to_string(&value).unwrap_or_else(|_| "{}".to_owned());
     if result.len() > 1_000_000 {
         return Err(ApiError::field("result", "The result is too large."));
     }
@@ -1156,6 +1147,9 @@ pub async fn finish(
             "That job isn't this runner's any more (cancelled, or given to another runner).",
         ));
     }
+    // Only now, finished by the runner that held it: a stray finish from anyone else never lets
+    // go of a running job's masker.
+    state.job_masks.forget(&id);
     let _ = state.log_signals.send(id);
     Ok(StatusCode::NO_CONTENT)
 }

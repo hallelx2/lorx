@@ -1818,3 +1818,169 @@ async fn a_job_naming_no_secrets_is_given_none() {
     let job = runner.lease(10).await.expect("the job");
     assert_eq!(job["secrets"], json!({}));
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_secret_with_quotes_and_backslashes_is_masked_in_the_stored_result() {
+    require_git();
+    let (server, _key) = keeps_secrets().await;
+    let anna = account(&server, "anna").await;
+    let value = r#"p"ass\word-1"#;
+    set_secret(&anna, "/api/v1/repos/anna/app/secrets/TRICKY", value).await;
+    let runner = RunnerClient::new(
+        &server,
+        &anna
+            .registration_token("/api/v1/user/runners/registration-token")
+            .await,
+        "escaper",
+    )
+    .await;
+    anna.push(&[(
+        ".lorx/actions/ci.yml",
+        "deploy:\n  secrets: [TRICKY]\n  run: echo hi\n",
+    )]);
+    let job = runner.lease(10).await.expect("the job");
+    let id = job["id"].as_str().unwrap().to_owned();
+    let (s, _) = runner
+        .post(
+            &format!("/runner/jobs/{id}/finish"),
+            json!({ "outcome": "failed", "result": { "steps": [], "error": format!("refused {value}") } }),
+        )
+        .await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+    let done = server.state.store.run_job(&id).await.unwrap().unwrap();
+    // Neither as it is nor as JSON escapes it.
+    let escaped = serde_json::to_string(value).unwrap();
+    assert!(!done.result.contains(value), "{}", done.result);
+    assert!(
+        !done.result.contains(escaped.trim_matches('"')),
+        "{}",
+        done.result
+    );
+    assert!(done.result.contains("refused ***"), "{}", done.result);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_job_naming_secrets_on_a_server_without_a_key_fails_saying_so() {
+    require_git();
+    let server = TestServer::start().await;
+    let anna = account(&server, "anna").await;
+    let runner = RunnerClient::new(
+        &server,
+        &anna
+            .registration_token("/api/v1/user/runners/registration-token")
+            .await,
+        "keyless",
+    )
+    .await;
+    anna.push(&[(
+        ".lorx/actions/ci.yml",
+        "deploy:\n  secrets: [ANY]\n  run: echo never\n",
+    )]);
+    let repo = server
+        .state
+        .store
+        .repo_by_slug("anna", "app")
+        .await
+        .unwrap()
+        .unwrap();
+    for _ in 0..50 {
+        if !server
+            .state
+            .store
+            .runs_of_repo(&repo.id, &Default::default(), 5)
+            .await
+            .unwrap()
+            .is_empty()
+        {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(runner.lease(2).await.is_none());
+    let run = &server
+        .state
+        .store
+        .runs_of_repo(&repo.id, &Default::default(), 5)
+        .await
+        .unwrap()[0];
+    let jobs = server.state.store.run_jobs(&run.id).await.unwrap();
+    assert_eq!(jobs[0].status, lorx_db::JobStatus::Failed);
+    assert!(jobs[0].result.contains("keeps none"), "{}", jobs[0].result);
+}
+
+/// A job's masker made again after a restart, with one of its secrets deleted meanwhile, still
+/// masks the others; and a stray finish from a runner that does not hold the job lets go of
+/// nothing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn masking_survives_a_restart_a_deleted_secret_and_a_stray_finish() {
+    require_git();
+    let (server, _key) = keeps_secrets().await;
+    let anna = account(&server, "anna").await;
+    set_secret(
+        &anna,
+        "/api/v1/repos/anna/app/secrets/KEPT_TOKEN",
+        "kept-value-123",
+    )
+    .await;
+    set_secret(
+        &anna,
+        "/api/v1/repos/anna/app/secrets/GONE_TOKEN",
+        "gone-value-456",
+    )
+    .await;
+    let token = anna
+        .registration_token("/api/v1/user/runners/registration-token")
+        .await;
+    let runner = RunnerClient::new(&server, &token, "holder").await;
+    let other = RunnerClient::new(
+        &server,
+        &anna
+            .registration_token("/api/v1/user/runners/registration-token")
+            .await,
+        "stranger",
+    )
+    .await;
+    anna.push(&[(
+        ".lorx/actions/ci.yml",
+        "deploy:\n  secrets: [KEPT_TOKEN, GONE_TOKEN]\n  run: echo hi\n",
+    )]);
+    let job = runner.lease(10).await.expect("the job");
+    let id = job["id"].as_str().unwrap().to_owned();
+    // A stray finish from a runner that does not hold it: refused, and the masker stays.
+    let (s, _) = other
+        .post(
+            &format!("/runner/jobs/{id}/finish"),
+            json!({ "outcome": "passed", "result": { "steps": [] } }),
+        )
+        .await;
+    assert_ne!(s, StatusCode::NO_CONTENT);
+    assert!(server.state.job_masks.get(&id).is_some());
+    // A secret deleted mid-run, then the server's maskers lost, as after a restart.
+    let res = anna
+        .web
+        .send(
+            Method::DELETE,
+            "/api/v1/repos/anna/app/secrets/GONE_TOKEN",
+            None,
+        )
+        .await;
+    assert_eq!(res.status(), StatusCode::NO_CONTENT);
+    server.state.job_masks.forget(&id);
+    let (s, _) = runner
+        .post(
+            &format!("/runner/jobs/{id}/logs"),
+            json!({ "lines": ["kept: kept-value-123"] }),
+        )
+        .await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+    let stored: Vec<String> = server
+        .state
+        .store
+        .log_lines(&id, 0, 10)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|(_, l, _)| l)
+        .collect();
+    assert_eq!(stored, ["kept: ***"]);
+}

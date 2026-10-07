@@ -295,56 +295,81 @@ pub const MAX_VALUE_BYTES: usize = 48 * 1024;
 pub use lorx_actions::secrets::MIN_MASKED_CHARS;
 
 /// What a job that names secrets is given (HAL-2343).
-pub enum ForJob {
-    /// Every name it asked for, opened.
-    Values(std::collections::BTreeMap<String, Zeroizing<String>>),
-    /// Names neither its repository nor its owner's account has.
-    Missing(Vec<String>),
-    /// This server has no key, so it keeps no secrets.
-    NoKey,
+pub struct ForJob {
+    /// The names that opened, with their values.
+    pub values: std::collections::BTreeMap<String, Zeroizing<String>>,
+    /// Why the job cannot have all it names, when it cannot: names neither its repository nor
+    /// its owner's account has, ones that do not open, or a server with no key. A job is only
+    /// ever given all its secrets or none, but what did open still masks its log.
+    pub unavailable: Option<String>,
 }
 
 /// Opens the secrets `names` for a job of `repo`: the repository's own first, then its owner's
-/// account's, so a repository can override an account-wide one.
+/// account's, so a repository can override an account-wide one. Only a database error is an
+/// error; a secret that is missing or does not open is reported in [`ForJob::unavailable`].
 pub async fn for_job(
     state: &crate::state::AppState,
     repo: &lorx_core::Repo,
     names: &[String],
 ) -> anyhow::Result<ForJob> {
+    let mut out = ForJob {
+        values: Default::default(),
+        unavailable: None,
+    };
     if names.is_empty() {
-        return Ok(ForJob::Values(Default::default()));
+        return Ok(out);
     }
     let Some(keys) = state.secret_keys.clone() else {
-        return Ok(ForJob::NoKey);
+        out.unavailable = Some(
+            "This job names secrets, and this server keeps none (it has no secrets.master_key_file)."
+                .to_owned(),
+        );
+        return Ok(out);
     };
-    let mut found: std::collections::BTreeMap<String, Zeroizing<String>> = Default::default();
+    let mut broken: Vec<String> = Vec::new();
     for (scope, owner) in [
         (SecretScope::Repo, repo.id.as_str()),
         (SecretScope::Account, repo.owner_id.as_str()),
     ] {
         let wanted: Vec<String> = names
             .iter()
-            .filter(|n| !found.contains_key(*n))
+            .filter(|n| !out.values.contains_key(*n) && !broken.contains(*n))
             .cloned()
             .collect();
         for sealed in state.store.sealed_secrets(scope, owner, &wanted).await? {
-            let value = keys
-                .open(scope, owner, &sealed)
-                .map_err(|e| anyhow::anyhow!("the secret {} does not open: {e}", sealed.name))?;
-            let value = Zeroizing::new(String::from_utf8_lossy(&value).into_owned());
-            found.insert(sealed.name, value);
+            match keys.open(scope, owner, &sealed) {
+                Ok(value) => {
+                    let value = Zeroizing::new(String::from_utf8_lossy(&value).into_owned());
+                    out.values.insert(sealed.name, value);
+                }
+                Err(e) => {
+                    tracing::error!(secret = %sealed.name, repo = %repo.id, error = %e, "a secret does not open");
+                    broken.push(sealed.name);
+                }
+            }
         }
     }
-    let missing: Vec<String> = names
+    let missing: Vec<&String> = names
         .iter()
-        .filter(|n| !found.contains_key(*n))
-        .cloned()
+        .filter(|n| !out.values.contains_key(*n) && !broken.contains(*n))
         .collect();
-    Ok(if missing.is_empty() {
-        ForJob::Values(found)
-    } else {
-        ForJob::Missing(missing)
-    })
+    let mut why = Vec::new();
+    if !missing.is_empty() {
+        why.push(format!(
+            "This job names secrets that are not set: {}. Add them in the repository's (or the account's) settings, then re-run it.",
+            missing.iter().map(|n| n.as_str()).collect::<Vec<_>>().join(", ")
+        ));
+    }
+    if !broken.is_empty() {
+        why.push(format!(
+            "These secrets do not open on this server (sealed with a key it does not hold, or changed): {}. Set them again.",
+            broken.join(", ")
+        ));
+    }
+    if !why.is_empty() {
+        out.unavailable = Some(why.join(" "));
+    }
+    Ok(out)
 }
 
 /// The maskers of the jobs running with secrets, by job id: what the server masks their log
@@ -369,10 +394,33 @@ impl JobMasks {
     pub fn forget(&self, job: &str) {
         self.0.lock().expect("never poisoned").remove(job);
     }
+
+    /// The jobs held now.
+    pub fn jobs(&self) -> Vec<String> {
+        self.0
+            .lock()
+            .expect("never poisoned")
+            .keys()
+            .cloned()
+            .collect()
+    }
+}
+
+/// Lets go of the maskers of jobs that are no longer running: ones whose lease ran out, that
+/// were cancelled, or that a runner never finished. Run by the lease reaper's sweep.
+pub async fn forget_finished(state: &crate::state::AppState) {
+    for id in state.job_masks.jobs() {
+        match state.store.run_job(&id).await {
+            Ok(Some(j)) if j.status == lorx_db::JobStatus::Running => {}
+            Ok(_) => state.job_masks.forget(&id),
+            Err(_) => {}
+        }
+    }
 }
 
 /// The masker for a running job: held since its lease, or (after a restart) made again from the
-/// secrets its spec names. Empty for a job that names none.
+/// secrets its spec names. Built from whatever opens, even when some do not, and never cached
+/// empty for a job that names secrets: a line is not stored unmasked because one was deleted.
 pub async fn masker_for(
     state: &crate::state::AppState,
     job: &lorx_db::RunJob,
@@ -392,12 +440,30 @@ pub async fn masker_for(
     let Some(repo) = state.store.repo_by_id(&run.repo_id).await? else {
         return Ok(Default::default());
     };
-    let masker = match for_job(state, &repo, &names).await? {
-        ForJob::Values(v) => lorx_actions::secrets::Masker::new(v.values().map(|s| s.as_str())),
-        _ => Default::default(),
-    };
-    state.job_masks.set(&job.id, masker.clone());
+    let found = for_job(state, &repo, &names).await?;
+    let masker = lorx_actions::secrets::Masker::new(found.values.values().map(|s| s.as_str()));
+    if !masker.is_empty() {
+        state.job_masks.set(&job.id, masker.clone());
+    }
     Ok(masker)
+}
+
+/// `value` with every string in it, keys included, masked: a result is masked before it is
+/// serialised, so a secret holding `"` or `\` is matched as it is, not as JSON escapes it.
+pub fn mask_json(masker: &lorx_actions::secrets::Masker, value: &mut serde_json::Value) {
+    match value {
+        serde_json::Value::String(s) => *s = masker.mask(s),
+        serde_json::Value::Array(items) => items.iter_mut().for_each(|v| mask_json(masker, v)),
+        serde_json::Value::Object(map) => {
+            let entries: Vec<(String, serde_json::Value)> =
+                std::mem::take(map).into_iter().collect();
+            for (k, mut v) in entries {
+                mask_json(masker, &mut v);
+                map.insert(masker.mask(&k), v);
+            }
+        }
+        _ => {}
+    }
 }
 
 #[cfg(test)]
