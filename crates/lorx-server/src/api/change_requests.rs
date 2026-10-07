@@ -249,13 +249,20 @@ pub(super) async fn detail(
     // The request and its revisions as of one moment (HAL-2303). A push landing between the two
     // reads would show its revision beside the old head, so the request is read again after its
     // revisions, until it did not move meanwhile. A revision and its head are one commit.
+    // Under pushes that never stop, the last pair read is used: its revisions are then older
+    // than its head, never newer.
     let mut cr = cr;
-    let mut stored = state.store.cr_revisions(&cr.id).await?;
-    for _ in 0..3 {
+    let mut stored;
+    let mut tries = 0;
+    loop {
+        stored = state.store.cr_revisions(&cr.id).await?;
+        tries += 1;
         match state.store.change_request(&cr.repo_id, cr.number).await? {
-            Some(now) if now.updated_at != cr.updated_at || now.head_sha != cr.head_sha => {
-                cr = now;
-                stored = state.store.cr_revisions(&cr.id).await?;
+            Some(now)
+                if tries < 5
+                    && (now.updated_at != cr.updated_at || now.head_sha != cr.head_sha) =>
+            {
+                cr = now
             }
             _ => break,
         }
