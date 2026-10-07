@@ -95,6 +95,8 @@ A skipped step says what it matched on: `skipped, it passed before with the same
 `secrets: [DEPLOY_TOKEN]` gives the job's steps `$DEPLOY_TOKEN`, and only the secrets it names.
 
 - **On a runner**, they come from the repository's secrets, then its owner's account's: a repository's secret overrides an account's of the same name. They are encrypted at rest and sent only to the runner that holds the job.
+- **An account's secret reaches only the repositories you list for it.** A new one reaches none until you give it some. That way, someone who can write to one of your repositories can't get at a secret meant for another.
+- **Only code on a branch or tag is given secrets.** A run you start by hand at any other commit (an imported pull request's, say) runs without them, and its jobs that need them fail saying why.
 - **With `bit run`**, they come from your environment, then from `.lorx/secrets.env` in the checkout. See [Run jobs on your machine](/docs/ci/run-locally#secrets).
 - Every value is replaced with `***` in the job's log, along with its base64 and URL-encoded forms. Values under 4 characters aren't masked, so keep secrets longer than that.
 - A job with secrets is never cached: its steps run every time, and a container job mounts no shared cache volume.
