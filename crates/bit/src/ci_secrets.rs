@@ -138,15 +138,14 @@ fn parse(text: &str) -> Result<BTreeMap<String, Zeroizing<String>>> {
             );
         }
         let value = value.trim();
-        let value = ['"', '\'']
-            .into_iter()
-            .find_map(|q| {
-                value
-                    .strip_prefix(q)
-                    .and_then(|v| v.strip_suffix(q))
-                    .filter(|_| value.len() >= 2)
-            })
-            .unwrap_or_else(|| value.split(" #").next().unwrap_or(value).trim_end());
+        // Quoted: up to the closing quote, whatever follows (a comment). A lone quote is a value.
+        let value = match value.chars().next() {
+            Some(q @ ('"' | '\'')) => match value[1..].find(q) {
+                Some(end) => &value[1..1 + end],
+                None => value,
+            },
+            _ => value.split(" #").next().unwrap_or(value).trim_end(),
+        };
         out.insert(name.to_owned(), Zeroizing::new(value.to_owned()));
     }
     Ok(out)
@@ -167,7 +166,7 @@ mod tests {
     #[test]
     fn the_file_is_name_value_lines_with_comments_export_and_quotes() {
         let got = parse(
-            "\u{feff}# deploys\n\nTOKEN=old\r\nexport KEY = \"two # words\"\nSINGLE='x'\nEMPTY=\nQ=\"\nC=val # note\nTOKEN=abc=def\n",
+            "\u{feff}# deploys\n\nTOKEN=old\r\nexport KEY = \"two # words\"\nSINGLE='x'\nEMPTY=\nQ=\"\nC=val # note\nD=\"quoted\" # note\nTOKEN=abc=def\n",
         )
         .unwrap();
         let got: BTreeMap<&str, &str> = got.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
@@ -177,6 +176,7 @@ mod tests {
                 ("TOKEN", "abc=def"),
                 ("KEY", "two # words"),
                 ("C", "val"),
+                ("D", "quoted"),
                 ("SINGLE", "x"),
                 ("EMPTY", ""),
                 ("Q", "\""),
