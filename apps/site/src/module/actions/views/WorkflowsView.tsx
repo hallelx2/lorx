@@ -160,7 +160,7 @@ function Reference() {
           <code>fail_fast</code> can&apos;t name a job.)
         </p>
         <p style={{ marginBottom: "14px" }}>
-          <b>Not yet:</b> <code>uses:</code> actions, <code>services</code>, <code>secrets</code> and <code>artifacts</code> (they are
+          <b>Not yet:</b> <code>uses:</code> actions, <code>services</code> and <code>artifacts</code> (they are
           read but not provided yet), and <code>schedule</code> triggers (accepted, not fired yet). Without <code>image</code>, steps
           run in the runner machine&apos;s own shell with its tools.
         </p>

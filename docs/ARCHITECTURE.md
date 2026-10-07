@@ -92,7 +92,10 @@ git push ──> lorx-server ──> Event ──┬──> lorx-actions ──>
   - Every line a step prints is masked before it becomes an event, which covers the runner's log and `bit`'s output alike.
   - A job naming a secret the runner doesn't have fails before any step runs.
   - Values are taken out of the lease rather than copied, live in memory for the job only, and are wiped when it ends. A value that isn't a string is named in the log, not silently dropped.
-- **`bit run`** follows in HAL-2345.
+- **`bit run` (HAL-2345).** Every secret the workflows name comes from the environment, else from `.lorx/secrets.env`; never from the server.
+  - An empty value counts as unset.
+  - The file, whenever it exists, is refused if git would commit it, already tracks it, or it is a symlink (or `.lorx` is).
+  - A host step inherits bit's environment, so the secrets its job doesn't name are removed from it.
 
 **Change requests run their workflows (HAL-1737).** When a change request is opened, or `change_request_updated` arrives (a new head, a new base, reopened), its workflows are planned at its head with a `change_request` trigger.
 - **Which jobs:** what a push to the head branch would run. `branches: [main]` keeps a deploy out of a request into main.

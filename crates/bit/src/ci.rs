@@ -343,6 +343,53 @@ pub fn run(opts: RunOptions) -> Result<()> {
         }
         return Ok(());
     }
+    // The secrets the workflows name (HAL-2345): from the environment, else .lorx/secrets.env.
+    // Every job's, not only the planned ones': a step is given only its own job's, and the rest
+    // are taken out of its environment and masked in what it prints.
+    let names: std::collections::BTreeSet<String> = combined
+        .jobs
+        .values()
+        .flat_map(|j| j.secrets.iter().cloned())
+        .collect();
+    let mut found = crate::ci_secrets::find(&root, &names, |n| std::env::var(n).ok())?;
+    let planned: std::collections::BTreeSet<&String> = plan
+        .instances()
+        .filter_map(|i| combined.jobs.get(&i.job))
+        .flat_map(|j| j.secrets.iter())
+        .collect();
+    found.missing.retain(|n| planned.contains(n));
+    let short: Vec<&str> = found
+        .values
+        .iter()
+        .filter(|(_, v)| v.chars().count() < crate::ci_secrets::MIN_MASKED)
+        .map(|(n, _)| n.as_str())
+        .collect();
+    if !short.is_empty() && !opts.json {
+        eprintln!(
+            "{} {} under {} characters, so not masked in the output: {}",
+            style.yellow("!"),
+            if short.len() == 1 {
+                "a secret is"
+            } else {
+                "secrets are"
+            },
+            crate::ci_secrets::MIN_MASKED,
+            short.join(", ")
+        );
+    }
+    if !found.missing.is_empty() && !opts.json {
+        eprintln!(
+            "{} not in the environment or {}: {} (the jobs that need {} will fail)",
+            style.red("✗"),
+            crate::ci_secrets::FILE,
+            found.missing.join(", "),
+            if found.missing.len() == 1 {
+                "it"
+            } else {
+                "them"
+            }
+        );
+    }
     let runner = LocalRunner {
         root: root.clone(),
         cache: store,
@@ -351,9 +398,8 @@ pub fn run(opts: RunOptions) -> Result<()> {
         cancel: None,
         workflow: set.only_name().map(str::to_owned),
         cache_scope: None,
-        // None yet: until `bit run` reads them from the environment and .lorx/secrets.env
-        // (HAL-2345), a job that names secrets fails here, naming them.
-        secrets: Default::default(),
+        // Only the ones a planned job names; a job whose secret was found nowhere fails, naming it.
+        secrets: found.values,
     };
     let (tx, rx) = mpsc::channel();
     let report = std::thread::scope(|s| {
