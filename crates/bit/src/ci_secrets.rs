@@ -23,31 +23,36 @@ pub struct Found {
     pub missing: Vec<String>,
 }
 
-/// Looks up each of `names`: the environment first, then [`FILE`]. The file is opened only when
-/// something is not in the environment, and refused unless git ignores it.
+/// Looks up each of `names`: the environment first, then [`FILE`]. An empty value counts as
+/// unset (an `export TOKEN=` left in a shell profile is not a token). The file, whenever it
+/// exists, is refused unless git ignores it: one that would be committed is a leak however its
+/// values are found.
 pub fn find(
     root: &Path,
     names: &BTreeSet<String>,
     env: impl Fn(&str) -> Option<String>,
 ) -> Result<Found> {
+    let path = root.join(FILE);
+    let exists = path.symlink_metadata().is_ok();
+    if exists {
+        refuse_unless_safe(root, &path)?;
+    }
     let mut values = BTreeMap::new();
     let mut rest = Vec::new();
     for name in names {
-        match env(name) {
+        match env(name).filter(|v| !v.is_empty()) {
             Some(v) => {
                 values.insert(name.clone(), Zeroizing::new(v));
             }
             None => rest.push(name.clone()),
         }
     }
-    let path = root.join(FILE);
-    if !rest.is_empty() && path.exists() {
-        refuse_unless_ignored(root)?;
+    if !rest.is_empty() && exists {
         let text = Zeroizing::new(
             std::fs::read_to_string(&path).map_err(|e| anyhow::anyhow!("reading {FILE}: {e}"))?,
         );
         let mut file = parse(&text)?;
-        rest.retain(|name| match file.remove(name) {
+        rest.retain(|name| match file.remove(name).filter(|v| !v.is_empty()) {
             Some(v) => {
                 values.insert(name.clone(), v);
                 false
@@ -61,8 +66,29 @@ pub fn find(
     })
 }
 
+/// Values under this many characters are not masked.
+pub use lorx_actions::secrets::MIN_MASKED_CHARS as MIN_MASKED;
+
 /// A secrets file git would commit is not read: one `git add -A` and its values are history.
-fn refuse_unless_ignored(root: &Path) -> Result<()> {
+/// Nor is a symlink, which could point at a file git tracks, or one under a symlinked `.lorx`.
+fn refuse_unless_safe(root: &Path, path: &Path) -> Result<()> {
+    let lorx = root.join(".lorx");
+    if lorx
+        .symlink_metadata()
+        .is_ok_and(|m| m.file_type().is_symlink())
+    {
+        bail!(
+            ".lorx is a symbolic link, so git can't say whether {FILE} is ignored: so bit won't use it. Make .lorx a directory"
+        );
+    }
+    if path
+        .symlink_metadata()
+        .is_ok_and(|m| m.file_type().is_symlink())
+    {
+        bail!(
+            "{FILE} is a symbolic link, which could point at a file git tracks: so bit won't use it. Make it a plain file"
+        );
+    }
     let git = |args: &[&str]| {
         std::process::Command::new("git")
             .args(args)
@@ -73,7 +99,7 @@ fn refuse_unless_ignored(root: &Path) -> Result<()> {
     };
     if git(&["ls-files", "--error-unmatch", "--", FILE]) {
         bail!(
-            "{FILE} is tracked by git, so its secrets would be pushed: not reading it. \
+            "{FILE} is tracked by git, so its secrets would be pushed: so bit won't use it. \
              Remove it from the index (git rm --cached {FILE}), add it to .gitignore, and \
              change every value in it, since its history has them"
         );
@@ -81,18 +107,20 @@ fn refuse_unless_ignored(root: &Path) -> Result<()> {
     // Exit 0: ignored. A tracked file never is, which the check above has said already.
     if !git(&["check-ignore", "-q", "--", FILE]) {
         bail!(
-            "{FILE} is not ignored by git, so it could be committed: not reading it. \
+            "{FILE} is not ignored by git, so it could be committed: so bit won't use it. \
              Add the line `{FILE}` to .gitignore"
         );
     }
     Ok(())
 }
 
-/// `NAME=value` lines. Blank lines and `#` comments are skipped; `export ` before a name and
-/// quotes around a value are allowed, as in a shell. An error names the line, never its text,
-/// since that may hold a value.
+/// `NAME=value` lines, as dotenv files go. Blank lines and `#` comments are skipped, and so is
+/// ` #...` after an unquoted value; `export ` before a name and quotes around a value are
+/// allowed. Nothing inside quotes is unescaped, and a value is one line. A later line for the
+/// same name wins. An error names the line, never its text, since that may hold a value.
 fn parse(text: &str) -> Result<BTreeMap<String, Zeroizing<String>>> {
     let mut out = BTreeMap::new();
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     for (i, line) in text.lines().enumerate() {
         let line = line.trim();
         if line.is_empty() || line.starts_with('#') {
@@ -118,7 +146,7 @@ fn parse(text: &str) -> Result<BTreeMap<String, Zeroizing<String>>> {
                     .and_then(|v| v.strip_suffix(q))
                     .filter(|_| value.len() >= 2)
             })
-            .unwrap_or(value);
+            .unwrap_or_else(|| value.split(" #").next().unwrap_or(value).trim_end());
         out.insert(name.to_owned(), Zeroizing::new(value.to_owned()));
     }
     Ok(out)
@@ -139,7 +167,7 @@ mod tests {
     #[test]
     fn the_file_is_name_value_lines_with_comments_export_and_quotes() {
         let got = parse(
-            "# deploys\n\nTOKEN=abc=def\nexport KEY = \"two words\"\nSINGLE='x'\nEMPTY=\nQ=\"\n",
+            "\u{feff}# deploys\n\nTOKEN=old\r\nexport KEY = \"two # words\"\nSINGLE='x'\nEMPTY=\nQ=\"\nC=val # note\nTOKEN=abc=def\n",
         )
         .unwrap();
         let got: BTreeMap<&str, &str> = got.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
@@ -147,7 +175,8 @@ mod tests {
             got,
             BTreeMap::from([
                 ("TOKEN", "abc=def"),
-                ("KEY", "two words"),
+                ("KEY", "two # words"),
+                ("C", "val"),
                 ("SINGLE", "x"),
                 ("EMPTY", ""),
                 ("Q", "\""),

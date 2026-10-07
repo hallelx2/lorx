@@ -870,6 +870,11 @@ impl LocalRunner {
             _ => {
                 let mut c = shell(script);
                 c.current_dir(&self.root).envs(env);
+                // A host step inherits this process's environment: the secrets its job doesn't
+                // name are taken out of it (with `bit run` they may be exported in the shell).
+                for k in self.secrets.keys().filter(|k| !job.secrets.contains(k)) {
+                    c.env_remove(k);
+                }
                 for (k, v) in &secrets {
                     c.env(k, v.as_str());
                 }
