@@ -75,12 +75,19 @@ git push ──> lorx-server ──> Event ──┬──> lorx-actions ──>
   - A key file that can't be read stops the server. With none configured, secrets are off (`503 secrets_unavailable`) and everything else runs.
   - Rotation: `secrets.previous_key_files` still open what older keys sealed, while the data keys are re-sealed under the current one.
 - **Management:** a repository's admins manage its secrets, and an account its own, from a browser session with step-up. Tokens are refused.
+- **An account's secrets reach only the repositories listed for them (HAL-2364, decided 2026-10-07).** Otherwise anyone who could write to any one of the account's repositories (collaborators, from Step 1c) could push a workflow naming an account secret and send it anywhere.
+  - Each account secret has a list of the account's own repositories (`secret_repos`), set with the value or with `PUT /user/secrets/{name}/repositories`, audited as `secret.reach`.
+  - A new secret reaches none until some are given, and the answer says so. Replacing the value keeps the list. Deleting the secret drops it, so a new secret of the same name starts at none.
+  - Secrets that existed before were given every repository their account owned then, so nothing that ran stopped running.
+  - A purged repository leaves every list.
+- **Only code on a branch or tag gets secrets (HAL-2364).** A run started by hand can name any commit, including an imported pull request's head (`refs/imported/*`), which is nobody's on the core team. When a job is leased, its run's commit must be on a branch or tag of the repository (`git for-each-ref --contains`), or the job fails saying so, with no secrets. A commit git can't find fails the job the same way, rather than the lease. Every job refused its secrets, for whatever reason, is audited as `secret.withheld`, beside `secret.deliver`.
+  - Masking ignores reach: a masker rebuilt after a restart masks every value the job could have been given, even if a secret's list narrowed mid-job.
   - Listing gives names, when each was set and by whom, never a value.
   - Every set and delete is audited by name.
 - **Purge:** a repository that is purged takes its secrets with it, in the same transaction.
 - **What the key does not prevent:** someone who can write to the database can put back an older sealed copy of a secret under the same name; it still opens. Guarding against that means keeping the database itself safe.
 - **In memory:** the key file, data keys and opened values are wiped when dropped (`zeroize`). The key must be 32 random bytes, or 64 hex characters; 32 characters of text are refused.
-- **Delivery (HAL-2343).** A job's spec names its secrets (`secrets:`). When it is leased, the server opens just those: the repository's first, then its owner's account's, so a repository overrides an account-wide one. The lease answer carries them (`secrets: {NAME: value}`), only to the runner that holds the job. Each delivery is audited (`secret.deliver`, by name).
+- **Delivery (HAL-2343).** A job's spec names its secrets (`secrets:`). When it is leased, the server opens just those: the repository's first, then its owner's account's (if that secret reaches the repository), so a repository overrides an account-wide one. An account secret that exists but doesn't reach the repository fails the job saying so, rather than saying it isn't set. The lease answer carries them (`secrets: {NAME: value}`), only to the runner that holds the job. Each delivery is audited (`secret.deliver`, by name).
   - **Missing:** a job that names a secret that isn't set, or one on a server with no key, isn't handed out. It fails at once, with a log line naming what's missing.
 - **Masking.** `lorx_actions::secrets::Masker` replaces each value with `***`, along with its lines, base64 forms (standard and URL-safe, padded or not) and URL-encoded form. Values under 4 characters aren't masked.
   - The server masks every log line and the job's result before storing them, whatever the runner did. It holds a running job's masker from its lease, or makes it again from the spec after a restart, and drops it when the job finishes.

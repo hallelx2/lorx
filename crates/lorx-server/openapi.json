@@ -6178,7 +6178,7 @@
         "tags": [
           "secrets"
         ],
-        "summary": "The signed-in account's secrets, by name: given to jobs in every repository it owns.",
+        "summary": "The signed-in account's secrets, by name, each with the repositories it reaches.",
         "operationId": "account_secrets_list",
         "responses": {
           "200": {
@@ -6326,6 +6326,92 @@
             }
           },
           "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/user/secrets/{name}/repositories": {
+      "put": {
+        "tags": [
+          "secrets"
+        ],
+        "summary": "Sets which of the account's repositories one of its secrets reaches, replacing what it\nreached. Needs step-up.",
+        "operationId": "account_secrets_set_repositories",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SecretReachRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SecretOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`step_up_required`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
             "content": {
               "application/json": {
                 "schema": {
@@ -11858,6 +11944,16 @@
           "name": {
             "type": "string"
           },
+          "repositories": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "An account secret's reach: the repositories (`owner/name`) whose jobs may be given it.\nAbsent for a repository's own secret."
+          },
           "updated_at": {
             "type": "string",
             "format": "date-time"
@@ -11868,6 +11964,21 @@
               "null"
             ],
             "description": "Who last set it (a username), when known."
+          }
+        }
+      },
+      "SecretReachRequest": {
+        "type": "object",
+        "required": [
+          "repositories"
+        ],
+        "properties": {
+          "repositories": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The repositories (`owner/name`, the account's own) the secret reaches: all of them, and\nno others. Empty for none."
           }
         }
       },
@@ -11983,6 +12094,16 @@
           "value"
         ],
         "properties": {
+          "repositories": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "An account secret only: the repositories (`owner/name`, the account's own) it reaches,\nreplacing what it reached. Left out, a new secret reaches none and a replaced one keeps\nits reach."
+          },
           "value": {
             "type": "string",
             "description": "The value. It is sealed at once and can never be read back."

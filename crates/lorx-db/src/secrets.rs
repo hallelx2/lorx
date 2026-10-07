@@ -4,11 +4,12 @@
 
 use chrono::{DateTime, Utc};
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, QueryOrder, Set, sea_query::OnConflict,
+    ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect, Set,
+    sea_query::OnConflict,
 };
 
 use crate::{
-    entity::secrets,
+    entity::{secret_repos, secrets},
     store::{Error, Store},
 };
 
@@ -35,6 +36,9 @@ pub struct SecretMeta {
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
     pub updated_by: Option<String>,
+    /// An account secret's reach (HAL-2364): the ids of the repositories it is given to, and no
+    /// others. `None` for a repository's own secret.
+    pub repositories: Option<Vec<String>>,
 }
 
 /// A secret as stored: sealed. Base64 throughout.
@@ -104,20 +108,144 @@ impl Store {
         scope: SecretScope,
         owner_id: &str,
     ) -> Result<Vec<SecretMeta>, Error> {
-        Ok(secrets::Entity::find()
+        let rows = secrets::Entity::find()
             .filter(secrets::Column::Scope.eq(scope.as_str()))
             .filter(secrets::Column::OwnerId.eq(owner_id))
             .order_by_asc(secrets::Column::Name)
             .all(&self.db)
-            .await?
+            .await?;
+        let mut reach: std::collections::HashMap<String, Vec<String>> = Default::default();
+        if scope == SecretScope::Account && !rows.is_empty() {
+            for r in secret_repos::Entity::find()
+                .filter(secret_repos::Column::SecretId.is_in(rows.iter().map(|m| m.id.as_str())))
+                .order_by_asc(secret_repos::Column::RepoId)
+                .all(&self.db)
+                .await?
+            {
+                reach.entry(r.secret_id).or_default().push(r.repo_id);
+            }
+        }
+        Ok(rows
             .into_iter()
             .map(|m| SecretMeta {
+                repositories: (scope == SecretScope::Account)
+                    .then(|| reach.remove(&m.id).unwrap_or_default()),
                 name: m.name,
                 created_at: m.created_at,
                 updated_at: m.updated_at,
                 updated_by: m.updated_by,
             })
             .collect())
+    }
+
+    /// Sets which repositories an account secret reaches, replacing what it reached. False if
+    /// the account has no secret of that name. The caller checks the repositories are the
+    /// account's.
+    pub async fn set_secret_reach(
+        &self,
+        account_id: &str,
+        name: &str,
+        repo_ids: &[String],
+    ) -> Result<bool, Error> {
+        let txn = self.begin_write().await?;
+        let mut q = secrets::Entity::find()
+            .filter(secrets::Column::Scope.eq(SecretScope::Account.as_str()))
+            .filter(secrets::Column::OwnerId.eq(account_id))
+            .filter(secrets::Column::Name.eq(name));
+        // Held until this commits, so a delete in between can't leave reach rows behind. SQLite
+        // has one writer at a time already (begin_write).
+        if self.backend() == crate::Backend::Postgres {
+            q = q.lock_exclusive();
+        }
+        let Some(secret) = q.one(&txn).await? else {
+            return Ok(false);
+        };
+        secret_repos::Entity::delete_many()
+            .filter(secret_repos::Column::SecretId.eq(secret.id.as_str()))
+            .exec(&txn)
+            .await?;
+        let mut ids: Vec<&String> = repo_ids.iter().collect();
+        ids.sort();
+        ids.dedup();
+        if !ids.is_empty() {
+            secret_repos::Entity::insert_many(ids.into_iter().map(|r| secret_repos::ActiveModel {
+                secret_id: Set(secret.id.clone()),
+                repo_id: Set(r.clone()),
+            }))
+            .exec(&txn)
+            .await?;
+        }
+        txn.commit().await?;
+        Ok(true)
+    }
+
+    /// How many reach rows there are, across every secret: none should outlive its secret.
+    pub async fn secret_reach_rows(&self) -> Result<u64, Error> {
+        use sea_orm::PaginatorTrait;
+        Ok(secret_repos::Entity::find().count(&self.db).await?)
+    }
+
+    /// The sealed secrets of an account with these names that reach this repository (a job of
+    /// it names them; HAL-2364). One that exists but doesn't reach it is not returned.
+    pub async fn sealed_account_secrets_for(
+        &self,
+        account_id: &str,
+        repo_id: &str,
+        names: &[String],
+    ) -> Result<Vec<SealedSecret>, Error> {
+        if names.is_empty() {
+            return Ok(Vec::new());
+        }
+        let reaching: Vec<String> = secret_repos::Entity::find()
+            .select_only()
+            .column(secret_repos::Column::SecretId)
+            .filter(secret_repos::Column::RepoId.eq(repo_id))
+            .into_tuple()
+            .all(&self.db)
+            .await?;
+        if reaching.is_empty() {
+            return Ok(Vec::new());
+        }
+        Ok(secrets::Entity::find()
+            .filter(secrets::Column::Scope.eq(SecretScope::Account.as_str()))
+            .filter(secrets::Column::OwnerId.eq(account_id))
+            .filter(secrets::Column::Id.is_in(reaching.iter().map(String::as_str)))
+            .filter(secrets::Column::Name.is_in(names.iter().map(String::as_str)))
+            .all(&self.db)
+            .await?
+            .into_iter()
+            .map(sealed)
+            .collect())
+    }
+
+    /// The names of an account's secrets with these names that exist but don't reach this
+    /// repository: so a job is told why it lacks one, not that it isn't set.
+    pub async fn account_secrets_not_reaching(
+        &self,
+        account_id: &str,
+        repo_id: &str,
+        names: &[String],
+    ) -> Result<Vec<String>, Error> {
+        if names.is_empty() {
+            return Ok(Vec::new());
+        }
+        let found = secrets::Entity::find()
+            .filter(secrets::Column::Scope.eq(SecretScope::Account.as_str()))
+            .filter(secrets::Column::OwnerId.eq(account_id))
+            .filter(secrets::Column::Name.is_in(names.iter().map(String::as_str)))
+            .all(&self.db)
+            .await?;
+        let mut out = Vec::new();
+        for m in found {
+            let reaches = secret_repos::Entity::find_by_id((m.id.clone(), repo_id.to_owned()))
+                .one(&self.db)
+                .await?
+                .is_some();
+            if !reaches {
+                out.push(m.name);
+            }
+        }
+        Ok(out)
     }
 
     /// Deletes a secret. Whether there was one.
@@ -127,13 +255,24 @@ impl Store {
         owner_id: &str,
         name: &str,
     ) -> Result<bool, Error> {
-        let res = secrets::Entity::delete_many()
+        let txn = self.begin_write().await?;
+        let found = secrets::Entity::find()
             .filter(secrets::Column::Scope.eq(scope.as_str()))
             .filter(secrets::Column::OwnerId.eq(owner_id))
             .filter(secrets::Column::Name.eq(name))
-            .exec(&self.db)
+            .one(&txn)
             .await?;
-        Ok(res.rows_affected > 0)
+        let Some(found) = found else {
+            return Ok(false);
+        };
+        // Its reach goes with it, so a new secret of the same name starts reaching nothing.
+        secret_repos::Entity::delete_many()
+            .filter(secret_repos::Column::SecretId.eq(found.id.as_str()))
+            .exec(&txn)
+            .await?;
+        secrets::Entity::delete_by_id(found.id).exec(&txn).await?;
+        txn.commit().await?;
+        Ok(true)
     }
 
     /// The sealed secrets of a repository or account with these names (for a job that names

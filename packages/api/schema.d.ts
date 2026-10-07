@@ -1550,7 +1550,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The signed-in account's secrets, by name: given to jobs in every repository it owns. */
+        /** The signed-in account's secrets, by name, each with the repositories it reaches. */
         get: operations["account_secrets_list"];
         put?: never;
         post?: never;
@@ -1573,6 +1573,26 @@ export interface paths {
         post?: never;
         /** Deletes one of the account's secrets. Needs step-up. */
         delete: operations["account_secrets_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/user/secrets/{name}/repositories": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Sets which of the account's repositories one of its secrets reaches, replacing what it
+         *     reached. Needs step-up.
+         */
+        put: operations["account_secrets_set_repositories"];
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -3346,10 +3366,22 @@ export interface components {
             /** Format: date-time */
             created_at: string;
             name: string;
+            /**
+             * @description An account secret's reach: the repositories (`owner/name`) whose jobs may be given it.
+             *     Absent for a repository's own secret.
+             */
+            repositories?: string[] | null;
             /** Format: date-time */
             updated_at: string;
             /** @description Who last set it (a username), when known. */
             updated_by?: string | null;
+        };
+        SecretReachRequest: {
+            /**
+             * @description The repositories (`owner/name`, the account's own) the secret reaches: all of them, and
+             *     no others. Empty for none.
+             */
+            repositories: string[];
         };
         SecretsOut: {
             /** @description Whether this server can keep secrets (it has a key to seal them with). */
@@ -3381,6 +3413,12 @@ export interface components {
             warning?: string | null;
         };
         SetSecretRequest: {
+            /**
+             * @description An account secret only: the repositories (`owner/name`, the account's own) it reaches,
+             *     replacing what it reached. Left out, a new secret reaches none and a replaced one keeps
+             *     its reach.
+             */
+            repositories?: string[] | null;
             /** @description The value. It is sealed at once and can never be read back. */
             value: string;
         };
@@ -7797,6 +7835,72 @@ export interface operations {
                 };
             };
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    account_secrets_set_repositories: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SecretReachRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SecretOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description `step_up_required` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

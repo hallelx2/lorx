@@ -81,6 +81,7 @@ pub fn api_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(keys::update, keys::delete))
         .routes(routes!(secrets::account_list))
         .routes(routes!(secrets::account_set, secrets::account_delete))
+        .routes(routes!(secrets::account_set_repositories))
         .routes(routes!(secrets::repo_list))
         .routes(routes!(secrets::repo_set, secrets::repo_delete))
         .routes(routes!(tokens::renew))

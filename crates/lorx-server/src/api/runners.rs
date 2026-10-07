@@ -679,10 +679,33 @@ pub async fn lease(
             let names = serde_json::from_str::<lorx_actions::spec::JobSpec>(&l.job.spec)
                 .map(|s| s.secrets)
                 .unwrap_or_default();
-            let found = crate::secrets::for_job(&state, &repo, &names)
-                .await
-                .map_err(ApiError::internal)?;
+            let found = crate::secrets::for_job(
+                &state,
+                &repo,
+                &names,
+                crate::secrets::Use::Deliver {
+                    commit: &l.run.commit_sha,
+                },
+            )
+            .await
+            .map_err(ApiError::internal)?;
             if let Some(why) = found.unavailable {
+                // Withheld, by name and why, beside every delivery (HAL-2364).
+                audit::record_after(
+                    &state,
+                    &ctx,
+                    Actor::System,
+                    "secret.withheld",
+                    Some(&repo.owner_id),
+                    serde_json::json!({
+                        "repo": repo.id,
+                        "job": l.job.id,
+                        "runner": runner.id,
+                        "names": names,
+                        "why": why,
+                    }),
+                )
+                .await;
                 state
                     .store
                     .append_runner_log(

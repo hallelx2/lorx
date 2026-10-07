@@ -1598,6 +1598,434 @@ async fn set_secret(a: &Account, path: &str, value: &str) {
     );
 }
 
+/// An account secret, given to these repositories (HAL-2364).
+async fn set_account_secret(a: &Account, name: &str, value: &str, repos: &[&str]) {
+    let res = a
+        .web
+        .send(
+            Method::PUT,
+            &format!("/api/v1/user/secrets/{name}"),
+            Some(json!({ "value": value, "repositories": repos })),
+        )
+        .await;
+    assert_eq!(
+        res.status(),
+        StatusCode::OK,
+        "{}",
+        res.text().await.unwrap()
+    );
+}
+
+/// The runs of anna/app once there are `n` of them, newest first.
+async fn runs_once(server: &TestServer, n: usize) -> Vec<lorx_db::Run> {
+    let repo = server
+        .state
+        .store
+        .repo_by_slug("anna", "app")
+        .await
+        .unwrap()
+        .unwrap();
+    for _ in 0..100 {
+        let runs = server
+            .state
+            .store
+            .runs_of_repo(&repo.id, &Default::default(), 20)
+            .await
+            .unwrap();
+        if runs.len() >= n {
+            return runs;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!("never {n} runs");
+}
+
+/// The stored log of a run's only job.
+async fn only_job_log(
+    server: &TestServer,
+    run: &lorx_db::Run,
+) -> (lorx_db::JobStatus, Vec<String>) {
+    let jobs = server.state.store.run_jobs(&run.id).await.unwrap();
+    assert_eq!(jobs.len(), 1);
+    let lines = server
+        .state
+        .store
+        .log_lines(&jobs[0].id, 0, 10)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|(_, l, _)| l)
+        .collect();
+    (jobs[0].status, lines)
+}
+
+/// HAL-2364: an account's secret reaches only the repositories listed for it, all the
+/// account's own; a job elsewhere fails saying the secret isn't given to its repository.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_account_secret_reaches_only_the_repositories_it_is_given_to() {
+    require_git();
+    let (server, _key) = keeps_secrets().await;
+    let anna = account(&server, "anna").await;
+    let res = anna
+        .web
+        .post(
+            "/api/v1/repos",
+            json!({ "name": "site", "visibility": "private" }),
+        )
+        .await;
+    assert_eq!(res.status(), 201);
+    // Given to site only. A new secret with no list reaches nothing, and says so.
+    let res = anna
+        .web
+        .send(
+            Method::PUT,
+            "/api/v1/user/secrets/LONELY",
+            Some(json!({ "value": "lonely-value" })),
+        )
+        .await;
+    let body: Value = res.json().await.unwrap();
+    assert_eq!(body["secret"]["repositories"], json!([]));
+    assert!(
+        body["warning"].as_str().unwrap().contains("no repository"),
+        "{body}"
+    );
+    set_account_secret(&anna, "NPM_TOKEN", "account-npm-value", &["anna/site"]).await;
+    let list: Value = anna
+        .web
+        .get("/api/v1/user/secrets")
+        .await
+        .json()
+        .await
+        .unwrap();
+    let npm = list["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["name"] == "NPM_TOKEN")
+        .unwrap();
+    assert_eq!(npm["repositories"], json!(["anna/site"]));
+
+    // Someone else's repository, or none at all, can't be given one.
+    let bob = server.sign_up("bob").await;
+    let res = bob
+        .post(
+            "/api/v1/repos",
+            json!({ "name": "x", "visibility": "public" }),
+        )
+        .await;
+    assert_eq!(res.status(), 201);
+    for slug in ["bob/x", "anna/nope", "nonsense"] {
+        let res = anna
+            .web
+            .send(
+                Method::PUT,
+                "/api/v1/user/secrets/NPM_TOKEN/repositories",
+                Some(json!({ "repositories": [slug] })),
+            )
+            .await;
+        assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY, "{slug}");
+    }
+    // A repository's own secret has no list.
+    let res = anna
+        .web
+        .send(
+            Method::PUT,
+            "/api/v1/repos/anna/app/secrets/OWN",
+            Some(json!({ "value": "own-value", "repositories": ["anna/app"] })),
+        )
+        .await;
+    assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+    let runner = RunnerClient::new(
+        &server,
+        &anna
+            .registration_token("/api/v1/user/runners/registration-token")
+            .await,
+        "reach",
+    )
+    .await;
+    anna.push(&[(
+        ".lorx/actions/ci.yml",
+        "publish:\n  secrets: [NPM_TOKEN]\n  run: echo publishing\n",
+    )]);
+    let runs = runs_once(&server, 1).await;
+    assert!(
+        runner.lease(2).await.is_none(),
+        "app was given site's secret"
+    );
+    let (status, lines) = only_job_log(&server, &runs[0]).await;
+    assert_eq!(status, lorx_db::JobStatus::Failed);
+    assert!(
+        lines[0].contains("NPM_TOKEN are not given to this repository"),
+        "{lines:?}"
+    );
+
+    // Given to app as well: its next run has it.
+    let res = anna
+        .web
+        .send(
+            Method::PUT,
+            "/api/v1/user/secrets/NPM_TOKEN/repositories",
+            Some(json!({ "repositories": ["anna/site", "anna/app"] })),
+        )
+        .await;
+    assert_eq!(res.status(), StatusCode::OK);
+    let body: Value = res.json().await.unwrap();
+    assert_eq!(body["repositories"], json!(["anna/app", "anna/site"]));
+    anna.push(&[("README.md", "again\n")]);
+    let job = runner.lease(10).await.expect("the publish job");
+    assert_eq!(job["secrets"], json!({ "NPM_TOKEN": "account-npm-value" }));
+    // The secret stops reaching app mid-job, and the server forgets the job's masker (as after a
+    // restart): what the job prints is still masked.
+    let id = job["id"].as_str().unwrap().to_owned();
+    let res = anna
+        .web
+        .send(
+            Method::PUT,
+            "/api/v1/user/secrets/NPM_TOKEN/repositories",
+            Some(json!({ "repositories": ["anna/site"] })),
+        )
+        .await;
+    assert_eq!(res.status(), StatusCode::OK);
+    server.state.job_masks.forget(&id);
+    let (s, _) = runner
+        .post(
+            &format!("/runner/jobs/{id}/logs"),
+            json!({ "lines": ["npm: account-npm-value"] }),
+        )
+        .await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+    let stored: Vec<String> = server
+        .state
+        .store
+        .log_lines(&id, 0, 10)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|(_, l, _)| l)
+        .collect();
+    assert_eq!(stored, ["npm: ***"]);
+
+    // Replacing the value keeps the reach; deleting the secret takes it.
+    set_secret(
+        &anna,
+        "/api/v1/user/secrets/NPM_TOKEN",
+        "account-npm-value-2",
+    )
+    .await;
+    let list: Value = anna
+        .web
+        .get("/api/v1/user/secrets")
+        .await
+        .json()
+        .await
+        .unwrap();
+    let npm = list["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["name"] == "NPM_TOKEN")
+        .unwrap();
+    assert_eq!(npm["repositories"], json!(["anna/site"]));
+    let res = anna
+        .web
+        .send(Method::DELETE, "/api/v1/user/secrets/NPM_TOKEN", None)
+        .await;
+    assert_eq!(res.status(), StatusCode::NO_CONTENT);
+    set_secret(
+        &anna,
+        "/api/v1/user/secrets/NPM_TOKEN",
+        "account-npm-value-3",
+    )
+    .await;
+    let list: Value = anna
+        .web
+        .get("/api/v1/user/secrets")
+        .await
+        .json()
+        .await
+        .unwrap();
+    let npm = list["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["name"] == "NPM_TOKEN")
+        .unwrap();
+    assert_eq!(
+        npm["repositories"],
+        json!([]),
+        "a new secret of the same name starts reaching nothing"
+    );
+    // The deleted secret's reach went with it: no row is left (LONELY reaches nothing, and the
+    // new NPM_TOKEN nothing yet).
+    assert_eq!(server.state.store.secret_reach_rows().await.unwrap(), 0);
+
+    // A deleted repository can't be given one.
+    let res = anna
+        .web
+        .post(
+            "/api/v1/repos",
+            json!({ "name": "old", "visibility": "private" }),
+        )
+        .await;
+    assert_eq!(res.status(), 201);
+    let old = server
+        .state
+        .store
+        .repo_by_slug("anna", "old")
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(
+        server
+            .state
+            .store
+            .soft_delete_repo(&old.id, chrono::Duration::days(30))
+            .await
+            .unwrap()
+    );
+    let res = anna
+        .web
+        .send(
+            Method::PUT,
+            "/api/v1/user/secrets/NPM_TOKEN/repositories",
+            Some(json!({ "repositories": ["anna/old"] })),
+        )
+        .await;
+    assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+    let anna_id = server
+        .state
+        .store
+        .user_by_username("anna")
+        .await
+        .unwrap()
+        .unwrap()
+        .id;
+    let audit = server
+        .state
+        .store
+        .audit_for_user(&anna_id, None, 100)
+        .await
+        .unwrap();
+    assert!(
+        audit.iter().any(|e| e.action == "secret.reach"),
+        "{audit:?}"
+    );
+}
+
+/// HAL-2364: a run at a commit that is on no branch or tag (a run started by hand can name any
+/// commit, an imported pull request's included) gives its jobs no secrets. Tagged, it does.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_run_at_a_commit_on_no_branch_or_tag_gets_no_secrets() {
+    require_git();
+    let (server, _key) = keeps_secrets().await;
+    let anna = account(&server, "anna").await;
+    set_secret(
+        &anna,
+        "/api/v1/repos/anna/app/secrets/DEPLOY_TOKEN",
+        "deploy-value",
+    )
+    .await;
+    let runner = RunnerClient::new(
+        &server,
+        &anna
+            .registration_token("/api/v1/user/runners/registration-token")
+            .await,
+        "strays",
+    )
+    .await;
+    anna.push(&[(
+        ".lorx/actions/ci.yml",
+        "deploy:\n  secrets: [DEPLOY_TOKEN]\n  run: echo deploying\n",
+    )]);
+    let finish = |job: Value| {
+        let runner = &runner;
+        async move {
+            let id = job["id"].as_str().unwrap().to_owned();
+            let (s, _) = runner
+                .post(
+                    &format!("/runner/jobs/{id}/finish"),
+                    json!({ "outcome": "passed", "result": { "steps": [] } }),
+                )
+                .await;
+            assert_eq!(s, StatusCode::NO_CONTENT);
+        }
+    };
+    let job = runner.lease(10).await.expect("main's deploy");
+    assert_eq!(job["secrets"]["DEPLOY_TOKEN"], "deploy-value");
+    finish(job).await;
+
+    // A commit pushed on a branch, then the branch deleted: the commit is on nothing.
+    anna.work.run(&["switch", "-qc", "side"]);
+    std::fs::write(anna.work.dir().join("side.txt"), "side\n").unwrap();
+    anna.work.run(&["add", "-A"]);
+    anna.work.run(&[
+        "-c",
+        "user.name=t",
+        "-c",
+        "user.email=t@lorx.test",
+        "commit",
+        "-qm",
+        "side",
+    ]);
+    let sha = anna.work.run(&["rev-parse", "HEAD"]).trim().to_owned();
+    anna.work.run(&["push", "-q", "origin", "side"]);
+    if let Some(job) = runner.lease(10).await {
+        finish(job).await;
+    }
+    anna.work.run(&["push", "-q", "origin", ":side"]);
+
+    let before = runs_once(&server, 1).await.len();
+    let res = anna
+        .web
+        .post("/api/v1/repos/anna/app/runs", json!({ "ref": sha }))
+        .await;
+    assert_eq!(res.status(), 201, "{}", res.text().await.unwrap());
+    let runs = runs_once(&server, before + 1).await;
+    assert!(
+        runner.lease(2).await.is_none(),
+        "a stray commit's job was given secrets"
+    );
+    let (status, lines) = only_job_log(&server, &runs[0]).await;
+    assert_eq!(status, lorx_db::JobStatus::Failed);
+    assert!(lines[0].contains("not on any branch or tag"), "{lines:?}");
+    let anna_id = server
+        .state
+        .store
+        .user_by_username("anna")
+        .await
+        .unwrap()
+        .unwrap()
+        .id;
+    let audit = server
+        .state
+        .store
+        .audit_for_user(&anna_id, None, 100)
+        .await
+        .unwrap();
+    assert!(
+        audit.iter().any(|e| e.action == "secret.withheld"),
+        "{audit:?}"
+    );
+
+    // Tagged, it is the core team's again.
+    anna.work.run(&["tag", "v1", &sha]);
+    anna.work.run(&["push", "-q", "origin", "v1"]);
+    if let Some(job) = runner.lease(3).await {
+        // A tag push may run the workflow itself.
+        assert_eq!(job["secrets"]["DEPLOY_TOKEN"], "deploy-value");
+        finish(job).await;
+    }
+    let res = anna
+        .web
+        .post("/api/v1/repos/anna/app/runs", json!({ "ref": sha }))
+        .await;
+    assert_eq!(res.status(), 201);
+    let job = runner.lease(10).await.expect("the tagged commit's deploy");
+    assert_eq!(job["secrets"]["DEPLOY_TOKEN"], "deploy-value");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_job_is_given_the_secrets_it_names_the_repository_s_first() {
     require_git();
@@ -1609,13 +2037,8 @@ async fn a_job_is_given_the_secrets_it_names_the_repository_s_first() {
         "repo-deploy-value",
     )
     .await;
-    set_secret(
-        &anna,
-        "/api/v1/user/secrets/DEPLOY_TOKEN",
-        "account-deploy-value",
-    )
-    .await;
-    set_secret(&anna, "/api/v1/user/secrets/NPM_TOKEN", "account-npm-value").await;
+    set_account_secret(&anna, "DEPLOY_TOKEN", "account-deploy-value", &["anna/app"]).await;
+    set_account_secret(&anna, "NPM_TOKEN", "account-npm-value", &["anna/app"]).await;
     set_secret(
         &anna,
         "/api/v1/repos/anna/app/secrets/UNNAMED",
@@ -1983,4 +2406,44 @@ async fn masking_survives_a_restart_a_deleted_secret_and_a_stray_finish() {
         .map(|(_, l, _)| l)
         .collect();
     assert_eq!(stored, ["kept: ***"]);
+}
+
+/// HAL-2364: the migration gives every account secret that existed before it every repository
+/// its account owned then, so nothing that ran stops running.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn account_secrets_from_before_reach_every_repository_their_account_owned() {
+    let (server, _key) = keeps_secrets().await;
+    let anna = account(&server, "anna").await;
+    let res = anna
+        .web
+        .post(
+            "/api/v1/repos",
+            json!({ "name": "site", "visibility": "private" }),
+        )
+        .await;
+    assert_eq!(res.status(), 201);
+    let bob = server.sign_up("bob").await;
+    let res = bob
+        .post(
+            "/api/v1/repos",
+            json!({ "name": "x", "visibility": "public" }),
+        )
+        .await;
+    assert_eq!(res.status(), 201);
+    set_account_secret(&anna, "NPM_TOKEN", "account-npm-value", &[]).await;
+    // Back to before the migration, which drops every reach, then forward again.
+    server.state.store.migrate_down(1).await.unwrap();
+    server.state.store.migrate().await.unwrap();
+    let list: Value = anna
+        .web
+        .get("/api/v1/user/secrets")
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(
+        list["items"][0]["repositories"],
+        json!(["anna/app", "anna/site"]),
+        "{list}"
+    );
 }
