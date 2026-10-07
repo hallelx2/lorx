@@ -566,6 +566,99 @@ Built for Step 3 (HAL-1435): Lorx's pull requests, from one branch to another in
 
 **SQLite and the outbox.** Every transaction that writes outbox events first takes the write lock (`lock_outbox`), with a no-op write on SQLite and an advisory lock on Postgres. On SQLite in WAL mode, a transaction that reads before it writes cannot become the writer once another has committed, and fails at once. Two opens racing for the next number found that.
 
+## Prompt requests (design, HAL-1520: not built yet)
+
+Decided by the owner on 2026-10-06 and approved on 2026-10-07, together with how it meets people who work in git (below); to be built after Actions Step 5b.
+
+**Why.** Anyone can now have AI write a plausible diff and send it to any repository. A queue of unsolicited, machine-written pull requests costs maintainers more to review than it saves. What is scarce is a clear account of what is wanted. So on Lorx, people outside a repository's core team contribute **intent, not code**: a prompt request says what they want, in detail. The core team decides, builds it themselves (with whatever tools and AI they like), and ticks it off.
+
+**Who may do what.** Everything goes through `authz::permit`, with a new area, `PromptRequests`.
+- **Core team:** whoever may `Write(Code)` on the repository. Today that is its owner; once collaborators and roles arrive (Step 1c), it is admins and writers.
+  - Only the core team may open change requests (`Write(ChangeRequests)` stays tied to `Write(Code)`).
+  - Lorx has no forks and no cross-repository change requests, and gets none: an outsider's way in is a prompt request.
+- **Filing:** any signed-in account that can read the repository (anyone, on a public one) may file a prompt request, edit its own while it is still being triaged, and comment.
+- **Triage:** only the core team may accept, decline, mark as a duplicate, tick criteria off, reopen, lock a conversation, or hide a request.
+- **No agent runs for outsiders:** filing a prompt request never starts an agent, a workspace or a CI run. Only the core team spends compute.
+
+**What a prompt request holds.**
+- **Number:** from the repository's number sequence, shared with change requests, so `#42` names exactly one of either.
+- **Title.**
+- **Body, in four sections** from a template, each a heading in markdown. Filing is refused (422, naming the section) while the first three are empty or the acceptance criteria are missing:
+  - *Problem*: what is wrong or missing, and for whom.
+  - *Outcome*: what should be true when it is done.
+  - *Acceptance criteria*: a checklist, one testable criterion per line (`- [ ] …`).
+  - *Examples and context* (optional): inputs and outputs, screenshots, links.
+- **Author, state, timestamps, and the linked change requests.**
+- **A timeline** (`pr_events`), like a change request's: every state change, edit, criterion ticked, and link.
+
+**States.**
+- `open`: filed, waiting for triage.
+- `needs_detail`: the core team asked for more. It goes back to `open` when the author edits it or replies.
+- `accepted`: the core team will build it.
+- `in_progress`: a change request links to it; this is set by the link, not by hand.
+- `done`: the linked change request merged. It records which request, and the merge commit.
+- `declined`, with a reason the author sees, or `duplicate`, pointing at the request it duplicates.
+- Only the core team moves a request out of `declined`, `duplicate` or `done`.
+
+**Ticking off.**
+- Each acceptance criterion is a checkbox that only the core team can tick, and each tick is recorded on the timeline.
+- A change request links to a prompt request with `Closes #12` in its description or a commit trailer, read as revisions arrive.
+  - The link moves an accepted request to `in_progress`.
+  - The merge moves it to `done`, and the request shows the change, the commit and which criteria were ticked.
+  - Merging with criteria unticked is allowed, and shown.
+- The review engine's linked-issue check (HAL-2278) reads the acceptance criteria as an input. A review then says which criteria the diff appears to meet, which helps the core team tick them.
+
+**Meeting people who work in git.** Lorx is a git server, so many people will try to contribute the way git taught them: push a branch, open a pull request from it, or mail a patch. Each of those routes leads to the same two outcomes. Outsiders end up with a prompt request, and the core team with a change request. Nobody's code is thrown away on the way.
+
+- **An outsider pushes.** `git push` to a repository they can only read is refused before any objects are sent, as it is today. The refusal now explains itself:
+  - Over HTTPS it's a `403` with a `text/plain` body, which git prints. Over SSH it goes to stderr.
+  - The message names the repository, says that people outside its core team ask for changes with a prompt request, and gives the URL to file one. It also gives the `bit` command that takes their commits along: `bit prompt new --sketch`.
+- **Code an outsider already wrote becomes a sketch.** A prompt request may carry a *sketch*: commits shown as context for what is wanted, never as a candidate for merging.
+  - **How it's uploaded.** `bit prompt new --sketch [<range>]` defaults to the commits on `HEAD` that the repository's default branch lacks. It sends them as a git bundle to `POST …/prompt-requests/{n}/sketch`. Plain git users make the bundle themselves (`git bundle create`) and upload it on the request's page.
+  - **Push rights stay unchanged.** `receive-pack` stays core-team only. An outsider never writes a ref with git, so there's no new surface for storage abuse.
+  - **What the server checks.**
+    - The bundle's prerequisites must already be in the repository, so a sketch is always a diff against history the core team owns.
+    - Limits: 50 commits, 5 MB.
+    - Every commit must carry a `Signed-off-by` (the Developer Certificate of Origin) matching one of the filer's verified emails. `bit` adds it with `--signoff`, and a missing one is a 422 naming the commit.
+  - **Where it's stored.** Under `refs/prompts/{n}/sketch`. These refs are hidden from clones and fetches (`uploadpack.hideRefs`), and readable through the API by whoever can see the request.
+  - **What a sketch never gets.** No CI run, no review and no agent: outsiders still spend no compute. The page shows the sketch's diff against its base, labelled as context. A sketch on a request that is declined, or marked a duplicate, is deleted after 90 days.
+  - **Adopting a sketch.** The core team may *adopt* one. That creates the branch `prompt/{n}` at the sketch's head, and from there it is ordinary core-team work: a change request (made with `Closes #{n}`), CI, review, edits and merge. The commits keep their author, and the sign-off makes taking them clean. When it merges, the prompt request's page and the filer's contributions both credit the filer.
+- **The core team works in git.** They keep change requests, and plain git becomes a full way to open one:
+  - `git push -o cr` opens a change request for the pushed branch, or updates the one already open. `-o cr.title=…`, `-o cr.base=…` and `-o cr.draft` set the rest. Repositories advertise push options (`receive.advertisePushOptions`), and the post-receive hook answers with the request's URL on `remote:` lines.
+  - Without options, a push that creates a branch prints `remote: Open a change request: <url>`.
+  - `Closes #12` in a commit message or the request's description links a prompt request, as above.
+- **Someone leaves the core team.** Their open change requests stay open, and the core team finishes or closes them; the author can still comment. The core team may instead *convert* one into a prompt request. Its description becomes the body, its head becomes the sketch, and the author becomes the filer. That keeps the request's number and timeline.
+- **An outsider asks for a change request anyway.** `POST …/change-requests` answers `403` with code `use_prompt_requests` and the URL to file one. `bit cr create` offers `bit prompt new --sketch` instead.
+- **Pull requests imported from GitHub.**
+  - Merged and closed ones stay as historical change requests, as now.
+  - Open ones, whose authors map to the core team, come across as change requests.
+  - Every other open one comes across as a prompt request in `open`. Its description is the body, marked imported, so the template doesn't apply. The pull request's head is the sketch (no sign-off needed: it is already in the imported history), and it links to the original.
+  - When two-way mirroring exists, new pull requests on the mirror arrive the same way.
+- **Mailed patches** (`git format-patch`, `git send-email`) aren't accepted in the first version. When they are, a patch series becomes a prompt request with the series as its sketch, by the same rules.
+
+**Keeping it from becoming the new spam.**
+- **Rate limits** per account: 5 prompt requests a day per repository and 20 overall. Comments are limited as on change requests.
+- **New accounts** (under a day old): their first prompt request on a repository is visible only to them and the core team until someone triages it.
+- **The core team** can hide a request (spam), lock its conversation, or block an account from filing on the repository.
+- **Text only:** no attachments beyond links in the first version.
+
+**API** (`/api/v1/repos/{owner}/{name}/prompt-requests`).
+- `GET` lists, filtered by state and author, newest first. `POST` files a request.
+- `GET …/{n}` and `PATCH …/{n}`. The author may change the title and body while the request is `open` or `needs_detail`; the core team may also change the state, with a reason or a duplicate number.
+- `POST …/{n}/criteria/{i}` ticks or unticks a criterion (core team only).
+- `POST …/{n}/sketch` uploads a bundle (the filer, while the request is `open` or `needs_detail`), and `GET …/{n}/sketch` gives its commits and diff. `POST …/{n}/adopt` makes the `prompt/{n}` branch (core team only). `POST …/change-requests/{n}/convert` turns a change request into a prompt request (core team only).
+- Comments reuse the change-request comment model (threads, replies, edit, delete, resolve), under `…/{n}/comments`.
+- Events: `prompt_request_opened`, `prompt_request_updated` and `prompt_request_state_changed`, in the outbox with the change. That gives live pages (`repo:` topics) and notifications.
+
+**Elsewhere.**
+- **`bit`:** `bit prompt new [--sketch [<range>]] | list | view | comment` for everyone. `bit prompt accept | decline | duplicate | tick | adopt` for the core team.
+- **Web:**
+  - Everyone gets a *Prompt requests* tab: a list, a filing form that shows the four sections, and the request page with its timeline and checklist.
+  - *Change requests* shows only to the core team.
+  - The repository's home tells an outsider how to ask for something.
+- **Import:** a GitHub import keeps bringing pull requests across as change requests (history), and may bring GitHub issues as prompt requests later.
+- **Lorx Projects:** when Projects arrives (build step 4), an accepted prompt request can be linked to a Projects issue. Prompt requests stay per repository: they are what the public sees.
+
 ## Push checks, ref history and events
 
 Built for Step 2 (HAL-1491, HAL-1434).
