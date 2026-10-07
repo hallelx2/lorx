@@ -325,6 +325,13 @@ pub fn make_room(
     }
     if busy.is_empty() && short_of_room() {
         for dir in shared.iter().filter(|d| d.is_dir()) {
+            if let Err(why) = clearable(dir, data) {
+                said.push(format!(
+                    "Left the shared build directory {} alone, short of room as the disk is: {why}.",
+                    dir.display()
+                ));
+                continue;
+            }
             let size = dir_size(dir);
             if std::fs::remove_dir_all(dir).is_ok() {
                 said.push(format!(
@@ -339,6 +346,50 @@ pub fn make_room(
         }
     }
     said
+}
+
+/// Cargo's mark in every target directory it makes (`CACHEDIR.TAG`, from the Cache Directory
+/// Tagging Specification).
+const CACHEDIR_SIGNATURE: &str = "Signature: 8a477f597d28d172789f06886806bc55";
+
+/// Whether `dir` may be cleared as a shared build directory: only something that is plainly a
+/// cargo target directory, nowhere near the runner's own files, that no build holds now. A
+/// wrong `CARGO_TARGET_DIR` (`/home/runner`, `/`) must never cost the runner its credential,
+/// its data or `bit` itself.
+fn clearable(dir: &Path, data: &Path) -> Result<(), String> {
+    let meta = std::fs::symlink_metadata(dir).map_err(|e| format!("cannot read it: {e}"))?;
+    if meta.file_type().is_symlink() {
+        return Err("it is a symbolic link".into());
+    }
+    let dir = std::fs::canonicalize(dir).map_err(|e| format!("cannot resolve it: {e}"))?;
+    if dir.components().count() < 4 {
+        // `/`, `/home`, `/home/runner`: never a build directory of its own.
+        return Err("it is too near the root".into());
+    }
+    let data = std::fs::canonicalize(data).unwrap_or_else(|_| data.to_owned());
+    if data.starts_with(&dir) || dir.starts_with(&data) {
+        return Err("it holds the runner's data, or is inside it".into());
+    }
+    if let Some(home) = dirs::home_dir()
+        && let Ok(home) = std::fs::canonicalize(home)
+        && home.starts_with(&dir)
+    {
+        return Err("it holds the home directory".into());
+    }
+    let tag = std::fs::read_to_string(dir.join("CACHEDIR.TAG")).unwrap_or_default();
+    if !tag.starts_with(CACHEDIR_SIGNATURE) {
+        return Err("it has no CACHEDIR.TAG, so it is not plainly a cargo target directory".into());
+    }
+    // Cargo holds this lock while it builds (another runner's job, or a step's own cargo).
+    for profile in ["debug", "release"] {
+        let lock = dir.join(profile).join(".cargo-lock");
+        if let Ok(f) = std::fs::File::open(&lock)
+            && f.try_lock().is_err()
+        {
+            return Err(format!("a build holds {}", lock.display()));
+        }
+    }
+    Ok(())
 }
 
 /// The build directories every job on this machine writes to outside its slot: the
@@ -562,6 +613,11 @@ mod tests {
         let fill = || {
             std::fs::create_dir_all(target.join("debug")).unwrap();
             std::fs::write(target.join("debug").join("big"), vec![0u8; 4096]).unwrap();
+            std::fs::write(
+                target.join("CACHEDIR.TAG"),
+                format!("{CACHEDIR_SIGNATURE}\n# made by cargo\n"),
+            )
+            .unwrap();
         };
         // No disk has this much free: always short of room.
         let short = Limits {
@@ -608,5 +664,67 @@ mod tests {
         );
         assert!(pick(Some("/srv/lorx-runner/jobs/x/0/checkout/target")).is_empty());
         assert!(pick(None).is_empty());
+    }
+
+    /// HAL-2361 review: whatever `CARGO_TARGET_DIR` says, only a plain cargo target directory
+    /// away from the runner's own files, with no build holding it, is ever cleared.
+    #[test]
+    fn only_a_plain_idle_cargo_target_away_from_the_runner_s_files_is_cleared() {
+        let root = tempfile::tempdir().unwrap();
+        let base = root.path().join("a").join("b");
+        let data = base.join("runner-data");
+        std::fs::create_dir_all(data.join("jobs")).unwrap();
+        let tagged = |d: &Path| {
+            std::fs::create_dir_all(d.join("debug")).unwrap();
+            std::fs::write(d.join("CACHEDIR.TAG"), format!("{CACHEDIR_SIGNATURE}\n")).unwrap();
+        };
+        // The data directory itself, a parent of it, or one inside it: refused.
+        tagged(&data);
+        assert!(
+            clearable(&data, &data)
+                .unwrap_err()
+                .contains("runner's data")
+        );
+        tagged(&base);
+        assert!(
+            clearable(&base, &data)
+                .unwrap_err()
+                .contains("runner's data")
+        );
+        // Too near the root.
+        assert!(
+            clearable(Path::new("/"), &data)
+                .unwrap_err()
+                .contains("root")
+        );
+        // No cargo mark.
+        let plain = base.parent().unwrap().join("plain");
+        std::fs::create_dir_all(&plain).unwrap();
+        assert!(
+            clearable(&plain, &data)
+                .unwrap_err()
+                .contains("CACHEDIR.TAG")
+        );
+        // A symbolic link to a target.
+        let target = base.parent().unwrap().join("target");
+        tagged(&target);
+        let link = base.parent().unwrap().join("link");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        assert!(
+            clearable(&link, &data)
+                .unwrap_err()
+                .contains("symbolic link")
+        );
+        // A plain one: fine. Held by a build: refused.
+        assert_eq!(clearable(&target, &data), Ok(()));
+        let lock = std::fs::File::create(target.join("debug").join(".cargo-lock")).unwrap();
+        lock.lock().unwrap();
+        assert!(
+            clearable(&target, &data)
+                .unwrap_err()
+                .contains("a build holds")
+        );
+        lock.unlock().unwrap();
+        assert_eq!(clearable(&target, &data), Ok(()));
     }
 }
