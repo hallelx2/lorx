@@ -124,11 +124,14 @@ pub struct FileIndex {
     pub defines: Vec<(Node, u32)>,
     /// Operation id to route, from an OpenAPI document.
     pub operations: Vec<(String, Node)>,
-    /// Rust: local name to full path, from `use`. TypeScript: local name to
-    /// (module specifier, name exported there; `*` for a namespace).
+    /// Rust, per module (a `use` in `mod tests` is that module's alone): local name to full
+    /// path.
+    pub rust_imports: BTreeMap<String, BTreeMap<String, String>>,
+    /// Rust, per module: `use a::b::*` prefixes.
+    pub globs: BTreeMap<String, Vec<String>>,
+    /// TypeScript: local name to (module specifier, name exported there: `*` for a namespace,
+    /// `default` for a default import).
     pub imports: BTreeMap<String, (String, String)>,
-    /// Rust: `use a::b::*` prefixes.
-    pub globs: Vec<String>,
     pub tests: BTreeSet<String>,
     pub refs: Vec<Ref>,
 }
@@ -156,23 +159,59 @@ pub enum Target {
     Queries(String),
 }
 
+/// Bumped whenever indexing changes what it produces from the same facts.
+pub const GRAPH_VERSION: u32 = 1;
+
+/// The version a graph's indexes were made under: the facts' and the graph's own.
+pub fn version() -> u32 {
+    crate::FACTS_VERSION * 1000 + GRAPH_VERSION
+}
+
 /// Every file's index. Serializable, so it can be kept anywhere (a file for `bit review`, a
-/// Durable Object's SQLite on Cloudflare).
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// Durable Object's SQLite on Cloudflare). A kept graph made under another [`version`] is
+/// stale: rebuild it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Graph {
+    pub version: u32,
     pub files: BTreeMap<String, FileIndex>,
+}
+
+/// A kept graph was made under another [`version`]: its unchanged files' indexes are not what
+/// indexing makes now, so it must be rebuilt from every file's facts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Stale;
+
+impl Default for Graph {
+    fn default() -> Self {
+        Graph {
+            version: version(),
+            files: BTreeMap::new(),
+        }
+    }
 }
 
 impl Graph {
     pub fn build(files: &[FileFacts]) -> Graph {
         let mut g = Graph::default();
-        g.update(files, &[]);
+        for f in files {
+            g.files.insert(f.path.clone(), index(f));
+        }
         g
     }
 
+    /// Whether this graph was made under the current [`version`].
+    pub fn is_current(&self) -> bool {
+        self.version == version()
+    }
+
     /// Re-indexes the files a change touched: `changed` holds their new facts, `removed` the
-    /// paths that are gone. A file whose blob is unchanged is not re-indexed.
-    pub fn update(&mut self, changed: &[FileFacts], removed: &[&str]) {
+    /// paths that are gone. A file whose blob is unchanged is not re-indexed (its index is a
+    /// function of its path and blob, under one version). A graph made under another version
+    /// is refused: see [`Stale`].
+    pub fn update(&mut self, changed: &[FileFacts], removed: &[&str]) -> Result<(), Stale> {
+        if !self.is_current() {
+            return Err(Stale);
+        }
         for path in removed {
             self.files.remove(*path);
         }
@@ -182,6 +221,7 @@ impl Graph {
             }
             self.files.insert(f.path.clone(), index(f));
         }
+        Ok(())
     }
 
     /// Every edge, resolved against the whole index.
@@ -297,14 +337,16 @@ pub fn index(f: &FileFacts) -> FileIndex {
         module,
         defines: Vec::new(),
         operations: Vec::new(),
+        rust_imports: BTreeMap::new(),
+        globs: BTreeMap::new(),
         imports: BTreeMap::new(),
-        globs: Vec::new(),
         tests: BTreeSet::new(),
         refs: Vec::new(),
     };
     // The symbol a fact's owner names, as a node key.
     let owner_key = |owner: &str| match lang {
         Lang::TypeScript => ts_key(&f.path, owner),
+        Lang::Rust => rust_key(owner),
         _ => owner.to_string(),
     };
     let ts_test = lang == Lang::TypeScript && is_ts_test_file(&f.path);
@@ -319,7 +361,7 @@ pub fn index(f: &FileFacts) -> FileIndex {
                 out.defines.push((Node::symbol(k), fact.line));
             }
             FactKind::Test => {
-                out.tests.insert(key.to_string());
+                out.tests.insert(owner_key(key));
             }
             FactKind::Route => {
                 if let Some((method, path)) = key.split_once(' ') {
@@ -333,15 +375,22 @@ pub fn index(f: &FileFacts) -> FileIndex {
             FactKind::Table => out.defines.push((Node::table(key), fact.line)),
             FactKind::Import => match lang {
                 Lang::Rust => {
-                    let mut pairs = Vec::new();
+                    // The module the `use` is in (older facts: the file's).
+                    let module = if fact.value.is_empty() {
+                        out.module.clone()
+                    } else {
+                        rust_key(&fact.value)
+                    };
+                    let (mut pairs, mut globs) = (Vec::new(), Vec::new());
                     // ` as ` survives the whitespace going as `@as@`.
                     let tree = compact(&key.replace(" as ", "@as@"));
-                    rust_use_tree("", &tree, &mut pairs, &mut out.globs);
+                    rust_use_tree("", &tree, &mut pairs, &mut globs);
+                    let names = out.rust_imports.entry(module.clone()).or_default();
                     for (alias, full) in pairs {
-                        let full = absolute(&full, &out.module);
-                        out.imports.insert(alias, (full, String::new()));
+                        names.insert(alias, absolute(&full, &module));
                     }
-                    out.globs = out.globs.iter().map(|g| absolute(g, &out.module)).collect();
+                    let g = out.globs.entry(module.clone()).or_default();
+                    g.extend(globs.iter().map(|p| absolute(p, &module)));
                 }
                 Lang::TypeScript => {
                     for (local, exported) in ts_import_names(&fact.value) {
@@ -395,8 +444,10 @@ pub fn index(f: &FileFacts) -> FileIndex {
     out.defines.sort();
     out.defines.dedup();
     out.operations.sort();
-    out.globs.sort();
-    out.globs.dedup();
+    for g in out.globs.values_mut() {
+        g.sort();
+        g.dedup();
+    }
     out
 }
 
@@ -604,7 +655,7 @@ impl<'g> GlobalIndex<'g> {
                 match (n.kind, f.lang) {
                     (NodeKind::Symbol, Lang::Rust) => {
                         ix.rust.insert(&n.key);
-                        let last = n.key.rsplit("::").next().unwrap_or(&n.key);
+                        let last = split_segments(&n.key).pop().unwrap_or(&n.key);
                         ix.rust_by_name.entry(last).or_default().push(&n.key);
                     }
                     (NodeKind::Symbol, Lang::TypeScript) => {
@@ -640,7 +691,7 @@ impl<'g> GlobalIndex<'g> {
             Target::Call(callee) => {
                 let (to, how) = match file.lang {
                     Lang::Rust => self.rust_call(file, &r.from, callee)?,
-                    Lang::TypeScript => self.ts_call(file, callee)?,
+                    Lang::TypeScript => self.ts_call(file, &r.from, callee)?,
                     _ => return None,
                 };
                 if to.key == r.from {
@@ -657,36 +708,40 @@ impl<'g> GlobalIndex<'g> {
                 if let Some(n) = self.operations.get(operation.as_str()) {
                     return Some(edge((*n).clone(), EdgeKind::Serves, Resolution::Exact));
                 }
-                // No operation of that id: a route whose path ends with the handler's (the
-                // router nests it under a prefix).
+                // No operation of that id: the one route whose path ends with the handler's
+                // (the router nests it under a prefix).
                 let (method, path) = route.split_once(' ')?;
-                let want = Node::route(method, path);
-                let found: Vec<&&Node> = self
-                    .routes
-                    .iter()
-                    .filter(|n| {
-                        n.key.starts_with(method) && n.key.ends_with(&want.key[method.len()..])
-                    })
-                    .collect();
+                let found = self.routes_ending(method, path);
                 (found.len() == 1)
-                    .then(|| edge((*found[0]).clone(), EdgeKind::Serves, Resolution::Named))
+                    .then(|| edge(found[0].clone(), EdgeKind::Serves, Resolution::Named))
             }
             Target::Requests(call) => {
                 let (method, path) = call.split_once(' ')?;
+                // A URL built for a link or an `EventSource`: any route at that path.
+                if method == "ANY" {
+                    let path = normalize_path(path);
+                    let found: Vec<&Node> = self
+                        .routes
+                        .iter()
+                        .copied()
+                        .filter(|n| n.key.split_once(' ').is_some_and(|(_, p)| p == path))
+                        .collect();
+                    // One edge per route would claim each method; the GET is what a link or an
+                    // image does, and the only route when there is one.
+                    let pick = found
+                        .iter()
+                        .find(|n| n.key.starts_with("GET "))
+                        .or(found.first())?;
+                    return Some(edge((*pick).clone(), EdgeKind::Requests, Resolution::Named));
+                }
                 let want = Node::route(method, path);
                 if self.routes.contains(&want) {
                     return Some(edge(want, EdgeKind::Requests, Resolution::Exact));
                 }
                 // A client that adds the prefix itself: `/repos/...` against `/api/v1/repos/...`.
-                let found: Vec<&&Node> = self
-                    .routes
-                    .iter()
-                    .filter(|n| {
-                        n.key.starts_with(method) && n.key.ends_with(&want.key[method.len()..])
-                    })
-                    .collect();
+                let found = self.routes_ending(method, path);
                 (found.len() == 1)
-                    .then(|| edge((*found[0]).clone(), EdgeKind::Requests, Resolution::Named))
+                    .then(|| edge(found[0].clone(), EdgeKind::Requests, Resolution::Named))
             }
             Target::Queries(table) => Some(edge(
                 Node::table(table),
@@ -696,7 +751,30 @@ impl<'g> GlobalIndex<'g> {
         }
     }
 
-    /// A Rust call as written, from `caller`, resolved to a symbol.
+    /// Routes of `method` whose path ends with `path` at a segment boundary.
+    fn routes_ending(&self, method: &str, path: &str) -> Vec<&'g Node> {
+        let method = method.to_ascii_uppercase();
+        let tail = normalize_path(path);
+        let tail = if tail.starts_with('/') {
+            tail
+        } else {
+            format!("/{tail}")
+        };
+        self.routes
+            .iter()
+            .copied()
+            .filter(|n| {
+                n.key
+                    .strip_prefix(&method)
+                    .and_then(|k| k.strip_prefix(' '))
+                    .is_some_and(|p| p.ends_with(&tail))
+            })
+            .collect()
+    }
+
+    /// A Rust call as written, from `caller`, resolved to a symbol, the way Rust looks names
+    /// up: the caller's module and its `use`s, its glob imports, then absolute paths. A name
+    /// only a parent module has is a guess (`mod tests` usually has `use super::*`).
     fn rust_call(
         &self,
         file: &FileIndex,
@@ -715,20 +793,27 @@ impl<'g> GlobalIndex<'g> {
                 .unique_method(method)
                 .map(|k| (Node::symbol(k), Resolution::Named));
         }
+        let module = caller_module(caller, &file.module);
         let segs: Vec<&str> = callee.split("::").collect();
         // `Self::x`: the caller's own type.
         if segs[0] == "Self" {
-            let ty = caller.rsplit_once("::").map(|(t, _)| t)?;
+            let ty = caller_type(caller)?;
             let key = format!("{ty}::{}", segs[1..].join("::"));
             return found(&key).map(|n| (n, Resolution::Exact));
         }
         if matches!(segs[0], "crate" | "self" | "super") {
-            let module = caller_module(caller, &file.module);
-            let key = absolute(callee, &module);
-            return found(&key).map(|n| (n, Resolution::Exact));
+            return found(&absolute(callee, &module)).map(|n| (n, Resolution::Exact));
         }
-        // Through an import: `x` or `x::rest` where `x` is a name `use` brought in.
-        if let Some((full, _)) = file.imports.get(segs[0]) {
+        // The caller's own module.
+        if let Some(n) = found(&format!("{module}::{callee}")) {
+            return Some((n, Resolution::Exact));
+        }
+        // Its `use`s: `x` or `x::rest` where `x` is a name brought in.
+        if let Some(full) = file
+            .rust_imports
+            .get(&module)
+            .and_then(|names| names.get(segs[0]))
+        {
             let key = if segs.len() == 1 {
                 full.clone()
             } else {
@@ -737,85 +822,101 @@ impl<'g> GlobalIndex<'g> {
             if let Some(n) = found(&key) {
                 return Some((n, Resolution::Imported));
             }
-            // An imported type's associated function: `Store::new` with `use lorx_db::Store`.
-            return None;
         }
-        // In scope lexically: the caller's module, then its parents (`mod tests` with
-        // `use super::*`).
-        let module = caller_module(caller, &file.module);
-        let mut scope: Vec<&str> = module.split("::").collect();
-        let mut first = true;
-        while !scope.is_empty() {
-            let key = format!("{}::{callee}", scope.join("::"));
-            if let Some(n) = found(&key) {
-                return Some((
-                    n,
-                    if first {
-                        Resolution::Exact
-                    } else {
-                        Resolution::Named
-                    },
-                ));
-            }
-            first = false;
-            scope.pop();
-        }
-        // An absolute path (`lorx_db::Store::new`), or a glob import.
-        if let Some(n) = found(callee) {
-            return Some((n, Resolution::Exact));
-        }
-        for g in &file.globs {
+        // Its glob imports.
+        for g in file.globs.get(&module).into_iter().flatten() {
             if let Some(n) = found(&format!("{g}::{callee}")) {
                 return Some((n, Resolution::Imported));
             }
+        }
+        // An absolute path (`lorx_db::Store::new`).
+        if let Some(n) = found(callee) {
+            return Some((n, Resolution::Exact));
+        }
+        // A parent module's item.
+        let mut scope: Vec<&str> = module.split("::").collect();
+        scope.pop();
+        while !scope.is_empty() {
+            if let Some(n) = found(&format!("{}::{callee}", scope.join("::"))) {
+                return Some((n, Resolution::Named));
+            }
+            scope.pop();
         }
         None
     }
 
     fn unique_method(&self, name: &str) -> Option<&'g str> {
+        // Methods every collection, string, option or lock has: a repository type defining one
+        // too says nothing about which a call means.
+        if COMMON_METHODS.contains(&name) {
+            return None;
+        }
         let c = self.rust_by_name.get(name)?;
-        // A method is an item under a type (a capitalised segment before it).
-        let methods: Vec<&&str> = c
-            .iter()
-            .filter(|k| {
-                k.rsplit("::")
-                    .nth(1)
-                    .is_some_and(|t| t.starts_with(|ch: char| ch.is_ascii_uppercase()))
-            })
-            .collect();
+        // A method is an item under a type (a capitalised segment, or `<T as Trait>`, before it).
+        let methods: Vec<&&str> =
+            c.iter()
+                .filter(|k| {
+                    split_segments(k).iter().rev().nth(1).is_some_and(|t| {
+                        t.starts_with(|ch: char| ch.is_ascii_uppercase() || ch == '<')
+                    })
+                })
+                .collect();
         (methods.len() == 1).then(|| *methods[0])
     }
 
     /// A TypeScript call as written, resolved to a symbol in this file or one it imports.
-    fn ts_call(&self, file: &FileIndex, callee: &str) -> Option<(Node, Resolution)> {
+    fn ts_call(&self, file: &FileIndex, caller: &str, callee: &str) -> Option<(Node, Resolution)> {
+        let here = |name: &str| {
+            let k = ts_key(&file.path, name);
+            self.ts.contains(k.as_str()).then(|| Node::symbol(k))
+        };
+        // `this.m()`: the caller's class (`Class.method` keys).
+        if let Some(m) = callee.strip_prefix("this.") {
+            let name = caller.rsplit_once('#').map(|(_, n)| n).unwrap_or(caller);
+            let class = name.split_once('.').map(|(c, _)| c)?;
+            let m = m.split('.').next().unwrap_or(m);
+            return here(&format!("{class}.{m}")).map(|n| (n, Resolution::Exact));
+        }
+        // In this file: a function, or `Class.static`.
+        if let Some(n) = here(callee) {
+            return Some((n, Resolution::Exact));
+        }
         let (head, rest) = match callee.split_once('.') {
             Some((h, r)) => (h, Some(r)),
             None => (callee, None),
         };
-        if rest.is_none() {
-            let here = ts_key(&file.path, head);
-            if self.ts.contains(here.as_str()) {
-                return Some((Node::symbol(here), Resolution::Exact));
-            }
-        }
         let (spec, exported) = file.imports.get(head)?;
         let target = self.ts_module(&file.path, spec)?;
+        let there = |name: &str| {
+            let k = ts_key(target, name);
+            self.ts.contains(k.as_str()).then(|| Node::symbol(k))
+        };
+        let first = |r: &str| r.split('.').next().unwrap_or(r).to_string();
         let name = match (exported.as_str(), rest) {
-            ("*", Some(r)) => r.split('.').next().unwrap_or(r).to_string(),
+            ("*", Some(r)) => first(r),
             ("*", None) => return None,
+            // A default import is usually named as its declaration is.
+            ("default", None) => head.to_string(),
+            ("default", Some(r)) => format!("{head}.{}", first(r)),
             (e, None) => e.to_string(),
             // `X.method` on an imported class: `X.method` is its key.
-            (e, Some(r)) => format!("{e}.{}", r.split('.').next().unwrap_or(r)),
+            (e, Some(r)) => format!("{e}.{}", first(r)),
         };
-        let key = ts_key(target, &name);
-        self.ts
-            .contains(key.as_str())
-            .then(|| (Node::symbol(key), Resolution::Imported))
+        let how = if exported == "default" {
+            Resolution::Named
+        } else {
+            Resolution::Imported
+        };
+        there(&name).map(|n| (n, how))
     }
 
-    /// The file an import specifier names, if it is in the repository: relative (`./x`) or the
-    /// `@/` alias for the package's `src`.
+    /// The file an import specifier names, if it is in the repository: relative (`./x`, also
+    /// written `./x.js`) or the `@/` alias for the package's `src`.
     fn ts_module(&self, from: &str, spec: &str) -> Option<&'g str> {
+        let spec = spec
+            .strip_suffix(".js")
+            .or_else(|| spec.strip_suffix(".jsx"))
+            .unwrap_or(spec);
         let base = if let Some(rest) = spec.strip_prefix("@/") {
             let root = from.find("/src/").map(|i| &from[..i + 5])?;
             format!("{root}{rest}")
@@ -828,6 +929,7 @@ impl<'g> GlobalIndex<'g> {
         let candidates = [
             format!("{base}.ts"),
             format!("{base}.tsx"),
+            format!("{base}.js"),
             format!("{base}/index.ts"),
             format!("{base}/index.tsx"),
             base.clone(),
@@ -837,6 +939,70 @@ impl<'g> GlobalIndex<'g> {
             .find_map(|c| self.graph.files.get_key_value(c).map(|(k, _)| k.as_str()))
     }
 }
+
+/// Method names of the standard library's common types and traits.
+const COMMON_METHODS: &[&str] = &[
+    "as_ref",
+    "as_str",
+    "borrow",
+    "chars",
+    "clear",
+    "clone",
+    "cloned",
+    "cmp",
+    "collect",
+    "contains",
+    "contains_key",
+    "default",
+    "drain",
+    "entry",
+    "eq",
+    "extend",
+    "filter",
+    "find",
+    "first",
+    "flush",
+    "fmt",
+    "from",
+    "get",
+    "get_mut",
+    "hash",
+    "insert",
+    "into",
+    "into_iter",
+    "is_empty",
+    "is_none",
+    "is_some",
+    "iter",
+    "iter_mut",
+    "join",
+    "keys",
+    "last",
+    "len",
+    "lock",
+    "map",
+    "new",
+    "next",
+    "ok",
+    "or_default",
+    "parse",
+    "partial_cmp",
+    "pop",
+    "push",
+    "read",
+    "recv",
+    "remove",
+    "send",
+    "sort",
+    "split",
+    "to_owned",
+    "to_string",
+    "trim",
+    "try_from",
+    "unwrap",
+    "values",
+    "write",
+];
 
 fn join_relative(dir: &str, spec: &str) -> String {
     let mut parts: Vec<&str> = dir.split('/').filter(|s| !s.is_empty()).collect();
@@ -852,10 +1018,73 @@ fn join_relative(dir: &str, spec: &str) -> String {
     parts.join("/")
 }
 
+/// A Rust key's segments, `::` inside `<...>` kept whole: `a::<S as fmt::Display>::fmt` is
+/// `a`, `<S as fmt::Display>`, `fmt`.
+fn split_segments(key: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let (mut depth, mut start) = (0i32, 0);
+    let b = key.as_bytes();
+    let mut i = 0;
+    while i < b.len() {
+        match b[i] {
+            b'<' => depth += 1,
+            b'>' if depth > 0 => depth -= 1,
+            b':' if depth == 0 && b.get(i + 1) == Some(&b':') => {
+                out.push(&key[start..i]);
+                i += 2;
+                start = i;
+                continue;
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    out.push(&key[start..]);
+    out
+}
+
+/// A Rust symbol key as the graph names it: generic arguments dropped from each segment
+/// (`S<T>::new` is `S::new`), and a trait impl's `<S<T> as fmt::Display>` written
+/// `<S as Display>`.
+pub fn rust_key(key: &str) -> String {
+    split_segments(key)
+        .into_iter()
+        .map(|seg| {
+            if let Some(inner) = seg.strip_prefix('<').and_then(|s| s.strip_suffix('>'))
+                && let Some((ty, tr)) = inner.split_once(" as ")
+            {
+                let ty = strip_turbofish(ty.trim());
+                let tr = strip_turbofish(tr.trim());
+                let tr = tr.rsplit("::").next().unwrap_or(&tr).to_string();
+                format!("<{ty} as {tr}>")
+            } else {
+                strip_turbofish(seg)
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("::")
+}
+
+/// The type a method's key puts it under: `a::S` for `a::S::m` and for `a::<S as T>::m`.
+fn caller_type(caller: &str) -> Option<String> {
+    let mut segs = split_segments(caller);
+    segs.pop();
+    let ty = segs.pop()?;
+    let ty = match ty.strip_prefix('<').and_then(|s| s.strip_suffix('>')) {
+        Some(inner) => inner.split_once(" as ").map(|(t, _)| t).unwrap_or(inner),
+        None => ty,
+    };
+    if !ty.starts_with(|c: char| c.is_ascii_uppercase()) {
+        return None;
+    }
+    segs.push(ty);
+    Some(segs.join("::"))
+}
+
 /// The module a caller's code is in: its key without the item name (and without the type, for
 /// a method). Falls back to the file's module.
 fn caller_module(caller: &str, file_module: &str) -> String {
-    let mut segs: Vec<&str> = caller.split("::").collect();
+    let mut segs = split_segments(caller);
     segs.pop();
     if segs
         .last()
@@ -1056,6 +1285,233 @@ mod tests {
             .map(|e| e.from.key.clone())
             .collect();
         assert_eq!(q, ["s::db::read"]);
+    }
+
+    fn deps_of(g: &Resolved, from: &str) -> Vec<(String, EdgeKind, Resolution)> {
+        let mut v: Vec<_> = g
+            .dependencies(&Node::symbol(from))
+            .map(|e| (e.to.key.clone(), e.kind, e.how))
+            .collect();
+        v.sort();
+        v.dedup();
+        v
+    }
+
+    /// From the review of #117: a `use` in `mod tests` is that module's alone, an import that
+    /// doesn't resolve falls through, and a glob beats a parent module's item.
+    #[test]
+    fn rust_imports_belong_to_their_module() {
+        let a = rust(
+            "crates/k/src/a.rs",
+            "pub fn caller() { helper(); }\nfn helper() {}\nmod tests {\n    use super::helper;\n    use crate::b::other;\n    #[test]\n    fn t() { helper(); other(); }\n}\n",
+        );
+        let b = rust(
+            "crates/k/src/b.rs",
+            "pub fn other() {}\npub fn helper() {}\n",
+        );
+        let g = Graph::build(&[a, b]).resolve();
+        assert_eq!(
+            deps_of(&g, "k::a::caller"),
+            [(
+                "k::a::helper".to_string(),
+                EdgeKind::Calls,
+                Resolution::Exact
+            )],
+            "the outer function's own helper, not the one tests imports"
+        );
+        assert_eq!(
+            deps_of(&g, "k::a::tests::t"),
+            [
+                (
+                    "k::a::helper".to_string(),
+                    EdgeKind::Tests,
+                    Resolution::Imported
+                ),
+                ("k::b::other".into(), EdgeKind::Tests, Resolution::Imported),
+            ]
+        );
+
+        // An import that names nothing in the repository: the glob still answers.
+        let c = rust(
+            "crates/k/src/c.rs",
+            "use std::thing::helper;\nuse crate::d::*;\npub fn f() { helper(); globbed(); }\n",
+        );
+        let d = rust(
+            "crates/k/src/d.rs",
+            "pub fn helper() {}\npub fn globbed() {}\n",
+        );
+        let root = rust("crates/k/src/lib.rs", "pub fn globbed() {}\n");
+        let g = Graph::build(&[c, d, root]).resolve();
+        assert_eq!(
+            deps_of(&g, "k::c::f"),
+            [
+                (
+                    "k::d::globbed".to_string(),
+                    EdgeKind::Calls,
+                    Resolution::Imported
+                ),
+                ("k::d::helper".into(), EdgeKind::Calls, Resolution::Imported),
+            ],
+            "the glob's globbed, not the crate root's"
+        );
+    }
+
+    #[test]
+    fn generic_and_trait_impls_resolve() {
+        let a = rust(
+            "crates/k/src/a.rs",
+            "pub struct S<T>(T);\nimpl<T> S<T> { pub fn new() {} pub fn go(&self) { Self::new(); } }\nimpl<T> std::fmt::Display for S<T> { fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result { Self::new(); super::top(); Ok(()) } }\npub fn user() { S::new(); }\n",
+        );
+        let root = rust("crates/k/src/lib.rs", "pub fn top() {}\n");
+        let g = Graph::build(&[a, root]).resolve();
+        assert_eq!(
+            deps_of(&g, "k::a::user"),
+            [(
+                "k::a::S::new".to_string(),
+                EdgeKind::Calls,
+                Resolution::Exact
+            )]
+        );
+        assert_eq!(
+            deps_of(&g, "k::a::S::go"),
+            [(
+                "k::a::S::new".to_string(),
+                EdgeKind::Calls,
+                Resolution::Exact
+            )]
+        );
+        assert_eq!(
+            deps_of(&g, "k::a::<S as Display>::fmt"),
+            [
+                (
+                    "k::a::S::new".to_string(),
+                    EdgeKind::Calls,
+                    Resolution::Exact
+                ),
+                ("k::top".into(), EdgeKind::Calls, Resolution::Exact),
+            ]
+        );
+        assert_eq!(
+            rust_key("a::<S<T> as std::fmt::Display>::fmt"),
+            "a::<S as Display>::fmt"
+        );
+    }
+
+    #[test]
+    fn common_method_names_are_not_guessed() {
+        let a = rust(
+            "crates/k/src/a.rs",
+            "pub struct Bag;\nimpl Bag { pub fn iter(&self) {} pub fn shake(&self) {} }\npub fn f(v: Vec<u8>, b: Bag) { v.iter(); b.shake(); }\n",
+        );
+        let g = Graph::build(&[a]).resolve();
+        assert_eq!(
+            deps_of(&g, "k::a::f"),
+            [(
+                "k::a::Bag::shake".to_string(),
+                EdgeKind::Calls,
+                Resolution::Named
+            )]
+        );
+    }
+
+    /// From the review: the prefix fallback for handlers and clients matches.
+    #[test]
+    fn routes_match_by_path_when_ids_and_prefixes_differ() {
+        let api = rust(
+            "crates/s/src/api.rs",
+            "#[utoipa::path(get, path = \"/things/{id}\")]\npub async fn unnamed_op() {}\n",
+        );
+        let doc = crate::facts(
+            "crates/s/openapi.json",
+            br#"{"openapi":"3.1.0","info":{"title":"t","version":"1"},"paths":{"/api/v1/things/{id}":{"get":{"operationId":"other_id","responses":{}}}}}"#,
+        );
+        let web = crate::facts(
+            "apps/w/src/t.ts",
+            b"export const get = (id: string) => client.GET(\"/things/{id}\");\n",
+        );
+        let g = Graph::build(&[api, doc, web]).resolve();
+        let route = Node::route("GET", "/api/v1/things/{id}");
+        let mut deps: Vec<_> = g
+            .dependents(&route)
+            .map(|e| (e.from.key.clone(), e.kind, e.how))
+            .collect();
+        deps.sort();
+        assert_eq!(
+            deps,
+            [
+                (
+                    "apps/w/src/t.ts#get".to_string(),
+                    EdgeKind::Requests,
+                    Resolution::Named
+                ),
+                (
+                    "s::api::unnamed_op".into(),
+                    EdgeKind::Serves,
+                    Resolution::Named
+                ),
+            ]
+        );
+    }
+
+    /// From the review: `fetch`'s method comes from the options object, whatever its spelling,
+    /// and an unreadable one is left out rather than taken as GET.
+    #[test]
+    fn fetch_methods_are_read_not_guessed() {
+        let doc = crate::facts(
+            "crates/s/openapi.json",
+            br#"{"openapi":"3.1.0","info":{"title":"t","version":"1"},"paths":{"/api/v1/t":{"get":{"operationId":"t_get","responses":{}},"post":{"operationId":"t_post","responses":{}}}}}"#,
+        );
+        let web = crate::facts(
+            "apps/w/src/f.ts",
+            b"export async function a() { await fetch(\"/api/v1/t\", {method:'post'}); }\nexport async function b() { await fetch(\"/api/v1/t\", { method: \"POST\" }); }\nexport async function c(opts: RequestInit) { await fetch(\"/api/v1/t\", opts); }\nexport async function d() { await fetch(\"/api/v1/t\"); }\n",
+        );
+        let g = Graph::build(&[doc, web]).resolve();
+        let callers = |m: &str| {
+            let mut v: Vec<_> = g
+                .dependents(&Node::route(m, "/api/v1/t"))
+                .map(|e| e.from.key.rsplit('#').next().unwrap().to_string())
+                .collect();
+            v.sort();
+            v
+        };
+        assert_eq!(callers("POST"), ["a", "b"]);
+        assert_eq!(callers("GET"), ["d"], "c's method can't be read: no edge");
+    }
+
+    #[test]
+    fn ts_this_static_default_and_js_specifiers() {
+        let lib = crate::facts(
+            "apps/w/src/lib/box.ts",
+            b"export default function Box() {}\nexport class Store { save() { this.flush(); Store.make(); } flush() {} static make() {} }\n",
+        );
+        let page = crate::facts(
+            "apps/w/src/page.ts",
+            b"import Box from \"./lib/box.js\";\nexport function page() { Box(); }\n",
+        );
+        let g = Graph::build(&[lib, page]).resolve();
+        assert_eq!(
+            deps_of(&g, "apps/w/src/lib/box.ts#Store.save"),
+            [
+                (
+                    "apps/w/src/lib/box.ts#Store.flush".to_string(),
+                    EdgeKind::Calls,
+                    Resolution::Exact
+                ),
+                (
+                    "apps/w/src/lib/box.ts#Store.make".into(),
+                    EdgeKind::Calls,
+                    Resolution::Exact
+                ),
+            ]
+        );
+        assert_eq!(
+            deps_of(&g, "apps/w/src/page.ts#page"),
+            [(
+                "apps/w/src/lib/box.ts#Box".to_string(),
+                EdgeKind::Calls,
+                Resolution::Named
+            )]
+        );
     }
 
     #[test]

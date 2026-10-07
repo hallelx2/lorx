@@ -69,7 +69,8 @@ pub enum FactKind {
     /// A test function (`#[test]`, `#[tokio::test]`): the key is its symbol.
     Test,
     /// `owner -> METHOD /path`: a call to an HTTP API (`api.GET("/api/v1/...")` with
-    /// openapi-fetch, or `fetch` of an `/api/` URL). Path parameters are written `{}`.
+    /// openapi-fetch, or `fetch` of an `/api/` URL). Path parameters are written `{}`. `ANY`
+    /// for an `/api/` URL built for something else (a link, an image, an `EventSource`).
     ApiCall,
 }
 

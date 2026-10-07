@@ -232,8 +232,9 @@ impl Walk<'_> {
                     if exported {
                         self.public(item, &format!("{prefix}::use {path}"), path.clone());
                     }
+                    // The module it is in: a `use` in `mod tests` is that module's alone.
                     self.facts
-                        .push(fact(FactKind::Import, path, "", line(item)));
+                        .push(fact(FactKind::Import, path, prefix, line(item)));
                 }
                 _ => {}
             }

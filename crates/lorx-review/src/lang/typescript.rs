@@ -717,18 +717,12 @@ impl Walk<'_> {
         if callee == "fetch" || callee.ends_with(".fetch") {
             let path = api_path(first, self.source)?;
             let at = path.find("/api/")?;
-            let method = args
-                .named_child(1)
-                .map(|o| text(o, self.source))
-                .and_then(|o| {
-                    ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"]
-                        .into_iter()
-                        .find(|m| {
-                            o.contains(&format!("method: \"{m}\""))
-                                || o.contains(&format!("method: '{m}'"))
-                        })
-                })
-                .unwrap_or("GET");
+            // The method from the options object; GET when there are none. Options it can't
+            // read (a variable, a computed method) leave the call out rather than guessing.
+            let method = match args.named_child(1) {
+                None => "GET".to_string(),
+                Some(o) => fetch_method(o, self.source)?,
+            };
             return Some(format!("{method} {}", &path[at..]));
         }
         None
@@ -766,7 +760,7 @@ impl Walk<'_> {
             {
                 urls.push(fact(
                     FactKind::ApiCall,
-                    format!("{} -> GET {path}", owner()),
+                    format!("{} -> ANY {path}", owner()),
                     "",
                     line(node),
                 ));
@@ -790,6 +784,34 @@ impl Walk<'_> {
             query_facts(&owner, *n, &sql, at, &mut self.facts);
         }
     }
+}
+
+/// The `method` of a `fetch` options object, upper-cased: `GET` when the object has none,
+/// `None` when it isn't an object literal or its method isn't a string.
+fn fetch_method(options: Node, source: &str) -> Option<String> {
+    if options.kind() != "object" {
+        return None;
+    }
+    let mut c = options.walk();
+    for pair in options.named_children(&mut c) {
+        if pair.kind() != "pair" {
+            continue;
+        }
+        let key = pair
+            .child_by_field_name("key")
+            .map(|k| text(k, source).trim_matches(|c| c == '"' || c == '\''))
+            .unwrap_or("");
+        if key != "method" {
+            continue;
+        }
+        let v = pair.child_by_field_name("value")?;
+        if v.kind() != "string" {
+            return None;
+        }
+        let t = text(v, source);
+        return Some(t.get(1..t.len().saturating_sub(1))?.to_ascii_uppercase());
+    }
+    Some("GET".to_string())
 }
 
 /// Whether a literal is the URL argument of a request call `api_call` already reads.

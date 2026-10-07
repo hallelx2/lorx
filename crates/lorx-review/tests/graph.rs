@@ -13,8 +13,8 @@ fn repo_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
-/// The repository's files the graph reads: Rust under `crates/`, TypeScript under `apps/` and
-/// `packages/`, SQL, and the OpenAPI document. Dependencies, build output and worktrees aren't.
+/// The repository's files the graph reads: Rust under `crates/`, TypeScript and JavaScript
+/// under `apps/`, SQL, and the OpenAPI document. Dependencies, build output and worktrees aren't.
 fn lorx_files() -> Vec<FileFacts> {
     let root = repo_root();
     let mut out = Vec::new();
@@ -44,6 +44,7 @@ fn lorx_files() -> Vec<FileFacts> {
             let wanted = rel.ends_with(".rs")
                 || rel.ends_with(".ts")
                 || rel.ends_with(".tsx")
+                || rel.ends_with(".js")
                 || rel.ends_with(".sql")
                 || rel == "crates/lorx-server/openapi.json";
             if wanted && !rel.ends_with(".d.ts") {
@@ -142,7 +143,9 @@ fn the_graph_is_deterministic_and_updates_equal_a_rebuild() {
         "crates/lorx-server/src/api/extra.rs",
         b"pub fn helper() { crate::api::secrets::repo_list_renamed(); }\n",
     );
-    graph.update(&[changed.clone(), new.clone()], &[gone]);
+    graph
+        .update(&[changed.clone(), new.clone()], &[gone])
+        .expect("a current graph");
 
     let mut after: Vec<FileFacts> = files
         .iter()
@@ -164,5 +167,21 @@ fn the_graph_is_deterministic_and_updates_equal_a_rebuild() {
             .any(|e| e.from.key == "lorx_server::api::extra::helper" && e.how == Resolution::Exact),
         "{:?}",
         resolved.dependents(&renamed).collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn a_graph_kept_from_another_version_is_refused_not_updated() {
+    let files = vec![lorx_review::facts(
+        "crates/k/src/lib.rs",
+        b"pub fn a() {}\n",
+    )];
+    let mut kept = Graph::build(&files);
+    kept.version -= 1;
+    assert!(!kept.is_current());
+    assert_eq!(
+        kept.update(&files, &[]),
+        Err(lorx_review::graph::Stale),
+        "its unchanged files' indexes are not what indexing makes now"
     );
 }
