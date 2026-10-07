@@ -24,7 +24,7 @@ GIT_VERSION="${GIT_VERSION:-$(tr -d '[:space:]' < "$HERE/../GIT_VERSION")}"
 case "$NAME" in lorx-runner-*) ;; *) echo "name it lorx-runner-…: lorx-server may start only those" >&2; exit 2 ;; esac
 gcloud compute instances create "$NAME" --project "$PROJECT" --zone "$ZONE" \
   --machine-type "$TYPE" --image-family debian-13 --image-project debian-cloud \
-  --boot-disk-size 30GB --boot-disk-type pd-balanced \
+  --boot-disk-size 100GB --boot-disk-type pd-balanced \
   --no-service-account --no-scopes --labels lorx=runner --tags lorx-runner \
   --max-run-duration 6h --instance-termination-action STOP \
   --metadata-from-file startup-script="$HERE/startup.sh",lorx-build-git="$HERE/../build-git.sh" \

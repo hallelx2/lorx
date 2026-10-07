@@ -11,7 +11,23 @@
 # need to be the same code, not the same optimisation level.
 set -euo pipefail
 root="${NEXTEST_WORKSPACE_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}"
-target="$root/target/debug/lorx-hook-build"
+# Under the shared target when one is set (a runner machine's CARGO_TARGET_DIR, HAL-2361): one
+# hook build per machine rather than one per checkout, and cleared with the rest of the target
+# when the disk runs short. Still its own directory inside it, for the reason above.
+target="${CARGO_TARGET_DIR:-$root/target}/debug/lorx-hook-build"
+mkdir -p "$target"
+# Shared, so two test runs on one machine take turns building, and each then runs its own copy:
+# a later run rebuilding `lorx` must never swap the binary under an earlier run's tests. The copy
+# is a hard link, which costs no space: cargo replaces `lorx` with a new file when it rebuilds,
+# leaving the run's link on the old one.
+exec 9>"$target/.hook-build.lock"
+flock 9
 "${CARGO:-cargo}" build --quiet -p lorx-server --bin lorx \
   --manifest-path "$root/Cargo.toml" --target-dir "$target"
-echo "LORX_TEST_HOOK_PROGRAM=$target/debug/lorx" >> "$NEXTEST_ENV"
+own="$target/lorx-run-${NEXTEST_RUN_ID:-$$}"
+ln -f "$target/debug/lorx" "$own" 2>/dev/null || cp -f "$target/debug/lorx" "$own"
+flock -u 9
+exec 9>&-
+# Copies from runs over a day old go.
+find "$target" -maxdepth 1 -name 'lorx-run-*' -mmin +1440 -delete 2>/dev/null || true
+echo "LORX_TEST_HOOK_PROGRAM=$own" >> "$NEXTEST_ENV"

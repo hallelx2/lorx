@@ -983,8 +983,10 @@ pub fn run(opts: RunOptions) -> Result<()> {
     }
     // A mark from an earlier idle stop is not about this run.
     let _ = std::fs::remove_file(data.join("idle-exited"));
+    // The build directory every job shares, outside the slots (HAL-2361).
+    let shared = space::shared_build_dirs(&data);
     let make_room = |busy: &HashSet<PathBuf>| {
-        for line in space::make_room(&data, busy, opts.limits) {
+        for line in space::make_room(&data, busy, opts.limits, &shared) {
             println!("{line}");
         }
     };
