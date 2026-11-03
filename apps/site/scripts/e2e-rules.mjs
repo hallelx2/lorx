@@ -71,7 +71,7 @@ const codeFor = async (email) => {
   die(`no code mailed to ${email}`);
 };
 
-const browser = await chromium.launch();
+const browser = await chromium.launch({ chromiumSandbox: true });
 async function signUp(name, username, email) {
   const page = await (await browser.newContext()).newPage();
   page.on("pageerror", (e) => fail(`${username}: page error ${e.message}`));

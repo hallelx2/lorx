@@ -77,7 +77,7 @@ function pushWithToken(token) {
 const lsRemote = (token) => git(["ls-remote", `${GIT_HTTPS}/${REPO}.git`], gitEnv({ E2E_GIT_USER: USER, E2E_GIT_TOKEN: token })).status === 0;
 
 // ── the browser ──
-const browser = await chromium.launch();
+const browser = await chromium.launch({ chromiumSandbox: true });
 const ctx = await browser.newContext({ viewport: { width: 1440, height: 1000 }, permissions: ["clipboard-read", "clipboard-write"] });
 const page = await ctx.newPage();
 const apiCalls = [];

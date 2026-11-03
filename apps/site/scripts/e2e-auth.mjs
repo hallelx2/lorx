@@ -63,7 +63,7 @@ const codeFor = async (email) => {
   fail(`no code mailed to ${email}`);
 };
 
-const browser = await chromium.launch();
+const browser = await chromium.launch({ chromiumSandbox: true });
 // No trusted proxy in front of the site here (LORX_TRUSTED_PROXY_HOPS unset), so the site must
 // drop this header and the API see the site's own address.
 const FORGED = "6.6.6.6";

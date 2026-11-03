@@ -8,7 +8,7 @@ import { join } from "node:path";
 const ROOT = new URL("..", import.meta.url).pathname;
 const svg = readFileSync(join(ROOT, "public/press/lorx-logo.svg"), "utf8");
 const font = readFileSync(join(ROOT, "public/fonts/urbanist-latin.woff2")).toString("base64");
-const browser = await chromium.launch();
+const browser = await chromium.launch({ chromiumSandbox: true });
 const page = await browser.newPage({ viewport: { width: 180, height: 48 }, deviceScaleFactor: 3 });
 await page.setContent(`<!doctype html><style>
   @font-face { font-family: Urbanist; src: url(data:font/woff2;base64,${font}) format("woff2"); font-weight: 100 900; }

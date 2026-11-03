@@ -32,7 +32,7 @@ export const PAGES = {
 const only = process.argv.slice(2);
 const out = join(root, ".verify/design");
 mkdirSync(out, { recursive: true });
-const browser = await chromium.launch();
+const browser = await chromium.launch({ chromiumSandbox: true });
 for (const theme of ["light", "dark"]) {
   const ctx = await browser.newContext({ viewport: { width: 414, height: 868 }, deviceScaleFactor: 3, colorScheme: theme });
   for (const [name, path] of Object.entries(PAGES)) {

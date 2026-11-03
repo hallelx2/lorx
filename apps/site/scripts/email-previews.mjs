@@ -20,7 +20,7 @@ const server = createServer(async (req, res) => {
     res.writeHead(404).end();
   }
 }).listen(PORT);
-const browser = await chromium.launch();
+const browser = await chromium.launch({ chromiumSandbox: true });
 for (const name of (await readdir(DIR)).filter((f) => f.endsWith(".html"))) {
   for (const [label, width] of [["phone", 390], ["desktop", 900]]) {
     const page = await browser.newPage({ viewport: { width, height: 800 }, deviceScaleFactor: 2 });
