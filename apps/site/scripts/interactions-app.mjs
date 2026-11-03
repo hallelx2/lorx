@@ -165,7 +165,7 @@ async function run(side, start, steps, { realtime = false } = {}) {
   return { trail, errors };
 }
 
-const browser = await chromium.launch();
+const browser = await chromium.launch({ chromiumSandbox: true });
 let failures = 0;
 const only = process.env.ONLY?.split(",");
 // Screens on real data are checked end to end (scripts/e2e-repos.mjs), not against the design's sample.

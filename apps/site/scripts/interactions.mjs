@@ -20,7 +20,7 @@ for (let i = 0; ; i++) {
   await new Promise((r) => setTimeout(r, 500));
 }
 
-const browser = await chromium.launch();
+const browser = await chromium.launch({ chromiumSandbox: true });
 const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, permissions: ["clipboard-read", "clipboard-write"] });
   await ctx.addCookies([{ ...SESSION_COOKIE, url: SITE_ORIGIN }]);
 let failures = 0;

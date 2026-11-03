@@ -67,7 +67,7 @@ const codeFor = async () => {
   fail("no code mailed");
 };
 
-const browser = await chromium.launch();
+const browser = await chromium.launch({ chromiumSandbox: true });
 const page = await (await browser.newContext()).newPage();
 
 // An account, through the site.

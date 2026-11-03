@@ -90,7 +90,7 @@ for (let i = 0; ; i++) {
 }
 
 await mkdir(OUT, { recursive: true });
-const browser = await chromium.launch();
+const browser = await chromium.launch({ chromiumSandbox: true });
 const report = [];
 let failed = false;
 

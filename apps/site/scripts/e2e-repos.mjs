@@ -31,7 +31,7 @@ const fail = (m) => {
 };
 const check = (cond, m) => (cond ? step(m) : fail(m));
 
-const browser = await chromium.launch();
+const browser = await chromium.launch({ chromiumSandbox: true });
 const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
 const page = await context.newPage();
 const consoleErrors = [];

@@ -100,7 +100,7 @@ try {
       await new Promise((r) => setTimeout(r, 500));
     }
   }
-  browser = await chromium.launch();
+  browser = await chromium.launch({ chromiumSandbox: true });
   await run(PUBLIC, await browser.newContext(), "visitor");
   if (!live) {
     const ctx = await browser.newContext();
