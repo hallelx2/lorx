@@ -17,6 +17,8 @@ Git-compatible code forge. Design record: `docs/ARCHITECTURE.md`.
 
 ## Build order
 
+First priority (owner, 2026-11-09): run code at the speed agents write it. The agent loop and the compute track (Lorx Actions, Steps 5e and 5d) come before agents as members, prompt requests and Projects. Design: `docs/ARCHITECTURE.md`, "Speed first".
+
 1. Git hosting, `bit` combined commands, dashboard
 2. Actions engine and review engine
 3. Actions and reviews as checks on pushes and change requests

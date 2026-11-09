@@ -14,7 +14,7 @@ Every forge in use today, and git under them, was shaped when writing code was s
 - **CI is a slow loop.** Push, queue, cold runner, network clone, read logs afterwards. An agent iterating fifty times an hour spends most of it waiting, and local and remote runs differ.
 - **Planning lives apart from code,** joined by webhooks and naming conventions.
 
-Lorx keeps git's object format and wire protocol (below) and rebuilds the forge around one idea: **every change arrives proven.** Intent comes in as prompt requests with acceptance criteria. Accountable agents build it in scoped sandboxes and talk to people by mail. CI and review check the change against the criteria. A person merges with the proof in front of them. The sections "Prompt requests" and "Agents, mail and AI resilience" carry the design.
+Lorx keeps git's object format and wire protocol (below) and rebuilds the forge around one idea: **every change arrives proven, in seconds.** First, running code at the speed agents write it ("Speed first" below). Intent comes in as prompt requests with acceptance criteria. Accountable agents build it in scoped sandboxes and talk to people by mail. CI and review check the change against the criteria. A person merges with the proof in front of them. The sections "Prompt requests" and "Agents, mail and AI resilience" carry the design.
 
 ## Decision: git is the wire format, `bit` is the experience
 
@@ -154,6 +154,32 @@ git push ──> lorx-server ──> Event ──┬──> lorx-actions ──>
 - Content-addressed step cache: hash of (files, command, env) that already passed is skipped.
 - Dependency caches on local NVMe; path-aware triggering runs only affected jobs.
 - One file, `.lorx/ci.yml`. Top-level keys are jobs, a bare string is a `run`, toolchains and caches are inferred from lockfiles. `bit run`, `bit ci check`, `bit ci import` (from GitHub Actions).
+
+## Speed first: CI at the speed agents write (decided 2026-11-09)
+
+The owner's first goal for Lorx is running code fast. An agent writes a change in seconds and iterates dozens of times an hour; a CI that answers in minutes turns it into a queue. So the loop from "the agent changed something" to "here is what broke" is Lorx's first product, and everything else (agents as members, mail, prompt requests, Projects) builds on it.
+
+**The loop, and its targets.** These are targets, not measurements: nothing yet records where a job's time goes (HAL-2070), so the first job is to measure, and the targets get replaced by numbers.
+
+| Loop | Target, p50 | Issue |
+|---|---|---|
+| Edit to first test result, uncommitted, warm repo | 10 s | HAL-5376 |
+| Push to first result | 15 s | HAL-5378 |
+| Typical change, full CI | 60 s | HAL-5378, HAL-1705 |
+| A step whose inputs already passed | 0 s | HAL-2022, HAL-2072 |
+
+**Where the time goes, and what removes it.** A remote CI run is queue wait, machine start, checkout, dependency install, build, then tests in file order, reported at the end. Each has an answer:
+
+- **Queue wait and wake-up:** event-driven leasing, measured at 42 ms p95 queued to leased (built, HAL-2179). Pool machines start on enqueue (built, HAL-2079).
+- **Machine start:** no cold boots. A baked image with toolchains and a warm minimum per pool (HAL-2071), then Firecracker microVMs restored from memory snapshots (HAL-1509, HAL-2074).
+- **Checkout:** a per-host git mirror, so checkout is a local clone (HAL-2073), and copy-on-write job disks (HAL-2076). Runner slots already keep each repository's checkout between jobs, so incremental build state survives (built, HAL-2187).
+- **Install and build:** per-repo dependency checkpoints keyed by lockfile and toolchain (HAL-2075), a shared compiler cache (HAL-2370), and placement on the host that already holds them (HAL-2077).
+- **Work already done:** the content-addressed step cache (built, per machine, HAL-1505) becomes shared across runners and agents, so identical work on the same tree runs once however many agents push it (HAL-2022), and a job that is fully cached is answered without starting a machine (HAL-2072).
+- **Tests in the wrong order:** the tests a change touches run first, recently failing ones next, and each failure streams back the moment it happens (HAL-5377).
+- **The push itself:** an agent iterating shouldn't commit and push to learn whether tests pass. `bit run` already runs the same planner locally (built). `bit run --remote` and `POST …/exec` send the uncommitted difference to a warm runner slot holding the repository, apply it onto the checkout there, and stream results, with no commit, ref or check (HAL-5376).
+- **Regressions:** speed is a budget. Per-repo p50 and p95 for every phase, and a fixed speed scenario in Lorx's own CI that fails when the loop gets 20% slower (HAL-5378). The public claim waits for the benchmark against GitHub Actions on real repositories (HAL-1705).
+
+**Order.** Measure first (HAL-2070, HAL-5378). Then the agent loop on today's runners (HAL-5376, HAL-5377, HAL-2022), because warm slots already exist. Then the compute track removes cold starts (Step 5d). Agents as members (Step 3c) and prompt requests (Step 3b) follow, and the exec path is what their agents run on.
 
 ## Reliability
 
