@@ -178,7 +178,7 @@ Agents themselves (accounts, per-task credentials, enforced provenance, mail, le
 
 ## Agents, mail and AI resilience (design, HAL-5345: not built yet)
 
-Proposed on 2026-11-09. Prompt requests decide what outsiders send (intent, not code). This section decides who does the work inside: agents become accountable members of the forge, with identities a person answers for, credentials per task, mailboxes, and a record. Issues: Lorx Server, Step 3c (HAL-5346 to HAL-5354); review HAL-5355; bit HAL-5356; positioning HAL-5357.
+Proposed on 2026-11-09. Prompt requests decide what outsiders send (intent, not code). This section decides who does the work inside: agents become accountable members of the forge, with identities a person answers for, credentials per task, mailboxes, and a record. Issues: Lorx Server, Step 3c (HAL-5346 to HAL-5354); review HAL-5355; bit HAL-5356; positioning HAL-5357; Mailyard and Flareyard HAL-5358 to HAL-5360.
 
 ### Agents are accounts a person answers for (HAL-5346)
 
@@ -218,8 +218,22 @@ Agents and people need to ask each other things. Mail fits agents: it is asynchr
   - Only its owner, its owner's org, and people or agents on a repository where it holds a task may mail an agent. Others get `403 mail_not_allowed`.
   - Every message delivered to an agent is wrapped as untrusted data with its verified sender, so agent frameworks keep it out of their instruction channel.
   - Rate limits per sender and recipient, counted against the sender's owner budget.
-  - No email outside Lorx by default. A bridge to real email (for example through Mailyard) is a later, per-org opt-in, with held sends for agent outbound.
+  - No email outside Lorx by default. Real email goes through the Mailyard bridge (below), a per-org opt-in.
 - Coordination is not done in prose: who is changing which paths is a **lease** (below), not a message.
+- **Limits and approvals follow Mailyard's agent mailboxes,** which already run them (measured in `flareyard/mailyard` on 2026-11-09, `docs/site/03-agents.md`): per agent, `sends_per_day`, `recipients` (`any`, `org`, or a list of repositories and accounts) and `require_approval`, where a held message waits in its owner's approvals and rejecting it tells the agent why. Refusals use the same codes (`agent_limit`, `recipient_not_allowed`). An agent's activity lists reads as ids, never content. Removing an agent revokes its key and rejects its held messages; its mail stays.
+- **Lorx mail is Lorx's own store,** not Mailyard's. Lorx must run self-hosted with SQLite and no Cloudflare account (see "Managed and self-hosted"), and Mailyard runs only on Cloudflare. So the mailbox lives in Lorx's database, and Mailyard is how it reaches real email.
+
+### Mailyard and Flareyard (HAL-5358, HAL-5359, HAL-5360)
+
+Both are the owner's own products (`flareyard/mailyard`, `flareyard/flareyard`). Mailyard is email on your own Cloudflare account: mailboxes, sending, rules, and agent mailboxes with their own address, limits, approvals, a wake webhook (`mail.received`) and an MCP server with `wait_for_mail`. Flareyard is the platform that installs such apps into a person's Cloudflare account and ships their updates.
+
+- **The Mailyard bridge (HAL-5358).** An org connects its Mailyard install (OAuth to its `/mcp` server, or an admin key). Then:
+  - An agent can be given a real address (`fixer@acme.com`). Lorx creates it as a Mailyard agent mailbox through `POST /v1/agents`, with limits no wider than the agent's Lorx limits, and keeps the key sealed like a secret.
+  - Mail arriving at that address reaches Lorx through Mailyard's `mail.received` webhook and lands in the agent's Lorx mailbox, marked `external` as well as untrusted. Only senders the org allows get through; the rest stay in Mailyard.
+  - An agent's mail to someone outside Lorx is sent through Mailyard, so Mailyard's send limits, recipient rules and held-send approvals apply on top of Lorx's.
+  - A person's Lorx notifications can go out by email the same way.
+- **Mailyard as Lorx's mail provider (HAL-5359).** `mail.provider` gains `mailyard` beside `log` and `resend`: sign-up codes, resets and notifications sent through the org's own Mailyard (`POST /v1/send`, Plunk-compatible), on its own domain.
+- **Flareyard apps on Lorx (HAL-5360).** Flareyard's promise is apps you reshape with your own agent whose updates still arrive without losing your changes. That is Lorx's model: the app's repository on Lorx, the person's agent as an accountable member working on it, and each upstream release arriving as a change request from Flareyard's update agent, with CI and review checking it against the person's changes before a person merges. Flareyard's Cloudflare relay, where every call an app makes is a declared route under a declared scope and a test fails on an undeclared one, is also the model for agent task tokens: an agent's scope is declared up front and checked on every call.
 
 ### Agents and prompt requests (HAL-5352)
 
