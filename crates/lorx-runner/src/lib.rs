@@ -1252,7 +1252,12 @@ mod tests {
         checkout(&work, &url, "t", &commits[3]).unwrap();
         fetch_base(&work, "t", &commits[0]).unwrap();
 
-        // gc as it runs on a kept checkout weeks later: everything unreachable goes at once.
+        // Weeks later, as for run #80's base (27 days old): gc prunes what is older than its
+        // window and held by no ref. Backdated, since gc keeps whatever is from this second.
+        age_objects(
+            &work.join(".git/objects"),
+            Duration::from_secs(30 * 24 * 3600),
+        );
         sh_git(
             &work,
             &[
@@ -1268,6 +1273,20 @@ mod tests {
         let still = git_in(&work, "t", &["cat-file", "-e", &base]).unwrap();
         assert!(still.status.success(), "gc pruned the job's base");
         assert_eq!(sh_git(&work, &["rev-parse", BASE_REF]), commits[0]);
+    }
+
+    fn age_objects(dir: &Path, by: Duration) {
+        let then = std::time::SystemTime::now() - by;
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                age_objects(&path, by);
+            } else {
+                // The owner may set a file's times through any handle, read-only ones included.
+                let f = std::fs::File::open(&path).unwrap();
+                f.set_modified(then).unwrap();
+            }
+        }
     }
 
     /// A fetch's automatic gc finishes before the fetch returns: a detached one pruned run #80's
