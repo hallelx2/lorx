@@ -5,9 +5,10 @@
 # - firewall rules for machines tagged lorx-runner: no inbound traffic but SSH through IAP
 #   (the default network otherwise lets SSH in from anywhere).
 set -euo pipefail
-PROJECT="${PROJECT:-hallelx2}"
+PROJECT="${PROJECT:-vectorless-prod}"
 ZONE="${ZONE:-europe-west1-b}"
-SERVER_SA="${SERVER_SA:-lorx-vm@${PROJECT}.iam.gserviceaccount.com}"
+# lorx-server runs in mbprep-selfhosted, a different project from its runners (HAL-5708).
+SERVER_SA="${SERVER_SA:-lorx-vm@mbprep-selfhosted.iam.gserviceaccount.com}"
 ROLE="projects/$PROJECT/roles/lorxRunnerStarter"
 
 if ! gcloud iam roles describe lorxRunnerStarter --project "$PROJECT" >/dev/null 2>&1; then

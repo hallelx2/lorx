@@ -10,7 +10,7 @@
 # archives are cached as immutable by anyone who fetched them.
 set -euo pipefail
 
-PROJECT="${LORX_GCP_PROJECT:-hallelx2}"
+PROJECT="${LORX_GCP_PROJECT:-mbprep-selfhosted}"
 ZONE="${LORX_GCP_ZONE:-europe-west1-b}"
 VM="${LORX_GCP_VM:-lorx-1}"
 GH_REPO="${LORX_GH_REPO:-hallelx2/lorx}"

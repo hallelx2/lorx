@@ -31,9 +31,10 @@ RUNNER_POOLS = [
         # boot that has not taken a job within 10 minutes is judged to have failed.
         "boot_secs": 600,
         "gce": {
-            "project": "hallelx2",
+            # vectorless-prod, beside the server's mbprep-selfhosted (HAL-5708): c2d-standard-8 and
+            # c2d-standard-4 on Debian 13. lorx-runner-1 (e2-standard-2) is retired.
+            "project": "vectorless-prod",
             "zone": "europe-west1-b",
-            # e2-standard-8 on Debian 13 (HAL-2254); lorx-runner-1 (e2-standard-2) is retired.
             "instances": ["lorx-runner-2", "lorx-runner-3"],
         },
     }

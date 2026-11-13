@@ -2,7 +2,7 @@
 
 ## Now: a Compute Engine VM (HAL-1544)
 
-Since 2026-09-25, `lorx serve` runs on a Google Compute Engine VM, paid from Google Cloud credits:
+Since 2026-09-25, `lorx serve` runs on a Google Compute Engine VM, paid from Google Cloud credits. On 2026-11-14 it moved from the `hallelx2` project to `mbprep-selfhosted`, and its runners to `vectorless-prod`, where the credits and the CPU quota are (HAL-5708):
 
 ```
 browser ──> lorx.space (Vercel: the web app)
@@ -13,17 +13,18 @@ git over SSH ──> git.lorx.space:22 ─────────────�
 ```
 
 **The machine.**
-- It is `lorx-1`, an `e2-small` (2 vCPU burst, 2 GB) in `europe-west1-b`, project `hallelx2`, billed to the open billing account `014CDD-7926AD-C0A2E3`.
-- Its static address is `34.38.40.99`.
+- It is `lorx-1`, an `e2-small` (2 vCPU burst, 2 GB) in `europe-west1-b`, project `mbprep-selfhosted`, billed to the billing account `01313E-FECB8D-0EF60D` (account `halleluyah@mbprep.app`).
+- Its static address is `34.77.184.148`. Until 2026-11-14 it was `34.38.40.99`, in `hallelx2`.
+- It was moved whole: images of the old boot and data disks became new disks, so the database, the repositories, `secret.key`, the instance id and the TLS certificates came across unchanged.
 - It runs Debian 13, with git built from source at the laptop's version, since the server needs a recent `git replay`, and Caddy from Caddy's own repository.
 - Data (the SQLite database, repositories, `secret.key`) is on its own 30 GB disk, `lorx-1-data`, mounted at `/var/lib/lorx`, with daily snapshots kept for 7 days.
-- A budget alert (`Lorx VM: credits running down`) emails at $30, $48 and $60 of spend before credits.
+- The budget alert (`Lorx VM: credits running down`, at $30, $48 and $60 of spend before credits) belongs to the old billing account and does not cover `01313E-FECB8D-0EF60D`. A budget for the new account is HAL-5680.
 
 **Addresses.**
 - The web app is `https://lorx.space` (and `www.`).
 - The API, clone URLs and `bit` use `https://git.lorx.space` (`public_url`). The web app calls `https://api.lorx.space` (`LORX_API_ORIGIN` on Vercel). Both reach the same server.
 - git over SSH is `git@git.lorx.space:<owner>/<repo>.git`, on port 22.
-- DNS for lorx.space is at Spaceship (it is the registrar and the DNS host). The hallelx2.com names (`lorx.`, `git.lorx.`, `api.lorx.`, at Hostinger) still work.
+- DNS for lorx.space is at Cloudflare (account `Halleluyah@mbprep.app's Account`, records not proxied, TTL 300); Spaceship is the registrar. The hallelx2.com names (`lorx.`, `git.lorx.`, `api.lorx.`, at Hostinger) still work. When the address changes, move `git.` and `api.` in both zones.
 
 **The client's address.**
 - lorx serve takes the last `X-Forwarded-For` entry (`auth.proxy_hops = 1`), and Caddy sends exactly one.
@@ -44,11 +45,11 @@ git over SSH ──> git.lorx.space:22 ─────────────�
 
 Between steps 3 and 4, web requests count as coming from Vercel's address, so they share its rate limits for a minute.
 
-**Identity.** The VM runs as `lorx-vm@hallelx2.iam.gserviceaccount.com`, which has no roles. Anything on the VM can get that account's token, so it gets exactly what it needs; HAL-1548 grants it its own secrets. It is not the default compute account, which holds Editor on the project.
+**Identity.** The VM runs as `lorx-vm@mbprep-selfhosted.iam.gserviceaccount.com`, which has no roles in its own project; in `vectorless-prod` it holds only `lorxRunnerStarter`, on `lorx-runner-*` machines. Anything on the VM can get that account's token, so it gets exactly what it needs; HAL-1548 grants it its own secrets. It is not the default compute account, which holds Editor on the project.
 
 **Admin access.** Only through Google's IAP (`gcloud compute ssh lorx-1 --tunnel-through-iap --ssh-flag="-p 2222"`). The admin sshd listens on 2222, which the firewall opens to IAP's range alone. Port 22 belongs to git over SSH.
 
-**Runners.** CI runs on `lorx-runner-2` and `lorx-runner-3`, `e2-standard-8` machines on Debian 13 with no service account, which stay stopped until work arrives (HAL-2254; measured in HAL-1624, a warm `test` job takes 4 minutes there against 11½ on the `e2-standard-2` they replaced, for $0.020 against $0.014, and a stopped machine costs only its 30 GB disk). Their git is built from source at production's version (`deploy/gcp/build-git.sh`, which the server host uses too), since Lorx's tests need what the server needs (HAL-2156). The second starts only when the first is busy. When a job of hallelx2's has waited 20 seconds, lorx serve starts it. A machine with no runner behind it first gets a one-time registration token in its metadata, and `startup.sh` registers it with that token on boot (HAL-1714), so nobody registers it by hand. The machine powers off after 15 idle minutes. `deploy/gcp/runner/setup-project.sh` grants lorx serve the role for this (look up, start, stop and set metadata, on `lorx-runner-*` only), and `deploy/gcp/runner/create.sh <name>` makes another machine: add it to `RUNNER_POOLS` in `server-config.py`, then deploy.
+**Runners.** CI runs on `lorx-runner-2` (`c2d-standard-8`) and `lorx-runner-3` (`c2d-standard-4`) in project `vectorless-prod`, Debian 13 machines with no service account, which stay stopped until work arrives. They are in a project of their own because each project's quota is 12 vCPUs in all regions, and `mbprep-selfhosted` had 3 to spare (HAL-5708). Before the move they were two `e2-standard-8` in `hallelx2` (HAL-2254; measured in HAL-1624, a warm `test` job takes 4 minutes there against 11½ on an `e2-standard-2`, and a stopped machine costs only its 100 GB disk). Their git is built from source at production's version (`deploy/gcp/build-git.sh`, which the server host uses too), since Lorx's tests need what the server needs (HAL-2156). The second starts only when the first is busy. When a job of hallelx2's has waited 20 seconds, lorx serve starts it. A machine with no runner behind it first gets a one-time registration token in its metadata, and `startup.sh` registers it with that token on boot (HAL-1714), so nobody registers it by hand. The machine powers off after 15 idle minutes. `deploy/gcp/runner/setup-project.sh` grants lorx serve the role for this (look up, start, stop and set metadata, on `lorx-runner-*` only), and `deploy/gcp/runner/create.sh <name>` makes another machine: add it to `RUNNER_POOLS` in `server-config.py`, then deploy.
 
 **Mail.** Lorx sends as `Lorx <hello@lorx.space>` through Spacemail (`mail.spacemail.com:465`, implicit TLS). lorx.space has SPF, DKIM (Spacemail's) and DMARC (`p=none`, reports to `hello@lorx.space`); tighten DMARC to `quarantine` once reports look clean. Measured 2026-09-25: a sign-up code reached the inbox, not spam.
 

@@ -12,7 +12,7 @@
 # onto the VM over SSH: never an argument, a log line or a file in the repository.
 set -euo pipefail
 
-PROJECT="${LORX_GCP_PROJECT:-hallelx2}"
+PROJECT="${LORX_GCP_PROJECT:-mbprep-selfhosted}"
 ZONE="${LORX_GCP_ZONE:-europe-west1-b}"
 VM="${LORX_GCP_VM:-lorx-1}"
 REPO="$(cd "$(dirname "$0")/../.." && pwd)"
