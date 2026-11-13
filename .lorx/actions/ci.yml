@@ -24,12 +24,34 @@ test:
   run: cargo nextest run --workspace --no-fail-fast
   timeout: 60m
 
-# The committed OpenAPI document matches the handlers, and the TypeScript types match it.
+# The committed OpenAPI document matches the handlers.
 openapi:
   needs: [fmt]
   paths: [crates/lorx-server/**, crates/lorx-db/**, packages/api/**]
   cache: [target]
   run: cargo nextest run -p lorx-server -E 'binary(openapi)'
+
+# The same tests against Postgres, the other database Lorx supports, on a throwaway Postgres in
+# a container (what GitHub's `rust` workflow ran as a service). The test job is the SQLite half.
+postgres:
+  needs: [fmt]
+  paths: [crates/lorx-db/**, Cargo.lock, scripts/ci/postgres-tests.sh]
+  cache: [target]
+  run: scripts/ci/postgres-tests.sh
+  timeout: 30m
+
+# The TypeScript API types match the committed OpenAPI document, and both apps typecheck against
+# them (what GitHub's `api-client` workflow ran).
+api-client:
+  paths: [crates/lorx-server/openapi.json, packages/api/**, apps/site/**, apps/mobile/**]
+  steps:
+    - name: types match the document
+      run: sh packages/api/scripts/generate.sh --check
+    - name: web app typechecks
+      run: cd apps/site && bun install --frozen-lockfile && npx tsc --noEmit -p .
+    - name: mobile app typechecks
+      run: cd apps/mobile && bun install --frozen-lockfile && npx tsc --noEmit
+  timeout: 20m
 
 # The review engine's core stays pure (no runtime, filesystem or network), so it still builds
 # for Cloudflare Workers. Needs clang with the wasm32 backend.
