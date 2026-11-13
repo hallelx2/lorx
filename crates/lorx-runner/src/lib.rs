@@ -326,7 +326,7 @@ fn git_in(dir: &Path, token: &str, args: &[&str]) -> Result<std::process::Output
         .arg(dir)
         .args(args)
         .env("GIT_TERMINAL_PROMPT", "0")
-        .env("GIT_CONFIG_COUNT", "3")
+        .env("GIT_CONFIG_COUNT", "4")
         .env("GIT_CONFIG_KEY_0", "http.extraHeader")
         .env(
             "GIT_CONFIG_VALUE_0",
@@ -339,27 +339,46 @@ fn git_in(dir: &Path, token: &str, args: &[&str]) -> Result<std::process::Output
         )
         .env("GIT_CONFIG_KEY_2", "core.fsmonitor")
         .env("GIT_CONFIG_VALUE_2", "false")
+        // A fetch's automatic gc runs before the fetch returns, never left running in the
+        // background: one detached by the head's fetch pruned the base `fetch_base` had just
+        // found, while the job's review was starting (run #80, HAL-5688).
+        .env("GIT_CONFIG_KEY_3", "gc.autoDetach")
+        .env("GIT_CONFIG_VALUE_3", "false")
         .output()
         .context("running git (is it installed?)")
 }
 
+/// The ref that holds a job's base in a kept checkout. Fetched by its id, a commit is held by
+/// nothing but FETCH_HEAD, which gc doesn't count: once it is two weeks old, gc prunes it.
+const BASE_REF: &str = "refs/lorx/base";
+
 /// Fetches `base` (shallow) into a checkout that has the job's commit, so a step can compare the
 /// two trees (`bit review --base "$LORX_BASE"`). The review needs the trees, not the history
 /// between them. Already there (the commit's own parent, say), it fetches nothing.
+///
+/// Either way the base ends up held by [`BASE_REF`]. A kept checkout once had a base from an
+/// earlier job, 27 days old and held by no ref. This found it, and gc then pruned it before the
+/// review read it (run #80, HAL-5688).
 fn fetch_base(dir: &Path, token: &str, base: &str) -> Result<()> {
     let have = git_in(
         dir,
         token,
         &["cat-file", "-e", &format!("{base}^{{commit}}")],
     )?;
-    if have.status.success() {
-        return Ok(());
+    if !have.status.success() {
+        let out = git_in(dir, token, &["fetch", "-q", "--depth=1", "origin", base])?;
+        if !out.status.success() {
+            bail!("{}", String::from_utf8_lossy(&out.stderr).trim())
+        }
     }
-    let out = git_in(dir, token, &["fetch", "-q", "--depth=1", "origin", base])?;
-    if out.status.success() {
+    let pin = git_in(dir, token, &["update-ref", BASE_REF, base])?;
+    if pin.status.success() {
         Ok(())
     } else {
-        bail!("{}", String::from_utf8_lossy(&out.stderr).trim())
+        bail!(
+            "holding the base in {BASE_REF}: {}",
+            String::from_utf8_lossy(&pin.stderr).trim()
+        )
     }
 }
 
@@ -1187,5 +1206,77 @@ mod tests {
         // A lease without secrets.
         let (values, unreadable) = take_secrets(&mut json!({"id": "j"}));
         assert!(values.is_empty() && unreadable.is_empty());
+    }
+
+    fn sh_git(dir: &Path, args: &[&str]) -> String {
+        let out = Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args(args)
+            .env("GIT_AUTHOR_NAME", "t")
+            .env("GIT_AUTHOR_EMAIL", "t@example.com")
+            .env("GIT_COMMITTER_NAME", "t")
+            .env("GIT_COMMITTER_EMAIL", "t@example.com")
+            .output()
+            .expect("git runs");
+        assert!(
+            out.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).trim().to_owned()
+    }
+
+    /// HAL-5688 (run #80): a kept checkout's base was found, then pruned by gc before the review
+    /// read it, because no ref held it. gc must never take the base from under a job.
+    #[test]
+    fn a_kept_checkouts_base_outlives_gc() {
+        let tmp = tempfile::tempdir().unwrap();
+        let origin = tmp.path().join("origin");
+        std::fs::create_dir_all(&origin).unwrap();
+        sh_git(&origin, &["init", "-q", "-b", "main"]);
+        let mut commits = Vec::new();
+        for i in 0..4 {
+            std::fs::write(origin.join("f"), format!("{i}\n")).unwrap();
+            sh_git(&origin, &["add", "f"]);
+            sh_git(&origin, &["commit", "-q", "-m", &format!("c{i}")]);
+            commits.push(sh_git(&origin, &["rev-parse", "HEAD"]));
+        }
+        let url = format!("file://{}", origin.display());
+        let work = tmp.path().join("checkout");
+
+        // An earlier job brings the base in; a later one, on a newer commit, reuses the
+        // checkout and finds it already there.
+        checkout(&work, &url, "t", &commits[1]).unwrap();
+        fetch_base(&work, "t", &commits[0]).unwrap();
+        checkout(&work, &url, "t", &commits[3]).unwrap();
+        fetch_base(&work, "t", &commits[0]).unwrap();
+
+        // gc as it runs on a kept checkout weeks later: everything unreachable goes at once.
+        sh_git(
+            &work,
+            &[
+                "-c",
+                "gc.pruneExpire=now",
+                "-c",
+                "gc.reflogExpireUnreachable=now",
+                "gc",
+                "-q",
+            ],
+        );
+        let base = format!("{}^{{commit}}", commits[0]);
+        let still = git_in(&work, "t", &["cat-file", "-e", &base]).unwrap();
+        assert!(still.status.success(), "gc pruned the job's base");
+        assert_eq!(sh_git(&work, &["rev-parse", BASE_REF]), commits[0]);
+    }
+
+    /// A fetch's automatic gc finishes before the fetch returns: a detached one pruned run #80's
+    /// base while its review was starting (HAL-5688).
+    #[test]
+    fn the_runners_git_never_leaves_gc_running_in_the_background() {
+        let tmp = tempfile::tempdir().unwrap();
+        sh_git(tmp.path(), &["init", "-q"]);
+        let out = git_in(tmp.path(), "t", &["config", "--get", "gc.autoDetach"]).unwrap();
+        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "false");
     }
 }
