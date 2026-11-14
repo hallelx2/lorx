@@ -7,7 +7,7 @@
 # Needs: gcloud signed in with access to the project, billing linked.
 set -euo pipefail
 
-PROJECT="${LORX_GCP_PROJECT:-hallelx2}"
+PROJECT="${LORX_GCP_PROJECT:-mbprep-selfhosted}"
 REGION="${LORX_GCP_REGION:-europe-west1}"
 ZONE="${LORX_GCP_ZONE:-europe-west1-b}"
 VM="${LORX_GCP_VM:-lorx-1}"
