@@ -1,0 +1,15 @@
+# Cloudflare serves public/ itself, before the Worker runs, so next.config.ts's headers() never
+# see these. The same three as there: the installers and the agent skill as text, so
+# PowerShell 5.1's `irm | iex` gets a string and a browser shows the file.
+/install.sh
+  Content-Type: text/plain; charset=utf-8
+  Cache-Control: public, max-age=300
+  X-Content-Type-Options: nosniff
+/install.ps1
+  Content-Type: text/plain; charset=utf-8
+  Cache-Control: public, max-age=300
+  X-Content-Type-Options: nosniff
+/skills/lorx/SKILL.md
+  Content-Type: text/plain; charset=utf-8
+  Cache-Control: public, max-age=300
+  X-Content-Type-Options: nosniff

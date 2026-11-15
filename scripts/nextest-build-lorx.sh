@@ -28,6 +28,8 @@ own="$target/lorx-run-${NEXTEST_RUN_ID:-$$}"
 ln -f "$target/debug/lorx" "$own" 2>/dev/null || cp -f "$target/debug/lorx" "$own"
 flock -u 9
 exec 9>&-
-# Copies from runs over a day old go.
-find "$target" -maxdepth 1 -name 'lorx-run-*' -mmin +1440 -delete 2>/dev/null || true
+# Copies from runs over a day old go, never this run's. Age is the change time, which making
+# the link sets: a hard link carries the binary's modification time, so by that clock a copy of
+# a binary cargo last rebuilt two days ago was a day old the moment it was made (HAL-5786).
+find "$target" -maxdepth 1 -name 'lorx-run-*' ! -path "$own" -cmin +1440 -delete 2>/dev/null || true
 echo "LORX_TEST_HOOK_PROGRAM=$own" >> "$NEXTEST_ENV"

@@ -1,7 +1,17 @@
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import type { NextConfig } from "next";
 import { ROUTES } from "./src/module/app/routes";
 
+/** The first 10 hex digits of a design stylesheet's SHA-256, for its cache-busting ?v=. */
+const cssVersion = (sheet: string) =>
+  createHash("sha256").update(readFileSync(join(process.cwd(), "public", "css", `${sheet}.css`))).digest("hex").slice(0, 10);
+
 const nextConfig: NextConfig = {
+  // Inlined into the bundle at build time (components/DesignHead.tsx): the Cloudflare Worker that
+  // serves the site cannot read public/ at request time.
+  env: { LORX_CSS_VERSION_LORX: cssVersion("lorx"), LORX_CSS_VERSION_APP: cssVersion("app") },
   // Two root layouts (marketing and app) need the global 404 to render unmatched URLs.
   experimental: { globalNotFound: true },
   // The installers and the agent skill as text, whatever the extension's default type: Windows

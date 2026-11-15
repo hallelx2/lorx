@@ -1,0 +1,31 @@
+// The web app as a Cloudflare Worker, built by OpenNext (`bun run cf:build`), in the mbprep
+// Cloudflare account that also holds lorx.space's DNS (HAL-5745). Deploy with `bun run cf:deploy`.
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "lorx-site",
+  // Halleluyah@mbprep.app's Account. Pinned so a wrangler login for another account can never
+  // deploy this somewhere else.
+  "account_id": "371049caf41b5851b05179ff3bef1d25",
+  "main": ".open-next/worker.js",
+  "compatibility_date": "2026-10-30",
+  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+  "assets": { "directory": ".open-next/assets", "binding": "ASSETS" },
+  // OpenNext calls back into this Worker to render; it needs a binding to itself.
+  "services": [{ "binding": "WORKER_SELF_REFERENCE", "service": "lorx-site" }],
+  // lorx.space and www are this Worker's custom domains: Cloudflare creates their DNS records and
+  // certificates. The API stays on api.lorx.space and git.lorx.space (the GCE VM, DNS only).
+  "routes": [
+    { "pattern": "lorx.space", "custom_domain": true },
+    { "pattern": "www.lorx.space", "custom_domain": true }
+  ],
+  "workers_dev": true,
+  "preview_urls": false,
+  "observability": { "enabled": true },
+  "vars": {
+    // Where lorx-server answers (src/app/api/v1/[...path]/route.ts). Caddy there trusts the
+    // client address only with LORX_RELAY_KEY, a secret: `wrangler secret put LORX_RELAY_KEY`.
+    "LORX_API_ORIGIN": "https://api.lorx.space",
+    // Cloudflare's edge sets CF-Connecting-IP on every request, overwriting any a client sent.
+    "LORX_CLIENT_ADDRESS_HEADER": "cf-connecting-ip"
+  }
+}

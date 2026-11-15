@@ -17,9 +17,14 @@
     "test:e2e:repos": "node scripts/e2e-repos.mjs",
     "test:e2e:actions": "node scripts/e2e-actions.mjs",
     "test:e2e:live-log": "node scripts/e2e-live-log.mjs",
-    "test:actions-view": "bun run scripts/actions-view.test.tsx"
+    "test:actions-view": "bun run scripts/actions-view.test.tsx",
+    "cf:build": "opennextjs-cloudflare build",
+    "cf:preview": "opennextjs-cloudflare build && opennextjs-cloudflare preview",
+    "cf:deploy": "opennextjs-cloudflare build && opennextjs-cloudflare deploy",
+    "test:unit": "bun test scripts/client-address.test.ts"
   },
   "dependencies": {
+    "@opennextjs/cloudflare": "1.20.7",
     "highlight.js": "^11.12.0",
     "marked": "^18.0.14",
     "next": "16.3.6",
@@ -40,6 +45,7 @@
     "pixelmatch": "^7.2.0",
     "playwright": "1.64.1",
     "pngjs": "^7.0.0",
-    "typescript": "^7.0.2"
+    "typescript": "^7.0.2",
+    "wrangler": "4.153.0"
   }
 }

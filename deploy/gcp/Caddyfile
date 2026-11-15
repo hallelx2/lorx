@@ -3,9 +3,13 @@
 #
 # Caddy does the relay Worker's job (see docs/DEPLOY.md). lorx serve takes the client from
 # the last X-Forwarded-For entry (auth.proxy_hops = 1), so Caddy sends exactly one:
-#   - a request proving it comes from the web app (the shared relay key) carries the web
-#     app's own X-Forwarded-For, a single address; one with the key but no valid address is
-#     refused, rather than attributed to Vercel and rate-limited with every other web user;
+#   - a request proving it comes from the web app (the shared relay key) carries the client's
+#     address in X-Lorx-Client-Address, a single address. The web app is a Cloudflare Worker, and
+#     Cloudflare appends an entry to X-Forwarded-For on every request a Worker makes, so that
+#     header cannot carry it (HAL-5745). A keyed request with no X-Lorx-Client-Address may still
+#     use a single-address X-Forwarded-For, for a web app not behind such a platform. One with
+#     the key but no valid address is refused, rather than attributed to the web app's host and
+#     rate-limited with every other web user;
 #   - anything else gets the address Caddy saw connect, whatever it claimed.
 # The key never reaches lorx serve, and never a log or a file of Caddy's own: the admin API is
 # a unix socket in a directory only root and Caddy can open, and the running config is not
@@ -18,13 +22,23 @@
 
 # lorx.space is the home; the hallelx2.com names keep working for anything that still has them.
 api.lorx.space, git.lorx.space, git.lorx.hallelx2.com, api.lorx.hallelx2.com {
+	# Exactly one of these three matches a request that carries the key.
 	@web {
 		header X-Lorx-Relay-Key {$LORX_RELAY_KEY}
+		header_regexp X-Lorx-Client-Address ^[0-9A-Fa-f.:]+$
+	}
+	@web_forwarded {
+		header X-Lorx-Relay-Key {$LORX_RELAY_KEY}
+		not header X-Lorx-Client-Address *
 		header_regexp X-Forwarded-For ^[0-9A-Fa-f.:]+$
 	}
 	@web_misconfigured {
 		header X-Lorx-Relay-Key {$LORX_RELAY_KEY}
-		not header_regexp X-Forwarded-For ^[0-9A-Fa-f.:]+$
+		not header_regexp X-Lorx-Client-Address ^[0-9A-Fa-f.:]+$
+		not {
+			not header X-Lorx-Client-Address *
+			header_regexp X-Forwarded-For ^[0-9A-Fa-f.:]+$
+		}
 	}
 
 	# bit's release archives (HAL-1585), put there by deploy/gcp/publish-bit.sh and fetched by
@@ -51,6 +65,15 @@ api.lorx.space, git.lorx.space, git.lorx.hallelx2.com, api.lorx.hallelx2.com {
 
 	handle @web {
 		reverse_proxy 127.0.0.1:4040 {
+			header_up X-Forwarded-For {http.request.header.X-Lorx-Client-Address}
+			header_up -X-Lorx-Client-Address
+			header_up -X-Lorx-Relay-Key
+			header_up -Forwarded
+			header_up -X-Real-IP
+		}
+	}
+	handle @web_forwarded {
+		reverse_proxy 127.0.0.1:4040 {
 			header_up X-Forwarded-For {http.request.header.X-Forwarded-For}
 			header_up -X-Lorx-Relay-Key
 			header_up -Forwarded
@@ -64,6 +87,7 @@ api.lorx.space, git.lorx.space, git.lorx.hallelx2.com, api.lorx.hallelx2.com {
 	handle {
 		reverse_proxy 127.0.0.1:4040 {
 			header_up X-Forwarded-For {remote_host}
+			header_up -X-Lorx-Client-Address
 			header_up -X-Lorx-Relay-Key
 			header_up -Forwarded
 			header_up -X-Real-IP

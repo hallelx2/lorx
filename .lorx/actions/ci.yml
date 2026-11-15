@@ -21,7 +21,11 @@ clippy:
 test:
   needs: [fmt]
   cache: [target]
-  run: cargo nextest run --workspace --no-fail-fast
+  steps:
+    - name: the hook build keeps a run's own copy
+      run: scripts/nextest-build-lorx.test.sh
+    - name: tests
+      run: cargo nextest run --workspace --no-fail-fast
   timeout: 60m
 
 # The committed OpenAPI document matches the handlers.
