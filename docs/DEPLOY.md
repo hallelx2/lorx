@@ -5,7 +5,7 @@
 Since 2026-09-25, `lorx serve` runs on a Google Compute Engine VM, paid from Google Cloud credits. On 2026-11-14 it moved from the `hallelx2` project to `mbprep-selfhosted`, and its runners to `vectorless-prod`, where the credits and the CPU quota are (HAL-5708):
 
 ```
-browser ──> lorx.space (Vercel: the web app)
+browser ──> lorx.space (Cloudflare Worker `lorx-site`: the web app)
                 │  /api/v1/* proxied, with the client's address and the relay key
                 ▼
 git, bit ──> api.lorx.space / git.lorx.space ──> Caddy (TLS) ──> lorx serve on 127.0.0.1:4040
@@ -18,17 +18,21 @@ git over SSH ──> git.lorx.space:22 ─────────────�
 - It was moved whole: images of the old boot and data disks became new disks, so the database, the repositories, `secret.key`, the instance id and the TLS certificates came across unchanged.
 - It runs Debian 13, with git built from source at the laptop's version, since the server needs a recent `git replay`, and Caddy from Caddy's own repository.
 - Data (the SQLite database, repositories, `secret.key`) is on its own 30 GB disk, `lorx-1-data`, mounted at `/var/lib/lorx`, with daily snapshots kept for 7 days.
+- The nine snapshots the old project held were copied here on 2026-11-14, as `hallelx2-<original name>` with the label `moved-from=hallelx2`. Nothing of Lorx's is left in `hallelx2`.
 - The budget alert (`Lorx VM: credits running down`, at $30, $48 and $60 of spend before credits) belongs to the old billing account and does not cover `01313E-FECB8D-0EF60D`. A budget for the new account is HAL-5680.
 
 **Addresses.**
 - The web app is `https://lorx.space` (and `www.`).
-- The API, clone URLs and `bit` use `https://git.lorx.space` (`public_url`). The web app calls `https://api.lorx.space` (`LORX_API_ORIGIN` on Vercel). Both reach the same server.
+- The API, clone URLs and `bit` use `https://git.lorx.space` (`public_url`). The web app calls `https://api.lorx.space` (`LORX_API_ORIGIN` in `apps/site/wrangler.jsonc`). Both reach the same server.
 - git over SSH is `git@git.lorx.space:<owner>/<repo>.git`, on port 22.
-- DNS for lorx.space is at Cloudflare (account `Halleluyah@mbprep.app's Account`, records not proxied, TTL 300); Spaceship is the registrar. The hallelx2.com names (`lorx.`, `git.lorx.`, `api.lorx.`, at Hostinger) still work. When the address changes, move `git.` and `api.` in both zones.
+- DNS for lorx.space is at Cloudflare (account `Halleluyah@mbprep.app's Account`); Spaceship is the registrar. `git.` and `api.` are plain records (not proxied, TTL 300). `lorx.space` and `www.` are the Worker's custom domains, which Cloudflare manages.
+- DNSSEC is on: the zone signs, and its DS record (key tag 2371) is at Spaceship. Spaceship's API has no DNSSEC endpoint (read 2026-11-14), so changing the DS record is a dashboard step. Before moving the zone to other nameservers, remove the DS record first and wait out its 15-minute TTL. The hallelx2.com names (`lorx.`, `git.lorx.`, `api.lorx.`, at Hostinger) still work. When the address changes, move `git.` and `api.` in both zones.
 
 **The client's address.**
 - lorx serve takes the last `X-Forwarded-For` entry (`auth.proxy_hops = 1`), and Caddy sends exactly one.
-- A request carrying the web app's relay key keeps the web app's own address, which must be a valid IP. A keyed request without one is refused (`500 relay_misconfigured`).
+- A request carrying the web app's relay key keeps the address the web app names in `X-Lorx-Client-Address`, which must be a valid IP. A keyed request without one is refused (`500 relay_misconfigured`).
+- The web app takes that address from `CF-Connecting-IP` (`LORX_CLIENT_ADDRESS_HEADER`), which Cloudflare's edge sets; a request that brings its own is refused there (error 1000).
+- It is not sent in `X-Forwarded-For` alone, because Cloudflare appends an entry of its own to that header on every request a Worker makes. A keyed request with no `X-Lorx-Client-Address` may still use a single-address `X-Forwarded-For`, for a web app not behind such a platform.
 - Anything else gets the address Caddy saw connect, whatever it claimed.
 - The key never reaches lorx serve. See `deploy/gcp/Caddyfile`.
 - Measured 2026-09-25 with failed sign-ins, which record the address:
@@ -36,14 +40,26 @@ git over SSH ──> git.lorx.space:22 ─────────────�
   - key and an address: that address;
   - key and a garbage address: 500;
   - wrong key: the real address.
+- Measured again 2026-11-15, through the Worker and directly, with rejected sign-ins:
+  - through lorx.space with `X-Forwarded-For`, `X-Real-IP`, `True-Client-IP`, `Forwarded` and `X-Lorx-Client-Address` all forged: the real address was recorded;
+  - key and `X-Lorx-Client-Address`: that address, whatever `X-Forwarded-For` said;
+  - key and a single-address `X-Forwarded-For` only: that address;
+  - key and a garbage address, or key and only an appended `X-Forwarded-For` list: 500;
+  - no key and forged headers: the real address.
 
-**The relay key.** The web app proves its forwarded address with `LORX_RELAY_KEY`: on Vercel (sensitive), in `~/.config/lorx/relay.env` on the laptop, and in `/etc/caddy/lorx.env` (0600) on the VM, where Caddy reads it. Caddy runs without `--environ` (Debian's unit prints the environment to the journal), its admin API is a root-only unix socket, and its running config is never saved to disk (`deploy/gcp/caddy-override.conf`). The key was rotated on 2026-09-25 after the first deploy logged it this way; the journal was purged. To rotate it:
+**The relay key.** The web app proves its forwarded address with `LORX_RELAY_KEY`: a secret on the `lorx-site` Worker, in `~/.config/lorx/relay.env` on the laptop, and in `/etc/caddy/lorx.env` (0600) on the VM, where Caddy reads it. Caddy runs without `--environ` (Debian's unit prints the environment to the journal), its admin API is a root-only unix socket, and its running config is never saved to disk (`deploy/gcp/caddy-override.conf`). The key was rotated on 2026-09-25 after the first deploy logged it this way; the journal was purged. To rotate it:
 1. write a new value to `relay.env` (`LORX_RELAY_KEY=`, 32+ characters of `[A-Za-z0-9_-]`);
-2. set it on Vercel for production and preview, reading it from the file (`vercel env add LORX_RELAY_KEY production --sensitive`);
-3. run `deploy/gcp/deploy.sh`;
-4. redeploy the site.
+2. set it on the Worker, reading it from the file (in `apps/site`: `wrangler secret put LORX_RELAY_KEY`, with the value on stdin). A secret takes effect at once, with no redeploy;
+3. run `deploy/gcp/deploy.sh`.
 
-Between steps 3 and 4, web requests count as coming from Vercel's address, so they share its rate limits for a minute.
+Between steps 2 and 3, web requests carry a key Caddy does not know yet, so they count as coming from Cloudflare's address and share its rate limits for a minute.
+
+**The web app.** `apps/site` is a Next.js app built for Cloudflare Workers with OpenNext, as the Worker `lorx-site` in `Halleluyah@mbprep.app's Account` (HAL-5745; until 2026-11-15 it was a Vercel project in a personal team).
+- Deploy it from `apps/site` with `bun run cf:deploy`, signed in to that account with wrangler. `wrangler.jsonc` pins the account id, so a login for another account fails instead of deploying elsewhere. `bun run cf:preview` runs the same build locally.
+- Pages rendered at build time (marketing, docs, `llms.txt`) are served from the Worker's static assets. The docs read their Markdown from disk only at build time; a Worker has no disk.
+- `public/` is served by Cloudflare before the Worker runs, so headers for files in it go in `public/_headers`, not only in `next.config.ts`.
+- `LORX_API_ORIGIN` and `LORX_CLIENT_ADDRESS_HEADER` are in `wrangler.jsonc`. `LORX_RELAY_KEY` is the Worker's one secret.
+- OpenNext is pinned to 1.20.7, the newest release that accepts Next 16.3.6. Upgrade the two together.
 
 **Identity.** The VM runs as `lorx-vm@mbprep-selfhosted.iam.gserviceaccount.com`, which has no roles in its own project; in `vectorless-prod` it holds only `lorxRunnerStarter`, on `lorx-runner-*` machines. Anything on the VM can get that account's token, so it gets exactly what it needs; HAL-1548 grants it its own secrets. It is not the default compute account, which holds Editor on the project.
 
@@ -147,7 +163,7 @@ When the credits run out, or the load needs it: one small VPS (Hetzner CX22-clas
 
 ## Releasing bit (HAL-1585)
 
-The one-line installers (`https://lorx.space/install.sh` and `install.ps1`, served by Vercel from `apps/site/public`) download from `https://git.lorx.space/dl/bit`. Caddy serves that path from `/var/lib/lorx-dl` on the VM (see the `handle_path /dl/*` block in `deploy/gcp/Caddyfile`), so the files are public even while the GitHub repository is private.
+The one-line installers (`https://lorx.space/install.sh` and `install.ps1`, served by Cloudflare from `apps/site/public`) download from `https://git.lorx.space/dl/bit`. Caddy serves that path from `/var/lib/lorx-dl` on the VM (see the `handle_path /dl/*` block in `deploy/gcp/Caddyfile`), so the files are public even while the GitHub repository is private.
 
 1. Bump `version` in `crates/bit/Cargo.toml`, merge the change, then tag the merge commit `bit-v<version>` and push the tag.
 2. `.github/workflows/release-bit.yml` builds Linux (static musl) and macOS on x86_64 and arm64, and Windows on x64 and arm64. It runs both installers against those archives on Linux, macOS and Windows, then attaches the archives and `SHA256SUMS` to a GitHub release.

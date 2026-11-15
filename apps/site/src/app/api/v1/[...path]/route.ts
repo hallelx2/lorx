@@ -13,8 +13,13 @@
 // the header through: it takes the entry the proxies in front of it appended, counting
 // LORX_TRUSTED_PROXY_HOPS of them from the right (Cloudflare, Caddy, nginx: 1 each), and sends
 // that single address. On Cloudflare Workers, LORX_CLIENT_ADDRESS_HEADER=cf-connecting-ip takes the
-// address from the header Cloudflare's edge sets on every request (overwriting any a client sent)
-// instead, and the hop count is not used. Run lorx-server with auth.proxy_hops counting the hops between this
+// address from the header Cloudflare's edge sets on every request instead (a request that
+// brings its own is refused there with error 1000), and the hop count is not used.
+//
+// The address goes out twice: as X-Forwarded-For and as X-Lorx-Client-Address. A platform may
+// rewrite the first on the way out: Cloudflare appends an entry of its own to X-Forwarded-For on
+// every request a Worker makes (measured 2026-11-15), which the API's Caddy refuses as not one
+// address. Nothing touches the second, and Caddy prefers it (deploy/gcp/Caddyfile). Run lorx-server with auth.proxy_hops counting the hops between this
 // site and it: 1 when it calls lorx-server directly, 2 behind the lorx-relay Worker and its
 // tunnel (docs/DEPLOY.md). With no trusted
 // proxy in front (hops 0, local development) nothing is forwarded and the API sees this server.
@@ -40,7 +45,7 @@ function addressHeader(): string | undefined {
 }
 
 /** Headers that carry a client address: never passed through, only the one chosen below is sent. */
-const ADDRESS_HEADERS = ["x-forwarded-for", "x-real-ip", "forwarded", "cf-connecting-ip", "cf-connecting-ipv6", "true-client-ip"];
+const ADDRESS_HEADERS = ["x-forwarded-for", "x-real-ip", "forwarded", "cf-connecting-ip", "cf-connecting-ipv6", "true-client-ip", "x-lorx-client-address"];
 
 /** How long to wait for the API to start answering (bodies may then stream for longer). */
 const CONNECT_TIMEOUT_MS = 15_000;
@@ -70,7 +75,10 @@ async function forward(request: NextRequest, { params }: { params: Promise<{ pat
   const client = platform
     ? platformAddress(request.headers.get(platform))
     : clientAddress(request.headers.get("x-forwarded-for"), trustedHops());
-  if (client) headers.set("x-forwarded-for", client);
+  if (client) {
+    headers.set("x-forwarded-for", client);
+    headers.set("x-lorx-client-address", client);
+  }
   // Behind the lorx-relay Worker (deploy/relay), this proves the address above came from this
   // site; the relay ignores forwarded addresses from anyone else.
   const relayKey = process.env.LORX_RELAY_KEY;
