@@ -5,3 +5,8 @@ next-env.d.ts
 /verify-out
 .vercel
 .env*
+
+# OpenNext / wrangler build output and local state
+.open-next
+.wrangler
+.dev.vars
