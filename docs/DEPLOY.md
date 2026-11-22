@@ -97,7 +97,7 @@ Setup also takes these precautions:
 
 ## Before: the laptop, behind a relay (HAL-1527, 2026-09-24 to 25)
 
-Retired. The relay Worker (`deploy/relay`) and `deploy/laptop/lorx-up.sh` are kept for the record: the relay answers `502 api_unreachable`, since no laptop publishes an origin to it. Its limits are why the VM exists.
+Retired. The code (`deploy/relay` and `deploy/laptop/lorx-up.sh`) is kept for the record, but the `lorx-relay` Worker and its KV namespace were deleted from the personal Cloudflare account on 2026-11-22, so `lorx-relay.halleluyaholudele.workers.dev` answers 404. Running this mode again means deploying the relay to the mbprep account first. Its limits are why the VM exists.
 
 
 Lorx has no server of its own yet. `lorx serve` runs on hallelx2's laptop, and a Cloudflare Worker gives it a fixed public address:
