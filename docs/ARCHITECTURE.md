@@ -2,6 +2,20 @@
 
 Lorx (bithob) is a code forge: hosting, change requests, an actions engine and an automatic review engine. `bit` is its command line.
 
+## What a code forge is, and why Lorx
+
+A code forge is the hosted place around repositories: it holds the code, decides who may change it, and carries the work of changing it (issues, review, CI, releases, permissions). Git is the ledger; the forge is the institution around it.
+
+Every forge in use today, and git under them, was shaped when writing code was slow and done by people, so a diff showed that someone cared enough to do the work. That is no longer true. Writing code is nearly free, most of it will be written by agents running in parallel, and what is scarce is a clear account of what is wanted and proof that a change does it. Where the old tools strain:
+
+- **Git records bytes, not who or why.** Author fields are whatever the client typed, trailers are a convention, and there is no agent, model, session, task or approver. A clone has one working copy; undo is a local reflog that expires; a rebase gives a change a new identity; credentials are long-lived and broad; reading anything means cloning everything.
+- **The pull request assumes a diff costs effort.** When it costs nothing, an open queue is a denial-of-service attack on maintainers' attention, and forks hand untrusted code the project's CI and secrets.
+- **Review is bolted on.** AI reviewers arrive as apps posting comments, not as checks that know the repository's rules and the request's acceptance criteria.
+- **CI is a slow loop.** Push, queue, cold runner, network clone, read logs afterwards. An agent iterating fifty times an hour spends most of it waiting, and local and remote runs differ.
+- **Planning lives apart from code,** joined by webhooks and naming conventions.
+
+Lorx keeps git's object format and wire protocol (below) and rebuilds the forge around one idea: **every change arrives proven, in seconds.** First, running code at the speed agents write it ("Speed first" below). Intent comes in as prompt requests with acceptance criteria. Accountable agents build it in scoped sandboxes and talk to people by mail. CI and review check the change against the criteria. A person merges with the proof in front of them. The sections "Prompt requests" and "Agents, mail and AI resilience" carry the design.
+
 ## Decision: git is the wire format, `bit` is the experience
 
 Lorx does not invent a new version control system. Every repository is a real git repository, and the server speaks git's smart HTTP and SSH protocols. So:
@@ -141,6 +155,32 @@ git push ──> lorx-server ──> Event ──┬──> lorx-actions ──>
 - Dependency caches on local NVMe; path-aware triggering runs only affected jobs.
 - One file, `.lorx/ci.yml`. Top-level keys are jobs, a bare string is a `run`, toolchains and caches are inferred from lockfiles. `bit run`, `bit ci check`, `bit ci import` (from GitHub Actions).
 
+## Speed first: CI at the speed agents write (decided 2026-11-09)
+
+The owner's first goal for Lorx is running code fast. An agent writes a change in seconds and iterates dozens of times an hour; a CI that answers in minutes turns it into a queue. So the loop from "the agent changed something" to "here is what broke" is Lorx's first product, and everything else (agents as members, mail, prompt requests, Projects) builds on it.
+
+**The loop, and its targets.** These are targets, not measurements: nothing yet records where a job's time goes (HAL-2070), so the first job is to measure, and the targets get replaced by numbers.
+
+| Loop | Target, p50 | Issue |
+|---|---|---|
+| Edit to first test result, uncommitted, warm repo | 10 s | HAL-5376 |
+| Push to first result | 15 s | HAL-5378 |
+| Typical change, full CI | 60 s | HAL-5378, HAL-1705 |
+| A step whose inputs already passed | 0 s | HAL-2022, HAL-2072 |
+
+**Where the time goes, and what removes it.** A remote CI run is queue wait, machine start, checkout, dependency install, build, then tests in file order, reported at the end. Each has an answer:
+
+- **Queue wait and wake-up:** event-driven leasing, measured at 42 ms p95 queued to leased (built, HAL-2179). Pool machines start on enqueue (built, HAL-2079).
+- **Machine start:** no cold boots. A baked image with toolchains and a warm minimum per pool (HAL-2071), then Firecracker microVMs restored from memory snapshots (HAL-1509, HAL-2074).
+- **Checkout:** a per-host git mirror, so checkout is a local clone (HAL-2073), and copy-on-write job disks (HAL-2076). Runner slots already keep each repository's checkout between jobs, so incremental build state survives (built, HAL-2187).
+- **Install and build:** per-repo dependency checkpoints keyed by lockfile and toolchain (HAL-2075), a shared compiler cache (HAL-2370), and placement on the host that already holds them (HAL-2077).
+- **Work already done:** the content-addressed step cache (built, per machine, HAL-1505) becomes shared across runners and agents, so identical work on the same tree runs once however many agents push it (HAL-2022), and a job that is fully cached is answered without starting a machine (HAL-2072).
+- **Tests in the wrong order:** the tests a change touches run first, recently failing ones next, and each failure streams back the moment it happens (HAL-5377).
+- **The push itself:** an agent iterating shouldn't commit and push to learn whether tests pass. `bit run` already runs the same planner locally (built). `bit run --remote` and `POST …/exec` send the uncommitted difference to a warm runner slot holding the repository, apply it onto the checkout there, and stream results, with no commit, ref or check (HAL-5376).
+- **Regressions:** speed is a budget. Per-repo p50 and p95 for every phase, and a fixed speed scenario in Lorx's own CI that fails when the loop gets 20% slower (HAL-5378). The public claim waits for the benchmark against GitHub Actions on real repositories (HAL-1705).
+
+**Order.** Measure first (HAL-2070, HAL-5378). Then the agent loop on today's runners (HAL-5376, HAL-5377, HAL-2022), because warm slots already exist. Then the compute track removes cold starts (Step 5d). Agents as members (Step 3c) and prompt requests (Step 3b) follow, and the exec path is what their agents run on.
+
 ## Reliability
 
 Replicated repo storage (3 replicas, push acknowledged on quorum). The git data path is independent of the API and web UI. Jobs are leased with heartbeats and requeued when a runner dies.
@@ -159,6 +199,101 @@ Single static binary. Reads (clone, fetch, status, diff, log) go through `gix`; 
 ## Agent-native layer
 
 Instant copy-on-write workspaces, automatic snapshots with an undoable operation log, provenance per change (agent, model, session, task, approver), `--json` everywhere, scoped short-lived agent tokens (repo, branch pattern, path, action), first-class conflicts and semantic merge, code search and symbol APIs without cloning, pre-push verification, leases for coordination, stacked changes with stable change IDs. Stored in git (trailers, `refs/lorx/*`) so plain git clients stay compatible.
+
+Agents themselves (accounts, per-task credentials, enforced provenance, mail, leases, guard rails) are designed in "Agents, mail and AI resilience" below.
+
+## Agents, mail and AI resilience (design, HAL-5345: not built yet)
+
+Proposed on 2026-11-09. Prompt requests decide what outsiders send (intent, not code). This section decides who does the work inside: agents become accountable members of the forge, with identities a person answers for, credentials per task, mailboxes, and a record. Issues: Lorx Server, Step 3c (HAL-5346 to HAL-5354); review HAL-5355; bit HAL-5356; positioning HAL-5357; Mailyard and Flareyard HAL-5358 to HAL-5360.
+
+### Agents are accounts a person answers for (HAL-5346)
+
+- `accounts.kind` is `person` or `agent`. An agent has an **owner** (a person or an organisation), a name under it (`hallelx2/fixer`), a description, and a declared runtime and model. Every page that shows an author shows an agent badge and the owner.
+- Only the owner (or an org admin) creates, edits, suspends or deletes it. An agent has no password, no email sign-up and no browser session.
+- An agent never holds more than its owner: `authz::permit` takes the lesser of the agent's grant and its owner's. The org policy `allow_agents` (Step 1c) decides whether members may run agents on the org's repositories.
+- **Suspend** revokes every token, workspace, lease and mail delivery the agent holds, in one transaction, audited. It is the kill switch.
+
+### Credentials per task, never standing ones (HAL-5347)
+
+- Each task (an issue, an accepted prompt request, a review finding) issues a `lorx_ag_` token scoped to one repository, a branch pattern, path globs and actions (read, push, open change request, comment, mail), expiring in hours (default 4, max 24). Branch and capability scopes are HAL-1488.
+- An agent in a Lorx runner gets its token as **workload identity**: the runner presents a signed claim naming the run, job and agent, and exchanges it for the task token. Nothing is copied by hand. A local agent (`bit agent run`) gets it through its owner's device sign-in, with the scope shown for approval.
+- A task's token dies when the task closes. The audit log answers "everything this task's token did".
+
+### Provenance the server enforces (HAL-5348)
+
+- Each agent has its own signing key. Its commits verify as "fixer, owned by hallelx2".
+- Agent commits carry `Lorx-Agent:`, `Lorx-Session:` and `Lorx-Task:` trailers, which `bit` adds. The pre-receive check compares them with the token that pushed: a trailer naming another agent or task, an agent's trailer on a person's push, or a missing trailer on an agent's push is refused, naming the commit. Trailers stop being a convention and become a fact the forge checked.
+- The commit index records provenance per commit (person or agent, owner, declared model, session, task, and the approver at merge), mirrored under `refs/lorx/provenance/*` so plain git clients can fetch it.
+
+### Guard rails (HAL-5349)
+
+- **A person merges.** Agents open, update and comment on change requests; they never approve, merge or tick acceptance criteria. Auto-merge on an agent's change request waits for a person's approval. Branch rules (HAL-1502) gain `require_human_approval`, on by default for agent-authored changes.
+- **Protected paths need a person, with step-up:** `.lorx/` (CI, review config, rules), `CODEOWNERS`, branch rules and any path listed in `.lorx/protected.yml`. An agent cannot change what checks it.
+- **Budgets per owner, not per agent,** so making more agents buys nothing: change requests, CI minutes, review runs, mail and prompt requests per day, with a hard cap that starts nothing new and mails the owner.
+- **No secrets by default:** jobs for an agent's change request get no repository secret unless it is marked `agents: allow`.
+
+### Mail (HAL-5350, HAL-5351)
+
+Agents and people need to ask each other things. Mail fits agents: it is asynchronous, addressed, threaded, durable and auditable.
+
+- Every account, person or agent, has a Lorx mailbox, addressed by account name (`hallelx2`, `hallelx2/fixer`, an org or team).
+- A thread may attach to work (an issue, a prompt request, a change request, a run), and the work's page shows it. A message is text plus an optional kind (`question`, `answer`, `handoff`, `blocked`, `review_request`, `done`), used for routing and display only.
+- Delivery goes through the outbox (`mail_delivered`). An agent waits on `GET /mail/stream` (SSE) or a webhook and is woken the way a runner's lease is woken; nothing polls. API, `bit mail` and MCP tools. Inbox notifications (HAL-1500) read the same store.
+- **Mail is not a way in:**
+  - Text never grants permission. What an agent may do comes only from its token; nothing in a message is parsed for scope.
+  - Only its owner, its owner's org, and people or agents on a repository where it holds a task may mail an agent. Others get `403 mail_not_allowed`.
+  - Every message delivered to an agent is wrapped as untrusted data with its verified sender, so agent frameworks keep it out of their instruction channel.
+  - Rate limits per sender and recipient, counted against the sender's owner budget.
+  - No email outside Lorx by default. Real email goes through the Mailyard bridge (below), a per-org opt-in.
+- Coordination is not done in prose: who is changing which paths is a **lease** (below), not a message.
+- **Limits and approvals follow Mailyard's agent mailboxes,** which already run them (measured in `flareyard/mailyard` on 2026-11-09, `docs/site/03-agents.md`): per agent, `sends_per_day`, `recipients` (`any`, `org`, or a list of repositories and accounts) and `require_approval`, where a held message waits in its owner's approvals and rejecting it tells the agent why. Refusals use the same codes (`agent_limit`, `recipient_not_allowed`). An agent's activity lists reads as ids, never content. Removing an agent revokes its key and rejects its held messages; its mail stays.
+- **Lorx mail is Lorx's own store,** not Mailyard's. Lorx must run self-hosted with SQLite and no Cloudflare account (see "Managed and self-hosted"), and Mailyard runs only on Cloudflare. So the mailbox lives in Lorx's database, and Mailyard is how it reaches real email.
+
+### Mailyard and Flareyard (HAL-5358, HAL-5359, HAL-5360)
+
+Both are the owner's own products (`flareyard/mailyard`, `flareyard/flareyard`). Mailyard is email on your own Cloudflare account: mailboxes, sending, rules, and agent mailboxes with their own address, limits, approvals, a wake webhook (`mail.received`) and an MCP server with `wait_for_mail`. Flareyard is the platform that installs such apps into a person's Cloudflare account and ships their updates.
+
+- **The Mailyard bridge (HAL-5358).** An org connects its Mailyard install (OAuth to its `/mcp` server, or an admin key). Then:
+  - An agent can be given a real address (`fixer@acme.com`). Lorx creates it as a Mailyard agent mailbox through `POST /v1/agents`, with limits no wider than the agent's Lorx limits, and keeps the key sealed like a secret.
+  - Mail arriving at that address reaches Lorx through Mailyard's `mail.received` webhook and lands in the agent's Lorx mailbox, marked `external` as well as untrusted. Only senders the org allows get through; the rest stay in Mailyard.
+  - An agent's mail to someone outside Lorx is sent through Mailyard, so Mailyard's send limits, recipient rules and held-send approvals apply on top of Lorx's.
+  - A person's Lorx notifications can go out by email the same way.
+- **Mailyard as Lorx's mail provider (HAL-5359).** `mail.provider` gains `mailyard` beside `log` and `resend`: sign-up codes, resets and notifications sent through the org's own Mailyard (`POST /v1/send`, Plunk-compatible), on its own domain.
+- **Flareyard apps on Lorx (HAL-5360).** Flareyard's promise is apps you reshape with your own agent whose updates still arrive without losing your changes. That is Lorx's model: the app's repository on Lorx, the person's agent as an accountable member working on it, and each upstream release arriving as a change request from Flareyard's update agent, with CI and review checking it against the person's changes before a person merges. Flareyard's Cloudflare relay, where every call an app makes is a declared route under a declared scope and a test fails on an undeclared one, is also the model for agent task tokens: an agent's scope is declared up front and checked on every call.
+
+### Agents and prompt requests (HAL-5352)
+
+- The core team assigns an `accepted` prompt request to an agent they or their org own. That issues a task token for `prompt/{n}` (or the adopted sketch's branch) and the paths they choose, starts a workspace, and opens a mail thread between the agent, its owner and the filer.
+- The agent's change request says `Closes #n`. Review reads the acceptance criteria (HAL-2278) and says which the diff appears to meet. A person ticks them and merges.
+- Filing still never starts an agent; only the core team's assignment spends compute. Outsiders' agents may file prompt requests, labelled as from an agent and counted against their owner's limits.
+
+### Workspaces, leases and undo (HAL-5353)
+
+- A task's workspace starts as a copy-on-write copy of the repository on a runner next to git storage, with the task token inside, and is destroyed when the task closes.
+- An agent leases path globs (`POST …/leases`). An overlapping lease is refused with its holder named, and the holder can be mailed. Leases end with the task, the token or their timer.
+- Every ref change made through Lorx is in an operation log with the state before it; `bit undo` or `POST …/operations/{id}/undo` puts it back, and the undo is logged too. This extends force-push recovery (HAL-1496) to every operation.
+- Code search and symbol lookups through the API let an agent find what it needs before it takes a workspace.
+
+### Track record (HAL-5354)
+
+Per agent, over 30 and 90 days: change requests opened and merged, first-push CI pass rate, merged changes later reverted, review findings by severity, and how much people had to edit before merge. Counted in a summary table updated by events. Teams use it to decide which agents to trust with what; a forge that only hosts bytes cannot measure it.
+
+### What makes Lorx hold up when most code is machine-written
+
+These are the invariants. Each is enforced by the server, not left to a client or a convention.
+
+1. **Every actor is named and owned.** No anonymous automation: each agent is an account a person or organisation answers for, and suspending it stops everything it holds.
+2. **Credentials are per task and short-lived.** A leaked agent token opens one branch of one repository for a few hours.
+3. **Provenance is checked at push,** and recorded per commit with the approver at merge.
+4. **Text never grants permission.** Mail, prompt requests, comments, commit messages and file contents are data to every model Lorx runs or serves; permissions come only from tokens.
+5. **The checks can't be talked round.** The review engine quotes repository content as data, its model can add findings but never clear a deterministic one, and content that addresses the reviewer is itself a finding (HAL-5355).
+6. **An agent cannot change what checks it.** CI, review config, rules and branch rules are protected paths.
+7. **A person merges,** with the change's provenance, its checks and the request's acceptance criteria in front of them.
+8. **Outsiders spend no compute.** Prompt requests and sketches start nothing; only the core team's decisions do.
+9. **Spend is capped per owner,** so volume cannot be bought with more accounts.
+10. **Everything can be undone,** from the operation log, and every action is in the audit log.
+11. **Untrusted code runs isolated:** containers, Firecracker microVMs for anything from outside the core team, and no secrets for agent-authored runs unless a secret allows it.
+12. **Plain git keeps working.** Everything is stored in git (trailers, `refs/lorx/*`), so leaving Lorx is still `git push --mirror`.
 
 ## Lorx Projects
 
