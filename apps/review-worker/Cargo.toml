@@ -2,6 +2,7 @@
 name = "lorx-review-worker"
 version = "0.0.1"
 edition = "2024"
+license = "AGPL-3.0-only"
 publish = false
 
 # Its own workspace: the Worker's dependencies (workers-rs, wasm-bindgen) stay out of the main

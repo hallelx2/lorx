@@ -22,6 +22,12 @@ mkdir -p "$OUT"
 OUT="$(cd "$OUT" && pwd)"
 rm -f "$OUT"/bit-"$VERSION"-* "$OUT/SHA256SUMS"
 
+# AGPL-3.0: every archive carries the licence and says where its exact source is.
+NOTICE="$(mktemp -d)"
+trap 'rm -rf "$NOTICE"' EXIT
+cp "$REPO/LICENSE" "$NOTICE/LICENSE"
+"$REPO/deploy/bit-source-notice.sh" "$VERSION" > "$NOTICE/SOURCE.txt"
+
 ZIG_IMAGE="${BIT_ZIG_IMAGE:-ghcr.io/rust-cross/cargo-zigbuild:latest}"
 XWIN_IMAGE="${BIT_XWIN_IMAGE:-messense/cargo-xwin:latest}"
 CACHE="$HOME/.cache/lorx-bit-release"
@@ -47,7 +53,7 @@ for t in "${ZIG_TARGETS[@]}"; do
     || fail "$t did not build"
   bin="$REPO/target/release-zig/$t/release/bit"
   [ -f "$bin" ] || fail "no binary for $t"
-  tar -czf "$OUT/bit-$VERSION-$t.tar.gz" -C "$(dirname "$bin")" bit
+  tar -czf "$OUT/bit-$VERSION-$t.tar.gz" -C "$(dirname "$bin")" bit -C "$NOTICE" LICENSE SOURCE.txt
 done
 for t in "${WIN_TARGETS[@]}"; do
   echo "building $t..."
@@ -61,10 +67,12 @@ for t in "${WIN_TARGETS[@]}"; do
     || fail "$t did not build"
   exe="$REPO/target/release-xwin/$t/release/bit.exe"
   [ -f "$exe" ] || fail "no binary for $t"
-  python3 - "$exe" "$OUT/bit-$VERSION-$t.zip" <<'PY'
+  python3 - "$exe" "$OUT/bit-$VERSION-$t.zip" "$NOTICE" <<'PY'
 import sys, zipfile
 with zipfile.ZipFile(sys.argv[2], "w", zipfile.ZIP_DEFLATED) as z:
     z.write(sys.argv[1], "bit.exe")
+    z.write(sys.argv[3] + "/LICENSE", "LICENSE")
+    z.write(sys.argv[3] + "/SOURCE.txt", "SOURCE.txt")
 PY
 done
 
