@@ -100,10 +100,13 @@ jobs:
         run: |
           mkdir -p dist
           cd "target/${{ matrix.target }}/release"
+          # AGPL-3.0: every archive carries the licence and says where its exact source is.
+          cp "$GITHUB_WORKSPACE/LICENSE" LICENSE
+          "$GITHUB_WORKSPACE/deploy/bit-source-notice.sh" "${{ needs.version.outputs.version }}" > SOURCE.txt
           if [ "${{ matrix.archive }}" = zip ]; then
-            7z a -tzip "$GITHUB_WORKSPACE/dist/$NAME.zip" bit.exe
+            7z a -tzip "$GITHUB_WORKSPACE/dist/$NAME.zip" bit.exe LICENSE SOURCE.txt
           else
-            tar -czf "$GITHUB_WORKSPACE/dist/$NAME.tar.gz" bit
+            tar -czf "$GITHUB_WORKSPACE/dist/$NAME.tar.gz" bit LICENSE SOURCE.txt
           fi
       - uses: actions/upload-artifact@v4
         with:
