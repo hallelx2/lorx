@@ -80,4 +80,7 @@ Without GitHub Actions, `deploy/build-bit.sh` builds the same six archives on yo
 
 ## Licence
 
-Apache-2.0.
+GNU Affero General Public License v3.0 only ([AGPL-3.0-only](LICENSE)).
+
+You may use, change and self-host lorx. If you run a modified version as a network service,
+you must offer its users the source of that version.

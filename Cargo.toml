@@ -10,6 +10,7 @@ edition = "2024"
 # also how `bit review` knows their API changes are internal.
 publish = false
 repository = "https://github.com/hallelx2/lorx"
+license = "AGPL-3.0-only"
 
 [workspace.dependencies]
 lorx-core = { path = "crates/lorx-core" }
