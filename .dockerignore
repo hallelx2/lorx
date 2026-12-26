@@ -1,0 +1,10 @@
+.git
+target
+**/target
+node_modules
+**/node_modules
+dist
+apps/site/.next
+apps/site/.open-next
+**/.env
+**/.env.*

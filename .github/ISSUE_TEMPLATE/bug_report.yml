@@ -1,0 +1,73 @@
+name: Bug report
+description: Something Lorx, bit, a runner, or the docs did that it should not have.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the report. Security issues go through [SECURITY.md](https://github.com/hallelx2/lorx/blob/main/SECURITY.md), not a public issue.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: The command or request, what Lorx did, and what you expected.
+      placeholder: |
+        Command: bit runs list
+        Got: …
+        Expected: …
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Reproduction
+      description: The smallest sequence that shows the bug. Include workflow files, API calls, or git commands.
+      render: markdown
+    validations:
+      required: true
+  - type: dropdown
+    id: surface
+    attributes:
+      label: Where
+      options:
+        - lorx serve / API
+        - git over HTTPS or SSH
+        - bit
+        - runner / CI
+        - MCP (/mcp)
+        - web app (lorx.space or self-hosted)
+        - docs
+        - other
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: bit --version, the health endpoint's version field, or the git commit.
+      placeholder: bit 0.1.7 / lorx 0.0.1 / ba08900
+    validations:
+      required: true
+  - type: input
+    id: host
+    attributes:
+      label: Host
+      description: git.lorx.space, localhost:4040, or your self-hosted URL.
+      placeholder: https://git.lorx.space
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: OS and git version
+      placeholder: Ubuntu 24.04, git 2.45.2
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: Relevant server, runner, or bit output. Redact tokens, cookies and private repository names.
+      render: text
+    validations:
+      required: false

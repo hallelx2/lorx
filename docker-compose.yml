@@ -1,0 +1,25 @@
+# Local or small self-hosted Lorx. See docs/SELF_HOSTING.md.
+#
+#   docker compose up --build
+#   curl -sS http://127.0.0.1:4040/api/v1/health
+#
+# Sign-up codes go to the container log until you configure mail
+# (LORX_MAIL__PROVIDER=smtp or resend). The web app is a separate process:
+# apps/site, with LORX_API_ORIGIN pointing at this server.
+
+services:
+  lorx:
+    build: .
+    ports:
+      - "4040:4040"
+    environment:
+      LORX_LISTEN: 0.0.0.0:4040
+      LORX_DATA_DIR: /var/lib/lorx
+      LORX_PUBLIC_URL: http://localhost:4040
+      LORX_LOG__FORMAT: pretty
+    volumes:
+      - lorx-data:/var/lib/lorx
+    restart: unless-stopped
+
+volumes:
+  lorx-data:
