@@ -4391,11 +4391,23 @@ export interface operations {
     webhook: {
         parameters: {
             query?: never;
-            header?: never;
+            header: {
+                /** @description GitHub's delivery id. A repeated id is ignored once the delivery is done. */
+                "X-GitHub-Delivery": string;
+                /** @description GitHub event name (`push`, `pull_request`, `ping`, ...). */
+                "X-GitHub-Event"?: string | null;
+                /** @description HMAC-SHA256 of the raw body, as `sha256=` plus lowercase hex. */
+                "X-Hub-Signature-256": string;
+            };
             path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        /** @description GitHub webhook payload */
+        requestBody: {
+            content: {
+                "application/json": unknown;
+            };
+        };
         responses: {
             200: {
                 headers: {

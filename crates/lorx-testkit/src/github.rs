@@ -195,6 +195,8 @@ pub struct RecordedCheck {
 struct AppInner {
     tokens: HashMap<String, i64>,
     checks: Vec<RecordedCheck>,
+    permissions: HashMap<String, String>,
+    fail_updates: u32,
     next_token: u64,
     next_check: i64,
     last_jwt: Option<String>,
@@ -218,6 +220,8 @@ impl MockGitHubApp {
         let inner = Arc::new(Mutex::new(AppInner {
             tokens: HashMap::new(),
             checks: Vec::new(),
+            permissions: HashMap::new(),
+            fail_updates: 0,
             next_token: 0,
             next_check: 1000,
             last_jwt: None,
@@ -229,6 +233,10 @@ impl MockGitHubApp {
                 post(installation_token),
             )
             .route("/repos/{owner}/{repo}/installation", get(repo_installation))
+            .route(
+                "/repos/{owner}/{repo}/collaborators/{username}/permission",
+                get(collaborator_permission),
+            )
             .route("/repos/{owner}/{repo}/check-runs", post(create_check))
             .route(
                 "/repos/{owner}/{repo}/commits/{sha}/check-runs",
@@ -300,6 +308,7 @@ impl MockGitHubApp {
             git.run(&[
                 "push",
                 "-q",
+                "--force",
                 dest.to_str().unwrap(),
                 &format!("HEAD:refs/heads/{branch}"),
             ]);
@@ -332,6 +341,42 @@ impl MockGitHubApp {
 
     pub fn last_jwt(&self) -> Option<String> {
         self.inner.lock().unwrap().last_jwt.clone()
+    }
+
+    /// GitHub permission for `login` on every repository. The default is `admin`.
+    pub fn set_permission(&self, login: &str, permission: &str) {
+        self.inner
+            .lock()
+            .unwrap()
+            .permissions
+            .insert(login.to_ascii_lowercase(), permission.to_owned());
+    }
+
+    /// The next `n` Check Run updates fail, so recovery can be tested.
+    pub fn fail_check_updates(&self, n: u32) {
+        self.inner.lock().unwrap().fail_updates = n;
+    }
+
+    /// Hides the bare GitHub repository so a fetch fails until [`restore_repo`].
+    pub fn hide_repo(&self, owner: &str, name: &str) {
+        let dest = self.git_root.path().join(owner).join(format!("{name}.git"));
+        let hidden = self
+            .git_root
+            .path()
+            .join(owner)
+            .join(format!("{name}.git.hidden"));
+        let _ = std::fs::rename(dest, hidden);
+    }
+
+    /// Puts back a repository hidden with [`hide_repo`].
+    pub fn restore_repo(&self, owner: &str, name: &str) {
+        let dest = self.git_root.path().join(owner).join(format!("{name}.git"));
+        let hidden = self
+            .git_root
+            .path()
+            .join(owner)
+            .join(format!("{name}.git.hidden"));
+        let _ = std::fs::rename(hidden, dest);
     }
 }
 
@@ -393,6 +438,28 @@ async fn repo_installation(
         return StatusCode::NOT_FOUND.into_response();
     }
     Json(json!({ "id": state.installation_id })).into_response()
+}
+
+async fn collaborator_permission(
+    State(state): State<MockState>,
+    axum::extract::Path((_owner, _repo, username)): axum::extract::Path<(String, String, String)>,
+    headers: HeaderMap,
+) -> Response {
+    let inner = state.inner.lock().unwrap();
+    if installation_of(&inner, &headers).is_none() {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    let permission = inner
+        .permissions
+        .get(&username.to_ascii_lowercase())
+        .cloned()
+        .unwrap_or_else(|| "admin".into());
+    Json(json!({
+        "permission": permission,
+        "role_name": permission,
+        "user": { "login": username },
+    }))
+    .into_response()
 }
 
 fn installation_of(inner: &AppInner, headers: &HeaderMap) -> Option<i64> {
@@ -479,6 +546,10 @@ async fn update_check(
     let mut inner = state.inner.lock().unwrap();
     if installation_of(&inner, &headers).is_none() {
         return StatusCode::UNAUTHORIZED.into_response();
+    }
+    if inner.fail_updates > 0 {
+        inner.fail_updates -= 1;
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
     }
     let Some(check) = inner.checks.iter_mut().find(|c| c.id == id) else {
         return StatusCode::NOT_FOUND.into_response();

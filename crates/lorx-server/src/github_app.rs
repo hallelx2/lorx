@@ -169,6 +169,39 @@ impl GithubApp {
             .ok_or_else(|| anyhow::anyhow!("GitHub installation id missing"))
     }
 
+    /// GitHub's permission for `login` on `owner/name`, using an installation token.
+    pub async fn collaborator_permission(
+        &self,
+        http: &reqwest::Client,
+        token: &str,
+        owner: &str,
+        name: &str,
+        login: &str,
+    ) -> anyhow::Result<String> {
+        let url = format!(
+            "{}/repos/{owner}/{name}/collaborators/{login}/permission",
+            self.api_base
+        );
+        let res = http
+            .get(&url)
+            .header("accept", "application/vnd.github+json")
+            .header("x-github-api-version", "2022-11-28")
+            .header("user-agent", USER_AGENT)
+            .bearer_auth(token)
+            .send()
+            .await?;
+        let status = res.status();
+        let body: Value = res.json().await.unwrap_or(Value::Null);
+        anyhow::ensure!(
+            status.is_success(),
+            "GitHub permission for {login} on {owner}/{name} {status}: {body}"
+        );
+        body["permission"]
+            .as_str()
+            .map(str::to_owned)
+            .ok_or_else(|| anyhow::anyhow!("GitHub permission missing"))
+    }
+
     pub fn notify(&self) {
         self.wake.notify_waiters();
     }

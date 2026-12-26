@@ -39,7 +39,7 @@ Keep the PEM readable only by the server user.
 
 ## 3. Link a repository
 
-The Lorx repository owner links it from a browser session. Tokens cannot administer a repository, and an `Authorization` header makes the server ignore session cookies. The GitHub App must already be installed on that GitHub repository, and `installation_id` must match that installation.
+The Lorx repository owner links it from a browser session. Tokens cannot administer a repository, and an `Authorization` header makes the server ignore session cookies. The owner must have a linked GitHub account that is an admin of the GitHub repository. The GitHub App must already be installed on that repository, and `installation_id` must match that installation.
 
 ```sh
 # After signing in, keep the session cookies in cookies.txt.

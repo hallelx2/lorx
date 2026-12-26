@@ -1056,6 +1056,13 @@ mod tests {
             matches!(err, GitError::Timeout { .. }),
             "expected timeout, got {err}"
         );
+        let err = fetch(&bare, &format!("http://{addr}/acme/app.git"), "HEAD", None)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(err, GitError::Timeout { .. }),
+            "expected unauthenticated timeout, got {err}"
+        );
     }
 
     #[tokio::test]

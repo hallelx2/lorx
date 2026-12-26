@@ -147,6 +147,25 @@ pub async fn put_link(
             "GitHub App CI is not set up on this server.",
         ));
     };
+    let Some(user) = principal.user() else {
+        return Err(ApiError::field(
+            "owner",
+            "Link a GitHub account before linking a repository.",
+        ));
+    };
+    let github_login = state
+        .store
+        .identities_of(&user.id)
+        .await?
+        .into_iter()
+        .find(|identity| identity.provider == "github")
+        .map(|identity| identity.login);
+    let Some(github_login) = github_login else {
+        return Err(ApiError::field(
+            "owner",
+            "Link a GitHub account before linking a repository.",
+        ));
+    };
     match app
         .installation_for_repo(&state.http, gh_owner, gh_name)
         .await
@@ -162,6 +181,27 @@ pub async fn put_link(
             return Err(ApiError::field(
                 "owner",
                 "This GitHub App is not installed on that repository.",
+            ));
+        }
+    }
+    let token = app
+        .installation_token(&state.http, req.installation_id)
+        .await
+        .map_err(|_| {
+            ApiError::field(
+                "installation_id",
+                "This GitHub App is not installed on that repository.",
+            )
+        })?;
+    match app
+        .collaborator_permission(&state.http, &token, gh_owner, gh_name, &github_login)
+        .await
+    {
+        Ok(permission) if permission == "admin" => {}
+        Ok(_) | Err(_) => {
+            return Err(ApiError::field(
+                "owner",
+                "The linked GitHub account must be an admin of that repository.",
             ));
         }
     }
@@ -252,6 +292,7 @@ pub struct WebhookAccepted {
 }
 
 #[derive(Deserialize, IntoParams)]
+#[into_params(parameter_in = Header)]
 #[allow(dead_code)]
 pub struct WebhookHeaders {
     /// HMAC-SHA256 of the raw body, as `sha256=` plus lowercase hex.

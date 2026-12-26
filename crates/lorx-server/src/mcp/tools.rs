@@ -1052,7 +1052,7 @@ fn missing_revision(err: &crate::git::GitError) -> bool {
                 || stderr.contains("ambiguous argument")
                 || stderr.contains("not a valid object name")
         }
-        crate::git::GitError::Spawn(_) => false,
+        crate::git::GitError::Spawn(_) | crate::git::GitError::Timeout { .. } => false,
     }
 }
 

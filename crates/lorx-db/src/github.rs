@@ -374,6 +374,16 @@ impl Store {
             .await?
             .map(check_run))
     }
+
+    /// Drops the stored Check Run for a run. The next sync recovers the GitHub check by
+    /// `external_id` instead of creating a second one.
+    pub async fn delete_github_check_run(&self, run_id: &str) -> Result<bool, Error> {
+        let n = github_check_runs::Entity::delete_by_id(run_id.to_owned())
+            .exec(&self.db)
+            .await?
+            .rows_affected;
+        Ok(n > 0)
+    }
 }
 
 #[cfg(test)]
@@ -495,6 +505,39 @@ mod tests {
             .await
             .unwrap();
         assert!(
+            store.github_link_by_repo(repo_id).await.unwrap().is_some(),
+            "soft delete keeps the GitHub link so a restore still has it"
+        );
+        let run = store
+            .create_run(crate::NewRun {
+                repo_id: repo_id.to_owned(),
+                workflow: "ci".into(),
+                trigger: "github".into(),
+                trigger_detail: "{}".into(),
+                actor_id: None,
+                commit_sha: "b".repeat(40),
+                branch: Some("main".into()),
+                problems: "[]".into(),
+                keep_going: false,
+                jobs: vec![],
+            })
+            .await
+            .unwrap();
+        store
+            .put_github_check_run(NewGithubCheckRun {
+                run_id: &run.id,
+                check_run_id: 7,
+                github_owner: "acme",
+                github_name: "app",
+                installation_id: 9,
+                head_sha: &run.commit_sha,
+                name: "Lorx / ci",
+                status: "queued",
+                conclusion: None,
+            })
+            .await
+            .unwrap();
+        assert!(
             store
                 .claim_repo_purge(repo_id, Utc::now() + chrono::Duration::seconds(1))
                 .await
@@ -508,6 +551,7 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
+        assert!(store.github_check_run(&run.id).await.unwrap().is_none());
     }
 
     #[tokio::test]
