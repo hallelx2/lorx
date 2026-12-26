@@ -15,6 +15,8 @@
 //! Ctrl-C once: finish the jobs in hand and stop taking new ones. Twice: stop now (the server
 //! gives the jobs to another runner when their leases run out).
 
+pub mod labels;
+pub mod service;
 pub mod space;
 
 use std::{
@@ -93,8 +95,9 @@ fn load_config() -> Result<Config> {
     let path = config_path()?;
     let text = std::fs::read_to_string(&path).with_context(|| {
         format!(
-            "this runner isn't registered ({} is missing): run {} register <host> --token lorx_rr_…",
+            "this runner isn't registered ({} is missing): run {} install --token lorx_rr_… (or {} register <host> --token lorx_rr_…)",
             path.display(),
+            identity().command,
             identity().command
         )
     })?;
@@ -130,15 +133,11 @@ fn save_config(c: &Config) -> Result<()> {
 }
 
 fn os() -> String {
-    std::env::consts::OS.to_owned()
+    labels::os()
 }
 
 fn arch() -> String {
-    match std::env::consts::ARCH {
-        "x86_64" => "x64".to_owned(),
-        "aarch64" => "arm64".to_owned(),
-        a => a.to_owned(),
-    }
+    labels::arch()
 }
 
 fn machine_name() -> String {
@@ -174,9 +173,15 @@ fn refusal(res: reqwest::blocking::Response) -> anyhow::Error {
     }
 }
 
-pub fn register(host: &str, token: &str, name: Option<String>, labels: Vec<String>) -> Result<()> {
+pub fn register(
+    host: &str,
+    token: &str,
+    name: Option<String>,
+    user_labels: Vec<String>,
+) -> Result<()> {
     let host = host.trim_end_matches('/').to_owned();
     let name = name.unwrap_or_else(machine_name);
+    let labels = labels::merge_labels(&user_labels, &labels::auto_labels());
     let res = client()?
         .post(format!("{host}/api/v1/runner/register"))
         .json(&json!({
@@ -208,7 +213,7 @@ pub fn register(host: &str, token: &str, name: Option<String>, labels: Vec<Strin
                     .filter_map(|l| l.as_str().map(str::to_owned))
                     .collect()
             })
-            .unwrap_or(labels),
+            .unwrap_or_else(|| labels.clone()),
     };
     save_config(&config)?;
     println!(
@@ -282,7 +287,7 @@ impl Api {
             .bearer_auth(&self.config.credential)
             .timeout(Duration::from_secs(90))
             .json(&json!({
-                "labels": self.config.labels,
+                "labels": labels::offered_labels(&self.config.labels),
                 "os": os(),
                 "arch": arch(),
                 "version": identity().version,
@@ -815,22 +820,8 @@ pub fn default_slots() -> usize {
     let by_cores = std::thread::available_parallelism().map_or(1, |n| n.get() / 4);
     // To the nearest 8 GB: the kernel keeps some memory back, so a 16 GB machine reports a
     // little under 16 and would otherwise count as one.
-    let by_memory = memory_bytes().map_or(usize::MAX, |b| ((b + (1 << 32)) >> 33) as usize);
+    let by_memory = labels::memory_bytes().map_or(usize::MAX, |b| ((b + (1 << 32)) >> 33) as usize);
     by_cores.min(by_memory).max(1)
-}
-
-/// This machine's memory, where it can be read (Linux).
-fn memory_bytes() -> Option<u64> {
-    let info = std::fs::read_to_string("/proc/meminfo").ok()?;
-    let kb: u64 = info
-        .lines()
-        .find_map(|l| l.strip_prefix("MemTotal:"))?
-        .trim()
-        .trim_end_matches("kB")
-        .trim()
-        .parse()
-        .ok()?;
-    Some(kb * 1024)
 }
 
 /// How many jobs at once, and how much disk: the `run` options `lorx-runner` and `bit runner`
@@ -1176,8 +1167,78 @@ pub fn status() -> Result<()> {
         c.name,
         c.id,
         c.host,
-        c.labels.join(", ")
+        labels::offered_labels(&c.labels).join(", ")
     );
+    if service::installed() {
+        println!("Background service: installed");
+    }
+    Ok(())
+}
+
+/// Options for [`install`].
+#[derive(Debug, Clone)]
+pub struct InstallOptions {
+    pub host: String,
+    pub token: String,
+    pub name: Option<String>,
+    pub labels: Vec<String>,
+    /// Write and start a user-level background service after registering.
+    pub service: bool,
+}
+
+/// Registers this machine and, when asked, installs and starts the background service.
+pub fn install(opts: InstallOptions) -> Result<()> {
+    if config_path()?.exists() {
+        println!("This machine is already registered; the new token replaces that registration.");
+    }
+    register(&opts.host, &opts.token, opts.name, opts.labels)?;
+    if opts.service {
+        let spec = service::ServiceSpec::current(&identity().command)?;
+        let path = service::install(&spec)?;
+        println!("Service file: {}", path.display());
+    } else {
+        println!(
+            "Keep it running in the background with: {} install --token <new token> --service",
+            identity().command
+        );
+        println!("Or start it now with: {} run", identity().command);
+    }
+    status()
+}
+
+/// Stops and removes the background service if it is installed, and deletes the local
+/// registration. The runner still appears on the server until it is removed in Settings.
+pub fn unregister() -> Result<()> {
+    let service_removed = service::uninstall()?;
+    if service_removed {
+        println!("Stopped and removed the runner service.");
+    } else {
+        println!("No runner service was installed.");
+    }
+    let path = config_path()?;
+    match load_config() {
+        Ok(c) => {
+            std::fs::remove_file(&path).with_context(|| format!("removing {}", path.display()))?;
+            println!(
+                "Removed the local registration for {} ({}) on {}.",
+                c.name, c.id, c.host
+            );
+            println!(
+                "Remove it on the server from Settings → Runners if it should stop appearing there."
+            );
+        }
+        Err(_) if !path.exists() => {
+            println!(
+                "This machine was not registered ({} is missing).",
+                path.display()
+            );
+        }
+        Err(e) => {
+            // Unreadable leftover: still try to delete it so the machine is clean.
+            let _ = std::fs::remove_file(&path);
+            println!("Removed {} (it could not be read: {e:#}).", path.display());
+        }
+    }
     Ok(())
 }
 

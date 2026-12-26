@@ -5,6 +5,10 @@
   Content-Type: text/plain; charset=utf-8
   Cache-Control: public, max-age=300
   X-Content-Type-Options: nosniff
+/install-runner.sh
+  Content-Type: text/plain; charset=utf-8
+  Cache-Control: public, max-age=300
+  X-Content-Type-Options: nosniff
 /install.ps1
   Content-Type: text/plain; charset=utf-8
   Cache-Control: public, max-age=300

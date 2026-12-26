@@ -78,5 +78,5 @@ site:
   timeout: 20m
 
 installers:
-  paths: [apps/site/public/install.sh, apps/site/public/install.ps1, deploy/**]
-  run: sh -n apps/site/public/install.sh && bash -n deploy/gcp/publish-bit.sh && bash -n deploy/build-bit.sh
+  paths: [apps/site/public/install.sh, apps/site/public/install-runner.sh, apps/site/public/install.ps1, deploy/**]
+  run: sh -n apps/site/public/install.sh && sh -n apps/site/public/install-runner.sh && bash -n deploy/gcp/publish-bit.sh && bash -n deploy/build-bit.sh

@@ -466,7 +466,23 @@ Arguments:
 Options:
       --token <TOKEN>    The `lorx_rr_…` registration token [env: LORX_RUNNER_TOKEN=]
       --name <NAME>      What to call it (default: this machine's name)
-      --labels <LABELS>  Labels it offers, comma-separated (its os and arch are always added). Jobs that ask for `runner: <label>` go to a runner with that label
+      --labels <LABELS>  Labels it offers, comma-separated (os, arch, cpu, memory and docker are always added). Jobs that ask for `runner: <label>` go to a runner with that label
+  -h, --help             Print help
+```
+
+### bit runner install
+
+Register this machine and, with --service, keep it running in the background
+
+```text
+Usage: bit runner install [OPTIONS] --token <TOKEN>
+
+Options:
+      --server <SERVER>  The Lorx host (default: LORX_HOST, then the host you signed in to, then git.lorx.space)
+      --token <TOKEN>    The `lorx_rr_…` registration token [env: LORX_RUNNER_TOKEN=]
+      --name <NAME>      What to call it (default: this machine's name)
+      --labels <LABELS>  Extra labels, comma-separated (os, arch, cpu, memory and docker are always added). Jobs that ask for `runner: <label>` go to a runner with that label
+      --service          Install and start a user-level background service (systemd on Linux, launchd on macOS)
   -h, --help             Print help
 ```
 
@@ -492,6 +508,17 @@ Show which host this runner is registered with, and its labels
 
 ```text
 Usage: bit runner status
+
+Options:
+  -h, --help  Print help
+```
+
+### bit runner unregister
+
+Stop the background service if it is installed, and remove the local registration
+
+```text
+Usage: bit runner unregister
 
 Options:
   -h, --help  Print help

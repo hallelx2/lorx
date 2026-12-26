@@ -196,6 +196,41 @@ impl Boot {
     }
 }
 
+/// The cargo profile directory for this test executable (`target/debug`, `target/release`, or
+/// `target/<triple>/<profile>`), whether the binary sits in `deps/` or in `build/<pkg>/<hash>/out/`.
+fn cargo_profile_dir(exe: &Path) -> std::path::PathBuf {
+    for ancestor in exe.ancestors().skip(1) {
+        let Some(parent) = ancestor.parent() else {
+            continue;
+        };
+        if parent.file_name().is_some_and(|n| n == "target") {
+            return ancestor.to_path_buf();
+        }
+        if parent
+            .parent()
+            .and_then(|p| p.file_name())
+            .is_some_and(|n| n == "target")
+            && ancestor.join(".cargo-lock").exists()
+        {
+            return ancestor.to_path_buf();
+        }
+        if parent
+            .parent()
+            .and_then(|p| p.file_name())
+            .is_some_and(|n| n == "target")
+            && ancestor
+                .file_name()
+                .is_some_and(|n| n == "debug" || n == "release")
+        {
+            return ancestor.to_path_buf();
+        }
+    }
+    exe.parent()
+        .and_then(Path::parent)
+        .expect("test runs from a cargo target directory")
+        .to_path_buf()
+}
+
 /// The `lorx` binary git runs as the receive hooks. For lorx-server's own tests, the one cargo
 /// built alongside them (nextest names it); otherwise `target/<profile>/lorx`, built by
 /// `cargo build` once per test run (per `cargo nextest` run, or per test process
@@ -217,12 +252,9 @@ pub fn hook_program() -> std::path::PathBuf {
                 return p.into();
             }
             let exe = std::env::current_exe().expect("test executable");
-            // target/[<triple>/]<profile>/deps/<test>  →  target/[<triple>/]<profile>/lorx
-            let profile_dir = exe
-                .parent()
-                .and_then(Path::parent)
-                .expect("test runs from target/<profile>/deps")
-                .to_path_buf();
+            // target/[<triple>/]<profile>/deps/<test> or, on cargo's newer layout,
+            // target/<profile>/build/<pkg>/<hash>/out/<test> → target/[<triple>/]<profile>/lorx
+            let profile_dir = cargo_profile_dir(&exe);
             // Its own target directory: `target/<profile>/lorx` may be running as another test's hook,
             // and this build may resolve features differently and replace it mid-run.
             let own_target = profile_dir.join("lorx-hook-build");
