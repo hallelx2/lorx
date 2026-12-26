@@ -9,8 +9,8 @@ use std::collections::HashMap;
 use chrono::{DateTime, Duration, Utc};
 use lorx_core::{Event, RepoSlug};
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseTransaction, EntityTrait, QueryFilter,
-    QueryOrder, QuerySelect, Set,
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseTransaction, EntityTrait,
+    PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, Set, TransactionTrait,
     sea_query::{Expr, ExprTrait},
 };
 
@@ -1272,6 +1272,31 @@ impl Store {
             .into_iter()
             .map(|l| (l.seq, l.line, l.at))
             .collect())
+    }
+
+    /// The newest `tail` lines of a job's log, oldest first, and how many lines the job has stored.
+    pub async fn log_tail(
+        &self,
+        job_id: &str,
+        tail: u64,
+    ) -> Result<(Vec<(i64, String, DateTime<Utc>)>, u64), Error> {
+        let txn = self.db.begin().await?;
+        let total = run_log_lines::Entity::find()
+            .filter(run_log_lines::Column::JobId.eq(job_id))
+            .count(&txn)
+            .await?;
+        let mut rows = run_log_lines::Entity::find()
+            .filter(run_log_lines::Column::JobId.eq(job_id))
+            .order_by_desc(run_log_lines::Column::Seq)
+            .limit(tail)
+            .all(&txn)
+            .await?;
+        txn.commit().await?;
+        rows.reverse();
+        Ok((
+            rows.into_iter().map(|l| (l.seq, l.line, l.at)).collect(),
+            total,
+        ))
     }
 }
 

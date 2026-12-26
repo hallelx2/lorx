@@ -141,7 +141,7 @@ pub fn api_routes() -> OpenApiRouter<AppState> {
 }
 
 /// The whole app. Layer order, outermost first: request id, tracing, panic catcher, routes.
-/// Everything under `/api/v1` also has the request timeout; routes outside it do not.
+/// `/api/v1` and `/mcp` also have the request timeout; git routes do not.
 pub fn router(
     state: AppState,
     extra_api: Option<Router<AppState>>,
@@ -171,7 +171,10 @@ pub fn router(
         .layer(from_fn_with_state(limit, timeout));
 
     let state_for_cors = state.clone();
-    let mut app = Router::new().merge(api).merge(crate::git_http::routes());
+    let mut app = Router::new()
+        .merge(api)
+        .merge(crate::git_http::routes())
+        .merge(crate::mcp::routes().layer(from_fn_with_state(limit, timeout)));
     if let Some(extra) = extra {
         app = app.merge(extra);
     }
@@ -219,9 +222,12 @@ fn cors(state: &AppState) -> tower_http::cors::CorsLayer {
             header::AUTHORIZATION,
             HeaderName::from_static(crate::auth::csrf::HEADER),
             HeaderName::from_static("idempotency-key"),
+            HeaderName::from_static(crate::mcp::protocol::PROTOCOL_HEADER),
+            HeaderName::from_static(crate::auth::step_up::HEADER),
         ])
-        .expose_headers([HeaderName::from_static(
-            crate::middleware::REQUEST_ID_HEADER,
-        )])
+        .expose_headers([
+            HeaderName::from_static(crate::middleware::REQUEST_ID_HEADER),
+            HeaderName::from_static(crate::mcp::protocol::PROTOCOL_HEADER),
+        ])
         .max_age(Duration::from_secs(600))
 }
