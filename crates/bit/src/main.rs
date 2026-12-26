@@ -304,9 +304,10 @@ enum RunnerCmd {
         /// The Lorx host (default: LORX_HOST, then the host you signed in to, then git.lorx.space).
         #[arg(long)]
         server: Option<String>,
-        /// The `lorx_rr_…` registration token.
+        /// The `lorx_rr_…` registration token. Optional when this machine is already registered
+        /// and you are only adding `--service`.
         #[arg(long, env = "LORX_RUNNER_TOKEN")]
-        token: String,
+        token: Option<String>,
         /// What to call it (default: this machine's name).
         #[arg(long)]
         name: Option<String>,

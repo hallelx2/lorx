@@ -33,9 +33,10 @@ enum Cmd {
     },
     /// Register this machine and, with --service, keep it running in the background.
     Install {
-        /// The `lorx_rr_…` registration token.
+        /// The `lorx_rr_…` registration token. Optional when this machine is already registered
+        /// and you are only adding `--service`.
         #[arg(long, env = "LORX_RUNNER_TOKEN")]
-        token: String,
+        token: Option<String>,
         /// The Lorx host (default: LORX_HOST, then https://git.lorx.space).
         #[arg(long, env = "LORX_HOST")]
         server: Option<String>,
@@ -68,13 +69,12 @@ enum Cmd {
     Unregister,
 }
 
-fn host(server: Option<String>) -> String {
-    server
+fn host(server: Option<String>) -> Result<String> {
+    let raw = server
         .filter(|s| !s.is_empty())
         .or_else(|| std::env::var("LORX_HOST").ok().filter(|s| !s.is_empty()))
-        .unwrap_or_else(|| "https://git.lorx.space".to_owned())
-        .trim_end_matches('/')
-        .to_owned()
+        .unwrap_or_else(|| "https://git.lorx.space".to_owned());
+    lorx_runner::check_host(&raw)
 }
 
 fn main() -> Result<()> {
@@ -96,7 +96,7 @@ fn main() -> Result<()> {
             labels,
             service,
         } => lorx_runner::install(lorx_runner::InstallOptions {
-            host: host(server),
+            host: host(server)?,
             token,
             name,
             labels,

@@ -7,7 +7,7 @@ use std::{
     path::{Path, PathBuf},
     process::{Command, Output, Stdio},
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicBool, Ordering},
     },
     thread,
@@ -87,6 +87,7 @@ fn service_file(home: &Path) -> PathBuf {
 /// A one-shot stand-in for `POST /api/v1/runner/register` that echoes the labels it was sent.
 struct FakeHost {
     url: String,
+    last: Arc<Mutex<Value>>,
     stop: Arc<AtomicBool>,
     thread: Option<thread::JoinHandle<()>>,
 }
@@ -97,7 +98,9 @@ impl FakeHost {
         listener.set_nonblocking(true).unwrap();
         let addr = listener.local_addr().unwrap();
         let stop = Arc::new(AtomicBool::new(false));
+        let last = Arc::new(Mutex::new(Value::Null));
         let flag = stop.clone();
+        let captured = last.clone();
         let thread = thread::spawn(move || {
             while !flag.load(Ordering::Relaxed) {
                 match listener.accept() {
@@ -125,6 +128,7 @@ impl FakeHost {
                         let req = String::from_utf8_lossy(&buf);
                         let body = req.split("\r\n\r\n").nth(1).unwrap_or("");
                         let parsed: Value = serde_json::from_str(body).unwrap_or(json!({}));
+                        *captured.lock().expect("never poisoned") = parsed.clone();
                         let labels = parsed["labels"].clone();
                         let name = parsed["name"].as_str().unwrap_or("runner");
                         let payload = json!({
@@ -148,6 +152,7 @@ impl FakeHost {
         });
         Self {
             url: format!("http://{addr}"),
+            last,
             stop,
             thread: Some(thread),
         }
@@ -208,6 +213,26 @@ fn install_registers_with_machine_labels_and_unregister_cleans_up() {
         "os label missing: {labels:?}"
     );
 
+    let posted = host.last.lock().expect("never poisoned").clone();
+    let posted_labels: Vec<String> = posted["labels"]
+        .as_array()
+        .unwrap_or_else(|| panic!("register POST had no labels: {posted}"))
+        .iter()
+        .map(|l| l.as_str().unwrap().to_owned())
+        .collect();
+    assert!(
+        posted_labels.iter().any(|l| l == "e2e"),
+        "custom label not sent: {posted_labels:?}"
+    );
+    assert!(
+        posted_labels.iter().any(|l| l.starts_with("cpu-")),
+        "cpu label not sent: {posted_labels:?}"
+    );
+    assert!(
+        posted_labels.iter().any(|l| l == "linux" || l == "macos"),
+        "os label not sent: {posted_labels:?}"
+    );
+
     let status = m.run(&["status"]);
     assert!(status.status.success(), "{}", stderr(&status));
     assert!(stdout(&status).contains("box-1"));
@@ -259,6 +284,10 @@ fn install_with_service_writes_the_unit_and_unregister_removes_it() {
         assert!(body.contains("lorx-runner"), "{body}");
         assert!(body.contains(" run"), "{body}");
     }
+    assert!(
+        body.contains("LORX_RUNNER_CONFIG"),
+        "service file should keep the config path used at install: {body}"
+    );
 
     let gone = m.run(&["uninstall"]);
     assert!(
@@ -284,6 +313,52 @@ fn unregister_without_a_registration_reports_status() {
     let text = stdout(&out);
     assert!(text.contains("No runner service was installed."), "{text}");
     assert!(text.contains("was not registered"), "{text}");
+}
+
+#[test]
+fn install_rejects_non_loopback_http() {
+    let m = Machine::new();
+    let out = m.run(&[
+        "install",
+        "--token",
+        "lorx_rr_test",
+        "--server",
+        "http://example.com",
+    ]);
+    assert!(!out.status.success(), "plain http should be refused");
+    let err = stderr(&out);
+    assert!(err.contains("plain http"), "{err}");
+    assert!(!m.config().exists(), "runner.json should not be written");
+}
+
+#[test]
+fn install_service_can_be_retried_without_a_new_token() {
+    let host = FakeHost::start();
+    let m = Machine::new();
+    let first = m.run(&[
+        "install",
+        "--token",
+        "lorx_rr_test",
+        "--server",
+        &host.url,
+        "--name",
+        "retry-1",
+    ]);
+    assert!(
+        first.status.success(),
+        "install: {}\n{}",
+        stdout(&first),
+        stderr(&first)
+    );
+    let retry = m.run(&["install", "--service"]);
+    assert!(
+        retry.status.success(),
+        "install --service: {}\n{}",
+        stdout(&retry),
+        stderr(&retry)
+    );
+    assert!(stdout(&retry).contains("Using the existing registration."));
+    assert!(service_file(m.home.path()).is_file());
 }
 
 #[test]

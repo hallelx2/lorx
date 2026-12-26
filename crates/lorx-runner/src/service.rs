@@ -17,6 +17,8 @@ pub struct ServiceSpec {
     pub args: Vec<String>,
     /// PATH the service should see, so jobs find git and the rest.
     pub path: String,
+    /// Extra environment the runner needs to find its registration (`HOME`, config, XDG).
+    pub env: Vec<(String, String)>,
 }
 
 impl ServiceSpec {
@@ -32,6 +34,7 @@ impl ServiceSpec {
             program,
             args,
             path: service_search_path(),
+            env: service_env(),
         })
     }
 }
@@ -39,6 +42,7 @@ impl ServiceSpec {
 /// systemd user unit text.
 pub fn systemd_unit(spec: &ServiceSpec) -> String {
     let exec = systemd_exec(spec);
+    let env = systemd_environment(spec);
     format!(
         "\
 # Lorx runner: takes CI jobs from Lorx and runs them on this machine.
@@ -54,12 +58,11 @@ Restart=on-failure
 RestartSec=10
 KillSignal=SIGTERM
 TimeoutStopSec=30min
-Environment=PATH={path}
+{env}
 
 [Install]
 WantedBy=default.target
-",
-        path = spec.path
+"
     )
 }
 
@@ -71,6 +74,17 @@ pub fn launchd_plist(spec: &ServiceSpec) -> String {
         .iter()
         .map(|a| format!("    <string>{}</string>\n", xml_escape(a)))
         .collect();
+    let mut env_xml = format!(
+        "    <key>PATH</key>\n    <string>{}</string>\n",
+        xml_escape(&spec.path)
+    );
+    for (k, v) in &spec.env {
+        env_xml.push_str(&format!(
+            "    <key>{}</key>\n    <string>{}</string>\n",
+            xml_escape(k),
+            xml_escape(v)
+        ));
+    }
     format!(
         "\
 <?xml version=\"1.0\" encoding=\"UTF-8\"?>
@@ -91,13 +105,10 @@ pub fn launchd_plist(spec: &ServiceSpec) -> String {
   </dict>
   <key>EnvironmentVariables</key>
   <dict>
-    <key>PATH</key>
-    <string>{path}</string>
-  </dict>
+{env_xml}  </dict>
 </dict>
 </plist>
-",
-        path = xml_escape(&spec.path)
+"
     )
 }
 
@@ -127,13 +138,15 @@ pub fn install(spec: &ServiceSpec) -> Result<PathBuf> {
 }
 
 /// Stops the service if it is running and removes its file. Missing is fine.
+/// A service that is still running after a stop attempt is an error, so unregister does not
+/// delete the credential while the process can still take jobs.
 pub fn uninstall() -> Result<bool> {
     let path = match service_path() {
         Ok(p) => p,
         Err(_) => return Ok(false),
     };
     let present = path.exists();
-    stop(&path);
+    stop(&path)?;
     if present {
         std::fs::remove_file(&path).with_context(|| format!("removing {}", path.display()))?;
     }
@@ -168,13 +181,13 @@ fn start_systemd() -> Result<()> {
         println!("To keep it running after you log out: loginctl enable-linger \"$USER\"");
         return Ok(());
     }
-    if !command_ok(
-        "systemctl",
-        &["--user", "enable", "--now", "lorx-runner.service"],
-    ) {
-        bail!(
-            "could not start the runner service: systemctl --user enable --now lorx-runner.service"
-        );
+    if !command_ok("systemctl", &["--user", "enable", "lorx-runner.service"]) {
+        bail!("could not enable the runner service: systemctl --user enable lorx-runner.service");
+    }
+    // `enable --now` leaves an already-active unit running with its old environment and
+    // credential. Restart so a replaced registration is what the service loads.
+    if !command_ok("systemctl", &["--user", "restart", "lorx-runner.service"]) {
+        bail!("could not start the runner service: systemctl --user restart lorx-runner.service");
     }
     println!("The runner service is enabled and running (systemd user unit lorx-runner.service).");
     println!("To keep it running after you log out: loginctl enable-linger \"$USER\"");
@@ -217,39 +230,65 @@ fn start_launchd(path: &Path) -> Result<()> {
     Ok(())
 }
 
-fn stop(path: &Path) {
+fn stop(path: &Path) -> Result<()> {
     if std::env::var_os("LORX_RUNNER_SERVICE_SKIP_START").is_some() {
-        return;
+        return Ok(());
     }
     match std::env::consts::OS {
-        "linux" => {
-            let _ = Command::new("systemctl")
-                .args(["--user", "disable", "--now", "lorx-runner.service"])
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status();
-            let _ = Command::new("systemctl")
-                .args(["--user", "daemon-reload"])
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status();
-        }
-        "macos" => {
-            let uid = uid();
-            let domain = format!("gui/{uid}");
-            let _ = Command::new("launchctl")
-                .args(["bootout", &domain, &path.display().to_string()])
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status();
-            let _ = Command::new("launchctl")
-                .args(["unload", "-w", &path.display().to_string()])
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status();
-        }
-        _ => {}
+        "linux" => stop_systemd(),
+        "macos" => stop_launchd(path),
+        _ => Ok(()),
     }
+}
+
+fn stop_systemd() -> Result<()> {
+    if !command_ok("systemctl", &["--user", "show-environment"]) {
+        return Ok(());
+    }
+    let _ = Command::new("systemctl")
+        .args(["--user", "disable", "--now", "lorx-runner.service"])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+    let _ = Command::new("systemctl")
+        .args(["--user", "daemon-reload"])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+    if command_ok(
+        "systemctl",
+        &["--user", "is-active", "--quiet", "lorx-runner.service"],
+    ) {
+        bail!(
+            "the runner service is still running: systemctl --user stop lorx-runner.service, then unregister again"
+        );
+    }
+    Ok(())
+}
+
+fn stop_launchd(path: &Path) -> Result<()> {
+    let uid = uid();
+    let domain = format!("gui/{uid}");
+    let _ = Command::new("launchctl")
+        .args(["bootout", &domain, &path.display().to_string()])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+    let _ = Command::new("launchctl")
+        .args(["unload", "-w", &path.display().to_string()])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+    if command_ok(
+        "launchctl",
+        &["print", &format!("{domain}/space.lorx.runner")],
+    ) {
+        bail!(
+            "the runner service is still loaded: launchctl bootout {domain} {}, then unregister again",
+            path.display()
+        );
+    }
+    Ok(())
 }
 
 fn command_ok(cmd: &str, args: &[&str]) -> bool {
@@ -262,9 +301,30 @@ fn command_ok(cmd: &str, args: &[&str]) -> bool {
 }
 
 fn systemd_exec(spec: &ServiceSpec) -> String {
-    let mut parts = vec![quote_systemd(&spec.program.display().to_string())];
-    parts.extend(spec.args.iter().map(|a| quote_systemd(a)));
+    let mut parts = vec![systemd_percent(&quote_systemd(
+        &spec.program.display().to_string(),
+    ))];
+    parts.extend(spec.args.iter().map(|a| systemd_percent(&quote_systemd(a))));
     parts.join(" ")
+}
+
+fn systemd_environment(spec: &ServiceSpec) -> String {
+    let mut lines = vec![format!(
+        "Environment={}",
+        systemd_env_assign("PATH", &spec.path)
+    )];
+    for (k, v) in &spec.env {
+        lines.push(format!("Environment={}", systemd_env_assign(k, v)));
+    }
+    lines.join("\n")
+}
+
+fn systemd_env_assign(key: &str, value: &str) -> String {
+    let escaped = value
+        .replace('\\', "\\\\")
+        .replace('"', "\\\"")
+        .replace('%', "%%");
+    format!("\"{key}={escaped}\"")
 }
 
 fn quote_systemd(s: &str) -> String {
@@ -275,6 +335,11 @@ fn quote_systemd(s: &str) -> String {
     } else {
         format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
     }
+}
+
+/// systemd expands `%` specifiers in unit files, including inside quotes.
+fn systemd_percent(s: &str) -> String {
+    s.replace('%', "%%")
 }
 
 fn xml_escape(s: &str) -> String {
@@ -309,6 +374,24 @@ fn service_search_path() -> String {
         }
     }
     parts.join(":")
+}
+
+fn service_env() -> Vec<(String, String)> {
+    let mut env = Vec::new();
+    for key in [
+        "HOME",
+        "LORX_RUNNER_CONFIG",
+        "LORX_RUNNER_DATA",
+        "XDG_CONFIG_HOME",
+        "XDG_DATA_HOME",
+    ] {
+        if let Ok(value) = std::env::var(key)
+            && !value.is_empty()
+        {
+            env.push((key.to_owned(), value));
+        }
+    }
+    env
 }
 
 fn linux_config_dir() -> Result<PathBuf> {
@@ -358,6 +441,13 @@ mod tests {
             program: PathBuf::from("/home/runner/.local/bin/bit"),
             args: vec!["runner".into(), "run".into()],
             path: "/home/runner/.local/bin:/usr/bin:/bin".into(),
+            env: vec![
+                ("HOME".into(), "/home/runner".into()),
+                (
+                    "LORX_RUNNER_CONFIG".into(),
+                    "/home/runner/.config/lorx-runner/runner.json".into(),
+                ),
+            ],
         }
     }
 
@@ -369,6 +459,11 @@ mod tests {
         assert!(unit.contains("RestartSec=10"));
         assert!(unit.contains("WantedBy=default.target"));
         assert!(unit.contains("TimeoutStopSec=30min"));
+        assert!(unit.contains("Environment=\"PATH=/home/runner/.local/bin:/usr/bin:/bin\""));
+        assert!(unit.contains("Environment=\"HOME=/home/runner\""));
+        assert!(unit.contains(
+            "Environment=\"LORX_RUNNER_CONFIG=/home/runner/.config/lorx-runner/runner.json\""
+        ));
         assert!(!unit.contains("User=root"));
     }
 
@@ -382,6 +477,8 @@ mod tests {
         assert!(plist.contains("<key>SuccessfulExit</key>"));
         assert!(plist.contains("<false/>"));
         assert!(plist.contains("<key>RunAtLoad</key>"));
+        assert!(plist.contains("<key>LORX_RUNNER_CONFIG</key>"));
+        assert!(plist.contains("<string>/home/runner/.config/lorx-runner/runner.json</string>"));
     }
 
     #[test]
@@ -389,9 +486,27 @@ mod tests {
         let unit = systemd_unit(&ServiceSpec {
             program: PathBuf::from("/home/runner/My Apps/bit"),
             args: vec!["runner".into(), "run".into()],
-            path: "/usr/bin".into(),
+            path: "/home/runner/My Apps:/usr/bin".into(),
+            env: vec![],
         });
         assert!(unit.contains("ExecStart=\"/home/runner/My Apps/bit\" runner run"));
+        assert!(unit.contains("Environment=\"PATH=/home/runner/My Apps:/usr/bin\""));
+    }
+
+    #[test]
+    fn systemd_escapes_percent_in_the_executable_path() {
+        let unit = systemd_unit(&ServiceSpec {
+            program: PathBuf::from("/opt/lorx%n/bit"),
+            args: vec!["runner".into(), "run".into()],
+            path: "/usr/bin".into(),
+            env: vec![],
+        });
+        assert!(
+            unit.contains("ExecStart=\"/opt/lorx%%n/bit\" runner run")
+                || unit.contains("ExecStart=/opt/lorx%%n/bit runner run"),
+            "{unit}"
+        );
+        assert!(!unit.contains("lorx%n/bit"), "{unit}");
     }
 
     #[test]
@@ -400,6 +515,7 @@ mod tests {
             program: PathBuf::from("/tmp/a&b/bit"),
             args: vec!["run".into()],
             path: "/usr/bin".into(),
+            env: vec![],
         });
         assert!(plist.contains("<string>/tmp/a&amp;b/bit</string>"));
     }

@@ -26,7 +26,7 @@ The token is traded for the runner's own credential, kept in a file only you can
 - Ctrl-C once finishes the job in hand and stops;
 - twice stops at once, and the job goes back in the queue.
 
-Check it with `bit runner status`. Remove the local registration and the service with `bit runner unregister`.
+Check it with `bit runner status`. Remove the local registration and the service with `bit runner unregister`. If `--service` fails after the machine is registered, the registration is kept: start it with `bit runner run`, or retry with `bit runner install --service` (no new token).
 
 ## Register with bit already installed
 
@@ -48,7 +48,7 @@ The older two-step form still works: `bit runner register --token lorx_rr_…`, 
 | `--name <name>` | What to call it (the machine's name by default) |
 | `--labels a,b` | Extra labels it offers. Its operating system, architecture, CPU count, memory and Docker are always added, such as `linux`, `x64`, `cpu-8`, `mem-16g` and `docker`. |
 | `--server <url>` | The Lorx host (`bit runner install`) |
-| `--service` | Install and start a user-level background service |
+| `--service` | Install and start a user-level background service. After a successful registration, `bit runner install --service` can add or retry the service without a new token. |
 | `bit runner run --once` | Run one job, then stop |
 | `bit runner run --idle-exit 15m` | Stop after that long with no job |
 | `bit runner unregister` | Stop the service if it is installed, and remove the local registration |
@@ -66,7 +66,7 @@ The Runners page shows each runner's state (idle, busy, draining or offline), an
 
 - **Drain** lets it finish its job and take no more. **Resume** undoes it.
 - **Remove** stops its credential working at once, and a job it was running goes back in the queue for another runner.
-- On the machine, `bit runner unregister` stops the background service and deletes the local credential. Remove the runner in Settings as well if it should disappear from the list.
+- On the machine, `bit runner unregister` stops the background service and deletes the local credential. Remove the runner in Settings as well if it should disappear from the list. Registering again with a new token replaces the local credential; the previous runner stays on the server until you remove it in Settings.
 
 ## Keep runners to code you trust
 

@@ -104,14 +104,36 @@ fn load_config() -> Result<Config> {
     serde_json::from_str(&text).with_context(|| format!("reading {}", path.display()))
 }
 
+/// Held across register and save so two installs cannot redeem two tokens and then fight over
+/// the same config file.
+struct ConfigLock {
+    _file: std::fs::File,
+}
+
+fn lock_config() -> Result<ConfigLock> {
+    let path = config_path()?;
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let lock_path = path.with_extension("lock");
+    let file = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(&lock_path)
+        .with_context(|| format!("locking {}", lock_path.display()))?;
+    file.lock()
+        .with_context(|| format!("locking {}", lock_path.display()))?;
+    Ok(ConfigLock { _file: file })
+}
+
 /// Written only readable by this user: the credential lets its holder take jobs (and code).
 fn save_config(c: &Config) -> Result<()> {
     let path = config_path()?;
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    let tmp = path.with_extension("tmp");
-    let _ = std::fs::remove_file(&tmp);
+    let tmp = unique_tmp(&path);
     // Created readable by this user only, before a byte of the credential is in it.
     let mut open = std::fs::OpenOptions::new();
     open.write(true).create_new(true);
@@ -130,6 +152,63 @@ fn save_config(c: &Config) -> Result<()> {
     }
     std::fs::rename(&tmp, &path)?;
     Ok(())
+}
+
+fn unique_tmp(path: &Path) -> PathBuf {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let name = format!(
+        "{}.{}.{nanos}.tmp",
+        path.file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("runner.json"),
+        std::process::id()
+    );
+    path.with_file_name(name)
+}
+
+/// A host URL the runner may send a token or credential to. HTTPS, or HTTP to loopback.
+pub fn check_host(host: &str) -> Result<String> {
+    let host = host.trim().trim_end_matches('/');
+    if host.is_empty() {
+        bail!("no host given");
+    }
+    let with_scheme = if host.starts_with("http://") || host.starts_with("https://") {
+        host.to_owned()
+    } else {
+        format!("https://{host}")
+    };
+    let (scheme, rest) = with_scheme.split_once("://").unwrap_or(("", ""));
+    if rest.is_empty()
+        || rest.contains('/')
+        || rest.contains('@')
+        || rest.chars().any(|c| c.is_control() || c.is_whitespace())
+    {
+        bail!(
+            "{host:?} is not a host: give a URL like https://git.lorx.space or http://localhost:4040"
+        );
+    }
+    if scheme == "http" && !is_loopback(rest) && std::env::var_os("LORX_INSECURE_HTTP").is_none() {
+        bail!(
+            "{host:?} uses plain http, which would send the runner token unencrypted. Use https (or set LORX_INSECURE_HTTP=1 if you really mean it)"
+        );
+    }
+    Ok(format!("{scheme}://{rest}"))
+}
+
+fn is_loopback(authority: &str) -> bool {
+    let host = if let Some(rest) = authority.strip_prefix('[') {
+        rest.split(']').next().unwrap_or("")
+    } else {
+        authority.rsplit_once(':').map_or(authority, |(h, _)| h)
+    };
+    host.eq_ignore_ascii_case("localhost")
+        || host == "::1"
+        || host
+            .parse::<std::net::Ipv4Addr>()
+            .is_ok_and(|ip| ip.is_loopback())
 }
 
 fn os() -> String {
@@ -179,9 +258,10 @@ pub fn register(
     name: Option<String>,
     user_labels: Vec<String>,
 ) -> Result<()> {
-    let host = host.trim_end_matches('/').to_owned();
+    let _lock = lock_config()?;
+    let host = check_host(host)?;
     let name = name.unwrap_or_else(machine_name);
-    let labels = labels::merge_labels(&user_labels, &labels::auto_labels());
+    let labels = labels::cap_labels(labels::merge_labels(&user_labels, &labels::auto_labels()));
     let res = client()?
         .post(format!("{host}/api/v1/runner/register"))
         .json(&json!({
@@ -287,7 +367,7 @@ impl Api {
             .bearer_auth(&self.config.credential)
             .timeout(Duration::from_secs(90))
             .json(&json!({
-                "labels": labels::offered_labels(&self.config.labels),
+                "labels": labels::cap_labels(labels::offered_labels(&self.config.labels)),
                 "os": os(),
                 "arch": arch(),
                 "version": identity().version,
@@ -1167,7 +1247,7 @@ pub fn status() -> Result<()> {
         c.name,
         c.id,
         c.host,
-        labels::offered_labels(&c.labels).join(", ")
+        labels::cap_labels(labels::offered_labels(&c.labels)).join(", ")
     );
     if service::installed() {
         println!("Background service: installed");
@@ -1179,7 +1259,9 @@ pub fn status() -> Result<()> {
 #[derive(Debug, Clone)]
 pub struct InstallOptions {
     pub host: String,
-    pub token: String,
+    /// The one-time token. `None` is allowed when this machine is already registered, so a
+    /// failed `--service` setup can be retried without another token.
+    pub token: Option<String>,
     pub name: Option<String>,
     pub labels: Vec<String>,
     /// Write and start a user-level background service after registering.
@@ -1188,17 +1270,58 @@ pub struct InstallOptions {
 
 /// Registers this machine and, when asked, installs and starts the background service.
 pub fn install(opts: InstallOptions) -> Result<()> {
-    if config_path()?.exists() {
-        println!("This machine is already registered; the new token replaces that registration.");
+    let token = opts
+        .token
+        .as_deref()
+        .map(str::trim)
+        .filter(|t| !t.is_empty());
+    let already = config_path()?.exists();
+    match (token, already) {
+        (Some(token), true) => {
+            if let Ok(old) = load_config() {
+                println!(
+                    "This machine is already registered as {} ({}); the new token replaces the local registration. Remove the old runner in Settings if it should disappear from the list.",
+                    old.name, old.id
+                );
+            } else {
+                println!(
+                    "This machine is already registered; the new token replaces that registration."
+                );
+            }
+            register(&opts.host, token, opts.name, opts.labels)?;
+        }
+        (Some(token), false) => {
+            register(&opts.host, token, opts.name, opts.labels)?;
+        }
+        (None, true) => {
+            println!("Using the existing registration.");
+        }
+        (None, false) => {
+            bail!(
+                "a registration token is required: {} install --token lorx_rr_…",
+                identity().command
+            );
+        }
     }
-    register(&opts.host, &opts.token, opts.name, opts.labels)?;
     if opts.service {
         let spec = service::ServiceSpec::current(&identity().command)?;
-        let path = service::install(&spec)?;
-        println!("Service file: {}", path.display());
+        match service::install(&spec) {
+            Ok(path) => println!("Service file: {}", path.display()),
+            Err(e) => {
+                eprintln!(
+                    "This machine is registered, but the background service could not be started: {e:#}"
+                );
+                eprintln!("Start it now with: {} run", identity().command);
+                eprintln!(
+                    "Or retry the service without a new token: {} install --service",
+                    identity().command
+                );
+                return Err(e);
+            }
+        }
     } else {
         println!(
-            "Keep it running in the background with: {} install --token <new token> --service",
+            "Keep it running in the background with: {} install --service",
             identity().command
         );
         println!("Or start it now with: {} run", identity().command);
@@ -1245,6 +1368,24 @@ pub fn unregister() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn check_host_allows_https_and_loopback_http() {
+        assert_eq!(
+            check_host("https://git.lorx.space/").unwrap(),
+            "https://git.lorx.space"
+        );
+        assert_eq!(
+            check_host("http://127.0.0.1:4040").unwrap(),
+            "http://127.0.0.1:4040"
+        );
+        assert_eq!(
+            check_host("http://localhost:4040").unwrap(),
+            "http://localhost:4040"
+        );
+        let err = check_host("http://example.com").unwrap_err().to_string();
+        assert!(err.contains("plain http"), "{err}");
+    }
 
     /// HAL-2344: a lease's secrets are taken out of it, not copied, and one that is not a string
     /// is named rather than dropped.

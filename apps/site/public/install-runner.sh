@@ -173,7 +173,7 @@ install_bit() {
 
 fetch() {
   if command -v curl >/dev/null 2>&1; then
-    curl --proto "$proto" --tlsv1.2 -fsSL --retry 3 -o "$2" "$1"
+    curl --proto "$proto" --proto-redir "$proto" --tlsv1.2 -fsSL --retry 3 -o "$2" "$1"
   elif command -v wget >/dev/null 2>&1; then
     if wget_https; then wget --https-only -q -O "$2" "$1"; else wget -q -O "$2" "$1"; fi
   else

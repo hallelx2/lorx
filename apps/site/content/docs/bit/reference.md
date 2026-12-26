@@ -475,11 +475,11 @@ Options:
 Register this machine and, with --service, keep it running in the background
 
 ```text
-Usage: bit runner install [OPTIONS] --token <TOKEN>
+Usage: bit runner install [OPTIONS]
 
 Options:
       --server <SERVER>  The Lorx host (default: LORX_HOST, then the host you signed in to, then git.lorx.space)
-      --token <TOKEN>    The `lorx_rr_…` registration token [env: LORX_RUNNER_TOKEN=]
+      --token <TOKEN>    The `lorx_rr_…` registration token. Optional when this machine is already registered and you are only adding `--service` [env: LORX_RUNNER_TOKEN=]
       --name <NAME>      What to call it (default: this machine's name)
       --labels <LABELS>  Extra labels, comma-separated (os, arch, cpu, memory and docker are always added). Jobs that ask for `runner: <label>` go to a runner with that label
       --service          Install and start a user-level background service (systemd on Linux, launchd on macOS)

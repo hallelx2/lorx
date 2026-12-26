@@ -1,7 +1,14 @@
 //! Labels a machine offers besides the ones its owner names: its OS and architecture, how
 //! many CPUs and how much memory it has, and `docker` when Docker can run a job.
 
-use std::process::{Command, Stdio};
+use std::{
+    process::{Command, Stdio},
+    thread,
+    time::{Duration, Instant},
+};
+
+/// The server stores at most this many labels on a runner.
+pub const MAX_LABELS: usize = 32;
 
 /// OS, architecture, `cpu-<N>`, `mem-<N>g` when memory can be read, and `docker` when Docker
 /// answers. Always lowercase, as the server stores labels.
@@ -38,9 +45,66 @@ pub fn merge_labels(user: &[String], extra: &[String]) -> Vec<String> {
     out
 }
 
-/// Labels this runner offers now: what it registered with, plus the machine's current ones.
+/// Keep a label list within the server's limit. User labels stay first; OS and architecture
+/// are kept when they would otherwise be dropped, so routing still sees the machine.
+pub fn cap_labels(labels: Vec<String>) -> Vec<String> {
+    if labels.len() <= MAX_LABELS {
+        return labels;
+    }
+    let os = os();
+    let arch = arch();
+    let mut kept: Vec<String> = labels.iter().take(MAX_LABELS).cloned().collect();
+    for required in [&os, &arch] {
+        if kept.iter().any(|l| l == required) {
+            continue;
+        }
+        if let Some(i) = kept
+            .iter()
+            .rposition(|l| l != &os && l != &arch && !is_machine_label(l))
+            .or_else(|| kept.iter().rposition(|l| l != &os && l != &arch))
+        {
+            kept[i] = required.clone();
+        }
+    }
+    kept
+}
+
+/// Labels this runner offers now: its custom ones, plus the machine's current capabilities.
+/// Saved automatic labels are replaced so a runner does not keep advertising Docker, CPU or
+/// memory it no longer has.
 pub fn offered_labels(registered: &[String]) -> Vec<String> {
-    merge_labels(registered, &auto_labels())
+    let custom: Vec<String> = registered
+        .iter()
+        .filter(|l| !is_machine_label(l))
+        .cloned()
+        .collect();
+    cap_labels(merge_labels(&custom, &auto_labels()))
+}
+
+/// OS, architecture, `cpu-<N>`, `mem-<N>g` and `docker`: the labels this crate detects.
+pub fn is_machine_label(label: &str) -> bool {
+    let l = label.trim().to_ascii_lowercase();
+    l == os()
+        || l == arch()
+        || l == "linux"
+        || l == "macos"
+        || l == "windows"
+        || l == "x64"
+        || l == "arm64"
+        || l == "docker"
+        || is_cpu_label(&l)
+        || is_mem_label(&l)
+}
+
+fn is_cpu_label(l: &str) -> bool {
+    l.strip_prefix("cpu-")
+        .is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))
+}
+
+fn is_mem_label(l: &str) -> bool {
+    l.strip_prefix("mem-")
+        .and_then(|s| s.strip_suffix('g'))
+        .is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))
 }
 
 pub fn os() -> String {
@@ -59,7 +123,8 @@ pub fn cpu_count() -> usize {
     std::thread::available_parallelism().map_or(1, |n| n.get())
 }
 
-/// This machine's memory, where it can be read.
+/// This machine's memory, where it can be read. On Linux this is the lower of host memory
+/// and the process's cgroup limit, so a container does not advertise the host's RAM.
 pub fn memory_bytes() -> Option<u64> {
     #[cfg(target_os = "linux")]
     {
@@ -80,17 +145,65 @@ pub fn memory_gb(bytes: u64) -> u64 {
     ((bytes + (1 << 29)) >> 30).max(1)
 }
 
+/// The lower of host memory and a finite cgroup limit.
+pub fn effective_memory(host: Option<u64>, cgroup: Option<u64>) -> Option<u64> {
+    match (host, cgroup) {
+        (Some(h), Some(c)) => Some(h.min(c)),
+        (Some(h), None) => Some(h),
+        (None, Some(c)) => Some(c),
+        (None, None) => None,
+    }
+}
+
+/// A cgroup memory file: `max` and the v1 "unlimited" value mean no limit.
+pub fn parse_cgroup_memory(text: &str, v1: bool) -> Option<u64> {
+    let t = text.trim();
+    if t.is_empty() || t == "max" {
+        return None;
+    }
+    let n: u64 = t.parse().ok()?;
+    if v1 && n >= (1 << 62) {
+        return None;
+    }
+    Some(n)
+}
+
 fn docker_available() -> bool {
-    Command::new("docker")
-        .arg("--version")
+    command_succeeds("docker", &["info"], Duration::from_secs(3))
+}
+
+fn command_succeeds(program: &str, args: &[&str], wait: Duration) -> bool {
+    let mut child = match Command::new(program)
+        .args(args)
         .stdout(Stdio::null())
         .stderr(Stdio::null())
-        .status()
-        .is_ok_and(|s| s.success())
+        .spawn()
+    {
+        Ok(c) => c,
+        Err(_) => return false,
+    };
+    let start = Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return status.success(),
+            Ok(None) if start.elapsed() >= wait => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return false;
+            }
+            Ok(None) => thread::sleep(Duration::from_millis(50)),
+            Err(_) => return false,
+        }
+    }
 }
 
 #[cfg(target_os = "linux")]
 fn linux_memory_bytes() -> Option<u64> {
+    effective_memory(meminfo_bytes(), cgroup_memory_limit())
+}
+
+#[cfg(target_os = "linux")]
+fn meminfo_bytes() -> Option<u64> {
     let info = std::fs::read_to_string("/proc/meminfo").ok()?;
     let kb: u64 = info
         .lines()
@@ -101,6 +214,61 @@ fn linux_memory_bytes() -> Option<u64> {
         .parse()
         .ok()?;
     Some(kb * 1024)
+}
+
+/// The tightest finite memory limit on this process's cgroup path.
+#[cfg(target_os = "linux")]
+fn cgroup_memory_limit() -> Option<u64> {
+    let text = std::fs::read_to_string("/proc/self/cgroup").ok()?;
+    let mut min: Option<u64> = None;
+    for line in text.lines() {
+        let Some((controllers, path)) = parse_cgroup_line(line) else {
+            continue;
+        };
+        let v2 = controllers.is_empty();
+        if !v2 && !controllers.split(',').any(|c| c == "memory") {
+            continue;
+        }
+        let root = if v2 {
+            std::path::PathBuf::from("/sys/fs/cgroup")
+        } else {
+            std::path::PathBuf::from("/sys/fs/cgroup/memory")
+        };
+        let rel = path.trim_start_matches('/');
+        let mut dir = if rel.is_empty() {
+            root.clone()
+        } else {
+            root.join(rel)
+        };
+        loop {
+            let file = if v2 {
+                dir.join("memory.max")
+            } else {
+                dir.join("memory.limit_in_bytes")
+            };
+            if let Ok(body) = std::fs::read_to_string(&file)
+                && let Some(limit) = parse_cgroup_memory(&body, !v2)
+            {
+                min = Some(min.map_or(limit, |m| m.min(limit)));
+            }
+            if dir == root || !dir.starts_with(&root) {
+                break;
+            }
+            if !dir.pop() {
+                break;
+            }
+        }
+    }
+    min
+}
+
+/// `0::/path` (v2) or `N:controllers:/path` (v1).
+pub fn parse_cgroup_line(line: &str) -> Option<(&str, &str)> {
+    let mut parts = line.splitn(3, ':');
+    let _id = parts.next()?;
+    let controllers = parts.next()?;
+    let path = parts.next()?;
+    Some((controllers, path))
 }
 
 #[cfg(target_os = "macos")]
@@ -164,5 +332,65 @@ mod tests {
                 "label {l:?} is not one the server accepts"
             );
         }
+    }
+
+    #[test]
+    fn offered_labels_replace_stale_machine_labels() {
+        let offered = offered_labels(&[
+            "gpu".into(),
+            "docker".into(),
+            "cpu-1".into(),
+            "mem-1g".into(),
+            os(),
+            arch(),
+        ]);
+        assert!(offered.contains(&"gpu".to_owned()), "{offered:?}");
+        assert!(offered.iter().any(|l| l.starts_with("cpu-")), "{offered:?}");
+        let cpu = format!("cpu-{}", cpu_count());
+        assert!(offered.contains(&cpu), "{offered:?}");
+        if !docker_available() {
+            assert!(
+                !offered.iter().any(|l| l == "docker"),
+                "stale docker label kept: {offered:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn cap_labels_stays_within_the_server_limit() {
+        let mut labels: Vec<String> = (0..40).map(|i| format!("custom-{i}")).collect();
+        labels.push(os());
+        labels.push(arch());
+        let capped = cap_labels(labels);
+        assert_eq!(capped.len(), MAX_LABELS);
+        assert!(capped.contains(&os()), "{capped:?}");
+        assert!(capped.contains(&arch()), "{capped:?}");
+        assert_eq!(capped[0], "custom-0");
+    }
+
+    #[test]
+    fn cgroup_memory_uses_the_tighter_limit() {
+        assert_eq!(parse_cgroup_memory("max\n", false), None);
+        assert_eq!(
+            parse_cgroup_memory("15706890240\n", false),
+            Some(15706890240)
+        );
+        assert_eq!(
+            parse_cgroup_memory("9223372036854771712\n", true),
+            None,
+            "v1 unlimited"
+        );
+        assert_eq!(
+            effective_memory(Some(16 << 30), Some(2 << 30)),
+            Some(2 << 30)
+        );
+        assert_eq!(
+            parse_cgroup_line("0::/system.slice/job"),
+            Some(("", "/system.slice/job"))
+        );
+        assert_eq!(
+            parse_cgroup_line("4:memory:/docker/abc"),
+            Some(("memory", "/docker/abc"))
+        );
     }
 }
