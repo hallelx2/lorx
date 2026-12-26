@@ -1,8 +1,10 @@
 # MCP
 
-Lorx serves a [Model Context Protocol](https://modelcontextprotocol.io) endpoint at `/mcp` on the same host as the API and git. Agents and MCP clients (Cursor, Claude Desktop, Grok, and others) connect with a Lorx Bearer token and inspect or act on repositories, change requests, CI runs and runners.
+Lorx serves a [Model Context Protocol](https://modelcontextprotocol.io) endpoint at `/mcp` on the same host as the API and git. Agents and MCP clients (Cursor, Claude, Grok, and others) connect with a Lorx Bearer token and inspect or act on repositories, change requests, CI runs and runners.
 
-The transport is Streamable HTTP: JSON-RPC 2.0 over `POST /mcp`. `GET` and `DELETE` return `405`. The server speaks protocol versions `2025-03-26` and `2024-11-05`.
+The public API hosts are `https://git.lorx.space` and `https://api.lorx.space`. `https://lorx.space` is the web app and does not serve `/mcp`.
+
+The transport is Streamable HTTP: JSON-RPC 2.0 over `POST /mcp`. `GET` and `DELETE` return `405`. The server speaks protocol versions `2025-03-26` and `2024-11-05`, and accepts JSON-RPC batches.
 
 ## Authentication
 
@@ -18,7 +20,7 @@ Unauthenticated requests return `401` with `WWW-Authenticate: Bearer realm="lorx
 
 Every tool call uses the same repository visibility and token scopes as the REST API. A private repository the caller cannot see is reported as not found. A token with `runs: read` can list and read runs; starting, cancelling or rerunning a run needs `runs: write`.
 
-Runner listing and registration tokens follow the REST runner endpoints: they need a signed-in browser session (and step-up to mint a token). A personal access token cannot manage runners.
+Runner listing and registration tokens follow the REST runner endpoints: they need a signed-in browser session (and step-up to mint a token). A personal access token cannot manage runners. To mint a repository registration token, pass `owner` and `repo`, or `repository` as `owner/name`. Omit those fields only when you want an account-scoped token.
 
 ## Tools
 
@@ -47,7 +49,7 @@ In Cursor MCP settings, add a remote server:
 {
   "mcpServers": {
     "lorx": {
-      "url": "https://lorx.space/mcp",
+      "url": "https://git.lorx.space/mcp",
       "headers": {
         "Authorization": "Bearer lorx_pat_…"
       }
@@ -58,15 +60,26 @@ In Cursor MCP settings, add a remote server:
 
 On a self-hosted instance, use that host's `/mcp` URL.
 
-## Claude Desktop
+## Claude
+
+In Claude, add a custom connector whose URL is `https://git.lorx.space/mcp`. Under request headers, send `Authorization` as `Bearer lorx_pat_…`.
+
+Claude Desktop's `claude_desktop_config.json` launches local servers with `command`. For a remote Lorx endpoint, use a stdio bridge such as `mcp-remote` (needs Node.js):
 
 ```json
 {
   "mcpServers": {
     "lorx": {
-      "url": "https://lorx.space/mcp",
-      "headers": {
-        "Authorization": "Bearer lorx_pat_…"
+      "command": "npx",
+      "args": [
+        "-y",
+        "mcp-remote",
+        "https://git.lorx.space/mcp",
+        "--header",
+        "Authorization:${LORX_AUTH}"
+      ],
+      "env": {
+        "LORX_AUTH": "Bearer lorx_pat_…"
       }
     }
   }
