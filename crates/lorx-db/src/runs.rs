@@ -687,6 +687,19 @@ impl Store {
             .map(run))
     }
 
+    /// GitHub-triggered runs, newest first, for reconciling Check Runs after a failed update.
+    pub async fn github_triggered_runs(&self, limit: u64) -> Result<Vec<Run>, Error> {
+        Ok(runs::Entity::find()
+            .filter(runs::Column::Trigger.eq("github"))
+            .order_by_desc(runs::Column::CreatedAt)
+            .limit(limit)
+            .all(&self.db)
+            .await?
+            .into_iter()
+            .map(run)
+            .collect())
+    }
+
     /// A repository's runs, newest first.
     pub async fn runs_of_repo(
         &self,

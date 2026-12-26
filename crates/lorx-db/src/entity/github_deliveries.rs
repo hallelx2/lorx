@@ -8,7 +8,7 @@ pub struct Model {
     pub id: String,
     pub event: String,
     pub payload: String,
-    /// `pending`, `done` or `failed`.
+    /// `pending`, `done`, `failed` or `exhausted`.
     pub status: String,
     pub attempts: i32,
     pub received_at: DateTimeUtc,

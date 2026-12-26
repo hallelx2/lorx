@@ -2,16 +2,29 @@
 //! GitHub pushes and pull requests, and report Check Runs back.
 //!
 //! - `github_repo_links`: one GitHub repository per Lorx repository (`owner/name`,
-//!   `installation_id`, `enabled`).
+//!   `installation_id`, `enabled`). Cascades when the Lorx repository is purged.
 //! - `github_deliveries`: webhook deliveries keyed by `X-GitHub-Delivery`, so a retry is
 //!   not handled twice, and a failed one can be tried again.
-//! - `github_check_runs`: the GitHub Check Run created for a Lorx run, so later status
-//!   changes update the same check.
+//! - `github_check_runs`: the GitHub Check Run created for a Lorx run, including the
+//!   GitHub repository it was created on, so later status changes update the same check.
+//!   Cascades when the run is deleted.
 
 use sea_orm_migration::prelude::*;
 
 #[derive(DeriveMigrationName)]
 pub struct Migration;
+
+#[derive(DeriveIden)]
+enum Repos {
+    Table,
+    Id,
+}
+
+#[derive(DeriveIden)]
+enum Runs {
+    Table,
+    Id,
+}
 
 #[derive(DeriveIden)]
 enum GithubRepoLinks {
@@ -45,6 +58,9 @@ enum GithubCheckRuns {
     Table,
     RunId,
     CheckRunId,
+    GithubOwner,
+    GithubName,
+    InstallationId,
     HeadSha,
     Name,
     Status,
@@ -109,6 +125,12 @@ impl MigrationTrait for Migration {
                     )
                     .col(at(GithubRepoLinks::CreatedAt))
                     .col(at(GithubRepoLinks::UpdatedAt))
+                    .foreign_key(
+                        ForeignKey::create()
+                            .from(GithubRepoLinks::Table, GithubRepoLinks::RepoId)
+                            .to(Repos::Table, Repos::Id)
+                            .on_delete(ForeignKeyAction::Cascade),
+                    )
                     .to_owned(),
             )
             .await?;
@@ -195,15 +217,26 @@ impl MigrationTrait for Migration {
                             .not_null(),
                     )
                     .col(
+                        ColumnDef::new(GithubCheckRuns::GithubOwner)
+                            .string_len(100)
+                            .not_null(),
+                    )
+                    .col(
+                        ColumnDef::new(GithubCheckRuns::GithubName)
+                            .string_len(100)
+                            .not_null(),
+                    )
+                    .col(
+                        ColumnDef::new(GithubCheckRuns::InstallationId)
+                            .big_integer()
+                            .not_null(),
+                    )
+                    .col(
                         ColumnDef::new(GithubCheckRuns::HeadSha)
                             .string_len(64)
                             .not_null(),
                     )
-                    .col(
-                        ColumnDef::new(GithubCheckRuns::Name)
-                            .string_len(200)
-                            .not_null(),
-                    )
+                    .col(ColumnDef::new(GithubCheckRuns::Name).text().not_null())
                     .col(
                         ColumnDef::new(GithubCheckRuns::Status)
                             .string_len(32)
@@ -215,6 +248,12 @@ impl MigrationTrait for Migration {
                             .null(),
                     )
                     .col(at(GithubCheckRuns::UpdatedAt))
+                    .foreign_key(
+                        ForeignKey::create()
+                            .from(GithubCheckRuns::Table, GithubCheckRuns::RunId)
+                            .to(Runs::Table, Runs::Id)
+                            .on_delete(ForeignKeyAction::Cascade),
+                    )
                     .to_owned(),
             )
             .await?;

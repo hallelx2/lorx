@@ -189,6 +189,7 @@ pub struct RecordedCheck {
     pub status: String,
     pub conclusion: Option<String>,
     pub details_url: Option<String>,
+    pub external_id: Option<String>,
 }
 
 struct AppInner {
@@ -221,17 +222,27 @@ impl MockGitHubApp {
             next_check: 1000,
             last_jwt: None,
         }));
+        let git_root = Arc::new(tempfile::tempdir().expect("git root"));
         let app = Router::new()
             .route(
                 "/app/installations/{id}/access_tokens",
                 post(installation_token),
             )
+            .route("/repos/{owner}/{repo}/installation", get(repo_installation))
             .route("/repos/{owner}/{repo}/check-runs", post(create_check))
+            .route(
+                "/repos/{owner}/{repo}/commits/{sha}/check-runs",
+                get(list_checks),
+            )
             .route(
                 "/repos/{owner}/{repo}/check-runs/{id}",
                 axum::routing::patch(update_check),
             )
-            .with_state(inner.clone());
+            .with_state(MockState {
+                inner: inner.clone(),
+                git_root: git_root.clone(),
+                installation_id: INSTALLATION_ID,
+            });
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
             .await
             .expect("bind");
@@ -242,7 +253,7 @@ impl MockGitHubApp {
         Self {
             addr,
             inner,
-            git_root: Arc::new(tempfile::tempdir().expect("git root")),
+            git_root,
         }
     }
 
@@ -324,6 +335,13 @@ impl MockGitHubApp {
     }
 }
 
+#[derive(Clone)]
+struct MockState {
+    inner: Arc<Mutex<AppInner>>,
+    git_root: Arc<tempfile::TempDir>,
+    installation_id: i64,
+}
+
 fn bearer(headers: &HeaderMap) -> Option<String> {
     let auth = headers.get(header::AUTHORIZATION)?.to_str().ok()?;
     auth.strip_prefix("Bearer ")
@@ -332,7 +350,7 @@ fn bearer(headers: &HeaderMap) -> Option<String> {
 }
 
 async fn installation_token(
-    State(inner): State<Arc<Mutex<AppInner>>>,
+    State(state): State<MockState>,
     axum::extract::Path(id): axum::extract::Path<i64>,
     headers: HeaderMap,
 ) -> Response {
@@ -342,7 +360,7 @@ async fn installation_token(
     if jwt.split('.').count() != 3 {
         return StatusCode::UNAUTHORIZED.into_response();
     }
-    let mut inner = inner.lock().unwrap();
+    let mut inner = state.inner.lock().unwrap();
     inner.last_jwt = Some(jwt);
     inner.next_token += 1;
     let token = format!("ghs_mock{}", inner.next_token);
@@ -352,6 +370,29 @@ async fn installation_token(
         "expires_at": "2099-01-01T00:00:00Z",
     }))
     .into_response()
+}
+
+async fn repo_installation(
+    State(state): State<MockState>,
+    axum::extract::Path((owner, repo)): axum::extract::Path<(String, String)>,
+    headers: HeaderMap,
+) -> Response {
+    let Some(jwt) = bearer(&headers) else {
+        return StatusCode::UNAUTHORIZED.into_response();
+    };
+    if jwt.split('.').count() != 3 {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    state.inner.lock().unwrap().last_jwt = Some(jwt);
+    let dest = state
+        .git_root
+        .path()
+        .join(&owner)
+        .join(format!("{repo}.git"));
+    if !dest.exists() {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    Json(json!({ "id": state.installation_id })).into_response()
 }
 
 fn installation_of(inner: &AppInner, headers: &HeaderMap) -> Option<i64> {
@@ -366,15 +407,21 @@ struct CheckBody {
     status: Option<String>,
     conclusion: Option<String>,
     details_url: Option<String>,
+    external_id: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct CheckQuery {
+    check_name: Option<String>,
 }
 
 async fn create_check(
-    State(inner): State<Arc<Mutex<AppInner>>>,
+    State(state): State<MockState>,
     axum::extract::Path((owner, repo)): axum::extract::Path<(String, String)>,
     headers: HeaderMap,
     Json(body): Json<CheckBody>,
 ) -> Response {
-    let mut inner = inner.lock().unwrap();
+    let mut inner = state.inner.lock().unwrap();
     if installation_of(&inner, &headers).is_none() {
         return StatusCode::UNAUTHORIZED.into_response();
     }
@@ -389,17 +436,47 @@ async fn create_check(
         status: body.status.unwrap_or_else(|| "queued".into()),
         conclusion: body.conclusion,
         details_url: body.details_url,
+        external_id: body.external_id,
     });
     Json(json!({ "id": id })).into_response()
 }
 
+async fn list_checks(
+    State(state): State<MockState>,
+    axum::extract::Path((owner, repo, sha)): axum::extract::Path<(String, String, String)>,
+    Query(q): Query<CheckQuery>,
+    headers: HeaderMap,
+) -> Response {
+    let inner = state.inner.lock().unwrap();
+    if installation_of(&inner, &headers).is_none() {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    let checks: Vec<_> = inner
+        .checks
+        .iter()
+        .filter(|c| c.owner == owner && c.repo == repo && c.head_sha == sha)
+        .filter(|c| q.check_name.as_ref().is_none_or(|n| c.name == *n))
+        .map(|c| {
+            json!({
+                "id": c.id,
+                "name": c.name,
+                "head_sha": c.head_sha,
+                "status": c.status,
+                "conclusion": c.conclusion,
+                "external_id": c.external_id,
+            })
+        })
+        .collect();
+    Json(json!({ "total_count": checks.len(), "check_runs": checks })).into_response()
+}
+
 async fn update_check(
-    State(inner): State<Arc<Mutex<AppInner>>>,
+    State(state): State<MockState>,
     axum::extract::Path((_owner, _repo, id)): axum::extract::Path<(String, String, i64)>,
     headers: HeaderMap,
     Json(body): Json<CheckBody>,
 ) -> Response {
-    let mut inner = inner.lock().unwrap();
+    let mut inner = state.inner.lock().unwrap();
     if installation_of(&inner, &headers).is_none() {
         return StatusCode::UNAUTHORIZED.into_response();
     }

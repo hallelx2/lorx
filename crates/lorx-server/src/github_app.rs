@@ -12,7 +12,7 @@ use hmac::{Hmac, KeyInit, Mac};
 use jsonwebtoken::{Algorithm, EncodingKey, Header};
 use lorx_actions::Trigger;
 use lorx_core::Event;
-use lorx_db::{DeliveryClaim, GithubRepoLink, Run};
+use lorx_db::{DeliveryClaim, GithubRepoLink, NewGithubCheckRun, Run};
 use serde::Serialize;
 use serde_json::{Value, json};
 use sha2::Sha256;
@@ -141,6 +141,34 @@ impl GithubApp {
         Ok(token)
     }
 
+    /// The installation of this App on `owner/name`, if GitHub says the App is installed there.
+    pub async fn installation_for_repo(
+        &self,
+        http: &reqwest::Client,
+        owner: &str,
+        name: &str,
+    ) -> anyhow::Result<i64> {
+        let jwt = self.jwt()?;
+        let url = format!("{}/repos/{owner}/{name}/installation", self.api_base);
+        let res = http
+            .get(&url)
+            .header("accept", "application/vnd.github+json")
+            .header("x-github-api-version", "2022-11-28")
+            .header("user-agent", USER_AGENT)
+            .bearer_auth(jwt)
+            .send()
+            .await?;
+        let status = res.status();
+        let body: Value = res.json().await.unwrap_or(Value::Null);
+        anyhow::ensure!(
+            status.is_success(),
+            "GitHub installation for {owner}/{name} {status}: {body}"
+        );
+        body["id"]
+            .as_i64()
+            .ok_or_else(|| anyhow::anyhow!("GitHub installation id missing"))
+    }
+
     pub fn notify(&self) {
         self.wake.notify_waiters();
     }
@@ -189,6 +217,19 @@ fn check_name(workflow: &str) -> String {
     format!("Lorx / {workflow}")
 }
 
+fn query_escape(s: &str) -> String {
+    let mut out = String::new();
+    for b in s.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(b as char);
+            }
+            _ => out.push_str(&format!("%{b:02X}")),
+        }
+    }
+    out
+}
+
 /// Starts webhook processing and the Check Run consumer. Does nothing when the App is off,
 /// so an unconfigured deployment runs the same background work as before.
 pub fn spawn(state: AppState) {
@@ -230,24 +271,24 @@ async fn drain_deliveries(state: &AppState) -> anyhow::Result<()> {
             Ok(()) => {
                 state
                     .store
-                    .finish_github_delivery(&d.id, true, attempts)
+                    .finish_github_delivery(&d.id, "done", attempts)
                     .await?;
             }
             Err(e) => {
                 tracing::warn!(error = %e, delivery = %d.id, attempt = attempts, "GitHub delivery failed");
-                let done = attempts >= ATTEMPTS as i32;
-                // Keep failed so a later sweep retries until ATTEMPTS, then mark done to
-                // stop the loop; GitHub's own retry of a 5xx is a Retry claim while not done.
-                if done {
+                let exhausted = attempts >= ATTEMPTS as i32;
+                // Keep failed so a later sweep retries until ATTEMPTS, then mark exhausted.
+                // A GitHub redelivery of the same id requeues an exhausted row.
+                if exhausted {
                     tracing::error!(delivery = %d.id, "giving up on a GitHub delivery");
                     state
                         .store
-                        .finish_github_delivery(&d.id, true, attempts)
+                        .finish_github_delivery(&d.id, "exhausted", attempts)
                         .await?;
                 } else {
                     state
                         .store
-                        .finish_github_delivery(&d.id, false, attempts)
+                        .finish_github_delivery(&d.id, "failed", attempts)
                         .await?;
                 }
             }
@@ -313,6 +354,11 @@ async fn linked(
     if !link.enabled {
         return Ok(None);
     }
+    if let Some(id) = payload.pointer("/installation/id").and_then(|v| v.as_i64())
+        && id != link.installation_id
+    {
+        return Ok(None);
+    }
     let Some(repo) = state.store.repo_by_id(&link.repo_id).await? else {
         return Ok(None);
     };
@@ -346,6 +392,7 @@ async fn handle_push(state: &AppState, delivery: &str, payload: &str) -> anyhow:
         sha,
         Some(branch),
         &format!("+{sha}:refs/github/commits/{sha}"),
+        Some(branch),
         Trigger::Push {
             branch: branch.to_owned(),
             changed: None,
@@ -390,6 +437,7 @@ async fn handle_pull_request(
     let Some((repo, link)) = linked(state, &payload).await? else {
         return Ok(());
     };
+    let trusted_branch = same_repo_head(&payload, &link).then_some(branch);
     fetch_and_start(
         state,
         &repo,
@@ -397,6 +445,7 @@ async fn handle_pull_request(
         sha,
         Some(branch),
         &format!("+refs/pull/{number}/head:refs/github/pull/{number}/head"),
+        trusted_branch,
         Trigger::ChangeRequest {
             branch: branch.to_owned(),
             changed: None,
@@ -421,6 +470,31 @@ fn is_zero(sha: &str) -> bool {
     sha.bytes().all(|b| b == b'0')
 }
 
+/// A pull request whose head repository is the linked GitHub repository. Fork heads stay
+/// untrusted for secrets.
+fn same_repo_head(payload: &Value, link: &GithubRepoLink) -> bool {
+    let Some(full) = payload
+        .pointer("/pull_request/head/repo/full_name")
+        .and_then(|v| v.as_str())
+    else {
+        return false;
+    };
+    let expected = format!("{}/{}", link.github_owner, link.github_name);
+    full.eq_ignore_ascii_case(&expected)
+}
+
+async fn record_github_head(dir: &std::path::Path, branch: &str, sha: &str) -> anyhow::Result<()> {
+    if !git::valid_branch_name(branch).await {
+        anyhow::bail!("GitHub branch name is not a valid ref: {branch}");
+    }
+    git::update_refs(
+        dir,
+        &[(format!("refs/github/heads/{branch}"), sha.to_owned())],
+    )
+    .await?;
+    Ok(())
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn fetch_and_start(
     state: &AppState,
@@ -429,6 +503,7 @@ async fn fetch_and_start(
     sha: &str,
     branch: Option<&str>,
     refspec: &str,
+    trusted_branch: Option<&str>,
     trigger: Trigger,
     mut detail: Value,
     delivery: Option<&str>,
@@ -462,6 +537,9 @@ async fn fetch_and_start(
     .ok();
     let got = git::rev_parse(&dir, &format!("{sha}^{{commit}}")).await?;
     anyhow::ensure!(got == sha, "fetched {got}, expected {sha}");
+    if let Some(trusted) = trusted_branch {
+        record_github_head(&dir, trusted, sha).await?;
+    }
 
     if let Some(id) = delivery {
         detail["event"] = json!(id);
@@ -495,6 +573,9 @@ async fn fetch_and_start(
 async fn check_loop(state: AppState) {
     let mut failing: Option<(i64, u32)> = None;
     loop {
+        if let Err(e) = reconcile_checks(&state).await {
+            tracing::error!(error = %e, "reconciling GitHub Check Runs failed");
+        }
         let mut sub = match state.events.subscribe(CONSUMER).await {
             Ok(s) => s,
             Err(e) => {
@@ -509,6 +590,12 @@ async fn check_loop(state: AppState) {
             let next = tokio::select! {
                 () = state.shutdown.cancelled() => return,
                 n = sub.next() => n,
+                () = tokio::time::sleep(Duration::from_secs(5)) => {
+                    if let Err(e) = reconcile_checks(&state).await {
+                        tracing::error!(error = %e, "reconciling GitHub Check Runs failed");
+                    }
+                    continue;
+                }
             };
             let delivered = match next {
                 Ok(d) => d,
@@ -563,22 +650,61 @@ async fn handle_run_event(
     sync_check(state, &run).await
 }
 
+async fn reconcile_checks(state: &AppState) -> anyhow::Result<()> {
+    if state.github_app.is_none() {
+        return Ok(());
+    }
+    let runs = state.store.github_triggered_runs(50).await?;
+    for run in runs {
+        let (status, conclusion) = check_state(&run.status);
+        let stored = state.store.github_check_run(&run.id).await?;
+        let stale = match &stored {
+            None => true,
+            Some(check) => check.status != status || check.conclusion.as_deref() != conclusion,
+        };
+        if stale && let Err(e) = sync_check(state, &run).await {
+            tracing::warn!(error = %e, run = %run.id, "reconciling a GitHub Check Run failed");
+        }
+    }
+    Ok(())
+}
+
+struct CheckTarget {
+    owner: String,
+    name: String,
+    installation_id: i64,
+}
+
 async fn sync_check(state: &AppState, run: &Run) -> anyhow::Result<()> {
     let app = state
         .github_app
         .as_ref()
         .ok_or_else(|| anyhow::anyhow!("GitHub App is not configured"))?;
-    let Some(link) = state.store.github_link_by_repo(&run.repo_id).await? else {
-        return Ok(());
+    let stored = state.store.github_check_run(&run.id).await?;
+    let target = if let Some(existing) = &stored {
+        CheckTarget {
+            owner: existing.github_owner.clone(),
+            name: existing.github_name.clone(),
+            installation_id: existing.installation_id,
+        }
+    } else {
+        let Some(link) = state.store.github_link_by_repo(&run.repo_id).await? else {
+            return Ok(());
+        };
+        if !link.enabled {
+            return Ok(());
+        }
+        CheckTarget {
+            owner: link.github_owner,
+            name: link.github_name,
+            installation_id: link.installation_id,
+        }
     };
-    if !link.enabled {
-        return Ok(());
-    }
     let Some(repo) = state.store.repo_by_id(&run.repo_id).await? else {
         return Ok(());
     };
     let token = app
-        .installation_token(&state.http, link.installation_id)
+        .installation_token(&state.http, target.installation_id)
         .await?;
     let name = check_name(&run.workflow);
     let (status, conclusion) = check_state(&run.status);
@@ -593,13 +719,12 @@ async fn sync_check(state: &AppState, run: &Run) -> anyhow::Result<()> {
         "Lorx run **{}** #{} is `{}` for `{}`.",
         run.workflow, run.number, run.status, run.commit_sha
     );
-    let stored = state.store.github_check_run(&run.id).await?;
     let check_run_id = if let Some(existing) = stored {
         patch_check(
             state,
             app,
             &token,
-            &link,
+            &target,
             existing.check_run_id,
             status,
             conclusion,
@@ -609,12 +734,29 @@ async fn sync_check(state: &AppState, run: &Run) -> anyhow::Result<()> {
         )
         .await?;
         existing.check_run_id
+    } else if let Some(id) =
+        find_check(state, app, &token, &target, &run.commit_sha, &name, &run.id).await?
+    {
+        patch_check(
+            state,
+            app,
+            &token,
+            &target,
+            id,
+            status,
+            conclusion,
+            &details_url,
+            &summary,
+            run,
+        )
+        .await?;
+        id
     } else {
         create_check(
             state,
             app,
             &token,
-            &link,
+            &target,
             &name,
             &run.commit_sha,
             status,
@@ -627,16 +769,60 @@ async fn sync_check(state: &AppState, run: &Run) -> anyhow::Result<()> {
     };
     state
         .store
-        .put_github_check_run(
-            &run.id,
+        .put_github_check_run(NewGithubCheckRun {
+            run_id: &run.id,
             check_run_id,
-            &run.commit_sha,
-            &name,
+            github_owner: &target.owner,
+            github_name: &target.name,
+            installation_id: target.installation_id,
+            head_sha: &run.commit_sha,
+            name: &name,
             status,
             conclusion,
-        )
+        })
         .await?;
     Ok(())
+}
+
+async fn find_check(
+    state: &AppState,
+    app: &GithubApp,
+    token: &str,
+    target: &CheckTarget,
+    head_sha: &str,
+    name: &str,
+    run_id: &str,
+) -> anyhow::Result<Option<i64>> {
+    let url = format!(
+        "{}/repos/{}/{}/commits/{head_sha}/check-runs?check_name={}",
+        app.api_base,
+        target.owner,
+        target.name,
+        query_escape(name)
+    );
+    let res = state
+        .http
+        .get(&url)
+        .header("accept", "application/vnd.github+json")
+        .header("x-github-api-version", "2022-11-28")
+        .header("user-agent", USER_AGENT)
+        .bearer_auth(token)
+        .send()
+        .await?;
+    let status = res.status();
+    let value: Value = res.json().await.unwrap_or(Value::Null);
+    anyhow::ensure!(
+        status.is_success(),
+        "listing GitHub Check Runs {status}: {value}"
+    );
+    let Some(checks) = value["check_runs"].as_array() else {
+        return Ok(None);
+    };
+    Ok(checks.iter().find_map(|c| {
+        let same_name = c["name"].as_str() == Some(name);
+        let same_run = c["external_id"].as_str() == Some(run_id);
+        (same_name && same_run).then(|| c["id"].as_i64()).flatten()
+    }))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -644,7 +830,7 @@ async fn create_check(
     state: &AppState,
     app: &GithubApp,
     token: &str,
-    link: &GithubRepoLink,
+    target: &CheckTarget,
     name: &str,
     head_sha: &str,
     status: &str,
@@ -673,7 +859,7 @@ async fn create_check(
     }
     let url = format!(
         "{}/repos/{}/{}/check-runs",
-        app.api_base, link.github_owner, link.github_name
+        app.api_base, target.owner, target.name
     );
     let res = state
         .http
@@ -701,7 +887,7 @@ async fn patch_check(
     state: &AppState,
     app: &GithubApp,
     token: &str,
-    link: &GithubRepoLink,
+    target: &CheckTarget,
     check_run_id: i64,
     status: &str,
     conclusion: Option<&str>,
@@ -723,7 +909,7 @@ async fn patch_check(
     }
     let url = format!(
         "{}/repos/{}/{}/check-runs/{check_run_id}",
-        app.api_base, link.github_owner, link.github_name
+        app.api_base, target.owner, target.name
     );
     let res = state
         .http

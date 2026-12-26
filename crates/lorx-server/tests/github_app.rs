@@ -65,6 +65,7 @@ fn rsa_pem() -> String {
 }
 
 async fn link(f: &Fixture) {
+    f.app.put_repo("acme", "app", &[("README.md", "link\n")]);
     let res = f
         .anna
         .send(
@@ -179,6 +180,35 @@ async fn linking_inspecting_and_unlinking_a_github_repo() {
     let res = f.anna.get("/api/v1/repos/anna/app/github").await;
     assert_eq!(res.status(), 404);
 
+    let res = f
+        .anna
+        .send(
+            reqwest::Method::PUT,
+            "/api/v1/repos/anna/app/github",
+            Some(json!({
+                "owner": "acme",
+                "name": "missing",
+                "installation_id": INSTALLATION_ID,
+            })),
+        )
+        .await;
+    assert_eq!(res.status(), 422);
+
+    f.app.put_repo("acme", "app", &[("README.md", "link\n")]);
+    let res = f
+        .anna
+        .send(
+            reqwest::Method::PUT,
+            "/api/v1/repos/anna/app/github",
+            Some(json!({
+                "owner": "acme",
+                "name": "app",
+                "installation_id": INSTALLATION_ID + 1,
+            })),
+        )
+        .await;
+    assert_eq!(res.status(), 422);
+
     link(&f).await;
     let res = f.anna.get("/api/v1/repos/anna/app/github").await;
     assert_eq!(res.status(), 200);
@@ -280,6 +310,116 @@ async fn a_push_starts_ci_and_creates_a_check_run() {
         checks[0].details_url
     );
     assert!(f.app.last_jwt().is_some_and(|j| j.split('.').count() == 3));
+
+    let repo = f
+        .server
+        .state
+        .store
+        .repo_by_slug("anna", "app")
+        .await
+        .unwrap()
+        .unwrap();
+    let dir = f.server.state.data.repo(&repo.id);
+    let trusted = lorx_server::git::rev_parse(&dir, "refs/github/heads/main")
+        .await
+        .unwrap();
+    assert_eq!(trusted, sha);
+    assert!(
+        lorx_server::git::on_branch_or_tag(&dir, &sha)
+            .await
+            .unwrap()
+    );
+
+    finish_queued_job(&f).await;
+    let check_id = checks[0].id;
+    for _ in 0..80 {
+        let checks = f.app.checks();
+        if let Some(check) = checks.iter().find(|c| c.id == check_id)
+            && check.status == "completed"
+            && check.conclusion.as_deref() == Some("success")
+        {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!(
+        "Check Run {check_id} did not complete: {:?}",
+        f.app.checks()
+    );
+}
+
+async fn finish_queued_job(f: &Fixture) {
+    let res = f
+        .anna
+        .post("/api/v1/user/runners/registration-token", json!({}))
+        .await;
+    assert_eq!(
+        res.status(),
+        201,
+        "registration token: {}",
+        res.text().await.unwrap_or_default()
+    );
+    let token = res.json::<Value>().await.unwrap()["token"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let registered: Value = reqwest::Client::new()
+        .post(f.server.url("/api/v1/runner/register"))
+        .json(&json!({
+            "token": token,
+            "name": "github-ci",
+            "labels": ["fast"],
+            "os": "linux",
+            "arch": "x64",
+            "version": "t"
+        }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let credential = registered["credential"].as_str().unwrap();
+    let http = reqwest::Client::new();
+    let mut job = None;
+    for _ in 0..40 {
+        let res = http
+            .post(f.server.url("/api/v1/runner/lease"))
+            .bearer_auth(credential)
+            .json(&json!({
+                "labels": [],
+                "os": "linux",
+                "arch": "x64",
+                "version": "t",
+                "wait_secs": 1
+            }))
+            .send()
+            .await
+            .unwrap();
+        if res.status() == 200 {
+            job = Some(res.json::<Value>().await.unwrap());
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let job = job.expect("a GitHub-triggered job to lease");
+    let id = job["id"].as_str().unwrap();
+    let res = http
+        .post(f.server.url(&format!("/api/v1/runner/jobs/{id}/finish")))
+        .bearer_auth(credential)
+        .json(&json!({
+            "outcome": "passed",
+            "result": { "steps": [{ "name": "lint", "outcome": "passed", "seconds": 0.1 }] }
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(
+        res.status(),
+        204,
+        "finish: {}",
+        res.text().await.unwrap_or_default()
+    );
     let _ = &f.pem;
 }
 
@@ -297,7 +437,11 @@ async fn a_pull_request_synchronize_starts_ci_for_the_head_commit() {
         "number": 1,
         "pull_request": {
             "number": 1,
-            "head": { "sha": sha, "ref": "feature" },
+            "head": {
+                "sha": sha,
+                "ref": "feature",
+                "repo": { "full_name": "acme/app" }
+            },
             "base": { "ref": "main" }
         },
         "repository": {
@@ -311,11 +455,75 @@ async fn a_pull_request_synchronize_starts_ci_for_the_head_commit() {
     let runs = wait_runs(&f).await;
     assert_eq!(runs["items"][0]["commit"], sha);
     assert_eq!(runs["items"][0]["branch"], "feature");
+    let repo = f
+        .server
+        .state
+        .store
+        .repo_by_slug("anna", "app")
+        .await
+        .unwrap()
+        .unwrap();
+    let dir = f.server.state.data.repo(&repo.id);
+    assert!(
+        lorx_server::git::on_branch_or_tag(&dir, &sha)
+            .await
+            .unwrap(),
+        "same-repository pull request heads are trusted"
+    );
+}
+
+#[tokio::test]
+async fn a_fork_pull_request_does_not_trust_the_head_for_secrets() {
+    let f = fixture().await;
+    link(&f).await;
+    let sha = f.app.put_repo(
+        "acme",
+        "app",
+        &[(".lorx/actions/ci.yml", CI), ("README.md", "fork\n")],
+    );
+    let body = json!({
+        "action": "opened",
+        "number": 1,
+        "pull_request": {
+            "number": 1,
+            "head": {
+                "sha": sha,
+                "ref": "feature",
+                "repo": { "full_name": "contributor/app" }
+            },
+            "base": { "ref": "main" }
+        },
+        "repository": {
+            "name": "app",
+            "owner": { "login": "acme" }
+        },
+        "installation": { "id": INSTALLATION_ID }
+    });
+    let res = post_webhook(&f.server, "pull_request", "del-fork", &body, WEBHOOK_SECRET).await;
+    assert_eq!(res.status(), 202);
+    let runs = wait_runs(&f).await;
+    assert_eq!(runs["items"][0]["commit"], sha);
+    let repo = f
+        .server
+        .state
+        .store
+        .repo_by_slug("anna", "app")
+        .await
+        .unwrap()
+        .unwrap();
+    let dir = f.server.state.data.repo(&repo.id);
+    assert!(
+        !lorx_server::git::on_branch_or_tag(&dir, &sha)
+            .await
+            .unwrap(),
+        "fork pull request heads stay untrusted"
+    );
 }
 
 #[tokio::test]
 async fn a_disabled_link_ignores_pushes() {
     let f = fixture().await;
+    f.app.put_repo("acme", "app", &[("README.md", "off\n")]);
     let res = f
         .anna
         .send(

@@ -14,7 +14,7 @@ use lorx_core::Actor;
 use lorx_db::{DeliveryClaim, GithubRepoLink, NewGithubRepoLink};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use utoipa::ToSchema;
+use utoipa::{IntoParams, ToSchema};
 
 use super::repos::load;
 use crate::{
@@ -142,6 +142,29 @@ pub async fn put_link(
             "Use the GitHub App installation id.",
         ));
     }
+    let Some(app) = state.github_app.as_ref() else {
+        return Err(ApiError::not_found(
+            "GitHub App CI is not set up on this server.",
+        ));
+    };
+    match app
+        .installation_for_repo(&state.http, gh_owner, gh_name)
+        .await
+    {
+        Ok(id) if id == req.installation_id => {}
+        Ok(_) => {
+            return Err(ApiError::field(
+                "installation_id",
+                "That installation id is not the GitHub App installation for this repository.",
+            ));
+        }
+        Err(_) => {
+            return Err(ApiError::field(
+                "owner",
+                "This GitHub App is not installed on that repository.",
+            ));
+        }
+    }
     let enabled = req.enabled.unwrap_or(true);
     let link = match state
         .store
@@ -228,11 +251,27 @@ pub struct WebhookAccepted {
     pub status: String,
 }
 
+#[derive(Deserialize, IntoParams)]
+#[allow(dead_code)]
+pub struct WebhookHeaders {
+    /// HMAC-SHA256 of the raw body, as `sha256=` plus lowercase hex.
+    #[param(rename = "X-Hub-Signature-256")]
+    pub x_hub_signature_256: String,
+    /// GitHub's delivery id. A repeated id is ignored once the delivery is done.
+    #[param(rename = "X-GitHub-Delivery")]
+    pub x_github_delivery: String,
+    /// GitHub event name (`push`, `pull_request`, `ping`, ...).
+    #[param(rename = "X-GitHub-Event")]
+    pub x_github_event: Option<String>,
+}
+
 /// GitHub App webhook. Verifies `X-Hub-Signature-256` and deduplicates `X-GitHub-Delivery`.
 #[utoipa::path(
     post,
     path = "/github/app/webhook",
     tag = "github",
+    params(WebhookHeaders),
+    request_body(content = serde_json::Value, description = "GitHub webhook payload", content_type = "application/json"),
     responses(
         (status = 202, body = WebhookAccepted),
         (status = 200, body = WebhookAccepted),
