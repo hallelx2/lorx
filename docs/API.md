@@ -319,6 +319,8 @@ Tables: `repo` (and its redirects), `ref_update`, `star`, `subscription`, `fork`
 - 409 with a code: `not_merged`, `revert_unknown` (an old merge whose change was not recorded), `revert_conflicts` (later changes to the same lines; the files in `fields.files`), `nothing_to_revert` (the base no longer holds it), `branch_missing`, `refused` (a branch rule on the new branch), `moved`.
 **Built:** importing GitHub pull requests (HAL-1594): `POST …/import/change-requests` `{ provider: "github", items: [...] }` (the owner only, up to 50 per request). Each pull request becomes a change request of the same number with its state, dates, reviews and comments; its head must first be pushed to `refs/imported/pull/<n>/head`, which only the owner may create and nothing may move or delete. Every change request, comment, review and timeline entry carries `imported { provider, login, profile_url, from }` when it came from GitHub. `bit import github owner/repo` does all of it.
 
+**Built:** GitHub App CI bridge: `PUT/GET/DELETE /repos/{owner}/{repo}/github` links a Lorx repository to a GitHub repository, and `POST /github/app/webhook` receives the App's signed `push` and `pull_request` deliveries. See [docs/GITHUB_CI.md](GITHUB_CI.md).
+
 **Built:** auto-merge (HAL-1499):
 - `PUT …/crs/{n}/auto-merge` `{ method, delete_branch, commit_title?, commit_message? }` arms it, and `DELETE` disarms it. Both return the change request, which now carries `auto_merge { method, delete_branch, commit_title, commit_message, enabled_by, enabled_at }`.
 - It merges on the server, as the one who armed it, once the request is ready and merges cleanly, with no client connected. If it can merge right away, it does before the `PUT` answers.

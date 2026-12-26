@@ -27,6 +27,7 @@ use crate::error::{ErrorBody, ErrorDetail};
         (name = "change_requests", description = "Change requests: a branch proposed for merging into another, with a revision per push to it, compared against the merge base as `git diff base...head` is."),
         (name = "secrets", description = "Secrets for actions: sealed values a repository's or an account's jobs are given by name. Managed by admins from a browser session with step-up; a value never comes back out."),
         (name = "runners", description = "Runners: machines that lease CI jobs and run them. People issue one-time registration tokens and manage their runners; runners register, lease, heartbeat, send logs and finish jobs with their own `lorx_rc_` credential."),
+        (name = "github", description = "GitHub: sign-in identities, and the GitHub App CI bridge that runs Lorx workflows for a linked GitHub repository and reports Check Runs back."),
     )
 )]
 pub struct ApiDoc;

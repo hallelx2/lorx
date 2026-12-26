@@ -25,7 +25,9 @@ use tempfile::TempDir;
 use tokio::{net::TcpListener, sync::oneshot, task::JoinHandle};
 
 pub use git::{Git, require_git};
-pub use github::{GitHubUser, MockGitHub};
+pub use github::{
+    APP_ID, GitHubUser, INSTALLATION_ID, MockGitHub, MockGitHubApp, RecordedCheck, WEBHOOK_SECRET,
+};
 pub use web::WebClient;
 
 /// The password [`TestServer::sign_up`] gives every account.

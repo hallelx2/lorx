@@ -9,6 +9,7 @@
 use std::{
     path::{Path, PathBuf},
     process::Stdio,
+    time::Duration,
 };
 
 use tokio::{io::AsyncWriteExt, process::Command};
@@ -75,6 +76,18 @@ pub enum GitError {
         status: String,
         stderr: String,
     },
+    #[error("git {args} timed out")]
+    Timeout { args: String },
+}
+
+/// How long a fetch may run before the subprocess is killed. A hung remote must not
+/// stall webhook processing for every linked repository.
+fn fetch_timeout() -> Duration {
+    if cfg!(test) {
+        Duration::from_secs(2)
+    } else {
+        Duration::from_secs(120)
+    }
 }
 
 /// Runs git and returns its stdout, trimmed; errors carry stderr.
@@ -509,6 +522,59 @@ pub async fn has_merge_commits(dir: &Path, upstream: &str, head: &str) -> Result
     Ok(!out.trim().is_empty())
 }
 
+/// Fetches `refspec` from `url` into the bare repository at `dir`. `token`, when given, is
+/// sent as a bearer credential and never written to the remote URL.
+pub async fn fetch(
+    dir: &Path,
+    url: &str,
+    refspec: &str,
+    token: Option<&str>,
+) -> Result<(), GitError> {
+    let mut args: Vec<String> = Vec::new();
+    if url.starts_with("file://") {
+        args.push("-c".into());
+        args.push("protocol.file.allow=always".into());
+    }
+    args.extend([
+        "fetch".into(),
+        "--quiet".into(),
+        "--no-tags".into(),
+        url.into(),
+        refspec.into(),
+    ]);
+    let args_ref: Vec<&str> = args.iter().map(String::as_str).collect();
+    // The token goes in the environment, not argv: git errors log the command line.
+    let fetch = async {
+        if let Some(token) = token {
+            let header = format!("AUTHORIZATION: bearer {token}");
+            run(
+                Some(dir),
+                &args_ref,
+                &[
+                    ("GIT_CONFIG_COUNT", "1"),
+                    ("GIT_CONFIG_KEY_0", "http.extraHeader"),
+                    ("GIT_CONFIG_VALUE_0", &header),
+                ],
+                None,
+            )
+            .await
+        } else {
+            run(Some(dir), &args_ref, &[], None).await
+        }
+    };
+    match tokio::time::timeout(fetch_timeout(), fetch).await {
+        Ok(result) => {
+            result?;
+        }
+        Err(_) => {
+            return Err(GitError::Timeout {
+                args: args.join(" "),
+            });
+        }
+    }
+    Ok(())
+}
+
 /// What `spec` names (`<commit>^{tree}` and the like).
 pub async fn rev_parse(dir: &Path, spec: &str) -> Result<String, GitError> {
     Ok(run(
@@ -647,7 +713,9 @@ pub async fn delete_ref_if(dir: &Path, name: &str, old: &str) -> Result<(), GitE
 }
 
 /// Whether `sha` is on a branch or tag: the tip of one, or in its history. A commit reachable
-/// only from other refs (`refs/imported/*`, a change request's own refs) is not.
+/// only from other refs (`refs/imported/*`, a change request's own refs, a fork pull request)
+/// is not. `refs/github/heads/` is trusted GitHub branch provenance from a verified push or a
+/// same-repository pull request.
 pub async fn on_branch_or_tag(dir: &Path, sha: &str) -> Result<bool, GitError> {
     // Most runs are at a branch's tip: one cheap read answers them without walking history.
     let tips = run(
@@ -657,6 +725,7 @@ pub async fn on_branch_or_tag(dir: &Path, sha: &str) -> Result<bool, GitError> {
             "--format=%(objectname) %(*objectname)",
             "refs/heads/",
             "refs/tags/",
+            "refs/github/heads/",
         ],
         &[],
         None,
@@ -675,6 +744,7 @@ pub async fn on_branch_or_tag(dir: &Path, sha: &str) -> Result<bool, GitError> {
             sha,
             "refs/heads/",
             "refs/tags/",
+            "refs/github/heads/",
         ],
         &[],
         None,
@@ -927,6 +997,7 @@ mod tests {
         let side = git(&["rev-parse", "HEAD"]);
         git(&["switch", "-q", "main"]);
         git(&["update-ref", "refs/imported/pull/1/head", &side]);
+        git(&["update-ref", "refs/github/pull/1/head", &side]);
         git(&["branch", "-qD", "side"]);
         // The server keeps repositories bare: it reads the git directory itself.
         let gd = d.join(".git");
@@ -934,7 +1005,12 @@ mod tests {
         assert!(on_branch_or_tag(&gd, &one).await.unwrap(), "in history");
         assert!(
             !on_branch_or_tag(&gd, &side).await.unwrap(),
-            "only an imported ref has it"
+            "only an imported or fork pull-request ref has it"
+        );
+        git(&["update-ref", "refs/github/heads/feature", &side]);
+        assert!(
+            on_branch_or_tag(&gd, &side).await.unwrap(),
+            "verified GitHub branch provenance"
         );
         git(&["tag", "-a", "v1", "-m", "v1", &side]);
         assert!(
@@ -946,6 +1022,46 @@ mod tests {
                 .await
                 .is_err(),
             "a commit git doesn't have"
+        );
+    }
+
+    #[tokio::test]
+    async fn fetch_times_out_when_the_remote_does_not_answer() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            loop {
+                let Ok((stream, _)) = listener.accept().await else {
+                    break;
+                };
+                std::mem::forget(stream);
+            }
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let bare = dir.path().join("repo.git");
+        let status = std::process::Command::new("git")
+            .args(["init", "-q", "--bare", bare.to_str().unwrap()])
+            .status()
+            .unwrap();
+        assert!(status.success());
+        let err = fetch(
+            &bare,
+            &format!("http://{addr}/acme/app.git"),
+            "HEAD",
+            Some("token"),
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            matches!(err, GitError::Timeout { .. }),
+            "expected timeout, got {err}"
+        );
+        let err = fetch(&bare, &format!("http://{addr}/acme/app.git"), "HEAD", None)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(err, GitError::Timeout { .. }),
+            "expected unauthenticated timeout, got {err}"
         );
     }
 

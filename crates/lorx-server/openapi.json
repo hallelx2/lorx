@@ -809,6 +809,94 @@
         }
       }
     },
+    "/api/v1/github/app/webhook": {
+      "post": {
+        "tags": [
+          "github"
+        ],
+        "summary": "GitHub App webhook. Verifies `X-Hub-Signature-256` and deduplicates `X-GitHub-Delivery`.",
+        "operationId": "webhook",
+        "parameters": [
+          {
+            "name": "X-Hub-Signature-256",
+            "in": "header",
+            "description": "HMAC-SHA256 of the raw body, as `sha256=` plus lowercase hex.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-GitHub-Delivery",
+            "in": "header",
+            "description": "GitHub's delivery id. A repeated id is ignored once the delivery is done.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-GitHub-Event",
+            "in": "header",
+            "description": "GitHub event name (`push`, `pull_request`, `ping`, ...).",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "description": "GitHub webhook payload",
+          "content": {
+            "application/json": {
+              "schema": {}
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebhookAccepted"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebhookAccepted"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/health": {
       "get": {
         "tags": [
@@ -3656,6 +3744,164 @@
             }
           },
           "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/repos/{owner}/{repo}/github": {
+      "get": {
+        "tags": [
+          "github"
+        ],
+        "summary": "The GitHub repository linked to this Lorx repository, if any.",
+        "operationId": "get_link",
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "repo",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GithubLinkOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "github"
+        ],
+        "summary": "Links this Lorx repository to a GitHub repository, or replaces the existing link.",
+        "operationId": "put_link",
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "repo",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GithubLinkRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GithubLinkOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`github_repo_taken`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "github"
+        ],
+        "summary": "Unlinks GitHub from this Lorx repository. Webhooks for it are ignored afterwards.",
+        "operationId": "delete_link",
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "repo",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "404": {
             "content": {
               "application/json": {
                 "schema": {
@@ -9515,6 +9761,75 @@
           }
         }
       },
+      "GithubLinkOut": {
+        "type": "object",
+        "required": [
+          "owner",
+          "name",
+          "full_name",
+          "installation_id",
+          "enabled",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "full_name": {
+            "type": "string",
+            "description": "`owner/name` on GitHub."
+          },
+          "installation_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "name": {
+            "type": "string"
+          },
+          "owner": {
+            "type": "string"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "GithubLinkRequest": {
+        "type": "object",
+        "required": [
+          "owner",
+          "name",
+          "installation_id"
+        ],
+        "properties": {
+          "enabled": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "When false, webhooks for this repository are ignored. Default true."
+          },
+          "installation_id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The GitHub App installation that can read this repository."
+          },
+          "name": {
+            "type": "string",
+            "description": "GitHub repository name."
+          },
+          "owner": {
+            "type": "string",
+            "description": "GitHub owner (user or organisation)."
+          }
+        }
+      },
       "HeadSide": {
         "type": "object",
         "required": [
@@ -12779,6 +13094,18 @@
             "type": "string"
           }
         }
+      },
+      "WebhookAccepted": {
+        "type": "object",
+        "required": [
+          "status"
+        ],
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "`accepted`, `duplicate` or `ignored`."
+          }
+        }
       }
     }
   },
@@ -12814,6 +13141,10 @@
     {
       "name": "runners",
       "description": "Runners: machines that lease CI jobs and run them. People issue one-time registration tokens and manage their runners; runners register, lease, heartbeat, send logs and finish jobs with their own `lorx_rc_` credential."
+    },
+    {
+      "name": "github",
+      "description": "GitHub: sign-in identities, and the GitHub App CI bridge that runs Lorx workflows for a linked GitHub repository and reports Check Runs back."
     }
   ]
 }

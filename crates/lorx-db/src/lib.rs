@@ -18,6 +18,7 @@ mod cr_comments;
 mod cr_import;
 mod devices;
 mod entity;
+mod github;
 mod identities;
 mod migration;
 mod pushes;
@@ -42,6 +43,10 @@ pub use cr_import::{ImportReport, ImportedComment, ImportedCr, ImportedReview};
 pub use devices::{
     DeviceAuthorization, DeviceClient, DeviceStatus, NewDeviceAuthorization, NewDeviceSession,
     NewDeviceTokens, Poll, Refresh,
+};
+pub use github::{
+    DeliveryClaim, GithubCheckRun, GithubDelivery, GithubRepoLink, NewGithubCheckRun,
+    NewGithubRepoLink,
 };
 pub use identities::{FlowIntent, Identity, NewOAuthFlow, OAuthFlow, ProviderProfile};
 pub use migration::Migrator;

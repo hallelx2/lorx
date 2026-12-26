@@ -81,7 +81,7 @@ See [docs/mcp.md](docs/mcp.md). A self-hosted server serves `/mcp` on its own ho
 cargo run --release -p lorx-server --bin lorx -- serve
 ```
 
-[docs/SELF_HOSTING.md](docs/SELF_HOSTING.md) is the quickstart, including Docker Compose. [docs/DEPLOY.md](docs/DEPLOY.md) covers the production setup of lorx.space, and [docs/API.md](docs/API.md) documents the REST API. The API's OpenAPI document lives at `crates/lorx-server/openapi.json`.
+[docs/SELF_HOSTING.md](docs/SELF_HOSTING.md) is the quickstart, including Docker Compose. [docs/DEPLOY.md](docs/DEPLOY.md) covers the production setup of lorx.space, and [docs/API.md](docs/API.md) documents the REST API. The API's OpenAPI document lives at `crates/lorx-server/openapi.json`. To run GitHub repositories' CI on Lorx, see [docs/GITHUB_CI.md](docs/GITHUB_CI.md).
 
 ## Repository layout
 

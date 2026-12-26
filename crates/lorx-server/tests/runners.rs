@@ -2431,8 +2431,15 @@ async fn account_secrets_from_before_reach_every_repository_their_account_owned(
         .await;
     assert_eq!(res.status(), 201);
     set_account_secret(&anna, "NPM_TOKEN", "account-npm-value", &[]).await;
-    // Back to before the migration, which drops every reach, then forward again.
-    server.state.store.migrate_down(1).await.unwrap();
+    // Back to before the secret-reach migration, which drops every reach, then forward again.
+    // Later migrations sit on top of it, so roll back until it is the one undone.
+    loop {
+        let applied = server.state.store.applied_migrations().await.unwrap();
+        if !applied.iter().any(|n| n.contains("secret_reach")) {
+            break;
+        }
+        server.state.store.migrate_down(1).await.unwrap();
+    }
     server.state.store.migrate().await.unwrap();
     let list: Value = anna
         .web

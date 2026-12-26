@@ -1,0 +1,871 @@
+//! GitHub App CI bridge: link a repository, receive signed webhooks, fetch the commit, start
+//! CI, and report Check Runs. Runs on SQLite, and on Postgres when LORX_TEST_PG_URL is set.
+
+use std::time::Duration;
+
+use lorx_testkit::{
+    APP_ID, INSTALLATION_ID, MockGitHubApp, TestServer, WEBHOOK_SECRET, require_git,
+};
+use serde_json::{Value, json};
+
+const CI: &str = "\
+lint: echo lint
+";
+
+struct Fixture {
+    server: TestServer,
+    anna: lorx_testkit::WebClient,
+    app: MockGitHubApp,
+    pem: String,
+}
+
+async fn fixture() -> Fixture {
+    require_git();
+    let app = MockGitHubApp::start().await;
+    let pem = rsa_pem();
+    let api = app.api_base();
+    let git = app.git_base();
+    let key = pem.clone();
+    let server = TestServer::builder()
+        .configure(move |c| {
+            c.github_app = Some(lorx_server::config::GitHubAppConfig {
+                app_id: APP_ID.into(),
+                private_key: Some(key),
+                private_key_file: None,
+                webhook_secret: WEBHOOK_SECRET.into(),
+                api_base: api,
+                git_base: git,
+            });
+        })
+        .start()
+        .await;
+    let anna = server.sign_up("anna").await;
+    let res = anna
+        .post(
+            "/api/v1/repos",
+            json!({ "name": "app", "visibility": "private" }),
+        )
+        .await;
+    assert_eq!(res.status(), 201);
+    Fixture {
+        server,
+        anna,
+        app,
+        pem,
+    }
+}
+
+fn rsa_pem() -> String {
+    let out = std::process::Command::new("openssl")
+        .args(["genrsa", "2048"])
+        .output()
+        .expect("openssl genrsa");
+    assert!(out.status.success(), "openssl genrsa failed");
+    String::from_utf8(out.stdout).unwrap()
+}
+
+async fn link_github_account(f: &Fixture, username: &str, login: &str) {
+    let user = f
+        .server
+        .state
+        .store
+        .user_by_username(username)
+        .await
+        .unwrap()
+        .unwrap();
+    f.server
+        .state
+        .store
+        .link_identity(
+            &user.id,
+            "github",
+            &lorx_db::ProviderProfile {
+                provider_user_id: format!("gh-{login}"),
+                login: login.to_owned(),
+                name: login.to_owned(),
+                verified_email: None,
+            },
+        )
+        .await
+        .unwrap();
+}
+
+async fn link(f: &Fixture) {
+    let user = f
+        .server
+        .state
+        .store
+        .user_by_username("anna")
+        .await
+        .unwrap()
+        .unwrap();
+    let linked = f
+        .server
+        .state
+        .store
+        .identities_of(&user.id)
+        .await
+        .unwrap()
+        .iter()
+        .any(|identity| identity.provider == "github");
+    if !linked {
+        link_github_account(f, "anna", "anna").await;
+    }
+    f.app.put_repo("acme", "app", &[("README.md", "link\n")]);
+    let res = f
+        .anna
+        .send(
+            reqwest::Method::PUT,
+            "/api/v1/repos/anna/app/github",
+            Some(json!({
+                "owner": "acme",
+                "name": "app",
+                "installation_id": INSTALLATION_ID,
+            })),
+        )
+        .await;
+    assert_eq!(
+        res.status(),
+        200,
+        "link: {}",
+        res.text().await.unwrap_or_default()
+    );
+}
+
+async fn post_webhook(
+    server: &TestServer,
+    event: &str,
+    delivery: &str,
+    body: &Value,
+    secret: &str,
+) -> reqwest::Response {
+    let bytes = serde_json::to_vec(body).unwrap();
+    let sig = lorx_server::github_app::sign_body(secret, &bytes);
+    reqwest::Client::new()
+        .post(server.url("/api/v1/github/app/webhook"))
+        .header("content-type", "application/json")
+        .header("x-github-event", event)
+        .header("x-github-delivery", delivery)
+        .header("x-hub-signature-256", sig)
+        .body(bytes)
+        .send()
+        .await
+        .unwrap()
+}
+
+async fn wait_runs(f: &Fixture) -> Value {
+    for _ in 0..80 {
+        let res = f.anna.get("/api/v1/repos/anna/app/runs").await;
+        if res.status() == 200 {
+            let v: Value = res.json().await.unwrap();
+            if v["items"].as_array().is_some_and(|a| !a.is_empty()) {
+                return v;
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!("no GitHub-triggered run appeared");
+}
+
+async fn wait_checks(app: &MockGitHubApp) -> Vec<lorx_testkit::RecordedCheck> {
+    for _ in 0..80 {
+        let checks = app.checks();
+        if !checks.is_empty() {
+            return checks;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!("no GitHub Check Run was created");
+}
+
+fn push_payload(sha: &str) -> Value {
+    json!({
+        "ref": "refs/heads/main",
+        "before": "0000000000000000000000000000000000000000",
+        "after": sha,
+        "deleted": false,
+        "repository": {
+            "name": "app",
+            "full_name": "acme/app",
+            "owner": { "login": "acme" }
+        },
+        "installation": { "id": INSTALLATION_ID }
+    })
+}
+
+#[tokio::test]
+async fn unconfigured_github_app_leaves_the_server_and_link_api_alone() {
+    let server = TestServer::start().await;
+    let health = server
+        .http()
+        .get(server.url("/api/v1/health"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(health.status(), 200);
+    let anna = server.sign_up("anna").await;
+    anna.post(
+        "/api/v1/repos",
+        json!({ "name": "app", "visibility": "private" }),
+    )
+    .await;
+    let res = anna.get("/api/v1/repos/anna/app/github").await;
+    assert_eq!(res.status(), 404);
+    let res = reqwest::Client::new()
+        .post(server.url("/api/v1/github/app/webhook"))
+        .body("{}")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 404);
+}
+
+#[tokio::test]
+async fn linking_inspecting_and_unlinking_a_github_repo() {
+    let f = fixture().await;
+    let res = f.anna.get("/api/v1/repos/anna/app/github").await;
+    assert_eq!(res.status(), 404);
+
+    f.app.put_repo("acme", "app", &[("README.md", "link\n")]);
+    let res = f
+        .anna
+        .send(
+            reqwest::Method::PUT,
+            "/api/v1/repos/anna/app/github",
+            Some(json!({
+                "owner": "acme",
+                "name": "app",
+                "installation_id": INSTALLATION_ID,
+            })),
+        )
+        .await;
+    assert_eq!(res.status(), 422, "linking needs a GitHub account");
+
+    link_github_account(&f, "anna", "anna").await;
+    let res = f
+        .anna
+        .send(
+            reqwest::Method::PUT,
+            "/api/v1/repos/anna/app/github",
+            Some(json!({
+                "owner": "acme",
+                "name": "missing",
+                "installation_id": INSTALLATION_ID,
+            })),
+        )
+        .await;
+    assert_eq!(res.status(), 422);
+
+    f.app.set_permission("anna", "write");
+    let res = f
+        .anna
+        .send(
+            reqwest::Method::PUT,
+            "/api/v1/repos/anna/app/github",
+            Some(json!({
+                "owner": "acme",
+                "name": "app",
+                "installation_id": INSTALLATION_ID,
+            })),
+        )
+        .await;
+    assert_eq!(res.status(), 422, "write permission is not enough to link");
+    f.app.set_permission("anna", "admin");
+
+    f.app.put_repo("acme", "app", &[("README.md", "link\n")]);
+    let res = f
+        .anna
+        .send(
+            reqwest::Method::PUT,
+            "/api/v1/repos/anna/app/github",
+            Some(json!({
+                "owner": "acme",
+                "name": "app",
+                "installation_id": INSTALLATION_ID + 1,
+            })),
+        )
+        .await;
+    assert_eq!(res.status(), 422);
+
+    link(&f).await;
+    let res = f.anna.get("/api/v1/repos/anna/app/github").await;
+    assert_eq!(res.status(), 200);
+    let body: Value = res.json().await.unwrap();
+    assert_eq!(body["full_name"], "acme/app");
+    assert_eq!(body["installation_id"], INSTALLATION_ID);
+    assert_eq!(body["enabled"], true);
+
+    let bob = f.server.sign_up("bob").await;
+    let res = bob.get("/api/v1/repos/anna/app/github").await;
+    assert_eq!(res.status(), 404);
+
+    let res = f
+        .anna
+        .send(
+            reqwest::Method::DELETE,
+            "/api/v1/repos/anna/app/github",
+            None,
+        )
+        .await;
+    assert_eq!(res.status(), 204);
+    let res = f.anna.get("/api/v1/repos/anna/app/github").await;
+    assert_eq!(res.status(), 404);
+}
+
+#[tokio::test]
+async fn webhook_rejects_a_bad_signature_and_deduplicates_deliveries() {
+    let f = fixture().await;
+    link(&f).await;
+    let sha = f.app.put_repo(
+        "acme",
+        "app",
+        &[(".lorx/actions/ci.yml", CI), ("README.md", "hi\n")],
+    );
+    let body = push_payload(&sha);
+
+    let res = post_webhook(&f.server, "push", "del-1", &body, "wrong-secret").await;
+    assert_eq!(res.status(), 401);
+
+    let res = post_webhook(&f.server, "push", "del-1", &body, WEBHOOK_SECRET).await;
+    assert_eq!(
+        res.status(),
+        202,
+        "{}",
+        res.text().await.unwrap_or_default()
+    );
+
+    let runs = wait_runs(&f).await;
+    assert_eq!(runs["items"].as_array().unwrap().len(), 1);
+    assert_eq!(runs["items"][0]["trigger"], "github");
+    assert_eq!(runs["items"][0]["commit"], sha);
+
+    let res = post_webhook(&f.server, "push", "del-1", &body, WEBHOOK_SECRET).await;
+    assert_eq!(res.status(), 200);
+    let again: Value = res.json().await.unwrap();
+    assert_eq!(again["status"], "duplicate");
+
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let runs = f
+        .anna
+        .get("/api/v1/repos/anna/app/runs")
+        .await
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert_eq!(runs["items"].as_array().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn a_push_starts_ci_and_creates_a_check_run() {
+    let f = fixture().await;
+    link(&f).await;
+    let sha = f.app.put_repo(
+        "acme",
+        "app",
+        &[(".lorx/actions/ci.yml", CI), ("README.md", "hi\n")],
+    );
+    let res = post_webhook(
+        &f.server,
+        "push",
+        "del-push",
+        &push_payload(&sha),
+        WEBHOOK_SECRET,
+    )
+    .await;
+    assert_eq!(res.status(), 202);
+
+    let runs = wait_runs(&f).await;
+    assert_eq!(runs["items"][0]["workflow"], "ci");
+    let checks = wait_checks(&f.app).await;
+    assert_eq!(checks[0].name, "Lorx / ci");
+    assert_eq!(checks[0].head_sha, sha);
+    assert!(
+        checks[0]
+            .details_url
+            .as_deref()
+            .is_some_and(|u| u.contains("/anna/app/actions/runs/")),
+        "{:?}",
+        checks[0].details_url
+    );
+    assert!(f.app.last_jwt().is_some_and(|j| j.split('.').count() == 3));
+
+    let repo = f
+        .server
+        .state
+        .store
+        .repo_by_slug("anna", "app")
+        .await
+        .unwrap()
+        .unwrap();
+    let dir = f.server.state.data.repo(&repo.id);
+    let trusted = lorx_server::git::rev_parse(&dir, "refs/github/heads/main")
+        .await
+        .unwrap();
+    assert_eq!(trusted, sha);
+    assert!(
+        lorx_server::git::on_branch_or_tag(&dir, &sha)
+            .await
+            .unwrap()
+    );
+
+    finish_queued_job(&f).await;
+    let check_id = checks[0].id;
+    for _ in 0..80 {
+        let checks = f.app.checks();
+        if let Some(check) = checks.iter().find(|c| c.id == check_id)
+            && check.status == "completed"
+            && check.conclusion.as_deref() == Some("success")
+        {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!(
+        "Check Run {check_id} did not complete: {:?}",
+        f.app.checks()
+    );
+}
+
+async fn finish_queued_job(f: &Fixture) {
+    let res = f
+        .anna
+        .post("/api/v1/user/runners/registration-token", json!({}))
+        .await;
+    assert_eq!(
+        res.status(),
+        201,
+        "registration token: {}",
+        res.text().await.unwrap_or_default()
+    );
+    let token = res.json::<Value>().await.unwrap()["token"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let registered: Value = reqwest::Client::new()
+        .post(f.server.url("/api/v1/runner/register"))
+        .json(&json!({
+            "token": token,
+            "name": "github-ci",
+            "labels": ["fast"],
+            "os": "linux",
+            "arch": "x64",
+            "version": "t"
+        }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let credential = registered["credential"].as_str().unwrap();
+    let http = reqwest::Client::new();
+    let mut job = None;
+    for _ in 0..40 {
+        let res = http
+            .post(f.server.url("/api/v1/runner/lease"))
+            .bearer_auth(credential)
+            .json(&json!({
+                "labels": [],
+                "os": "linux",
+                "arch": "x64",
+                "version": "t",
+                "wait_secs": 1
+            }))
+            .send()
+            .await
+            .unwrap();
+        if res.status() == 200 {
+            job = Some(res.json::<Value>().await.unwrap());
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let job = job.expect("a GitHub-triggered job to lease");
+    let id = job["id"].as_str().unwrap();
+    let res = http
+        .post(f.server.url(&format!("/api/v1/runner/jobs/{id}/finish")))
+        .bearer_auth(credential)
+        .json(&json!({
+            "outcome": "passed",
+            "result": { "steps": [{ "name": "lint", "outcome": "passed", "seconds": 0.1 }] }
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(
+        res.status(),
+        204,
+        "finish: {}",
+        res.text().await.unwrap_or_default()
+    );
+    let _ = &f.pem;
+}
+
+#[tokio::test]
+async fn a_pull_request_synchronize_starts_ci_for_the_head_commit() {
+    let f = fixture().await;
+    link(&f).await;
+    let sha = f.app.put_repo(
+        "acme",
+        "app",
+        &[(".lorx/actions/ci.yml", CI), ("README.md", "pr\n")],
+    );
+    let body = json!({
+        "action": "synchronize",
+        "number": 1,
+        "pull_request": {
+            "number": 1,
+            "head": {
+                "sha": sha,
+                "ref": "feature",
+                "repo": { "full_name": "acme/app" }
+            },
+            "base": { "ref": "main" }
+        },
+        "repository": {
+            "name": "app",
+            "owner": { "login": "acme" }
+        },
+        "installation": { "id": INSTALLATION_ID }
+    });
+    let res = post_webhook(&f.server, "pull_request", "del-pr", &body, WEBHOOK_SECRET).await;
+    assert_eq!(res.status(), 202);
+    let runs = wait_runs(&f).await;
+    assert_eq!(runs["items"][0]["commit"], sha);
+    assert_eq!(runs["items"][0]["branch"], "feature");
+    let repo = f
+        .server
+        .state
+        .store
+        .repo_by_slug("anna", "app")
+        .await
+        .unwrap()
+        .unwrap();
+    let dir = f.server.state.data.repo(&repo.id);
+    assert!(
+        lorx_server::git::on_branch_or_tag(&dir, &sha)
+            .await
+            .unwrap(),
+        "same-repository pull request heads are trusted"
+    );
+}
+
+#[tokio::test]
+async fn a_fork_pull_request_does_not_trust_the_head_for_secrets() {
+    let f = fixture().await;
+    link(&f).await;
+    let sha = f.app.put_repo(
+        "acme",
+        "app",
+        &[(".lorx/actions/ci.yml", CI), ("README.md", "fork\n")],
+    );
+    let body = json!({
+        "action": "opened",
+        "number": 1,
+        "pull_request": {
+            "number": 1,
+            "head": {
+                "sha": sha,
+                "ref": "feature",
+                "repo": { "full_name": "contributor/app" }
+            },
+            "base": { "ref": "main" }
+        },
+        "repository": {
+            "name": "app",
+            "owner": { "login": "acme" }
+        },
+        "installation": { "id": INSTALLATION_ID }
+    });
+    let res = post_webhook(&f.server, "pull_request", "del-fork", &body, WEBHOOK_SECRET).await;
+    assert_eq!(res.status(), 202);
+    let runs = wait_runs(&f).await;
+    assert_eq!(runs["items"][0]["commit"], sha);
+    let repo = f
+        .server
+        .state
+        .store
+        .repo_by_slug("anna", "app")
+        .await
+        .unwrap()
+        .unwrap();
+    let dir = f.server.state.data.repo(&repo.id);
+    assert!(
+        !lorx_server::git::on_branch_or_tag(&dir, &sha)
+            .await
+            .unwrap(),
+        "fork pull request heads stay untrusted"
+    );
+}
+
+#[tokio::test]
+async fn a_disabled_link_ignores_pushes() {
+    let f = fixture().await;
+    link_github_account(&f, "anna", "anna").await;
+    f.app.put_repo("acme", "app", &[("README.md", "off\n")]);
+    let res = f
+        .anna
+        .send(
+            reqwest::Method::PUT,
+            "/api/v1/repos/anna/app/github",
+            Some(json!({
+                "owner": "acme",
+                "name": "app",
+                "installation_id": INSTALLATION_ID,
+                "enabled": false
+            })),
+        )
+        .await;
+    assert_eq!(res.status(), 200);
+    let sha = f.app.put_repo(
+        "acme",
+        "app",
+        &[(".lorx/actions/ci.yml", CI), ("README.md", "hi\n")],
+    );
+    let res = post_webhook(
+        &f.server,
+        "push",
+        "del-off",
+        &push_payload(&sha),
+        WEBHOOK_SECRET,
+    )
+    .await;
+    assert_eq!(res.status(), 202);
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let runs = f
+        .anna
+        .get("/api/v1/repos/anna/app/runs")
+        .await
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert!(runs["items"].as_array().unwrap().is_empty(), "{runs}");
+}
+
+#[tokio::test]
+async fn an_exhausted_delivery_is_requeued_when_github_redelivers_it() {
+    let f = fixture().await;
+    link(&f).await;
+    let sha = f.app.put_repo(
+        "acme",
+        "app",
+        &[(".lorx/actions/ci.yml", CI), ("README.md", "retry\n")],
+    );
+    f.app.hide_repo("acme", "app");
+    let body = push_payload(&sha);
+    let res = post_webhook(&f.server, "push", "del-retry", &body, WEBHOOK_SECRET).await;
+    assert_eq!(res.status(), 202);
+
+    let mut exhausted = false;
+    for _ in 0..150 {
+        if let Some(delivery) = f
+            .server
+            .state
+            .store
+            .github_delivery("del-retry")
+            .await
+            .unwrap()
+            && delivery.status == "exhausted"
+        {
+            exhausted = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(exhausted, "the delivery never reached exhausted");
+    let runs = f
+        .anna
+        .get("/api/v1/repos/anna/app/runs")
+        .await
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert!(runs["items"].as_array().unwrap().is_empty(), "{runs}");
+
+    f.app.restore_repo("acme", "app");
+    let res = post_webhook(&f.server, "push", "del-retry", &body, WEBHOOK_SECRET).await;
+    assert_eq!(res.status(), 202);
+    let again: Value = res.json().await.unwrap();
+    assert_eq!(again["status"], "accepted");
+    let runs = wait_runs(&f).await;
+    assert_eq!(runs["items"][0]["commit"], sha);
+}
+
+#[tokio::test]
+async fn a_missing_check_record_is_recovered_by_external_id() {
+    let f = fixture().await;
+    link(&f).await;
+    let sha = f.app.put_repo(
+        "acme",
+        "app",
+        &[(".lorx/actions/ci.yml", CI), ("README.md", "recover\n")],
+    );
+    let res = post_webhook(
+        &f.server,
+        "push",
+        "del-recover",
+        &push_payload(&sha),
+        WEBHOOK_SECRET,
+    )
+    .await;
+    assert_eq!(res.status(), 202);
+    wait_runs(&f).await;
+    let repo = f
+        .server
+        .state
+        .store
+        .repo_by_slug("anna", "app")
+        .await
+        .unwrap()
+        .unwrap();
+    let stored = f
+        .server
+        .state
+        .store
+        .runs_of_repo(&repo.id, &lorx_db::RunFilter::default(), 10)
+        .await
+        .unwrap();
+    let run_id = stored[0].id.clone();
+    let checks = wait_checks(&f.app).await;
+    let check_id = checks[0].id;
+    assert!(
+        f.server
+            .state
+            .store
+            .delete_github_check_run(&run_id)
+            .await
+            .unwrap()
+    );
+
+    finish_queued_job(&f).await;
+    for _ in 0..80 {
+        let checks = f.app.checks();
+        if checks.len() == 1
+            && checks[0].id == check_id
+            && checks[0].status == "completed"
+            && checks[0].conclusion.as_deref() == Some("success")
+        {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!(
+        "recovered Check Run {check_id} did not complete: {:?}",
+        f.app.checks()
+    );
+}
+
+#[tokio::test]
+async fn replacing_the_link_keeps_updates_on_the_original_check() {
+    let f = fixture().await;
+    link(&f).await;
+    let sha = f.app.put_repo(
+        "acme",
+        "app",
+        &[(".lorx/actions/ci.yml", CI), ("README.md", "orig\n")],
+    );
+    let res = post_webhook(
+        &f.server,
+        "push",
+        "del-orig",
+        &push_payload(&sha),
+        WEBHOOK_SECRET,
+    )
+    .await;
+    assert_eq!(res.status(), 202);
+    wait_runs(&f).await;
+    let checks = wait_checks(&f.app).await;
+    let check_id = checks[0].id;
+    assert_eq!(checks[0].repo, "app");
+
+    f.app.put_repo("acme", "other", &[("README.md", "other\n")]);
+    let res = f
+        .anna
+        .send(
+            reqwest::Method::PUT,
+            "/api/v1/repos/anna/app/github",
+            Some(json!({
+                "owner": "acme",
+                "name": "other",
+                "installation_id": INSTALLATION_ID,
+            })),
+        )
+        .await;
+    assert_eq!(
+        res.status(),
+        200,
+        "replace: {}",
+        res.text().await.unwrap_or_default()
+    );
+
+    finish_queued_job(&f).await;
+    for _ in 0..80 {
+        let checks = f.app.checks();
+        if let Some(check) = checks.iter().find(|c| c.id == check_id)
+            && check.repo == "app"
+            && check.status == "completed"
+            && check.conclusion.as_deref() == Some("success")
+        {
+            assert!(
+                checks.iter().all(|c| c.repo == "app"),
+                "a replacement link must not receive the old run's check: {checks:?}"
+            );
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!(
+        "original Check Run {check_id} did not complete: {:?}",
+        f.app.checks()
+    );
+}
+
+#[tokio::test]
+async fn a_failed_terminal_check_update_is_reconciled() {
+    let f = fixture().await;
+    link(&f).await;
+    let sha = f.app.put_repo(
+        "acme",
+        "app",
+        &[(".lorx/actions/ci.yml", CI), ("README.md", "recon\n")],
+    );
+    let res = post_webhook(
+        &f.server,
+        "push",
+        "del-recon",
+        &push_payload(&sha),
+        WEBHOOK_SECRET,
+    )
+    .await;
+    assert_eq!(res.status(), 202);
+    wait_runs(&f).await;
+    let checks = wait_checks(&f.app).await;
+    let check_id = checks[0].id;
+
+    f.app.fail_check_updates(20);
+    finish_queued_job(&f).await;
+    tokio::time::sleep(Duration::from_secs(6)).await;
+    let mid = f.app.checks();
+    let stuck = mid.iter().find(|c| c.id == check_id).unwrap();
+    assert_ne!(
+        stuck.conclusion.as_deref(),
+        Some("success"),
+        "updates were supposed to fail first: {stuck:?}"
+    );
+
+    f.app.fail_check_updates(0);
+    for _ in 0..80 {
+        let checks = f.app.checks();
+        if let Some(check) = checks.iter().find(|c| c.id == check_id)
+            && check.status == "completed"
+            && check.conclusion.as_deref() == Some("success")
+        {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+    panic!(
+        "Check Run {check_id} was not reconciled: {:?}",
+        f.app.checks()
+    );
+}
