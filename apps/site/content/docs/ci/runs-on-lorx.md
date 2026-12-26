@@ -16,7 +16,18 @@ A queued job waits for a [runner](/docs/ci/runners) that can take it. If no runn
 
 ## Start, cancel and rerun runs
 
-These are API calls today (see [API](/docs/api/overview)), made with a token that can write runs:
+From a checkout, `bit runs` talks to the same API (see [API](/docs/api/overview)):
+
+```sh
+bit runs list                  # newest first; --status, --branch, --limit, --json
+bit runs view 12               # status, jobs, timings, trigger
+bit runs logs 12               # every job; --job lint for one
+bit runs watch 12              # follow until it finishes (exit 1 if it did not pass)
+bit runs cancel 12
+bit runs rerun 12
+```
+
+The repository is this checkout's Lorx remote, or `--repo owner/name`. The same operations as API calls, with a token that can write runs:
 
 | | Call |
 |---|---|
