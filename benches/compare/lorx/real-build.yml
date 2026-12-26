@@ -1,0 +1,5 @@
+# Lorx equivalent of benches/compare/workflows/real-build.yml
+# The runner checks out the commit; no separate checkout step.
+real-build:
+  if: event == 'manual'
+  run: sh fixture/build.sh

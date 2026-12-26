@@ -1,0 +1,45 @@
+# Single-node Woodpecker CI for the 4 vCPU comparison VPS.
+# Woodpecker authenticates against a forge; this file uses GitHub OAuth, matching
+# the official compose example. Point WOODPECKER_HOST at this machine.
+#
+#   cp benches/compare/woodpecker-compose.yml docker-compose.yml
+#   # create a .env with WOODPECKER_HOST, WOODPECKER_ADMIN, GitHub OAuth, and
+#   # WOODPECKER_AGENT_SECRET=$(openssl rand -hex 32)
+#   docker compose up -d
+#
+# Agent parallelism is capped at 4 workflows so a 15-job burst cannot oversubscribe
+# a 4 vCPU host. Images are the Woodpecker v3 line.
+services:
+  woodpecker-server:
+    image: woodpeckerci/woodpecker-server:v3
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+    volumes:
+      - woodpecker-server-data:/var/lib/woodpecker/
+    environment:
+      - WOODPECKER_OPEN=true
+      - WOODPECKER_ADMIN=${WOODPECKER_ADMIN:-}
+      - WOODPECKER_HOST=${WOODPECKER_HOST:-http://127.0.0.1:8000}
+      - WOODPECKER_GITHUB=true
+      - WOODPECKER_GITHUB_CLIENT=${WOODPECKER_GITHUB_CLIENT}
+      - WOODPECKER_GITHUB_SECRET=${WOODPECKER_GITHUB_SECRET}
+      - WOODPECKER_AGENT_SECRET=${WOODPECKER_AGENT_SECRET}
+
+  woodpecker-agent:
+    image: woodpeckerci/woodpecker-agent:v3
+    command: agent
+    restart: unless-stopped
+    depends_on:
+      - woodpecker-server
+    volumes:
+      - woodpecker-agent-config:/etc/woodpecker
+      - /var/run/docker.sock:/var/run/docker.sock
+    environment:
+      - WOODPECKER_SERVER=woodpecker-server:9000
+      - WOODPECKER_AGENT_SECRET=${WOODPECKER_AGENT_SECRET}
+      - WOODPECKER_MAX_WORKFLOWS=4
+
+volumes:
+  woodpecker-server-data:
+  woodpecker-agent-config:

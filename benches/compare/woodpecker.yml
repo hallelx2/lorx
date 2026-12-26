@@ -1,0 +1,11 @@
+# Minimal Woodpecker pipeline equivalent of benches/compare/workflows/noop.yml.
+# Per-workload pipelines live in benches/compare/woodpecker/; the harness copies
+# the matching file to .woodpecker.yml in the repository under test.
+when:
+  event: manual
+
+steps:
+  - name: noop
+    image: alpine:3.21.3
+    commands:
+      - echo noop
