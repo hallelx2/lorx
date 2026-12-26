@@ -326,6 +326,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/github/app/webhook": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** GitHub App webhook. Verifies `X-Hub-Signature-256` and deduplicates `X-GitHub-Delivery`. */
+        post: operations["webhook"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/health": {
         parameters: {
             query?: never;
@@ -895,6 +912,25 @@ export interface paths {
          */
         post: operations["review"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/repos/{owner}/{repo}/github": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The GitHub repository linked to this Lorx repository, if any. */
+        get: operations["get_link"];
+        /** Links this Lorx repository to a GitHub repository, or replaces the existing link. */
+        put: operations["put_link"];
+        post?: never;
+        /** Unlinks GitHub from this Lorx repository. Webhooks for it are ignored afterwards. */
+        delete: operations["delete_link"];
         options?: never;
         head?: never;
         patch?: never;
@@ -2561,6 +2597,32 @@ export interface components {
             /** @description The steps' outcomes and any error (lorx-actions' `JobResult`), stored as it is. */
             result: Record<string, never>;
         };
+        GithubLinkOut: {
+            /** Format: date-time */
+            created_at: string;
+            enabled: boolean;
+            /** @description `owner/name` on GitHub. */
+            full_name: string;
+            /** Format: int64 */
+            installation_id: number;
+            name: string;
+            owner: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        GithubLinkRequest: {
+            /** @description When false, webhooks for this repository are ignored. Default true. */
+            enabled?: boolean | null;
+            /**
+             * Format: int64
+             * @description The GitHub App installation that can read this repository.
+             */
+            installation_id: number;
+            /** @description GitHub repository name. */
+            name: string;
+            /** @description GitHub owner (user or organisation). */
+            owner: string;
+        };
         HeadSide: {
             /** @description The branch was deleted; the request keeps its last state. */
             deleted: boolean;
@@ -3667,6 +3729,10 @@ export interface components {
             code: string;
             email: string;
         };
+        WebhookAccepted: {
+            /** @description `accepted`, `duplicate` or `ignored`. */
+            status: string;
+        };
     };
     responses: never;
     parameters: never;
@@ -4313,6 +4379,49 @@ export interface operations {
             };
             /** @description Too many streams open at once */
             429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    webhook: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebhookAccepted"];
+                };
+            };
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebhookAccepted"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -6056,6 +6165,115 @@ export interface operations {
                 };
             };
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_link: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                owner: string;
+                repo: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GithubLinkOut"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    put_link: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                owner: string;
+                repo: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GithubLinkRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GithubLinkOut"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description `github_repo_taken` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    delete_link: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                owner: string;
+                repo: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

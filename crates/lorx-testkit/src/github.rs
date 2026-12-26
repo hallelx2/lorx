@@ -177,3 +177,243 @@ async fn emails(State(inner): State<Arc<Mutex<Inner>>>, headers: HeaderMap) -> R
         None => StatusCode::UNAUTHORIZED.into_response(),
     }
 }
+
+/// A recorded GitHub Check Run.
+#[derive(Debug, Clone)]
+pub struct RecordedCheck {
+    pub id: i64,
+    pub owner: String,
+    pub repo: String,
+    pub name: String,
+    pub head_sha: String,
+    pub status: String,
+    pub conclusion: Option<String>,
+    pub details_url: Option<String>,
+}
+
+struct AppInner {
+    tokens: HashMap<String, i64>,
+    checks: Vec<RecordedCheck>,
+    next_token: u64,
+    next_check: i64,
+    last_jwt: Option<String>,
+}
+
+/// A stand-in for a GitHub App: installation tokens, Check Runs, and bare git repositories
+/// fetched over `file://`.
+#[derive(Clone)]
+pub struct MockGitHubApp {
+    addr: SocketAddr,
+    inner: Arc<Mutex<AppInner>>,
+    git_root: Arc<tempfile::TempDir>,
+}
+
+pub const APP_ID: &str = "42";
+pub const WEBHOOK_SECRET: &str = "test-webhook-secret";
+pub const INSTALLATION_ID: i64 = 99;
+
+impl MockGitHubApp {
+    pub async fn start() -> Self {
+        let inner = Arc::new(Mutex::new(AppInner {
+            tokens: HashMap::new(),
+            checks: Vec::new(),
+            next_token: 0,
+            next_check: 1000,
+            last_jwt: None,
+        }));
+        let app = Router::new()
+            .route(
+                "/app/installations/{id}/access_tokens",
+                post(installation_token),
+            )
+            .route("/repos/{owner}/{repo}/check-runs", post(create_check))
+            .route(
+                "/repos/{owner}/{repo}/check-runs/{id}",
+                axum::routing::patch(update_check),
+            )
+            .with_state(inner.clone());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+        Self {
+            addr,
+            inner,
+            git_root: Arc::new(tempfile::tempdir().expect("git root")),
+        }
+    }
+
+    pub fn api_base(&self) -> String {
+        format!("http://{}", self.addr)
+    }
+
+    /// `file:///…` directory that holds `<owner>/<name>.git`.
+    pub fn git_base(&self) -> String {
+        format!("file://{}", self.git_root.path().display())
+    }
+
+    /// Creates a bare GitHub repository with `files` committed on `main`, and `refs/pull/1/head`
+    /// pointing at that commit. Returns the commit sha.
+    pub fn put_repo(&self, owner: &str, name: &str, files: &[(&str, &str)]) -> String {
+        self.put_repo_on(owner, name, "main", files, Some(1))
+    }
+
+    /// Like [`put_repo`], on `branch`, optionally updating `refs/pull/<n>/head`.
+    pub fn put_repo_on(
+        &self,
+        owner: &str,
+        name: &str,
+        branch: &str,
+        files: &[(&str, &str)],
+        pull: Option<u64>,
+    ) -> String {
+        let work = tempfile::tempdir().expect("work");
+        let git = crate::git::Git::new(work.path());
+        git.run(&["init", "-qb", branch]);
+        for (path, text) in files {
+            let p = work.path().join(path);
+            if let Some(parent) = p.parent() {
+                std::fs::create_dir_all(parent).unwrap();
+            }
+            std::fs::write(p, text).unwrap();
+        }
+        git.run(&["add", "-A"]);
+        git.run(&["commit", "-qm", "init"]);
+        let sha = git.run(&["rev-parse", "HEAD"]);
+        let dest = self.git_root.path().join(owner).join(format!("{name}.git"));
+        if dest.exists() {
+            let bare = crate::git::Git::new(&dest);
+            git.run(&[
+                "push",
+                "-q",
+                dest.to_str().unwrap(),
+                &format!("HEAD:refs/heads/{branch}"),
+            ]);
+            if let Some(n) = pull {
+                bare.run(&["update-ref", &format!("refs/pull/{n}/head"), &sha]);
+            }
+        } else {
+            std::fs::create_dir_all(dest.parent().unwrap()).unwrap();
+            git.run(&[
+                "clone",
+                "-q",
+                "--bare",
+                work.path().to_str().unwrap(),
+                dest.to_str().unwrap(),
+            ]);
+            if let Some(n) = pull {
+                crate::git::Git::new(&dest).run(&[
+                    "update-ref",
+                    &format!("refs/pull/{n}/head"),
+                    &sha,
+                ]);
+            }
+        }
+        sha
+    }
+
+    pub fn checks(&self) -> Vec<RecordedCheck> {
+        self.inner.lock().unwrap().checks.clone()
+    }
+
+    pub fn last_jwt(&self) -> Option<String> {
+        self.inner.lock().unwrap().last_jwt.clone()
+    }
+}
+
+fn bearer(headers: &HeaderMap) -> Option<String> {
+    let auth = headers.get(header::AUTHORIZATION)?.to_str().ok()?;
+    auth.strip_prefix("Bearer ")
+        .or_else(|| auth.strip_prefix("token "))
+        .map(str::to_owned)
+}
+
+async fn installation_token(
+    State(inner): State<Arc<Mutex<AppInner>>>,
+    axum::extract::Path(id): axum::extract::Path<i64>,
+    headers: HeaderMap,
+) -> Response {
+    let Some(jwt) = bearer(&headers) else {
+        return StatusCode::UNAUTHORIZED.into_response();
+    };
+    if jwt.split('.').count() != 3 {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    let mut inner = inner.lock().unwrap();
+    inner.last_jwt = Some(jwt);
+    inner.next_token += 1;
+    let token = format!("ghs_mock{}", inner.next_token);
+    inner.tokens.insert(token.clone(), id);
+    Json(json!({
+        "token": token,
+        "expires_at": "2099-01-01T00:00:00Z",
+    }))
+    .into_response()
+}
+
+fn installation_of(inner: &AppInner, headers: &HeaderMap) -> Option<i64> {
+    let token = bearer(headers)?;
+    inner.tokens.get(&token).copied()
+}
+
+#[derive(Deserialize)]
+struct CheckBody {
+    name: Option<String>,
+    head_sha: Option<String>,
+    status: Option<String>,
+    conclusion: Option<String>,
+    details_url: Option<String>,
+}
+
+async fn create_check(
+    State(inner): State<Arc<Mutex<AppInner>>>,
+    axum::extract::Path((owner, repo)): axum::extract::Path<(String, String)>,
+    headers: HeaderMap,
+    Json(body): Json<CheckBody>,
+) -> Response {
+    let mut inner = inner.lock().unwrap();
+    if installation_of(&inner, &headers).is_none() {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    inner.next_check += 1;
+    let id = inner.next_check;
+    inner.checks.push(RecordedCheck {
+        id,
+        owner,
+        repo,
+        name: body.name.unwrap_or_default(),
+        head_sha: body.head_sha.unwrap_or_default(),
+        status: body.status.unwrap_or_else(|| "queued".into()),
+        conclusion: body.conclusion,
+        details_url: body.details_url,
+    });
+    Json(json!({ "id": id })).into_response()
+}
+
+async fn update_check(
+    State(inner): State<Arc<Mutex<AppInner>>>,
+    axum::extract::Path((_owner, _repo, id)): axum::extract::Path<(String, String, i64)>,
+    headers: HeaderMap,
+    Json(body): Json<CheckBody>,
+) -> Response {
+    let mut inner = inner.lock().unwrap();
+    if installation_of(&inner, &headers).is_none() {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    let Some(check) = inner.checks.iter_mut().find(|c| c.id == id) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    if let Some(s) = body.status {
+        check.status = s;
+    }
+    if body.conclusion.is_some() {
+        check.conclusion = body.conclusion;
+    }
+    if body.details_url.is_some() {
+        check.details_url = body.details_url;
+    }
+    Json(json!({ "id": id })).into_response()
+}

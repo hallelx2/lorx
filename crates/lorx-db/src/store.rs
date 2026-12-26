@@ -43,6 +43,8 @@ pub enum Error {
     RunStillGoing,
     #[error("could not give the run a number; try again")]
     RunNumbering,
+    #[error("that GitHub repository is already linked")]
+    GithubRepoTaken,
 }
 
 /// Which database this server runs on.

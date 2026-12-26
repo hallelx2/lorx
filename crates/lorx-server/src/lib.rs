@@ -18,6 +18,7 @@ pub mod error;
 pub mod events;
 pub mod git;
 pub mod git_http;
+pub mod github_app;
 pub mod hook_client;
 pub mod hooks;
 pub mod live;
@@ -136,6 +137,16 @@ pub async fn build(config: Config, opts: BuildOptions) -> anyhow::Result<App> {
     }
     let mut state = AppState::new(config, store, data, mailer, http, secret);
     state.secret_keys = secret_keys.map(std::sync::Arc::new);
+    // GitHub App CI bridge: a configured App whose key cannot be read stops the server;
+    // none configured, the feature is off and existing deployments are unchanged.
+    match &state.config.github_app {
+        Some(cfg) => {
+            let app = github_app::app_from_config(cfg)?;
+            tracing::info!(app_id = %cfg.app_id, "GitHub App CI is on");
+            state.github_app = Some(app);
+        }
+        None => tracing::info!("GitHub App CI is off: no [github_app]"),
+    }
     // Pushes are checked and recorded through git's receive hooks (HAL-1491). A server whose
     // hooks git would not run does not start: its pushes would go unchecked.
     state.hooks.install(&hook_program).await?;
@@ -151,6 +162,7 @@ pub async fn build(config: Config, opts: BuildOptions) -> anyhow::Result<App> {
     change_requests::spawn(state.clone());
     contributions::spawn(state.clone());
     actions::spawn(state.clone());
+    github_app::spawn(state.clone());
     // Cloud runner machines started when jobs wait (HAL-1707).
     runner_pools::spawn(state.clone());
     // Armed change requests whose moment came while the server was down (HAL-1499).

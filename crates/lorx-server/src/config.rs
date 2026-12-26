@@ -61,6 +61,9 @@ pub struct Config {
     pub live: LiveConfig,
     /// Sign in with GitHub. Absent: the option is not offered.
     pub github: Option<GitHubConfig>,
+    /// GitHub App CI bridge. Absent: GitHub cannot trigger Lorx CI, and existing
+    /// deployments are unchanged.
+    pub github_app: Option<GitHubAppConfig>,
     /// Cloud machines Lorx starts when jobs wait (HAL-1707). Each stops itself when idle, so
     /// it costs nothing between runs.
     pub runner_pools: Vec<RunnerPoolConfig>,
@@ -264,6 +267,45 @@ fn github_oauth_base() -> String {
 
 fn github_api_base() -> String {
     "https://api.github.com".into()
+}
+
+/// A GitHub App that runs Lorx CI for linked repositories and reports Check Runs.
+/// Create one at <https://github.com/settings/apps> with the webhook URL
+/// `<public_url>/api/v1/github/app/webhook`.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct GitHubAppConfig {
+    /// The App's numeric id, as GitHub shows it.
+    pub app_id: String,
+    /// PEM private key. Prefer `private_key_file` in production.
+    #[serde(default)]
+    pub private_key: Option<String>,
+    /// Path to the App's PEM private key.
+    #[serde(default)]
+    pub private_key_file: Option<std::path::PathBuf>,
+    /// Secret configured on the App's webhook.
+    pub webhook_secret: String,
+    /// Where GitHub's API is.
+    #[serde(default = "github_api_base")]
+    pub api_base: String,
+    /// Where git fetches GitHub repositories from (`https://github.com`).
+    #[serde(default = "github_oauth_base")]
+    pub git_base: String,
+}
+
+impl std::fmt::Debug for GitHubAppConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("GitHubAppConfig")
+            .field("app_id", &self.app_id)
+            .field(
+                "private_key",
+                &self.private_key.as_ref().map(|_| "<redacted>"),
+            )
+            .field("private_key_file", &self.private_key_file)
+            .field("webhook_secret", &"<redacted>")
+            .field("api_base", &self.api_base)
+            .field("git_base", &self.git_base)
+            .finish()
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -533,6 +575,7 @@ impl Default for Config {
             ssh: SshConfig::default(),
             live: LiveConfig::default(),
             github: None,
+            github_app: None,
             runner_pools: Vec::new(),
             actions: ActionsConfig::default(),
             secrets: SecretsConfig::default(),

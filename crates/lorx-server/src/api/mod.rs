@@ -13,6 +13,7 @@ pub(crate) mod cr_merge;
 mod cr_revert;
 mod device;
 mod github;
+mod github_app;
 mod health;
 mod keys;
 pub mod me;
@@ -98,6 +99,12 @@ pub fn api_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(github::complete))
         .routes(routes!(github::identities))
         .routes(routes!(github::unlink))
+        .routes(routes!(
+            github_app::get_link,
+            github_app::put_link,
+            github_app::delete_link
+        ))
+        .routes(routes!(github_app::webhook))
         .routes(routes!(repos::create))
         .routes(routes!(repos::get, repos::delete))
         .routes(routes!(repos::restore))

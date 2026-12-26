@@ -61,6 +61,7 @@ pub async fn enforce(State(state): State<AppState>, req: Request, next: Next) ->
             | "/api/v1/oauth/token"
             | "/api/v1/oauth/revoke"
             | "/api/v1/runner/register"
+            | "/api/v1/github/app/webhook"
     );
     if unsafe_method && !bearer && !oauth {
         let jar = CookieJar::from_headers(req.headers());

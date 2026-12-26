@@ -1,0 +1,69 @@
+# Run GitHub CI on Lorx
+
+Lorx can run a linked GitHub repository's CI and report the result as a native GitHub Check Run (`Lorx / <workflow>`). The feature is off until a GitHub App is configured, so existing deployments are unchanged.
+
+## 1. Register a GitHub App
+
+1. Open [GitHub Apps](https://github.com/settings/apps) (or your organisation's Developer settings) and create an app.
+2. Homepage URL: your Lorx web URL.
+3. Webhook URL: `<public_url>/api/v1/github/app/webhook`.
+4. Webhook secret: a long random string. Keep it for `webhook_secret` below.
+5. Permissions:
+   - Contents: Read
+   - Checks: Read and write
+   - Metadata: Read
+   - Pull requests: Read
+6. Subscribe to events: **Push** and **Pull request**.
+7. Generate a private key and download the PEM file.
+8. Note the App ID.
+
+Install the app on the GitHub account or organisation that owns the repositories. The installation id is in the URL after you install (`/settings/installations/<id>`).
+
+## 2. Configure Lorx
+
+In `lorx.toml`:
+
+```toml
+[github_app]
+app_id = "123456"
+private_key_file = "/etc/lorx/github-app.pem"
+webhook_secret = "…"
+# Optional; defaults are GitHub.com.
+# api_base = "https://api.github.com"
+# git_base = "https://github.com"
+```
+
+Or with the environment (`LORX_GITHUB_APP__APP_ID`, `LORX_GITHUB_APP__PRIVATE_KEY` or `LORX_GITHUB_APP__PRIVATE_KEY_FILE`, `LORX_GITHUB_APP__WEBHOOK_SECRET`). Restart `lorx serve`. The log line `GitHub App CI is on` means the App loaded. With no `[github_app]` section the server starts as before.
+
+Keep the PEM readable only by the server user.
+
+## 3. Link a repository
+
+The Lorx repository owner links it (session required):
+
+```sh
+curl -X PUT "$LORX/api/v1/repos/you/app/github" \
+  -H "Authorization: Bearer $LORX_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"owner":"acme","name":"app","installation_id":12345678}'
+```
+
+Inspect with `GET /api/v1/repos/you/app/github`. Unlink with `DELETE`. Set `"enabled": false` to keep the link and ignore webhooks.
+
+The GitHub repository should contain Lorx workflows in `.lorx/actions/` (or `.lorx/ci.yml`).
+
+## What happens on a push or pull request
+
+1. GitHub delivers `push` or `pull_request` (`opened`, `synchronize`, `reopened`) to the webhook.
+2. Lorx verifies `X-Hub-Signature-256` and ignores a repeated `X-GitHub-Delivery`.
+3. Lorx obtains an installation token, fetches the commit into the linked Lorx repository, and starts the usual CI pipeline.
+4. Lorx creates or updates a Check Run on that commit, with `details_url` pointing at the Lorx run page.
+
+## API
+
+| Method | Path | |
+|---|---|---|
+| PUT | `/api/v1/repos/{owner}/{repo}/github` | Link or replace `{ owner, name, installation_id, enabled? }` |
+| GET | `/api/v1/repos/{owner}/{repo}/github` | The current link |
+| DELETE | `/api/v1/repos/{owner}/{repo}/github` | Unlink |
+| POST | `/api/v1/github/app/webhook` | GitHub App webhook (HMAC, not a Lorx session) |

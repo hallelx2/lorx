@@ -1,0 +1,783 @@
+//! GitHub App → Lorx CI bridge: installation tokens, fetching a GitHub commit into a linked
+//! Lorx repository, starting CI, and reporting Check Runs back to GitHub.
+//!
+//! Off unless `[github_app]` is configured. Webhook deliveries are stored first and handled
+//! here, including after a restart, so GitHub can be answered quickly and a crash cannot
+//! drop a push.
+
+use std::{collections::HashMap, sync::Arc, time::Duration};
+
+use chrono::Utc;
+use hmac::{Hmac, KeyInit, Mac};
+use jsonwebtoken::{Algorithm, EncodingKey, Header};
+use lorx_actions::Trigger;
+use lorx_core::Event;
+use lorx_db::{DeliveryClaim, GithubRepoLink, Run};
+use serde::Serialize;
+use serde_json::{Value, json};
+use sha2::Sha256;
+use tokio::sync::{Mutex, Notify};
+
+use crate::{actions, config::GitHubAppConfig, git, state::AppState};
+
+const CONSUMER: &str = "github_checks";
+const ATTEMPTS: u32 = 5;
+const USER_AGENT: &str = concat!("lorx/", env!("CARGO_PKG_VERSION"));
+
+/// Loaded GitHub App credentials. Absent when the feature is off.
+pub struct GithubApp {
+    pub api_base: String,
+    pub git_base: String,
+    pub webhook_secret: String,
+    app_id: String,
+    key: EncodingKey,
+    tokens: Mutex<HashMap<i64, CachedToken>>,
+    wake: Notify,
+}
+
+struct CachedToken {
+    token: String,
+    expires_at: chrono::DateTime<Utc>,
+}
+
+#[derive(Serialize)]
+struct AppClaims {
+    iat: i64,
+    exp: i64,
+    iss: String,
+}
+
+impl GithubApp {
+    /// Loads the App from config: reads the private key and refuses a key that cannot sign.
+    pub fn load(cfg: &GitHubAppConfig) -> anyhow::Result<Self> {
+        let pem = match (&cfg.private_key, &cfg.private_key_file) {
+            (Some(pem), _) if !pem.trim().is_empty() => pem.replace("\\n", "\n"),
+            (_, Some(path)) => std::fs::read_to_string(path).map_err(|e| {
+                anyhow::anyhow!("github_app.private_key_file {}: {e}", path.display())
+            })?,
+            _ => anyhow::bail!("github_app needs private_key or private_key_file"),
+        };
+        anyhow::ensure!(!cfg.app_id.trim().is_empty(), "github_app.app_id is empty");
+        anyhow::ensure!(
+            !cfg.webhook_secret.is_empty(),
+            "github_app.webhook_secret is empty"
+        );
+        let key = EncodingKey::from_rsa_pem(pem.as_bytes())
+            .map_err(|e| anyhow::anyhow!("github_app private key: {e}"))?;
+        Ok(Self {
+            api_base: cfg.api_base.trim_end_matches('/').to_owned(),
+            git_base: cfg.git_base.trim_end_matches('/').to_owned(),
+            webhook_secret: cfg.webhook_secret.clone(),
+            app_id: cfg.app_id.clone(),
+            key,
+            tokens: Mutex::new(HashMap::new()),
+            wake: Notify::new(),
+        })
+    }
+
+    fn jwt(&self) -> anyhow::Result<String> {
+        let now = Utc::now().timestamp();
+        let claims = AppClaims {
+            iat: now - 60,
+            exp: now + 540,
+            iss: self.app_id.clone(),
+        };
+        Ok(jsonwebtoken::encode(
+            &Header::new(Algorithm::RS256),
+            &claims,
+            &self.key,
+        )?)
+    }
+
+    /// An installation access token, cached until a minute before it expires.
+    pub async fn installation_token(
+        &self,
+        http: &reqwest::Client,
+        installation_id: i64,
+    ) -> anyhow::Result<String> {
+        {
+            let cache = self.tokens.lock().await;
+            if let Some(cached) = cache.get(&installation_id)
+                && cached.expires_at > Utc::now() + chrono::Duration::seconds(60)
+            {
+                return Ok(cached.token.clone());
+            }
+        }
+        let jwt = self.jwt()?;
+        let url = format!(
+            "{}/app/installations/{installation_id}/access_tokens",
+            self.api_base
+        );
+        let res = http
+            .post(&url)
+            .header("accept", "application/vnd.github+json")
+            .header("x-github-api-version", "2022-11-28")
+            .header("user-agent", USER_AGENT)
+            .bearer_auth(jwt)
+            .send()
+            .await?;
+        let status = res.status();
+        let body: Value = res.json().await.unwrap_or(Value::Null);
+        anyhow::ensure!(
+            status.is_success(),
+            "GitHub installation token {status}: {body}"
+        );
+        let token = body["token"]
+            .as_str()
+            .ok_or_else(|| anyhow::anyhow!("GitHub installation token missing"))?
+            .to_owned();
+        let expires_at = body["expires_at"]
+            .as_str()
+            .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
+            .map(|t| t.with_timezone(&Utc))
+            .unwrap_or_else(|| Utc::now() + chrono::Duration::minutes(50));
+        self.tokens.lock().await.insert(
+            installation_id,
+            CachedToken {
+                token: token.clone(),
+                expires_at,
+            },
+        );
+        Ok(token)
+    }
+
+    pub fn notify(&self) {
+        self.wake.notify_waiters();
+    }
+}
+
+/// Whether `X-Hub-Signature-256` matches `body` under `secret`. Missing, truncated or
+/// wrong signatures fail; the comparison is constant-time.
+pub fn verify_signature(secret: &str, body: &[u8], header: Option<&str>) -> bool {
+    let Some(header) = header else {
+        return false;
+    };
+    let Some(hex) = header.strip_prefix("sha256=") else {
+        return false;
+    };
+    let Ok(expected) = hex::decode(hex) else {
+        return false;
+    };
+    let Ok(mut mac) = Hmac::<Sha256>::new_from_slice(secret.as_bytes()) else {
+        return false;
+    };
+    mac.update(body);
+    mac.verify_slice(&expected).is_ok()
+}
+
+/// HMAC-SHA256 of `body` as GitHub sends it: `sha256=` plus lowercase hex.
+pub fn sign_body(secret: &str, body: &[u8]) -> String {
+    let mut mac = Hmac::<Sha256>::new_from_slice(secret.as_bytes()).expect("hmac key");
+    mac.update(body);
+    format!("sha256={}", hex::encode(mac.finalize().into_bytes()))
+}
+
+/// GitHub Check Run `status` and `conclusion` for a Lorx run status.
+pub fn check_state(status: &str) -> (&'static str, Option<&'static str>) {
+    match status {
+        "queued" => ("queued", None),
+        "running" => ("in_progress", None),
+        "passed" => ("completed", Some("success")),
+        "failed" | "error" => ("completed", Some("failure")),
+        "cancelled" => ("completed", Some("cancelled")),
+        "timed_out" => ("completed", Some("timed_out")),
+        _ => ("queued", None),
+    }
+}
+
+fn check_name(workflow: &str) -> String {
+    format!("Lorx / {workflow}")
+}
+
+/// Starts webhook processing and the Check Run consumer. Does nothing when the App is off,
+/// so an unconfigured deployment runs the same background work as before.
+pub fn spawn(state: AppState) {
+    if state.github_app.is_none() {
+        return;
+    }
+    tokio::spawn(delivery_loop(state.clone()));
+    tokio::spawn(check_loop(state));
+}
+
+async fn delivery_loop(state: AppState) {
+    loop {
+        if let Err(e) = drain_deliveries(&state).await {
+            tracing::error!(error = %e, "processing GitHub webhook deliveries failed");
+        }
+        let wait = async {
+            if let Some(app) = &state.github_app {
+                app.wake.notified().await;
+            } else {
+                std::future::pending::<()>().await;
+            }
+        };
+        tokio::select! {
+            () = state.shutdown.cancelled() => return,
+            () = wait => {}
+            () = tokio::time::sleep(Duration::from_secs(2)) => {}
+        }
+    }
+}
+
+async fn drain_deliveries(state: &AppState) -> anyhow::Result<()> {
+    if state.github_app.is_none() {
+        return Ok(());
+    }
+    let pending = state.store.pending_github_deliveries(20).await?;
+    for d in pending {
+        let attempts = d.attempts + 1;
+        match handle_delivery(state, &d.id, &d.event, &d.payload).await {
+            Ok(()) => {
+                state
+                    .store
+                    .finish_github_delivery(&d.id, true, attempts)
+                    .await?;
+            }
+            Err(e) => {
+                tracing::warn!(error = %e, delivery = %d.id, attempt = attempts, "GitHub delivery failed");
+                let done = attempts >= ATTEMPTS as i32;
+                // Keep failed so a later sweep retries until ATTEMPTS, then mark done to
+                // stop the loop; GitHub's own retry of a 5xx is a Retry claim while not done.
+                if done {
+                    tracing::error!(delivery = %d.id, "giving up on a GitHub delivery");
+                    state
+                        .store
+                        .finish_github_delivery(&d.id, true, attempts)
+                        .await?;
+                } else {
+                    state
+                        .store
+                        .finish_github_delivery(&d.id, false, attempts)
+                        .await?;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Records a verified delivery. Duplicate of a finished one is ignored.
+pub async fn accept_delivery(
+    state: &AppState,
+    id: &str,
+    event: &str,
+    payload: &str,
+) -> Result<DeliveryClaim, lorx_db::Error> {
+    let claim = state
+        .store
+        .claim_github_delivery(id, event, payload)
+        .await?;
+    if claim != DeliveryClaim::Duplicate
+        && let Some(app) = &state.github_app
+    {
+        app.notify();
+    }
+    Ok(claim)
+}
+
+async fn handle_delivery(
+    state: &AppState,
+    delivery: &str,
+    event: &str,
+    payload: &str,
+) -> anyhow::Result<()> {
+    match event {
+        "ping" | "installation" | "installation_repositories" => Ok(()),
+        "push" => handle_push(state, delivery, payload).await,
+        "pull_request" => handle_pull_request(state, delivery, payload).await,
+        _ => Ok(()),
+    }
+}
+
+fn repo_names(payload: &Value) -> Option<(String, String)> {
+    let repo = payload.get("repository")?;
+    let name = repo.get("name")?.as_str()?.to_owned();
+    let owner = repo
+        .pointer("/owner/login")
+        .or_else(|| repo.pointer("/owner/name"))
+        .and_then(|v| v.as_str())?
+        .to_owned();
+    Some((owner, name))
+}
+
+async fn linked(
+    state: &AppState,
+    payload: &Value,
+) -> anyhow::Result<Option<(lorx_core::Repo, GithubRepoLink)>> {
+    let Some((owner, name)) = repo_names(payload) else {
+        return Ok(None);
+    };
+    let Some(link) = state.store.github_link_by_github(&owner, &name).await? else {
+        return Ok(None);
+    };
+    if !link.enabled {
+        return Ok(None);
+    }
+    let Some(repo) = state.store.repo_by_id(&link.repo_id).await? else {
+        return Ok(None);
+    };
+    if repo.deleted_at.is_some() {
+        return Ok(None);
+    }
+    Ok(Some((repo, link)))
+}
+
+async fn handle_push(state: &AppState, delivery: &str, payload: &str) -> anyhow::Result<()> {
+    let payload: Value = serde_json::from_str(payload)?;
+    if payload["deleted"].as_bool() == Some(true) {
+        return Ok(());
+    }
+    let Some(r#ref) = payload["ref"].as_str() else {
+        return Ok(());
+    };
+    let Some(branch) = r#ref.strip_prefix("refs/heads/") else {
+        return Ok(());
+    };
+    let Some(sha) = payload["after"].as_str().filter(|s| !is_zero(s)) else {
+        return Ok(());
+    };
+    let Some((repo, link)) = linked(state, &payload).await? else {
+        return Ok(());
+    };
+    fetch_and_start(
+        state,
+        &repo,
+        &link,
+        sha,
+        Some(branch),
+        &format!("+{sha}:refs/github/commits/{sha}"),
+        Trigger::Push {
+            branch: branch.to_owned(),
+            changed: None,
+        },
+        json!({
+            "github": {
+                "owner": link.github_owner,
+                "name": link.github_name,
+                "event": "push",
+                "ref": r#ref,
+            },
+            "ref": r#ref,
+            "after": sha,
+        }),
+        Some(delivery),
+    )
+    .await
+}
+
+async fn handle_pull_request(
+    state: &AppState,
+    delivery: &str,
+    payload: &str,
+) -> anyhow::Result<()> {
+    let payload: Value = serde_json::from_str(payload)?;
+    let action = payload["action"].as_str().unwrap_or("");
+    if !matches!(action, "opened" | "synchronize" | "reopened") {
+        return Ok(());
+    }
+    let Some(number) = payload["number"]
+        .as_u64()
+        .or_else(|| payload["pull_request"]["number"].as_u64())
+    else {
+        return Ok(());
+    };
+    let Some(sha) = payload["pull_request"]["head"]["sha"].as_str() else {
+        return Ok(());
+    };
+    let branch = payload["pull_request"]["head"]["ref"]
+        .as_str()
+        .unwrap_or("HEAD");
+    let Some((repo, link)) = linked(state, &payload).await? else {
+        return Ok(());
+    };
+    fetch_and_start(
+        state,
+        &repo,
+        &link,
+        sha,
+        Some(branch),
+        &format!("+refs/pull/{number}/head:refs/github/pull/{number}/head"),
+        Trigger::ChangeRequest {
+            branch: branch.to_owned(),
+            changed: None,
+        },
+        json!({
+            "github": {
+                "owner": link.github_owner,
+                "name": link.github_name,
+                "event": "pull_request",
+                "number": number,
+                "action": action,
+            },
+            "head_ref": branch,
+            "after": sha,
+        }),
+        Some(delivery),
+    )
+    .await
+}
+
+fn is_zero(sha: &str) -> bool {
+    sha.bytes().all(|b| b == b'0')
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn fetch_and_start(
+    state: &AppState,
+    repo: &lorx_core::Repo,
+    link: &GithubRepoLink,
+    sha: &str,
+    branch: Option<&str>,
+    refspec: &str,
+    trigger: Trigger,
+    mut detail: Value,
+    delivery: Option<&str>,
+) -> anyhow::Result<()> {
+    let app = state
+        .github_app
+        .as_ref()
+        .ok_or_else(|| anyhow::anyhow!("GitHub App is not configured"))?;
+    let token = app
+        .installation_token(&state.http, link.installation_id)
+        .await?;
+    let url = format!(
+        "{}/{}/{}.git",
+        app.git_base, link.github_owner, link.github_name
+    );
+    let dir = state.data.repo(&repo.id);
+    let auth = if url.starts_with("file://") {
+        None
+    } else {
+        Some(token.as_str())
+    };
+    git::fetch(&dir, &url, refspec, auth).await?;
+    // Keep the commit reachable even if the remote ref moves, and confirm it arrived.
+    git::fetch(
+        &dir,
+        &url,
+        &format!("+{sha}:refs/github/commits/{sha}"),
+        auth,
+    )
+    .await
+    .ok();
+    let got = git::rev_parse(&dir, &format!("{sha}^{{commit}}")).await?;
+    anyhow::ensure!(got == sha, "fetched {got}, expected {sha}");
+
+    if let Some(id) = delivery {
+        detail["event"] = json!(id);
+    }
+    let already: Vec<String> = if let Some(id) = delivery {
+        state
+            .store
+            .runs_for_event(&repo.id, id)
+            .await?
+            .into_iter()
+            .map(|r| r.workflow)
+            .collect()
+    } else {
+        Vec::new()
+    };
+    actions::start(
+        state,
+        repo,
+        sha,
+        branch,
+        "github",
+        detail,
+        None,
+        |_| Some(trigger.clone()),
+        &already,
+    )
+    .await?;
+    Ok(())
+}
+
+async fn check_loop(state: AppState) {
+    let mut failing: Option<(i64, u32)> = None;
+    loop {
+        let mut sub = match state.events.subscribe(CONSUMER).await {
+            Ok(s) => s,
+            Err(e) => {
+                tracing::error!(error = %e, "subscribing GitHub checks to events failed");
+                tokio::select! {
+                    () = state.shutdown.cancelled() => return,
+                    () = tokio::time::sleep(Duration::from_secs(5)) => continue,
+                }
+            }
+        };
+        loop {
+            let next = tokio::select! {
+                () = state.shutdown.cancelled() => return,
+                n = sub.next() => n,
+            };
+            let delivered = match next {
+                Ok(d) => d,
+                Err(e) => {
+                    tracing::error!(error = %e, "reading events for GitHub checks failed");
+                    break;
+                }
+            };
+            if let Err(e) = handle_run_event(&state, &delivered).await {
+                let tries = match failing {
+                    Some((seq, n)) if seq == delivered.seq => n + 1,
+                    _ => 1,
+                };
+                if tries < ATTEMPTS {
+                    tracing::warn!(error = %e, event = %delivered.id, attempt = tries, "updating a GitHub Check Run failed; retrying");
+                    failing = Some((delivered.seq, tries));
+                    tokio::select! {
+                        () = state.shutdown.cancelled() => return,
+                        () = tokio::time::sleep(Duration::from_secs(u64::from(tries))) => {}
+                    }
+                    break;
+                }
+                tracing::error!(error = %e, event = %delivered.id, "giving up updating a GitHub Check Run");
+            }
+            failing = None;
+            if let Err(e) = sub.ack(delivered.seq).await {
+                tracing::error!(error = %e, "acknowledging a GitHub check event failed");
+                break;
+            }
+        }
+    }
+}
+
+async fn handle_run_event(
+    state: &AppState,
+    delivered: &crate::events::Delivered,
+) -> anyhow::Result<()> {
+    if state.github_app.is_none() {
+        return Ok(());
+    }
+    let run_id = match &delivered.event {
+        Event::RunCreated { run, trigger, .. } if trigger == "github" => run.clone(),
+        Event::RunUpdated { run, .. } => run.clone(),
+        _ => return Ok(()),
+    };
+    let Some(run) = state.store.run_by_id(&run_id).await? else {
+        return Ok(());
+    };
+    if run.trigger != "github" {
+        return Ok(());
+    }
+    sync_check(state, &run).await
+}
+
+async fn sync_check(state: &AppState, run: &Run) -> anyhow::Result<()> {
+    let app = state
+        .github_app
+        .as_ref()
+        .ok_or_else(|| anyhow::anyhow!("GitHub App is not configured"))?;
+    let Some(link) = state.store.github_link_by_repo(&run.repo_id).await? else {
+        return Ok(());
+    };
+    if !link.enabled {
+        return Ok(());
+    }
+    let Some(repo) = state.store.repo_by_id(&run.repo_id).await? else {
+        return Ok(());
+    };
+    let token = app
+        .installation_token(&state.http, link.installation_id)
+        .await?;
+    let name = check_name(&run.workflow);
+    let (status, conclusion) = check_state(&run.status);
+    let details_url = format!(
+        "{}/{}/{}/actions/runs/{}",
+        state.config.web_base(),
+        repo.owner_username,
+        repo.name,
+        run.number
+    );
+    let summary = format!(
+        "Lorx run **{}** #{} is `{}` for `{}`.",
+        run.workflow, run.number, run.status, run.commit_sha
+    );
+    let stored = state.store.github_check_run(&run.id).await?;
+    let check_run_id = if let Some(existing) = stored {
+        patch_check(
+            state,
+            app,
+            &token,
+            &link,
+            existing.check_run_id,
+            status,
+            conclusion,
+            &details_url,
+            &summary,
+            run,
+        )
+        .await?;
+        existing.check_run_id
+    } else {
+        create_check(
+            state,
+            app,
+            &token,
+            &link,
+            &name,
+            &run.commit_sha,
+            status,
+            conclusion,
+            &details_url,
+            &summary,
+            run,
+        )
+        .await?
+    };
+    state
+        .store
+        .put_github_check_run(
+            &run.id,
+            check_run_id,
+            &run.commit_sha,
+            &name,
+            status,
+            conclusion,
+        )
+        .await?;
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn create_check(
+    state: &AppState,
+    app: &GithubApp,
+    token: &str,
+    link: &GithubRepoLink,
+    name: &str,
+    head_sha: &str,
+    status: &str,
+    conclusion: Option<&str>,
+    details_url: &str,
+    summary: &str,
+    run: &Run,
+) -> anyhow::Result<i64> {
+    let mut body = json!({
+        "name": name,
+        "head_sha": head_sha,
+        "status": status,
+        "details_url": details_url,
+        "external_id": run.id,
+        "output": {
+            "title": name,
+            "summary": summary,
+        }
+    });
+    if status == "in_progress" {
+        body["started_at"] = json!(Utc::now().to_rfc3339());
+    }
+    if let Some(c) = conclusion {
+        body["conclusion"] = json!(c);
+        body["completed_at"] = json!(Utc::now().to_rfc3339());
+    }
+    let url = format!(
+        "{}/repos/{}/{}/check-runs",
+        app.api_base, link.github_owner, link.github_name
+    );
+    let res = state
+        .http
+        .post(&url)
+        .header("accept", "application/vnd.github+json")
+        .header("x-github-api-version", "2022-11-28")
+        .header("user-agent", USER_AGENT)
+        .bearer_auth(token)
+        .json(&body)
+        .send()
+        .await?;
+    let http_status = res.status();
+    let value: Value = res.json().await.unwrap_or(Value::Null);
+    anyhow::ensure!(
+        http_status.is_success(),
+        "creating GitHub Check Run {http_status}: {value}"
+    );
+    value["id"]
+        .as_i64()
+        .ok_or_else(|| anyhow::anyhow!("GitHub Check Run id missing"))
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn patch_check(
+    state: &AppState,
+    app: &GithubApp,
+    token: &str,
+    link: &GithubRepoLink,
+    check_run_id: i64,
+    status: &str,
+    conclusion: Option<&str>,
+    details_url: &str,
+    summary: &str,
+    run: &Run,
+) -> anyhow::Result<()> {
+    let mut body = json!({
+        "status": status,
+        "details_url": details_url,
+        "output": {
+            "title": check_name(&run.workflow),
+            "summary": summary,
+        }
+    });
+    if let Some(c) = conclusion {
+        body["conclusion"] = json!(c);
+        body["completed_at"] = json!(Utc::now().to_rfc3339());
+    }
+    let url = format!(
+        "{}/repos/{}/{}/check-runs/{check_run_id}",
+        app.api_base, link.github_owner, link.github_name
+    );
+    let res = state
+        .http
+        .patch(&url)
+        .header("accept", "application/vnd.github+json")
+        .header("x-github-api-version", "2022-11-28")
+        .header("user-agent", USER_AGENT)
+        .bearer_auth(token)
+        .json(&body)
+        .send()
+        .await?;
+    let http_status = res.status();
+    anyhow::ensure!(
+        http_status.is_success(),
+        "updating GitHub Check Run {http_status}"
+    );
+    Ok(())
+}
+
+/// Shared with tests that need a loaded App without going through config files.
+pub fn app_from_config(cfg: &GitHubAppConfig) -> anyhow::Result<Arc<GithubApp>> {
+    Ok(Arc::new(GithubApp::load(cfg)?))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn signatures_must_match_and_use_the_sha256_prefix() {
+        let body = br#"{"ok":true}"#;
+        let secret = "webhook-secret";
+        let good = sign_body(secret, body);
+        assert!(verify_signature(secret, body, Some(&good)));
+        assert!(!verify_signature(secret, body, None));
+        assert!(!verify_signature(secret, body, Some("sha256=00")));
+        assert!(!verify_signature(secret, b"other", Some(&good)));
+        assert!(!verify_signature("other", body, Some(&good)));
+        assert!(!verify_signature(secret, body, Some("sha1=abcd")));
+        // Same length, one nibble off: still refused.
+        let mut bad = good.clone();
+        bad.pop();
+        bad.push(if good.ends_with('0') { '1' } else { '0' });
+        assert!(!verify_signature(secret, body, Some(&bad)));
+    }
+
+    #[test]
+    fn lorx_run_status_maps_to_github_check_state() {
+        assert_eq!(check_state("queued"), ("queued", None));
+        assert_eq!(check_state("running"), ("in_progress", None));
+        assert_eq!(check_state("passed"), ("completed", Some("success")));
+        assert_eq!(check_state("failed"), ("completed", Some("failure")));
+        assert_eq!(check_state("error"), ("completed", Some("failure")));
+        assert_eq!(check_state("cancelled"), ("completed", Some("cancelled")));
+        assert_eq!(check_state("timed_out"), ("completed", Some("timed_out")));
+    }
+}

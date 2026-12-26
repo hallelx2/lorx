@@ -509,6 +509,47 @@ pub async fn has_merge_commits(dir: &Path, upstream: &str, head: &str) -> Result
     Ok(!out.trim().is_empty())
 }
 
+/// Fetches `refspec` from `url` into the bare repository at `dir`. `token`, when given, is
+/// sent as a bearer credential and never written to the remote URL.
+pub async fn fetch(
+    dir: &Path,
+    url: &str,
+    refspec: &str,
+    token: Option<&str>,
+) -> Result<(), GitError> {
+    let mut args: Vec<String> = Vec::new();
+    if url.starts_with("file://") {
+        args.push("-c".into());
+        args.push("protocol.file.allow=always".into());
+    }
+    args.extend([
+        "fetch".into(),
+        "--quiet".into(),
+        "--no-tags".into(),
+        url.into(),
+        refspec.into(),
+    ]);
+    let args_ref: Vec<&str> = args.iter().map(String::as_str).collect();
+    // The token goes in the environment, not argv: git errors log the command line.
+    if let Some(token) = token {
+        let header = format!("AUTHORIZATION: bearer {token}");
+        run(
+            Some(dir),
+            &args_ref,
+            &[
+                ("GIT_CONFIG_COUNT", "1"),
+                ("GIT_CONFIG_KEY_0", "http.extraHeader"),
+                ("GIT_CONFIG_VALUE_0", &header),
+            ],
+            None,
+        )
+        .await?;
+    } else {
+        run(Some(dir), &args_ref, &[], None).await?;
+    }
+    Ok(())
+}
+
 /// What `spec` names (`<commit>^{tree}` and the like).
 pub async fn rev_parse(dir: &Path, spec: &str) -> Result<String, GitError> {
     Ok(run(

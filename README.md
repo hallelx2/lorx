@@ -53,7 +53,7 @@ bit import github owner/name               # bring a GitHub repository's pull re
 cargo run --release -p lorx-server --bin lorx -- serve
 ```
 
-[docs/DEPLOY.md](docs/DEPLOY.md) covers the production setup, and [docs/API.md](docs/API.md) documents the REST API. The API's OpenAPI document lives at `crates/lorx-server/openapi.json`.
+[docs/DEPLOY.md](docs/DEPLOY.md) covers the production setup, and [docs/API.md](docs/API.md) documents the REST API. The API's OpenAPI document lives at `crates/lorx-server/openapi.json`. To run GitHub repositories' CI on Lorx, see [docs/GITHUB_CI.md](docs/GITHUB_CI.md).
 
 ## Repository layout
 

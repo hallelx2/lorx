@@ -40,6 +40,7 @@ gix.workspace = true
 hex.workspace = true
 lettre.workspace = true
 hmac.workspace = true
+jsonwebtoken = "9"
 rand.workspace = true
 reqwest.workspace = true
 serde.workspace = true
