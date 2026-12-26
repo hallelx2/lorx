@@ -423,6 +423,120 @@ Options:
   -h, --help         Print help
 ```
 
+## bit runs
+
+CI runs on Lorx: list, view, logs, watch, cancel and rerun
+
+```text
+Usage: bit runs [OPTIONS] <COMMAND>
+
+Options:
+      --repo <OWNER/NAME>  The repository, as owner/name (default: this checkout's Lorx remote)
+      --host <HOST>        The Lorx host (default: LORX_HOST, else the hosts you signed in to and then git.lorx.space, matched against this checkout's remotes)
+  -h, --help               Print help
+```
+
+### bit runs list
+
+List runs: number, workflow, status, branch, trigger, when it started
+
+```text
+Usage: bit runs list [OPTIONS]
+
+Options:
+      --repo <OWNER/NAME>  The repository, as owner/name (default: this checkout's Lorx remote)
+  -s, --status <STATUS>    Only runs in this status: queued, running, passed, failed, cancelled or error [possible values: queued, running, passed, failed, cancelled, error]
+  -b, --branch <BRANCH>    Only runs of this branch
+      --host <HOST>        The Lorx host (default: LORX_HOST, else the hosts you signed in to and then git.lorx.space, matched against this checkout's remotes)
+  -L, --limit <LIMIT>      At most this many [default: 30]
+      --json               Print the runs as a JSON array (the list API's `items`)
+  -h, --help               Print help
+```
+
+### bit runs view
+
+Show a run: status, trigger, timings, and each job with its steps
+
+```text
+Usage: bit runs view [OPTIONS] <RUN_ID>
+
+Arguments:
+  <RUN_ID>  The run's number
+
+Options:
+      --json               Print the API's JSON
+      --repo <OWNER/NAME>  The repository, as owner/name (default: this checkout's Lorx remote)
+      --host <HOST>        The Lorx host (default: LORX_HOST, else the hosts you signed in to and then git.lorx.space, matched against this checkout's remotes)
+  -h, --help               Print help
+```
+
+### bit runs logs
+
+Print a run's logs. Without --job, every job's log, each under its name
+
+```text
+Usage: bit runs logs [OPTIONS] <RUN_ID>
+
+Arguments:
+  <RUN_ID>  The run's number
+
+Options:
+  -j, --job <JOB>          Only this job: its name, its instance (`test (os=linux)`), or its id
+      --repo <OWNER/NAME>  The repository, as owner/name (default: this checkout's Lorx remote)
+      --host <HOST>        The Lorx host (default: LORX_HOST, else the hosts you signed in to and then git.lorx.space, matched against this checkout's remotes)
+  -h, --help               Print help
+```
+
+### bit runs watch
+
+Follow a run until it finishes, printing status and new log lines as they come. Exits 1 when the run did not pass
+
+```text
+Usage: bit runs watch [OPTIONS] <RUN_ID>
+
+Arguments:
+  <RUN_ID>  The run's number
+
+Options:
+  -j, --job <JOB>          Only this job's logs (status is still the whole run's)
+      --repo <OWNER/NAME>  The repository, as owner/name (default: this checkout's Lorx remote)
+      --host <HOST>        The Lorx host (default: LORX_HOST, else the hosts you signed in to and then git.lorx.space, matched against this checkout's remotes)
+  -h, --help               Print help
+```
+
+### bit runs cancel
+
+Cancel what of a run has not finished
+
+```text
+Usage: bit runs cancel [OPTIONS] <RUN_ID>
+
+Arguments:
+  <RUN_ID>  The run's number
+
+Options:
+      --repo <OWNER/NAME>  The repository, as owner/name (default: this checkout's Lorx remote)
+      --host <HOST>        The Lorx host (default: LORX_HOST, else the hosts you signed in to and then git.lorx.space, matched against this checkout's remotes)
+  -h, --help               Print help
+```
+
+### bit runs rerun
+
+Run a finished run again, as its next attempt
+
+```text
+Usage: bit runs rerun [OPTIONS] <RUN_ID>
+
+Arguments:
+  <RUN_ID>  The run's number
+
+Options:
+      --failed-only        Only the jobs that did not pass, and those that depend on them
+      --repo <OWNER/NAME>  The repository, as owner/name (default: this checkout's Lorx remote)
+      --host <HOST>        The Lorx host (default: LORX_HOST, else the hosts you signed in to and then git.lorx.space, matched against this checkout's remotes)
+  -h, --help               Print help
+```
+
 ## bit review
 
 Review your changes here, before you push: what changed that other code can see (public API, routes, API fields, tables, migrations), and what the review engine found. The same engine the server runs; facts are cached, so unchanged files are not read again

@@ -78,7 +78,18 @@ Write a description that says why the change is made and how it was checked (wha
 
 ## How did CI go on Lorx?
 
-Pushes run CI on runners registered to the account. Read a run through the API:
+Pushes run CI on runners registered to the account. From a checkout (or with `--repo owner/name`):
+
+```sh
+bit runs list --json
+bit runs view <number> --json
+bit runs logs <number>            # --job <name> for one job
+bit runs watch <number>           # until it finishes; exit 1 if it did not pass
+bit runs cancel <number>
+bit runs rerun <number>
+```
+
+The same data is on the API:
 
 ```sh
 curl -s -H "Authorization: Bearer $LORX_TOKEN" \

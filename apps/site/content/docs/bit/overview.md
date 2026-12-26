@@ -13,6 +13,7 @@ bit sits beside git, not in place of it. Everything you do with git still works,
 | Clone one | `bit clone owner/app` |
 | Run your CI before pushing | `bit run` |
 | Check your workflows | `bit ci check` |
+| See CI runs on Lorx | `bit runs list`, `bit runs view 12`, `bit runs logs 12` |
 | Open a change request | `bit cr create` |
 | Merge one, now or when it's ready | `bit cr merge 42`, `bit cr merge 42 --auto` |
 | Bring pull requests from GitHub | `bit import github owner/app` |
@@ -31,6 +32,6 @@ Commands about one repository use this checkout's Lorx remote, unless you pass `
 
 ## Output for scripts
 
-`bit cr list --json`, `bit cr view --json`, `bit run --json`, `bit ci check --json` and `bit ci graph --format json` print JSON for scripts and agents. bit exits non-zero when something fails, and says why on stderr.
+`bit cr list --json`, `bit cr view --json`, `bit runs list --json`, `bit runs view --json`, `bit run --json`, `bit ci check --json` and `bit ci graph --format json` print JSON for scripts and agents. bit exits non-zero when something fails, and says why on stderr.
 
 Every command and option is on the [command reference](/docs/bit/reference).

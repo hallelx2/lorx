@@ -12,9 +12,12 @@ use crate::error::{ErrorBody, ErrorDetail};
         title = "Lorx API",
         description = "The API behind the Lorx web app, mobile app and the bit CLI.",
         contact(name = "Lorx", email = "hello@lorx.space", url = "https://lorx.space"),
+        license(
+            name = "AGPL-3.0-only",
+            url = "https://www.gnu.org/licenses/agpl-3.0.html"
+        ),
     ),
     components(schemas(ErrorBody, ErrorDetail)),
-    modifiers(&NoLicence),
     tags(
         (name = "meta", description = "Server health and metadata"),
         (name = "account", description = "The signed-in account"),
@@ -27,16 +30,6 @@ use crate::error::{ErrorBody, ErrorDetail};
     )
 )]
 pub struct ApiDoc;
-
-/// utoipa fills the licence from Cargo's `license` field when `info` names none. Lorx is not
-/// released under one, so the document says nothing either way.
-struct NoLicence;
-
-impl utoipa::Modify for NoLicence {
-    fn modify(&self, doc: &mut utoipa::openapi::OpenApi) {
-        doc.info.license = None;
-    }
-}
 
 /// The full document, with every route under `/api/v1`, as pretty JSON with a trailing newline.
 pub fn document_json() -> String {

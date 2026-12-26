@@ -36,9 +36,10 @@ fn every_operation_id_is_unique_and_the_document_is_lorxs() {
     }
     assert_eq!(doc["info"]["title"], "Lorx API");
     assert_eq!(doc["info"]["contact"]["email"], "hello@lorx.space");
-    assert!(
-        doc["info"].get("license").is_none(),
-        "Lorx isn't released under a licence"
+    assert_eq!(doc["info"]["license"]["name"], "AGPL-3.0-only");
+    assert_eq!(
+        doc["info"]["license"]["url"],
+        "https://www.gnu.org/licenses/agpl-3.0.html"
     );
 }
 

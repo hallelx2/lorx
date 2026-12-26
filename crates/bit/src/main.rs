@@ -11,6 +11,7 @@ mod hosts;
 mod import;
 mod repo;
 mod review;
+mod runs;
 mod secrets;
 mod setup;
 mod target;
@@ -76,6 +77,8 @@ enum Cmd {
     /// The workflows in .lorx/actions/, without running them.
     #[command(subcommand)]
     Ci(CiCmd),
+    /// CI runs on Lorx: list, view, logs, watch, cancel and rerun.
+    Runs(runs::RunsArgs),
     /// Review your changes here, before you push: what changed that other code can see (public
     /// API, routes, API fields, tables, migrations), and what the review engine found. The
     /// same engine the server runs; facts are cached, so unchanged files are not read again.
@@ -684,6 +687,7 @@ fn run(cmd: Cmd) -> Result<()> {
             format,
             workflow,
         }),
+        Cmd::Runs(args) => runs::dispatch(args),
         Cmd::Runner(c) => {
             lorx_runner::identify(lorx_runner::Identity {
                 command: "bit runner".to_owned(),
