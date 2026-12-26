@@ -23,6 +23,7 @@ pub mod hook_client;
 pub mod hooks;
 pub mod live;
 pub mod mail;
+pub mod mcp;
 pub mod merge_gate;
 pub mod middleware;
 pub mod openapi;

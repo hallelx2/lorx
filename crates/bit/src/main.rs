@@ -11,6 +11,7 @@ mod hosts;
 mod import;
 mod repo;
 mod review;
+mod runs;
 mod secrets;
 mod setup;
 mod target;
@@ -76,6 +77,8 @@ enum Cmd {
     /// The workflows in .lorx/actions/, without running them.
     #[command(subcommand)]
     Ci(CiCmd),
+    /// CI runs on Lorx: list, view, logs, watch, cancel and rerun.
+    Runs(runs::RunsArgs),
     /// Review your changes here, before you push: what changed that other code can see (public
     /// API, routes, API fields, tables, migrations), and what the review engine found. The
     /// same engine the server runs; facts are cached, so unchanged files are not read again.
@@ -294,10 +297,30 @@ enum RunnerCmd {
         /// What to call it (default: this machine's name).
         #[arg(long)]
         name: Option<String>,
-        /// Labels it offers, comma-separated (its os and arch are always added). Jobs that ask
-        /// for `runner: <label>` go to a runner with that label.
+        /// Labels it offers, comma-separated (os, arch, cpu, memory and docker are always added).
+        /// Jobs that ask for `runner: <label>` go to a runner with that label.
         #[arg(long, value_delimiter = ',')]
         labels: Vec<String>,
+    },
+    /// Register this machine and, with --service, keep it running in the background.
+    Install {
+        /// The Lorx host (default: LORX_HOST, then the host you signed in to, then git.lorx.space).
+        #[arg(long)]
+        server: Option<String>,
+        /// The `lorx_rr_…` registration token. Optional when this machine is already registered
+        /// and you are only adding `--service`.
+        #[arg(long, env = "LORX_RUNNER_TOKEN")]
+        token: Option<String>,
+        /// What to call it (default: this machine's name).
+        #[arg(long)]
+        name: Option<String>,
+        /// Extra labels, comma-separated (os, arch, cpu, memory and docker are always added).
+        /// Jobs that ask for `runner: <label>` go to a runner with that label.
+        #[arg(long, value_delimiter = ',')]
+        labels: Vec<String>,
+        /// Install and start a user-level background service (systemd on Linux, launchd on macOS).
+        #[arg(long)]
+        service: bool,
     },
     /// Take jobs and run them, until Ctrl-C (once: finish the job in hand; twice: stop now).
     Run {
@@ -313,6 +336,9 @@ enum RunnerCmd {
     },
     /// Show which host this runner is registered with, and its labels.
     Status,
+    /// Stop the background service if it is installed, and remove the local registration.
+    #[command(visible_alias = "uninstall")]
+    Unregister,
 }
 
 #[derive(Subcommand)]
@@ -684,6 +710,7 @@ fn run(cmd: Cmd) -> Result<()> {
             format,
             workflow,
         }),
+        Cmd::Runs(args) => runs::dispatch(args),
         Cmd::Runner(c) => {
             lorx_runner::identify(lorx_runner::Identity {
                 command: "bit runner".to_owned(),
@@ -696,12 +723,26 @@ fn run(cmd: Cmd) -> Result<()> {
                     name,
                     labels,
                 } => lorx_runner::register(&hosts::resolve(host.as_deref())?, &token, name, labels),
+                RunnerCmd::Install {
+                    server,
+                    token,
+                    name,
+                    labels,
+                    service,
+                } => lorx_runner::install(lorx_runner::InstallOptions {
+                    host: hosts::resolve(server.as_deref())?,
+                    token,
+                    name,
+                    labels,
+                    service,
+                }),
                 RunnerCmd::Run {
                     once,
                     idle_exit,
                     capacity,
                 } => lorx_runner::run(capacity.options(once, idle_exit)),
                 RunnerCmd::Status => lorx_runner::status(),
+                RunnerCmd::Unregister => lorx_runner::unregister(),
             }
         }
         Cmd::Review {

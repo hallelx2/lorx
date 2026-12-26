@@ -15,6 +15,8 @@
 //! Ctrl-C once: finish the jobs in hand and stop taking new ones. Twice: stop now (the server
 //! gives the jobs to another runner when their leases run out).
 
+pub mod labels;
+pub mod service;
 pub mod space;
 
 use std::{
@@ -93,12 +95,36 @@ fn load_config() -> Result<Config> {
     let path = config_path()?;
     let text = std::fs::read_to_string(&path).with_context(|| {
         format!(
-            "this runner isn't registered ({} is missing): run {} register <host> --token lorx_rr_…",
+            "this runner isn't registered ({} is missing): run {} install --token lorx_rr_… (or {} register <host> --token lorx_rr_…)",
             path.display(),
+            identity().command,
             identity().command
         )
     })?;
     serde_json::from_str(&text).with_context(|| format!("reading {}", path.display()))
+}
+
+/// Held across register and save so two installs cannot redeem two tokens and then fight over
+/// the same config file.
+struct ConfigLock {
+    _file: std::fs::File,
+}
+
+fn lock_config() -> Result<ConfigLock> {
+    let path = config_path()?;
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let lock_path = path.with_extension("lock");
+    let file = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(&lock_path)
+        .with_context(|| format!("locking {}", lock_path.display()))?;
+    file.lock()
+        .with_context(|| format!("locking {}", lock_path.display()))?;
+    Ok(ConfigLock { _file: file })
 }
 
 /// Written only readable by this user: the credential lets its holder take jobs (and code).
@@ -107,8 +133,7 @@ fn save_config(c: &Config) -> Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    let tmp = path.with_extension("tmp");
-    let _ = std::fs::remove_file(&tmp);
+    let tmp = unique_tmp(&path);
     // Created readable by this user only, before a byte of the credential is in it.
     let mut open = std::fs::OpenOptions::new();
     open.write(true).create_new(true);
@@ -129,16 +154,69 @@ fn save_config(c: &Config) -> Result<()> {
     Ok(())
 }
 
+fn unique_tmp(path: &Path) -> PathBuf {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let name = format!(
+        "{}.{}.{nanos}.tmp",
+        path.file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("runner.json"),
+        std::process::id()
+    );
+    path.with_file_name(name)
+}
+
+/// A host URL the runner may send a token or credential to. HTTPS, or HTTP to loopback.
+pub fn check_host(host: &str) -> Result<String> {
+    let host = host.trim().trim_end_matches('/');
+    if host.is_empty() {
+        bail!("no host given");
+    }
+    let with_scheme = if host.starts_with("http://") || host.starts_with("https://") {
+        host.to_owned()
+    } else {
+        format!("https://{host}")
+    };
+    let (scheme, rest) = with_scheme.split_once("://").unwrap_or(("", ""));
+    if rest.is_empty()
+        || rest.contains('/')
+        || rest.contains('@')
+        || rest.chars().any(|c| c.is_control() || c.is_whitespace())
+    {
+        bail!(
+            "{host:?} is not a host: give a URL like https://git.lorx.space or http://localhost:4040"
+        );
+    }
+    if scheme == "http" && !is_loopback(rest) && std::env::var_os("LORX_INSECURE_HTTP").is_none() {
+        bail!(
+            "{host:?} uses plain http, which would send the runner token unencrypted. Use https (or set LORX_INSECURE_HTTP=1 if you really mean it)"
+        );
+    }
+    Ok(format!("{scheme}://{rest}"))
+}
+
+fn is_loopback(authority: &str) -> bool {
+    let host = if let Some(rest) = authority.strip_prefix('[') {
+        rest.split(']').next().unwrap_or("")
+    } else {
+        authority.rsplit_once(':').map_or(authority, |(h, _)| h)
+    };
+    host.eq_ignore_ascii_case("localhost")
+        || host == "::1"
+        || host
+            .parse::<std::net::Ipv4Addr>()
+            .is_ok_and(|ip| ip.is_loopback())
+}
+
 fn os() -> String {
-    std::env::consts::OS.to_owned()
+    labels::os()
 }
 
 fn arch() -> String {
-    match std::env::consts::ARCH {
-        "x86_64" => "x64".to_owned(),
-        "aarch64" => "arm64".to_owned(),
-        a => a.to_owned(),
-    }
+    labels::arch()
 }
 
 fn machine_name() -> String {
@@ -174,9 +252,16 @@ fn refusal(res: reqwest::blocking::Response) -> anyhow::Error {
     }
 }
 
-pub fn register(host: &str, token: &str, name: Option<String>, labels: Vec<String>) -> Result<()> {
-    let host = host.trim_end_matches('/').to_owned();
+pub fn register(
+    host: &str,
+    token: &str,
+    name: Option<String>,
+    user_labels: Vec<String>,
+) -> Result<()> {
+    let _lock = lock_config()?;
+    let host = check_host(host)?;
     let name = name.unwrap_or_else(machine_name);
+    let labels = labels::cap_labels(labels::merge_labels(&user_labels, &labels::auto_labels()));
     let res = client()?
         .post(format!("{host}/api/v1/runner/register"))
         .json(&json!({
@@ -208,7 +293,7 @@ pub fn register(host: &str, token: &str, name: Option<String>, labels: Vec<Strin
                     .filter_map(|l| l.as_str().map(str::to_owned))
                     .collect()
             })
-            .unwrap_or(labels),
+            .unwrap_or_else(|| labels.clone()),
     };
     save_config(&config)?;
     println!(
@@ -282,7 +367,7 @@ impl Api {
             .bearer_auth(&self.config.credential)
             .timeout(Duration::from_secs(90))
             .json(&json!({
-                "labels": self.config.labels,
+                "labels": labels::cap_labels(labels::offered_labels(&self.config.labels)),
                 "os": os(),
                 "arch": arch(),
                 "version": identity().version,
@@ -815,22 +900,8 @@ pub fn default_slots() -> usize {
     let by_cores = std::thread::available_parallelism().map_or(1, |n| n.get() / 4);
     // To the nearest 8 GB: the kernel keeps some memory back, so a 16 GB machine reports a
     // little under 16 and would otherwise count as one.
-    let by_memory = memory_bytes().map_or(usize::MAX, |b| ((b + (1 << 32)) >> 33) as usize);
+    let by_memory = labels::memory_bytes().map_or(usize::MAX, |b| ((b + (1 << 32)) >> 33) as usize);
     by_cores.min(by_memory).max(1)
-}
-
-/// This machine's memory, where it can be read (Linux).
-fn memory_bytes() -> Option<u64> {
-    let info = std::fs::read_to_string("/proc/meminfo").ok()?;
-    let kb: u64 = info
-        .lines()
-        .find_map(|l| l.strip_prefix("MemTotal:"))?
-        .trim()
-        .trim_end_matches("kB")
-        .trim()
-        .parse()
-        .ok()?;
-    Some(kb * 1024)
 }
 
 /// How many jobs at once, and how much disk: the `run` options `lorx-runner` and `bit runner`
@@ -1176,14 +1247,145 @@ pub fn status() -> Result<()> {
         c.name,
         c.id,
         c.host,
-        c.labels.join(", ")
+        labels::cap_labels(labels::offered_labels(&c.labels)).join(", ")
     );
+    if service::installed() {
+        println!("Background service: installed");
+    }
+    Ok(())
+}
+
+/// Options for [`install`].
+#[derive(Debug, Clone)]
+pub struct InstallOptions {
+    pub host: String,
+    /// The one-time token. `None` is allowed when this machine is already registered, so a
+    /// failed `--service` setup can be retried without another token.
+    pub token: Option<String>,
+    pub name: Option<String>,
+    pub labels: Vec<String>,
+    /// Write and start a user-level background service after registering.
+    pub service: bool,
+}
+
+/// Registers this machine and, when asked, installs and starts the background service.
+pub fn install(opts: InstallOptions) -> Result<()> {
+    let token = opts
+        .token
+        .as_deref()
+        .map(str::trim)
+        .filter(|t| !t.is_empty());
+    let already = config_path()?.exists();
+    match (token, already) {
+        (Some(token), true) => {
+            if let Ok(old) = load_config() {
+                println!(
+                    "This machine is already registered as {} ({}); the new token replaces the local registration. Remove the old runner in Settings if it should disappear from the list.",
+                    old.name, old.id
+                );
+            } else {
+                println!(
+                    "This machine is already registered; the new token replaces that registration."
+                );
+            }
+            register(&opts.host, token, opts.name, opts.labels)?;
+        }
+        (Some(token), false) => {
+            register(&opts.host, token, opts.name, opts.labels)?;
+        }
+        (None, true) => {
+            println!("Using the existing registration.");
+        }
+        (None, false) => {
+            bail!(
+                "a registration token is required: {} install --token lorx_rr_…",
+                identity().command
+            );
+        }
+    }
+    if opts.service {
+        let spec = service::ServiceSpec::current(&identity().command)?;
+        match service::install(&spec) {
+            Ok(path) => println!("Service file: {}", path.display()),
+            Err(e) => {
+                eprintln!(
+                    "This machine is registered, but the background service could not be started: {e:#}"
+                );
+                eprintln!("Start it now with: {} run", identity().command);
+                eprintln!(
+                    "Or retry the service without a new token: {} install --service",
+                    identity().command
+                );
+                return Err(e);
+            }
+        }
+    } else {
+        println!(
+            "Keep it running in the background with: {} install --service",
+            identity().command
+        );
+        println!("Or start it now with: {} run", identity().command);
+    }
+    status()
+}
+
+/// Stops and removes the background service if it is installed, and deletes the local
+/// registration. The runner still appears on the server until it is removed in Settings.
+pub fn unregister() -> Result<()> {
+    let service_removed = service::uninstall()?;
+    if service_removed {
+        println!("Stopped and removed the runner service.");
+    } else {
+        println!("No runner service was installed.");
+    }
+    let path = config_path()?;
+    match load_config() {
+        Ok(c) => {
+            std::fs::remove_file(&path).with_context(|| format!("removing {}", path.display()))?;
+            println!(
+                "Removed the local registration for {} ({}) on {}.",
+                c.name, c.id, c.host
+            );
+            println!(
+                "Remove it on the server from Settings → Runners if it should stop appearing there."
+            );
+        }
+        Err(_) if !path.exists() => {
+            println!(
+                "This machine was not registered ({} is missing).",
+                path.display()
+            );
+        }
+        Err(e) => {
+            // Unreadable leftover: still try to delete it so the machine is clean.
+            let _ = std::fs::remove_file(&path);
+            println!("Removed {} (it could not be read: {e:#}).", path.display());
+        }
+    }
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn check_host_allows_https_and_loopback_http() {
+        assert_eq!(
+            check_host("https://git.lorx.space/").unwrap(),
+            "https://git.lorx.space"
+        );
+        assert_eq!(
+            check_host("http://127.0.0.1:4040").unwrap(),
+            "http://127.0.0.1:4040"
+        );
+        assert_eq!(
+            check_host("http://localhost:4040").unwrap(),
+            "http://localhost:4040"
+        );
+        let err = check_host("http://example.com").unwrap_err().to_string();
+        assert!(err.contains("plain http"), "{err}");
+    }
 
     /// HAL-2344: a lease's secrets are taken out of it, not copied, and one that is not a string
     /// is named rather than dropped.

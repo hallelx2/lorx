@@ -20,6 +20,57 @@ use lorx_actions::{
 
 use crate::ui::{self, Style};
 
+/// Ctrl-C or SIGTERM: the first asks the engine to stop running steps (their process groups
+/// included); a second kills those groups and ends the process, in case a step ignored the first.
+fn watch_stop(cancel: std::sync::Arc<std::sync::atomic::AtomicBool>) -> Result<()> {
+    #[cfg(unix)]
+    {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        // An iterator delivers every signal, so a second press is not coalesced into the first.
+        let mut signals = signal_hook::iterator::Signals::new([
+            signal_hook::consts::SIGINT,
+            signal_hook::consts::SIGTERM,
+        ])
+        .context("could not install the stop-signal handler")?;
+        let presses = std::sync::Arc::new(AtomicUsize::new(0));
+        std::thread::spawn(move || {
+            for _sig in signals.forever() {
+                let n = presses.fetch_add(1, Ordering::Relaxed) + 1;
+                cancel.store(true, Ordering::Relaxed);
+                if n == 1 {
+                    eprintln!(
+                        "Stopping: waiting for running steps to end (Ctrl-C again to stop now)."
+                    );
+                } else {
+                    lorx_actions::local::kill_running_steps();
+                    std::process::exit(130);
+                }
+            }
+        });
+    }
+    #[cfg(windows)]
+    {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let presses = std::sync::Arc::new(AtomicUsize::new(0));
+        ctrlc::set_handler(move || {
+            let n = presses.fetch_add(1, Ordering::Relaxed) + 1;
+            cancel.store(true, Ordering::Relaxed);
+            if n == 1 {
+                eprintln!("Stopping: waiting for running steps to end (Ctrl-C again to stop now).");
+            } else {
+                lorx_actions::local::kill_running_steps();
+                std::process::exit(130);
+            }
+        })
+        .context("could not install the Ctrl-C handler")?;
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = cancel;
+    }
+    Ok(())
+}
+
 fn git(root: &Path, args: &[&str]) -> Option<String> {
     let out = Command::new("git")
         .args(args)
@@ -390,12 +441,14 @@ pub fn run(opts: RunOptions) -> Result<()> {
             }
         );
     }
+    let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    watch_stop(cancel.clone())?;
     let runner = LocalRunner {
         root: root.clone(),
         cache: store,
         reuse: !opts.no_cache,
         container: container_tool(),
-        cancel: None,
+        cancel: Some(cancel),
         workflow: set.only_name().map(str::to_owned),
         cache_scope: None,
         // Only the ones a planned job names; a job whose secret was found nowhere fails, naming it.

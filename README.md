@@ -42,6 +42,7 @@ bit auth login https://git.lorx.space      # approve this device in the browser
 bit repo create my-project --push          # from inside a checkout: create it on Lorx and push
 bit clone owner/name
 bit cr create                              # open a change request for the current branch
+bit runs list                              # CI runs on Lorx for this repository
 bit import github owner/name               # bring a GitHub repository's pull requests across
 ```
 

@@ -218,4 +218,53 @@ mod tests {
         assert!(e("branch == 'main' branch").contains("left over"));
         assert!(e("branch == 'main").contains("never closed"));
     }
+
+    #[test]
+    fn change_request_manual_and_schedule_events() {
+        assert_eq!(
+            eval("event == 'change_request'", "change_request", Some("feat")),
+            Ok(true)
+        );
+        assert_eq!(
+            eval("event == 'manual' && branch == 'x'", "manual", Some("x")),
+            Ok(true)
+        );
+        assert_eq!(eval("event == 'schedule'", "schedule", None), Ok(true));
+        assert_eq!(
+            eval("event != 'push' || branch == 'main'", "push", Some("dev")),
+            Ok(false)
+        );
+    }
+
+    #[test]
+    fn and_binds_tighter_than_or_and_not_nests() {
+        let e = |c: &str| eval(c, "push", Some("main"));
+        // true || false && false  =>  true || (false && false)  => true
+        assert_eq!(
+            e("branch == 'main' || branch == 'dev' && event == 'schedule'"),
+            Ok(true)
+        );
+        assert_eq!(e("!!(branch == 'main')"), Ok(true));
+        assert_eq!(e("!(branch == 'dev' || event == 'schedule')"), Ok(true));
+    }
+
+    #[test]
+    fn more_nonsense_is_explained() {
+        let e = |c: &str| eval(c, "push", Some("main")).unwrap_err();
+        assert!(e("").contains("ends too soon") || e("").contains("expected"));
+        assert!(e("branch").contains("ends too soon"));
+        assert!(e("branch == main").contains("quote") || e("branch == main").contains("branch"));
+        assert!(e("&").contains("means nothing") || e("&").contains("“&”"));
+        assert!(e("branch == 'main')").contains("left over"));
+        assert!(e("()").contains("expected") || e("()").contains("ends too soon"));
+    }
+
+    #[test]
+    fn whitespace_and_double_quotes() {
+        assert_eq!(
+            eval("  branch  ==  \"main\"  ", "push", Some("main")),
+            Ok(true)
+        );
+        assert_eq!(eval("branch == 'MAIN'", "push", Some("main")), Ok(false));
+    }
 }

@@ -30,7 +30,7 @@ For one project only, put it in that repository's `.claude/skills/lorx/SKILL.md`
 
 ## Feedback in the loop
 
-`bit run` gives an agent the same CI result a push would get, before it pushes. Steps whose inputs haven't changed are skipped, so after a small edit a rerun costs little. Many commands also print JSON: `bit run --json`, `bit ci check --json`, `bit cr list --json` and `bit cr view --json`.
+`bit run` gives an agent the same CI result a push would get, before it pushes. Steps whose inputs haven't changed are skipped, so after a small edit a rerun costs little. Many commands also print JSON: `bit run --json`, `bit ci check --json`, `bit cr list --json`, `bit cr view --json`, `bit runs list --json` and `bit runs view --json`.
 
 ## Tokens for agents
 

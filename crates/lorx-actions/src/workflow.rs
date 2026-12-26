@@ -115,9 +115,14 @@ impl Job {
         }
     }
 
-    /// How many runs the matrix makes (1 without one).
+    /// How many runs the matrix makes (1 without one). Saturates at `usize::MAX` rather than
+    /// wrapping, so a huge matrix cannot look small; [`crate::plan::matrix_len`] is the check
+    /// that refuses one past the planner's cap.
     pub fn matrix_size(&self) -> usize {
-        self.matrix.values().map(|v| v.len().max(1)).product()
+        self.matrix
+            .values()
+            .map(|v| v.len().max(1))
+            .fold(1usize, |n, k| n.saturating_mul(k))
     }
 }
 
@@ -813,5 +818,91 @@ nightly:
         assert_eq!(p.problems.len(), 1);
         assert_eq!(p.problems[0].severity, Severity::Error);
         assert!(p.problems[0].line >= 1);
+    }
+
+    #[test]
+    fn invalid_job_names_self_needs_and_empty_files_are_errors() {
+        use Severity::*;
+        assert!(parse("").workflow.jobs.is_empty());
+        assert!(parse("# just a comment\n").problems.is_empty());
+        let p = problems("Bad Name: echo\n");
+        assert_eq!(p[0].0, Error);
+        assert!(p[0].2.contains("can't name a job"), "{p:?}");
+        let p = problems("a:\n  needs: [a]\n  run: echo\n");
+        assert!(p.iter().any(|p| p.2.contains("can't need itself")), "{p:?}");
+        let long = "a".repeat(101);
+        let p = problems(&format!("{long}: echo\n"));
+        assert!(p[0].2.contains("can't name a job"), "{p:?}");
+    }
+
+    #[test]
+    fn run_and_steps_together_and_timeout_bounds_are_errors() {
+        let p = problems("a:\n  run: echo\n  steps:\n    - echo again\n");
+        assert!(
+            p.iter().any(|p| p.2.contains("both “run” and “steps”")),
+            "{p:?}"
+        );
+        let p = problems("a:\n  run: echo\n  timeout: 0\n");
+        assert!(p[0].2.contains("not a timeout"), "{p:?}");
+        let p = problems("a:\n  run: echo\n  timeout: 25h\n");
+        assert!(p[0].2.contains("not a timeout"), "{p:?}");
+        let p = parse("a:\n  run: echo\n  timeout: 90s\n");
+        assert!(p.problems.is_empty(), "{:?}", p.problems);
+        assert_eq!(p.workflow.jobs["a"].timeout_secs, Some(90));
+        let p = parse("a:\n  run: echo\n  timeout: 30\n");
+        assert_eq!(p.workflow.jobs["a"].timeout_secs, Some(1800));
+    }
+
+    #[test]
+    fn fail_fast_env_globs_and_matrix_shape_are_checked() {
+        use Severity::*;
+        let p = parse("fail_fast: false\na: echo\n");
+        assert!(p.problems.is_empty(), "{:?}", p.problems);
+        assert!(p.workflow.keep_going);
+        assert!(p.workflow.jobs["a"].keep_going);
+        let p = parse("fail_fast: true\na: echo\n");
+        assert!(!p.workflow.keep_going);
+
+        let p = problems("a:\n  run: echo\n  env:\n    BAD-NAME: x\n");
+        assert!(
+            p[0].2.contains("can't name an environment variable"),
+            "{p:?}"
+        );
+        let p = problems("a:\n  run: echo\n  env:\n    OK:\n      nested: x\n");
+        assert!(p[0].2.contains("should be text"), "{p:?}");
+
+        let p = problems("a:\n  run: echo\n  paths: ['[']\n");
+        assert_eq!(p[0].0, Error);
+        assert!(p[0].2.contains("is not a pattern"), "{p:?}");
+
+        let p = problems("a:\n  run: echo\n  matrix: [linux, macos]\n");
+        assert!(p[0].2.contains("matrix should list each axis"), "{p:?}");
+        let p = problems("a:\n  run: echo\n  matrix:\n    os: [linux]\n    os: [macos]\n");
+        assert!(p.iter().any(|p| p.2.contains("defined twice")), "{p:?}");
+    }
+
+    #[test]
+    fn a_root_that_is_not_a_mapping_is_one_error() {
+        let p = parse("- just a list\n");
+        assert_eq!(p.problems.len(), 1);
+        assert!(p.problems[0].message.contains("Expected"));
+        assert!(p.workflow.jobs.is_empty());
+    }
+
+    #[test]
+    fn cache_inputs_runner_and_secrets_are_read() {
+        let p = parse(
+            "a:\n  run: echo\n  runner: gpu\n  secrets: [TOKEN]\n  cache: [target]\n  cache_inputs: [clang --version]\n  branches: [main, release/*]\n",
+        );
+        assert!(p.problems.is_empty(), "{:?}", p.problems);
+        let a = &p.workflow.jobs["a"];
+        assert_eq!(a.runner.as_deref(), Some("gpu"));
+        assert_eq!(a.secrets, ["TOKEN"]);
+        assert_eq!(a.cache, ["target"]);
+        assert_eq!(a.cache_inputs, ["clang --version"]);
+        assert_eq!(
+            a.branches.as_deref(),
+            Some(&["main".to_owned(), "release/*".to_owned()][..])
+        );
     }
 }

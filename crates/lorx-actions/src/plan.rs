@@ -95,8 +95,45 @@ impl Plan {
     }
 }
 
+/// The most instances one job's matrix may expand into. A larger matrix is refused so a
+/// workflow cannot make the planner (or the server that stores every instance) allocate
+/// without bound.
+pub const MAX_MATRIX: usize = 256;
+
+/// How many combinations `job`'s matrix makes (1 without one). `Err` when the product
+/// overflows `usize` or is larger than [`MAX_MATRIX`].
+pub fn matrix_len(job: &Job) -> Result<usize, String> {
+    if job.matrix.is_empty() {
+        return Ok(1);
+    }
+    let mut n = 1usize;
+    for values in job.matrix.values() {
+        // An axis with no values is already a parse error; treat it as 1 so a later axis
+        // still multiplies, and the job is not silently dropped here.
+        let k = values.len().max(1);
+        n = n.checked_mul(k).ok_or_else(|| {
+            format!(
+                "{}'s matrix is too large to count (more combinations than this machine can number).",
+                job.name
+            )
+        })?;
+        if n > MAX_MATRIX {
+            return Err(format!(
+                "{}'s matrix expands to {n} instances, more than the {MAX_MATRIX} allowed.",
+                job.name
+            ));
+        }
+    }
+    Ok(n)
+}
+
 /// Every combination of a job's matrix, in the order written (the first axis varies slowest).
+/// A matrix larger than [`MAX_MATRIX`] expands to nothing: [`plan`] reports it as an error
+/// first, and this guard keeps a caller that skipped that check from allocating without bound.
 pub fn expand(job: &Job) -> Vec<BTreeMap<String, String>> {
+    if matrix_len(job).is_err() {
+        return Vec::new();
+    }
     let mut combos = vec![BTreeMap::new()];
     for (axis, values) in &job.matrix {
         let mut next = Vec::new();
@@ -211,6 +248,15 @@ pub fn plan(workflow: &Workflow, trigger: &Trigger) -> Plan {
                     continue;
                 }
             }
+        }
+        if let Err(message) = matrix_len(j) {
+            problems.push(Problem {
+                severity: Severity::Error,
+                line: j.line,
+                column: 1,
+                message,
+            });
+            continue;
         }
         runs.push(j);
     }
@@ -550,5 +596,157 @@ mod tests {
         );
         let ran: Vec<&str> = push.instances().map(|i| i.id.as_str()).collect();
         assert_eq!(ran, ["lint"]);
+    }
+
+    #[test]
+    fn a_matrix_past_the_cap_is_an_error_and_is_not_expanded() {
+        // 17 * 16 = 272, past MAX_MATRIX (256).
+        let axes: String = (0..17)
+            .map(|i| format!("v{i}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let other: String = (0..16)
+            .map(|i| format!("w{i}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let text = format!("t:\n  matrix:\n    a: [{axes}]\n    b: [{other}]\n  run: echo\n");
+        let w = parse(&text).workflow;
+        assert!(w.jobs["t"].matrix_size() > MAX_MATRIX);
+        assert!(expand(&w.jobs["t"]).is_empty());
+        let p = plan(
+            &w,
+            &Trigger::Push {
+                branch: "main".into(),
+                changed: None,
+            },
+        );
+        assert_eq!(p.problems.len(), 1, "{:?}", p.problems);
+        assert!(
+            p.problems[0].message.contains("more than the 256 allowed"),
+            "{}",
+            p.problems[0].message
+        );
+        assert!(p.instances().next().is_none());
+    }
+
+    #[test]
+    fn a_matrix_at_the_cap_still_plans() {
+        let values: String = (0..MAX_MATRIX)
+            .map(|i| format!("v{i}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let w = parse(&format!("t:\n  matrix:\n    n: [{values}]\n  run: echo\n")).workflow;
+        assert_eq!(matrix_len(&w.jobs["t"]), Ok(MAX_MATRIX));
+        let p = plan(
+            &w,
+            &Trigger::Push {
+                branch: "main".into(),
+                changed: None,
+            },
+        );
+        assert!(p.problems.is_empty(), "{:?}", p.problems);
+        assert_eq!(p.instances().count(), MAX_MATRIX);
+    }
+
+    #[test]
+    fn a_need_left_out_by_a_filter_is_not_waited_for() {
+        let w = parse(
+            "lint:\n  branches: [main]\n  run: echo\n\
+             test:\n  needs: [lint]\n  run: echo\n",
+        )
+        .workflow;
+        let p = plan(
+            &w,
+            &Trigger::Push {
+                branch: "feature".into(),
+                changed: None,
+            },
+        );
+        assert!(p.problems.is_empty(), "{:?}", p.problems);
+        assert_eq!(level_ids(&p), vec![vec!["test"]]);
+        assert!(p.levels[0][0].needs.is_empty());
+        assert_eq!(p.skipped[0].job, "lint");
+    }
+
+    #[test]
+    fn a_self_cycle_of_three_is_reported_and_unrelated_jobs_still_plan() {
+        let w = parse(
+            "ok: echo\n\
+             a:\n  needs: [b]\n  run: echo\n\
+             b:\n  needs: [c]\n  run: echo\n\
+             c:\n  needs: [a]\n  run: echo\n",
+        )
+        .workflow;
+        let p = plan(
+            &w,
+            &Trigger::Push {
+                branch: "main".into(),
+                changed: None,
+            },
+        );
+        assert_eq!(level_ids(&p), vec![vec!["ok"]]);
+        assert_eq!(p.problems.len(), 1);
+        assert!(p.problems[0].message.contains("a, b, c") || p.problems[0].message.contains("a"));
+    }
+
+    #[test]
+    fn a_manual_run_ignores_path_and_branch_filters() {
+        let w = parse("deploy:\n  branches: [main]\n  paths: [deploy/**]\n  run: echo\n").workflow;
+        let p = plan(
+            &w,
+            &Trigger::Manual {
+                jobs: vec!["deploy".into()],
+                branch: "feature".into(),
+            },
+        );
+        assert_eq!(level_ids(&p), vec![vec!["deploy"]]);
+        assert!(p.skipped.is_empty());
+    }
+
+    #[test]
+    fn schedule_trigger_does_not_run_push_jobs() {
+        let w = parse(SAMPLE).workflow;
+        let p = plan(
+            &w,
+            &Trigger::Schedule {
+                job: "nightly".into(),
+            },
+        );
+        let ids: Vec<&str> = p.instances().map(|i| i.id.as_str()).collect();
+        assert_eq!(ids, ["nightly"]);
+        assert!(!ids.contains(&"fmt"));
+    }
+
+    #[test]
+    fn a_false_condition_skips_the_job_and_its_dependents_do_not_wait() {
+        let w = parse(
+            "gate:\n  if: branch == 'main'\n  run: echo\n\
+             after:\n  needs: [gate]\n  run: echo\n",
+        )
+        .workflow;
+        let p = plan(
+            &w,
+            &Trigger::Push {
+                branch: "dev".into(),
+                changed: None,
+            },
+        );
+        assert_eq!(level_ids(&p), vec![vec!["after"]]);
+        assert!(p.skipped.iter().any(|s| s.job == "gate"));
+    }
+
+    #[test]
+    fn empty_changed_list_skips_path_filtered_jobs() {
+        let w = parse("docs:\n  paths: [docs/**]\n  run: echo\nlint: echo\n").workflow;
+        let p = plan(
+            &w,
+            &Trigger::Push {
+                branch: "main".into(),
+                changed: Some(vec![]),
+            },
+        );
+        let ids: Vec<&str> = p.instances().map(|i| i.id.as_str()).collect();
+        assert_eq!(ids, ["lint"]);
+        assert_eq!(p.skipped[0].job, "docs");
     }
 }
