@@ -1,0 +1,8 @@
+when:
+  event: manual
+
+steps:
+  - name: build and test
+    image: alpine:3.21.3
+    commands:
+      - sh fixture/build.sh

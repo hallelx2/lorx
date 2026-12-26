@@ -1,0 +1,8 @@
+when:
+  event: manual
+
+steps:
+  - name: noop
+    image: alpine:3.21.3
+    commands:
+      - echo noop

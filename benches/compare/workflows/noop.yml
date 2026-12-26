@@ -1,0 +1,13 @@
+# Minimal single-step workflow: isolates queue-to-first-log and startup overhead.
+# Manual dispatch only, so a push of this file does not start a run.
+name: noop
+
+on:
+  workflow_dispatch:
+
+jobs:
+  noop:
+    runs-on: ubuntu-latest
+    steps:
+      - name: noop
+        run: echo noop

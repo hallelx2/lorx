@@ -1,0 +1,17 @@
+# 15-job parallel matrix of lightweight jobs, matching public cross-vendor
+# queue-burst comparisons (n=15). Manual dispatch only.
+name: burst-15
+
+on:
+  workflow_dispatch:
+
+jobs:
+  burst:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        n: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+    steps:
+      - name: burst
+        run: echo "burst-${{ matrix.n }}"

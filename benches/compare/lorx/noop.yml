@@ -1,0 +1,4 @@
+# Lorx equivalent of benches/compare/workflows/noop.yml
+noop:
+  if: event == 'manual'
+  run: echo noop

@@ -88,6 +88,70 @@ Reports:
 
 The script traps `EXIT`, `INT`, `TERM` and `HUP`, stops the server and runner it started, and removes its temporary directory.
 
+## Head-to-head comparison harness
+
+`scripts/bench-compare.sh` times the same pinned workloads on Lorx, `nektos/act`, Woodpecker CI and GitHub Actions. The orchestrator is `scripts/bench_compare.py` (Python 3 stdlib only). Systems run **sequentially** on one host so they do not contend for CPU.
+
+### Workloads
+
+Pinned under `benches/compare/`:
+
+| Workload | What it isolates |
+|---|---|
+| `noop` | Queue-to-first-log and startup overhead of a single `echo` step |
+| `burst-15` | 15 lightweight matrix jobs, matching public cross-vendor queue-burst comparisons |
+| `real-build` | Deterministic POSIX `cksum` build and test of `benches/compare/fixture/` (no network, no language toolchain) |
+
+GitHub Actions and `act` use `benches/compare/workflows/*.yml`. Lorx uses the equivalent files in `benches/compare/lorx/`. Woodpecker uses `benches/compare/woodpecker.yml` and the per-workload files in `benches/compare/woodpecker/`. `benches/compare/woodpecker-compose.yml` is a single-node Woodpecker server and agent for a 4 vCPU VPS (`WOODPECKER_MAX_WORKFLOWS=4`).
+
+Each timed sample records queue-to-first-log latency, execution time, total wall-clock time, and log/API fetch latency (Lorx `/mcp` `get_run_logs`, GitHub REST logs, or the local `act` output already captured). One warmup sample is discarded. Percentiles are nearest-rank p50, p95 and p99.
+
+### 4 vCPU VPS
+
+Use a quiet 4 vCPU Linux VPS with git 2.45 or later, `python3`, and enough RAM for one system at a time. For `lorx-local`, also install Rust and a C toolchain. Close unrelated heavy work.
+
+```sh
+# Lorx on this machine (builds release binaries unless --skip-build)
+./scripts/bench-compare.sh --systems lorx-local --runs 20
+
+# Smoke
+./scripts/bench-compare.sh --systems lorx-local --quick
+
+# act, once `act` and Docker are installed
+./scripts/bench-compare.sh --systems lorx-local,act --runs 20
+
+# A Lorx server that already has the comparison repository
+./scripts/bench-compare.sh --systems lorx-remote \
+  --lorx-url https://git.example.com --lorx-token "$LORX_TOKEN" --lorx-repo owner/name
+
+# GitHub Actions: the target repository must already contain
+# .github/workflows/{noop,burst-15,real-build}.yml and fixture/ on main
+./scripts/bench-compare.sh --systems github \
+  --github-repo owner/name --github-token "$GITHUB_TOKEN"
+
+# Woodpecker: start benches/compare/woodpecker-compose.yml, then
+./scripts/bench-compare.sh --systems woodpecker \
+  --woodpecker-url http://127.0.0.1:8000 --woodpecker-token "$WOODPECKER_TOKEN" \
+  --woodpecker-repo owner/name
+```
+
+Omit `--systems` to auto-detect what is installed or configured. `--quick` sets `--runs 3`. `--workloads noop,burst-15,real-build` selects workloads. `--output-dir` defaults to `benches/compare/results`.
+
+Each run writes:
+
+- `results-<timestamp>.json` — raw samples, p50/p95/p99/min/max, failure counts, and machine metadata (CPU, cores, RAM, kernel, hostname, timestamp)
+- `summary-<timestamp>.md` — comparison table
+- `chart-<timestamp>.svg` — p50 and p95 queue-to-first-log bars
+
+### Fairness rules for a published comparison
+
+- **Same commit.** Every system runs the workflows and fixture from the same git commit of this repository.
+- **Sequential.** Do not run two systems at once on the same VPS. The harness already serialises them.
+- **Percentiles.** Publish p50, p95 and p99 from the same run, with the sample count. Do not publish the best sample or the mean alone.
+- **Raw JSON.** Publish the `results-<timestamp>.json` file with the table. Do not paste competitor numbers that this harness did not measure.
+- **Hardware and path.** Record CPU, core count, RAM, kernel, and whether GitHub Actions used hosted runners or the VPS. Local Lorx, `act` and Woodpecker numbers are on the VPS; GitHub-hosted runners are a different machine class and must be labelled as such.
+- **No cherry-picking.** If a sample fails, fix the failure and re-run. Do not drop slow samples after the fact.
+
 ## Fair comparison
 
 - **Same inputs.** Use the fixtures and workflows in this repository. Do not shorten the log job or drop matrix sizes and still quote these tables.
