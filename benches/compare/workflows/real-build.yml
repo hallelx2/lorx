@@ -1,0 +1,15 @@
+# Realistic deterministic build + test. The fixture uses only POSIX tools and
+# pinned bytes, so the same commands run on Lorx, act, Woodpecker and GitHub
+# Actions without a network fetch.
+name: real-build
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: build and test
+        run: sh fixture/build.sh

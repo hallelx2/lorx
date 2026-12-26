@@ -1,0 +1,27 @@
+# 15 parallel lightweight jobs. Woodpecker runs a matrix as separate workflows.
+when:
+  event: manual
+
+matrix:
+  N:
+    - 1
+    - 2
+    - 3
+    - 4
+    - 5
+    - 6
+    - 7
+    - 8
+    - 9
+    - 10
+    - 11
+    - 12
+    - 13
+    - 14
+    - 15
+
+steps:
+  - name: burst
+    image: alpine:3.21.3
+    commands:
+      - echo "burst-$N"

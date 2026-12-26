@@ -1,0 +1,7 @@
+# Lorx equivalent of benches/compare/workflows/burst-15.yml
+# Matrix axis `n` is exported as MATRIX_N.
+burst:
+  if: event == 'manual'
+  matrix:
+    n: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+  run: echo "burst-$MATRIX_N"

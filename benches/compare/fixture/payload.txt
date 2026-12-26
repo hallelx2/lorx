@@ -1,0 +1,3 @@
+lorx-compare-fixture-v1
+pinned payload for the head-to-head real-build workload
+do not edit: the checksum is part of the fixture
