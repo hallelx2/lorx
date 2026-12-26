@@ -38,6 +38,9 @@ zip = { version = "8.6.0", default-features = false, features = ["deflate-flate2
 rustix = { workspace = true, features = ["termios"] }
 signal-hook = "0.3"
 
+[target.'cfg(windows)'.dependencies]
+ctrlc = "3.5"
+
 [dev-dependencies]
 lorx-core.workspace = true
 lorx-testkit.workspace = true

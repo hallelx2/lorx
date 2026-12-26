@@ -21,36 +21,54 @@ use lorx_actions::{
 use crate::ui::{self, Style};
 
 /// Ctrl-C or SIGTERM: the first asks the engine to stop running steps (their process groups
-/// included); a second ends the process at once, in case a step ignored the first.
-fn watch_stop(cancel: std::sync::Arc<std::sync::atomic::AtomicBool>) {
+/// included); a second kills those groups and ends the process, in case a step ignored the first.
+fn watch_stop(cancel: std::sync::Arc<std::sync::atomic::AtomicBool>) -> Result<()> {
     #[cfg(unix)]
     {
         use std::sync::atomic::{AtomicUsize, Ordering};
-        let interrupted = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let _ = signal_hook::flag::register(signal_hook::consts::SIGINT, interrupted.clone());
-        let _ = signal_hook::flag::register(signal_hook::consts::SIGTERM, interrupted.clone());
+        // An iterator delivers every signal, so a second press is not coalesced into the first.
+        let mut signals = signal_hook::iterator::Signals::new([
+            signal_hook::consts::SIGINT,
+            signal_hook::consts::SIGTERM,
+        ])
+        .context("could not install the stop-signal handler")?;
         let presses = std::sync::Arc::new(AtomicUsize::new(0));
         std::thread::spawn(move || {
-            loop {
-                if interrupted.swap(false, Ordering::Relaxed) {
-                    let n = presses.fetch_add(1, Ordering::Relaxed) + 1;
-                    cancel.store(true, Ordering::Relaxed);
-                    if n == 1 {
-                        eprintln!(
-                            "Stopping: waiting for running steps to end (Ctrl-C again to stop now)."
-                        );
-                    } else {
-                        std::process::exit(130);
-                    }
+            for _sig in signals.forever() {
+                let n = presses.fetch_add(1, Ordering::Relaxed) + 1;
+                cancel.store(true, Ordering::Relaxed);
+                if n == 1 {
+                    eprintln!(
+                        "Stopping: waiting for running steps to end (Ctrl-C again to stop now)."
+                    );
+                } else {
+                    lorx_actions::local::kill_running_steps();
+                    std::process::exit(130);
                 }
-                std::thread::sleep(std::time::Duration::from_millis(50));
             }
         });
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let presses = std::sync::Arc::new(AtomicUsize::new(0));
+        ctrlc::set_handler(move || {
+            let n = presses.fetch_add(1, Ordering::Relaxed) + 1;
+            cancel.store(true, Ordering::Relaxed);
+            if n == 1 {
+                eprintln!("Stopping: waiting for running steps to end (Ctrl-C again to stop now).");
+            } else {
+                lorx_actions::local::kill_running_steps();
+                std::process::exit(130);
+            }
+        })
+        .context("could not install the Ctrl-C handler")?;
+    }
+    #[cfg(not(any(unix, windows)))]
     {
         let _ = cancel;
     }
+    Ok(())
 }
 
 fn git(root: &Path, args: &[&str]) -> Option<String> {
@@ -424,7 +442,7 @@ pub fn run(opts: RunOptions) -> Result<()> {
         );
     }
     let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-    watch_stop(cancel.clone());
+    watch_stop(cancel.clone())?;
     let runner = LocalRunner {
         root: root.clone(),
         cache: store,

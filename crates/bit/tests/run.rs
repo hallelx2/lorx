@@ -836,53 +836,101 @@ fn wait_for_pidfile(path: &Path, within: std::time::Duration) -> i32 {
 }
 
 fn pid_alive(pid: i32) -> bool {
-    std::path::Path::new(&format!("/proc/{pid}")).exists()
+    Command::new("kill")
+        .args(["-0", &pid.to_string()])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false)
 }
 
-fn stop_and_assert_step_gone(repo: &Repo, signal: &str) {
+fn group_alive(pgid: i32) -> bool {
+    // `--` so a negative PGID is not parsed as a kill option (`kill -0 -123` succeeds even
+    // when that group is gone on util-linux).
+    Command::new("kill")
+        .args(["-0", "--", &format!("-{pgid}")])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false)
+}
+
+fn stop_and_assert_step_gone(repo: &Repo, signal: &str, times: u32) {
     let mut child = spawn_run(repo);
-    let pid = wait_for_pidfile(
+    let shell = wait_for_pidfile(
         &repo.path().join("step.pid"),
         std::time::Duration::from_secs(10),
     );
-    assert!(pid_alive(pid), "the step should be running");
-    let sent = Command::new("kill")
-        .args([signal, &child.id().to_string()])
-        .status()
-        .unwrap();
-    assert!(sent.success());
+    let sleep = wait_for_pidfile(
+        &repo.path().join("sleep.pid"),
+        std::time::Duration::from_secs(10),
+    );
+    assert!(pid_alive(shell), "the step shell should be running");
+    assert!(pid_alive(sleep), "the step descendant should be running");
+    assert!(
+        group_alive(shell),
+        "the step process group should be running"
+    );
+    for i in 0..times {
+        let sent = Command::new("kill")
+            .args([signal, &child.id().to_string()])
+            .status()
+            .unwrap();
+        // The second signal can race with exit after the first; the first must land.
+        if i == 0 {
+            assert!(sent.success());
+        }
+    }
     let start = std::time::Instant::now();
-    loop {
-        if child.try_wait().unwrap().is_some() {
-            break;
+    let status = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break status;
         }
         if start.elapsed() > std::time::Duration::from_secs(10) {
             let _ = child.kill();
             panic!("bit run did not exit after {signal}");
         }
         std::thread::sleep(std::time::Duration::from_millis(20));
-    }
-    // The step's process group is gone, not left as an orphan.
+    };
+    assert!(
+        !status.success(),
+        "a cancelled bit run must not exit 0: {status}"
+    );
+    // The shell, its descendant, and the whole process group are gone.
     let gone_by = std::time::Instant::now();
-    while pid_alive(pid) {
+    while pid_alive(shell) || pid_alive(sleep) || group_alive(shell) {
         if gone_by.elapsed() > std::time::Duration::from_secs(5) {
             let _ = Command::new("kill")
-                .args(["-KILL", &pid.to_string()])
+                .args(["-KILL", "--", &format!("-{shell}")])
                 .status();
-            panic!("step pid {pid} still alive after {signal}");
+            panic!(
+                "step processes still alive after {signal}: shell={shell} sleep={sleep} group={}",
+                group_alive(shell)
+            );
         }
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
 }
 
+const SLOW_WITH_CHILD: &str =
+    "slow: \"echo $$ > step.pid; sleep 30 & echo $! > sleep.pid; wait\"\n";
+
 #[test]
 fn bit_run_sigint_stops_the_running_step_process_group() {
-    let r = Repo::new("slow: echo $$ > step.pid; sleep 30\n");
-    stop_and_assert_step_gone(&r, "-INT");
+    let r = Repo::new(SLOW_WITH_CHILD);
+    stop_and_assert_step_gone(&r, "-INT", 1);
 }
 
 #[test]
 fn bit_run_sigterm_stops_the_running_step_process_group() {
-    let r = Repo::new("slow: echo $$ > step.pid; sleep 30\n");
-    stop_and_assert_step_gone(&r, "-TERM");
+    let r = Repo::new(SLOW_WITH_CHILD);
+    stop_and_assert_step_gone(&r, "-TERM", 1);
+}
+
+#[test]
+fn bit_run_second_signal_kills_the_step_process_group() {
+    let r = Repo::new(SLOW_WITH_CHILD);
+    stop_and_assert_step_gone(&r, "-INT", 2);
 }

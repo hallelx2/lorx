@@ -112,6 +112,11 @@ fn runner_run_help_and_bad_flags() {
 
     let (code, out, err) = m.bit(&["runner", "run", "--disk-max", "lots"]);
     assert_ne!(code, 0, "{out}{err}");
+    let text = format!("{out}{err}");
+    assert!(
+        text.contains("lots") && (text.contains("expected a size") || text.contains("disk-max")),
+        "malformed --disk-max must be rejected as a size, not as an unregistered runner: {text}"
+    );
 }
 
 #[test]

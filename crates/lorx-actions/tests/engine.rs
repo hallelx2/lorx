@@ -2,9 +2,12 @@
 //! fail-fast vs keep_going, secret masking, step failure, non-UTF-8 logs, and local vs runner
 //! (`run` vs `run_spec`) parity.
 
+#![cfg(unix)]
+
 use std::{
     collections::BTreeMap,
     path::Path,
+    process::Command,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -233,6 +236,143 @@ after:
         StepOutcome::Cancelled { .. }
     ));
     assert_eq!(job(&report, "after").outcome, JobOutcome::Cancelled);
+}
+
+#[test]
+fn cancellation_of_the_last_level_does_not_report_success() {
+    let dir = tempfile::tempdir().unwrap();
+    let yaml = "slow: sleep 20\n";
+    let parsed = parse(yaml);
+    let p = plan(&parsed.workflow, &push());
+    let cancel = Arc::new(AtomicBool::new(false));
+    let mut r = runner(dir.path());
+    r.cancel = Some(cancel.clone());
+    let (tx, rx) = mpsc::channel();
+    let flag = cancel.clone();
+    std::thread::spawn(move || {
+        for ev in rx {
+            if matches!(ev, Event::StepStarted { .. }) {
+                std::thread::sleep(Duration::from_millis(100));
+                flag.store(true, Ordering::Relaxed);
+                break;
+            }
+        }
+    });
+    let started = Instant::now();
+    let report = r.run(&parsed.workflow, &p, &tx);
+    drop(tx);
+    assert!(
+        started.elapsed() < Duration::from_secs(15),
+        "cancel hung: {:?}",
+        started.elapsed()
+    );
+    assert_eq!(job(&report, "slow").outcome, JobOutcome::Cancelled);
+    assert!(
+        !report.passed,
+        "a cancelled last-level job must not pass: {:?}",
+        outcomes(&report)
+    );
+}
+
+#[test]
+fn cancellation_kills_a_background_descendant_holding_the_log_pipe() {
+    let dir = tempfile::tempdir().unwrap();
+    // The shell exits immediately; `sleep` keeps stdout open.
+    let yaml = "slow: \"sleep 30 & echo started\"\n";
+    let parsed = parse(yaml);
+    let p = plan(&parsed.workflow, &push());
+    let cancel = Arc::new(AtomicBool::new(false));
+    let mut r = runner(dir.path());
+    r.cancel = Some(cancel.clone());
+    let (tx, rx) = mpsc::channel();
+    let flag = cancel.clone();
+    std::thread::spawn(move || {
+        for ev in rx {
+            if matches!(&ev, Event::Line { line, .. } if line == "started") {
+                std::thread::sleep(Duration::from_millis(100));
+                flag.store(true, Ordering::Relaxed);
+                break;
+            }
+        }
+    });
+    let started = Instant::now();
+    let report = r.run(&parsed.workflow, &p, &tx);
+    drop(tx);
+    assert!(
+        started.elapsed() < Duration::from_secs(15),
+        "cancel hung on a background descendant: {:?}",
+        started.elapsed()
+    );
+    assert!(!report.passed);
+    assert_eq!(job(&report, "slow").outcome, JobOutcome::Cancelled);
+    assert!(matches!(
+        job(&report, "slow").steps[0].outcome,
+        StepOutcome::Cancelled { .. }
+    ));
+}
+
+#[test]
+fn a_cancelled_waiter_does_not_start_the_shared_step() {
+    let dir = tempfile::tempdir().unwrap();
+    git_init(dir.path());
+    let cache = tempfile::tempdir().unwrap();
+    let marker = dir.path().join("started.out");
+    let yaml = format!(
+        "fail_fast: false\n\
+         a: echo started >> {marker}; sleep 20\n\
+         b: echo started >> {marker}; sleep 20\n",
+        marker = marker.display()
+    );
+    let parsed = parse(&yaml);
+    assert!(parsed.is_valid(), "{:?}", parsed.problems);
+    let p = plan(&parsed.workflow, &push());
+    let cancel = Arc::new(AtomicBool::new(false));
+    let mut r = runner(dir.path());
+    r.cache = Some(lorx_actions::cache::Store::new(cache.path()));
+    r.reuse = true;
+    r.cancel = Some(cancel.clone());
+    let (tx, _rx) = mpsc::channel();
+    let flag = cancel.clone();
+    let marker_wait = marker.clone();
+    std::thread::spawn(move || {
+        // Cancel once the shared step has started and the other job has had time to wait.
+        let began = Instant::now();
+        while !marker_wait.exists() {
+            if began.elapsed() > Duration::from_secs(10) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        std::thread::sleep(Duration::from_millis(200));
+        flag.store(true, Ordering::Relaxed);
+    });
+    let started = Instant::now();
+    let report = r.run(&parsed.workflow, &p, &tx);
+    drop(tx);
+    assert!(
+        started.elapsed() < Duration::from_secs(15),
+        "cancel hung: {:?}",
+        started.elapsed()
+    );
+    assert!(!report.passed, "{:?}", outcomes(&report));
+    let text = std::fs::read_to_string(&marker).unwrap_or_default();
+    assert_eq!(
+        text.lines().count(),
+        1,
+        "the waiting job started the shared step after cancel: {text:?} {:?}",
+        outcomes(&report)
+    );
+}
+
+fn git_init(root: &Path) {
+    assert!(
+        Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(root)
+            .status()
+            .unwrap()
+            .success()
+    );
 }
 
 #[test]

@@ -10,6 +10,7 @@ use std::{
     path::PathBuf,
     process::{Command, Stdio},
     sync::{
+        Mutex,
         atomic::{AtomicBool, Ordering},
         mpsc,
     },
@@ -554,6 +555,11 @@ impl LocalRunner {
                 .push(r.id.clone());
             }
             results.extend(level_results);
+            // A cancelled job in the last level never hits the next-level cancel check, so
+            // `passed` has to treat Cancelled as a failure here.
+            if results.iter().any(|r| r.outcome == JobOutcome::Cancelled) {
+                failed = true;
+            }
             for (failures, fail_fast) in [(stops_all, true), (stops_after, false)] {
                 if !failures.is_empty() {
                     failed = true;
@@ -756,6 +762,20 @@ impl LocalRunner {
                 });
                 continue;
             }
+            // A waiter can wake after cancel: do not claim-and-run, and do not start a step
+            // that was claimed just as the stop arrived.
+            if !broken && self.cancelled(&stop.raised) {
+                broken = true;
+                cancelled = true;
+            }
+            if broken {
+                steps.push(StepResult {
+                    name: step.name.clone(),
+                    key,
+                    outcome: StepOutcome::NotRun,
+                });
+                continue;
+            }
             if self.reuse
                 && !key.is_empty()
                 && let Some(store) = &self.cache
@@ -770,6 +790,16 @@ impl LocalRunner {
                     name: step.name.clone(),
                     key,
                     outcome: StepOutcome::Cached,
+                });
+                continue;
+            }
+            if self.cancelled(&stop.raised) {
+                cancelled = true;
+                broken = true;
+                steps.push(StepResult {
+                    name: step.name.clone(),
+                    key,
+                    outcome: StepOutcome::NotRun,
                 });
                 continue;
             }
@@ -926,6 +956,7 @@ impl LocalRunner {
                 };
             }
         };
+        let _tracked = track_step(child.id());
         let pipes: Vec<Box<dyn std::io::Read + Send>> = vec![
             Box::new(child.stdout.take().expect("piped")),
             Box::new(child.stderr.take().expect("piped")),
@@ -949,18 +980,7 @@ impl LocalRunner {
             }
             let cancelled = self.cancelled(halt.stop);
             if cancelled || halt.deadline.is_some_and(|d| Instant::now() >= d) {
-                if let (Some(_), Some(tool)) = (&job.image, &self.container) {
-                    let _ = Command::new(tool)
-                        .args(["kill", &container_name])
-                        .stdout(Stdio::null())
-                        .stderr(Stdio::null())
-                        .status();
-                }
-                kill_tree(&mut child);
-                let _ = child.wait();
-                for r in readers {
-                    let _ = r.join();
-                }
+                self.stop_step(job, &mut child, &container_name, readers);
                 let seconds = started.elapsed().as_secs_f64();
                 return if cancelled {
                     StepOutcome::Cancelled { seconds }
@@ -970,6 +990,24 @@ impl LocalRunner {
             }
             std::thread::sleep(Duration::from_millis(20));
         };
+        // The shell can exit while a background descendant still holds the pipes. Keep
+        // watching cancel and the deadline until the readers finish, then kill the group.
+        loop {
+            if readers.iter().all(|r| r.is_finished()) {
+                break;
+            }
+            let cancelled = self.cancelled(halt.stop);
+            if cancelled || halt.deadline.is_some_and(|d| Instant::now() >= d) {
+                self.stop_step(job, &mut child, &container_name, readers);
+                let seconds = started.elapsed().as_secs_f64();
+                return if cancelled {
+                    StepOutcome::Cancelled { seconds }
+                } else {
+                    StepOutcome::TimedOut { seconds }
+                };
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
         for r in readers {
             let _ = r.join();
         }
@@ -984,6 +1022,23 @@ impl LocalRunner {
                 seconds,
                 code: None,
             },
+        }
+    }
+
+    fn stop_step(
+        &self,
+        job: &Job,
+        child: &mut std::process::Child,
+        container_name: &str,
+        readers: Vec<std::thread::JoinHandle<()>>,
+    ) {
+        if let (Some(_), Some(tool)) = (&job.image, &self.container) {
+            kill_container(tool, container_name);
+        }
+        kill_tree(child);
+        let _ = child.wait();
+        for r in readers {
+            let _ = r.join();
         }
     }
 }
@@ -1020,15 +1075,90 @@ fn emit_lines(
     }
 }
 
-/// Stops a step and everything it started: its whole process group on Unix.
+/// How long a container `kill` may take before cancellation gives up on the runtime.
+const CONTAINER_KILL_WAIT: Duration = Duration::from_secs(2);
+
+/// PIDs of steps this process is running, so a second stop signal can kill their groups
+/// before `bit run` exits.
+static STEP_PIDS: Mutex<Vec<u32>> = Mutex::new(Vec::new());
+
+struct TrackedStep(u32);
+
+impl Drop for TrackedStep {
+    fn drop(&mut self) {
+        STEP_PIDS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .retain(|p| *p != self.0);
+    }
+}
+
+fn track_step(pid: u32) -> TrackedStep {
+    STEP_PIDS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .push(pid);
+    TrackedStep(pid)
+}
+
+/// Kills every step this process is still running. Used when a second stop signal arrives
+/// before the engine has finished cancelling.
+pub fn kill_running_steps() {
+    let pids = STEP_PIDS.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    for pid in pids {
+        kill_pid_tree(pid);
+    }
+}
+
+/// Asks the container runtime to stop `name`, and does not wait forever if it hangs.
+fn kill_container(tool: &str, name: &str) {
+    let mut cmd = Command::new(tool);
+    cmd.args(["kill", name])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    let Ok(mut killer) = cmd.spawn() else {
+        return;
+    };
+    let until = Instant::now() + CONTAINER_KILL_WAIT;
+    loop {
+        match killer.try_wait() {
+            Ok(Some(_)) | Err(_) => break,
+            Ok(None) if Instant::now() >= until => {
+                let _ = killer.kill();
+                let _ = killer.wait();
+                break;
+            }
+            Ok(None) => std::thread::sleep(Duration::from_millis(20)),
+        }
+    }
+}
+
+/// Stops a step and everything it started: its whole process group on Unix, the process
+/// tree on Windows.
 fn kill_tree(child: &mut std::process::Child) {
+    kill_pid_tree(child.id());
+    let _ = child.kill();
+}
+
+fn kill_pid_tree(pid: u32) {
     #[cfg(unix)]
     {
-        if let Some(pid) = rustix::process::Pid::from_raw(child.id() as i32) {
+        if let Some(pid) = rustix::process::Pid::from_raw(pid as i32) {
             let _ = rustix::process::kill_process_group(pid, rustix::process::Signal::KILL);
         }
     }
-    let _ = child.kill();
+    #[cfg(windows)]
+    {
+        let _ = Command::new("taskkill")
+            .args(["/PID", &pid.to_string(), "/T", "/F"])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = pid;
+    }
 }
 
 /// A number no other step of this process has had.
@@ -1475,6 +1605,24 @@ mod tests {
             argv.windows(2)
                 .any(|w| w[0] == "--volume" && w[1].ends_with(":/work/node_modules")),
             "{argv:?}"
+        );
+    }
+
+    /// A container runtime that never returns from `kill` must not pin cancellation.
+    #[cfg(unix)]
+    #[test]
+    fn a_hanging_container_kill_is_bounded() {
+        let dir = tempfile::tempdir().unwrap();
+        let tool = dir.path().join("hang-kill");
+        std::fs::write(&tool, "#!/bin/sh\nsleep 30\n").unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let started = Instant::now();
+        kill_container(tool.to_str().unwrap(), "lorx-step");
+        assert!(
+            started.elapsed() < Duration::from_secs(8),
+            "container kill hung: {:?}",
+            started.elapsed()
         );
     }
 }
