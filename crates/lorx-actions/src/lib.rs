@@ -14,5 +14,5 @@ pub mod workflow;
 pub mod workflows;
 pub mod yaml;
 
-pub use plan::{Facts, Instance, Plan, Skipped, Trigger, facts, plan};
+pub use plan::{Facts, Instance, MAX_MATRIX, Plan, Skipped, Trigger, facts, plan};
 pub use workflow::{Job, Parsed, Problem, Severity, Step, Workflow, parse};
