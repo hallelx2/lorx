@@ -221,6 +221,24 @@ async fn initialize_and_tools_list() {
     for t in tools {
         assert_eq!(t["inputSchema"]["type"], "object");
     }
+    let get_run = tools.iter().find(|t| t["name"] == "get_run").unwrap();
+    assert!(
+        get_run["inputSchema"]["required"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|v| v == "run"),
+        "{get_run}"
+    );
+    assert!(get_run["inputSchema"]["anyOf"].is_array(), "{get_run}");
+    let mint = tools
+        .iter()
+        .find(|t| t["name"] == "create_runner_token")
+        .unwrap();
+    assert!(
+        mint["inputSchema"]["properties"]["repository"].is_object(),
+        "{mint}"
+    );
 
     let unknown_ver = rpc(
         &f.server,
@@ -781,4 +799,71 @@ async fn ping_works() {
     let f = fixture("public").await;
     let pong = rpc(&f.server, &f.write, "ping", json!({})).await;
     assert!(pong["result"].is_object());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn protocol_version_header_and_request_shapes() {
+    let f = fixture("private").await;
+    let init = mcp(
+        &f.server,
+        Some(&f.write),
+        json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {
+                "protocolVersion": "2024-11-05",
+                "capabilities": {},
+                "clientInfo": { "name": "test", "version": "0" }
+            }
+        }),
+    )
+    .await;
+    assert_eq!(init.status(), StatusCode::OK);
+    assert_eq!(
+        init.headers()
+            .get("mcp-protocol-version")
+            .and_then(|v| v.to_str().ok()),
+        Some("2024-11-05")
+    );
+
+    let unsupported = reqwest::Client::new()
+        .post(f.server.url("/mcp"))
+        .bearer_auth(&f.write)
+        .header("content-type", "application/json")
+        .header("mcp-protocol-version", "1999-01-01")
+        .json(&json!({ "jsonrpc": "2.0", "id": 1, "method": "ping" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(unsupported.status(), StatusCode::BAD_REQUEST);
+
+    let null_id = mcp(
+        &f.server,
+        Some(&f.write),
+        json!({ "jsonrpc": "2.0", "id": null, "method": "ping" }),
+    )
+    .await;
+    assert_eq!(null_id.status(), StatusCode::OK);
+    let body: Value = null_id.json().await.unwrap();
+    assert!(body["id"].is_null(), "{body}");
+    assert!(body["result"].is_object(), "{body}");
+
+    let object_id = mcp(
+        &f.server,
+        Some(&f.write),
+        json!({ "jsonrpc": "2.0", "id": { "n": 1 }, "method": "ping" }),
+    )
+    .await;
+    let body: Value = object_id.json().await.unwrap();
+    assert_eq!(body["error"]["code"], -32600, "{body}");
+
+    let scalar_params = mcp(
+        &f.server,
+        Some(&f.write),
+        json!({ "jsonrpc": "2.0", "id": 1, "method": "ping", "params": "nope" }),
+    )
+    .await;
+    let body: Value = scalar_params.json().await.unwrap();
+    assert_eq!(body["error"]["code"], -32600, "{body}");
 }

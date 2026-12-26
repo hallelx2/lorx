@@ -4,7 +4,9 @@ Lorx serves a [Model Context Protocol](https://modelcontextprotocol.io) endpoint
 
 The public API hosts are `https://git.lorx.space` and `https://api.lorx.space`. `https://lorx.space` is the web app and does not serve `/mcp`.
 
-The transport is Streamable HTTP: JSON-RPC 2.0 over `POST /mcp`. `GET` and `DELETE` return `405`. The server speaks protocol versions `2025-03-26` and `2024-11-05`, and accepts JSON-RPC batches.
+The transport is Streamable HTTP: JSON-RPC 2.0 over `POST /mcp`. `GET` and `DELETE` return `405`. The server speaks protocol versions `2025-03-26` and `2024-11-05` over that POST transport, and accepts JSON-RPC batches. After `initialize`, send `MCP-Protocol-Version` with the negotiated version. An unsupported value returns `400`. Responses include the same header.
+
+List tools page with `limit`. `list_runs` returns `next_before`, `list_repositories` returns `next_after`, and `list_pull_requests` returns `next_offset`. Pass those values back as `before`, `after` or `offset`.
 
 ## Authentication
 

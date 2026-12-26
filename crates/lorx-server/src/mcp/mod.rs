@@ -4,14 +4,14 @@
 //! sessions; every tool call goes through the same `permit` / `load` checks as REST.
 
 mod logs;
-mod protocol;
+pub mod protocol;
 mod tools;
 
 use axum::{
     Router,
     body::Bytes,
     extract::State,
-    http::{HeaderMap, HeaderValue, Method, StatusCode, header},
+    http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, header},
     response::{IntoResponse, Response},
     routing::any,
 };
@@ -61,7 +61,11 @@ async fn handle(
         )
             .into_response();
     }
-    dispatch(state, ctx, principal, headers, body).await
+    let protocol_version = match request_protocol(&headers) {
+        Ok(v) => v,
+        Err(res) => return *res,
+    };
+    dispatch(state, ctx, principal, headers, body, protocol_version).await
 }
 
 async fn authenticate(
@@ -80,14 +84,14 @@ async fn authenticate(
             Ok(_) => Err(Box::new(unauthorized(
                 "That token is not valid: it may be mistyped, expired or revoked.",
             ))),
-            Err(_) => Err(Box::new(unauthorized("Could not check that token."))),
+            Err(e) => Err(Box::new(e.into_response())),
         };
     }
     // Cookie sessions are accepted so runner tools can match the REST session rules.
     match cookie_principal(state, headers).await {
         Ok(Some(p)) => Ok(p),
         Ok(None) => Err(Box::new(unauthorized("Sign in to do this."))),
-        Err(_) => Err(Box::new(unauthorized("Could not check that session."))),
+        Err(e) => Err(Box::new(e.into_response())),
     }
 }
 
@@ -147,6 +151,7 @@ async fn dispatch(
     principal: Principal,
     headers: HeaderMap,
     body: Bytes,
+    protocol_version: &'static str,
 ) -> Response {
     let parsed: Result<Value, _> = serde_json::from_slice(&body);
     let value = match parsed {
@@ -155,6 +160,7 @@ async fn dispatch(
             return json_rpc(
                 StatusCode::BAD_REQUEST,
                 protocol::error(None, protocol::PARSE_ERROR, "Parse error"),
+                protocol_version,
             );
         }
     };
@@ -163,6 +169,7 @@ async fn dispatch(
             return json_rpc(
                 StatusCode::OK,
                 protocol::error(None, protocol::INVALID_REQUEST, "Invalid Request"),
+                protocol_version,
             );
         }
         let mut replies = Vec::new();
@@ -173,13 +180,16 @@ async fn dispatch(
             }
         }
         if replies.is_empty() {
-            return StatusCode::ACCEPTED.into_response();
+            return accepted(protocol_version);
         }
-        return json_rpc(StatusCode::OK, Value::Array(replies));
+        return json_rpc(StatusCode::OK, Value::Array(replies), protocol_version);
     }
     match handle_one(&state, &ctx, &principal, &headers, value).await {
-        Some(reply) => json_rpc(StatusCode::OK, reply),
-        None => StatusCode::ACCEPTED.into_response(),
+        Some(reply) => {
+            let version = reply_protocol(protocol_version, &reply);
+            json_rpc(StatusCode::OK, reply, version)
+        }
+        None => accepted(protocol_version),
     }
 }
 
@@ -190,11 +200,11 @@ async fn handle_one(
     headers: &HeaderMap,
     value: Value,
 ) -> Option<Value> {
-    let req: protocol::RpcRequest = match serde_json::from_value(value) {
+    let req = match protocol::parse_request(&value) {
         Ok(r) => r,
-        Err(_) => {
+        Err(id) => {
             return Some(protocol::error(
-                None,
+                id,
                 protocol::INVALID_REQUEST,
                 "Invalid Request",
             ));
@@ -281,16 +291,69 @@ fn json_content_type(headers: &HeaderMap) -> bool {
         })
 }
 
-fn json_rpc(status: StatusCode, body: Value) -> Response {
+fn request_protocol(headers: &HeaderMap) -> Result<&'static str, Box<Response>> {
+    let Some(raw) = headers.get(protocol::PROTOCOL_HEADER) else {
+        return Ok(protocol::LATEST_PROTOCOL);
+    };
+    let version = raw.to_str().unwrap_or("");
+    protocol::supported_protocol(version).ok_or_else(|| {
+        Box::new(json_rpc(
+            StatusCode::BAD_REQUEST,
+            protocol::error(
+                None,
+                protocol::INVALID_REQUEST,
+                "Unsupported MCP-Protocol-Version",
+            ),
+            protocol::LATEST_PROTOCOL,
+        ))
+    })
+}
+
+fn reply_protocol(fallback: &'static str, reply: &Value) -> &'static str {
+    reply
+        .get("result")
+        .and_then(|r| r.get("protocolVersion"))
+        .and_then(Value::as_str)
+        .and_then(protocol::supported_protocol)
+        .unwrap_or(fallback)
+}
+
+fn json_rpc(status: StatusCode, body: Value, protocol_version: &'static str) -> Response {
     match serde_json::to_string(&body) {
-        Ok(s) => (status, [(header::CONTENT_TYPE, "application/json")], s).into_response(),
+        Ok(s) => (
+            status,
+            [
+                (header::CONTENT_TYPE, "application/json"),
+                (
+                    HeaderName::from_static(protocol::PROTOCOL_HEADER),
+                    protocol_version,
+                ),
+            ],
+            s,
+        )
+            .into_response(),
         Err(_) => (
             StatusCode::INTERNAL_SERVER_ERROR,
-            [(header::CONTENT_TYPE, "application/json")],
+            [
+                (header::CONTENT_TYPE, "application/json"),
+                (
+                    HeaderName::from_static(protocol::PROTOCOL_HEADER),
+                    protocol::LATEST_PROTOCOL,
+                ),
+            ],
             protocol::error(None, protocol::INTERNAL_ERROR, "Internal error").to_string(),
         )
             .into_response(),
     }
+}
+
+fn accepted(protocol_version: &'static str) -> Response {
+    let mut res = StatusCode::ACCEPTED.into_response();
+    if let Ok(value) = HeaderValue::from_str(protocol_version) {
+        res.headers_mut()
+            .insert(HeaderName::from_static(protocol::PROTOCOL_HEADER), value);
+    }
+    res
 }
 
 fn unauthorized(message: &str) -> Response {

@@ -41,119 +41,134 @@ fn tools() -> Vec<Value> {
                 "type": "object",
                 "properties": {
                     "owner": { "type": "string", "description": "Account username. Defaults to the authenticated user." },
-                    "limit": { "type": "integer", "minimum": 1, "maximum": 100 }
+                    "limit": { "type": "integer", "minimum": 1, "maximum": 100 },
+                    "after": { "type": "string", "description": "Pass next_after from the previous page." }
                 }
             }),
         ),
         tool(
             "get_repository",
             "Get details for a repository the caller can see. Private repositories the caller cannot access are reported as not found.",
-            repo_schema(&[]),
+            repo_schema(&[], &[]),
         ),
         tool(
             "list_runs",
             "List CI runs for a repository, newest first.",
-            repo_schema(&[
-                ("status", json!({ "type": "string" })),
-                ("branch", json!({ "type": "string" })),
-                (
-                    "limit",
-                    json!({ "type": "integer", "minimum": 1, "maximum": 100 }),
-                ),
-            ]),
+            repo_schema(
+                &[
+                    ("status", json!({ "type": "string" })),
+                    ("branch", json!({ "type": "string" })),
+                    (
+                        "limit",
+                        json!({ "type": "integer", "minimum": 1, "maximum": 100 }),
+                    ),
+                    (
+                        "before",
+                        json!({ "type": "integer", "description": "Pass next_before from the previous page." }),
+                    ),
+                ],
+                &[],
+            ),
         ),
         tool(
             "get_run",
             "Get a run with its jobs and steps.",
-            repo_schema(&[(
-                "run",
-                json!({ "type": "integer", "description": "Run number" }),
-            )]),
+            repo_schema(
+                &[(
+                    "run",
+                    json!({ "type": "integer", "description": "Run number" }),
+                )],
+                &["run"],
+            ),
         ),
         tool(
             "get_run_logs",
             "Fetch job logs for a run. Returns a tail of each job so large logs stay bounded.",
-            repo_schema(&[
-                ("run", json!({ "type": "integer" })),
-                (
-                    "job",
-                    json!({ "type": "string", "description": "Job id or key" }),
-                ),
-                (
-                    "step",
-                    json!({ "type": "string", "description": "Accepted for clients; logs are stored per job." }),
-                ),
-                (
-                    "tail",
-                    json!({ "type": "integer", "minimum": 1, "maximum": 1000 }),
-                ),
-            ]),
+            repo_schema(
+                &[
+                    ("run", json!({ "type": "integer" })),
+                    (
+                        "job",
+                        json!({ "type": "string", "description": "Job id or key" }),
+                    ),
+                    (
+                        "step",
+                        json!({ "type": "string", "description": "Accepted for clients; logs are stored per job." }),
+                    ),
+                    (
+                        "tail",
+                        json!({ "type": "integer", "minimum": 1, "maximum": 1000 }),
+                    ),
+                ],
+                &["run"],
+            ),
         ),
         tool(
             "trigger_run",
             "Start workflow runs on a ref. Needs runs:write.",
-            repo_schema(&[
-                ("ref", json!({ "type": "string" })),
-                ("workflow", json!({ "type": "string" })),
-                (
-                    "jobs",
-                    json!({ "type": "array", "items": { "type": "string" } }),
-                ),
-            ]),
+            repo_schema(
+                &[
+                    ("ref", json!({ "type": "string" })),
+                    ("workflow", json!({ "type": "string" })),
+                    (
+                        "jobs",
+                        json!({ "type": "array", "items": { "type": "string" } }),
+                    ),
+                ],
+                &[],
+            ),
         ),
         tool(
             "cancel_run",
             "Cancel a queued or running run. Needs runs:write.",
-            repo_schema(&[("run", json!({ "type": "integer" }))]),
+            repo_schema(&[("run", json!({ "type": "integer" }))], &["run"]),
         ),
         tool(
             "rerun_run",
             "Rerun a finished run, optionally only failed jobs. Needs runs:write.",
-            repo_schema(&[
-                ("run", json!({ "type": "integer" })),
-                ("failed_only", json!({ "type": "boolean" })),
-            ]),
+            repo_schema(
+                &[
+                    ("run", json!({ "type": "integer" })),
+                    ("failed_only", json!({ "type": "boolean" })),
+                ],
+                &["run"],
+            ),
         ),
         tool(
             "list_runners",
             "List registered runners for the caller's account, or for one repository. Same session and admin rules as the REST API.",
-            json!({
-                "type": "object",
-                "properties": {
-                    "owner": { "type": "string" },
-                    "repo": { "type": "string" }
-                }
-            }),
+            runner_schema(),
         ),
         tool(
             "create_runner_token",
             "Mint a one-hour runner registration token. Needs a browser session, admin on a repository scope, and step-up, matching the REST endpoint.",
-            json!({
-                "type": "object",
-                "properties": {
-                    "owner": { "type": "string" },
-                    "repo": { "type": "string" }
-                }
-            }),
+            runner_schema(),
         ),
         tool(
             "list_pull_requests",
             "List change requests for a repository.",
-            repo_schema(&[
-                (
-                    "state",
-                    json!({ "type": "string", "description": "open, draft, merged, closed or all" }),
-                ),
-                (
-                    "limit",
-                    json!({ "type": "integer", "minimum": 1, "maximum": 100 }),
-                ),
-            ]),
+            repo_schema(
+                &[
+                    (
+                        "state",
+                        json!({ "type": "string", "description": "open, draft, merged, closed or all" }),
+                    ),
+                    (
+                        "limit",
+                        json!({ "type": "integer", "minimum": 1, "maximum": 100 }),
+                    ),
+                    (
+                        "offset",
+                        json!({ "type": "integer", "minimum": 0, "description": "Pass next_offset from the previous page." }),
+                    ),
+                ],
+                &[],
+            ),
         ),
         tool(
             "get_pull_request",
             "Get one change request.",
-            repo_schema(&[("number", json!({ "type": "integer" }))]),
+            repo_schema(&[("number", json!({ "type": "integer" }))], &["number"]),
         ),
     ]
 }
@@ -166,7 +181,7 @@ fn tool(name: &str, description: &str, schema: Value) -> Value {
     })
 }
 
-fn repo_schema(extra: &[(&str, Value)]) -> Value {
+fn repo_schema(extra: &[(&str, Value)], required: &[&str]) -> Value {
     let mut props = serde_json::Map::new();
     props.insert("owner".into(), json!({ "type": "string" }));
     props.insert("repo".into(), json!({ "type": "string" }));
@@ -177,7 +192,29 @@ fn repo_schema(extra: &[(&str, Value)]) -> Value {
     for (k, v) in extra {
         props.insert((*k).to_owned(), v.clone());
     }
-    json!({ "type": "object", "properties": props })
+    let mut schema = json!({
+        "type": "object",
+        "properties": props,
+        "anyOf": [
+            { "required": ["repository"] },
+            { "required": ["owner", "repo"] }
+        ]
+    });
+    if !required.is_empty() {
+        schema["required"] = json!(required);
+    }
+    schema
+}
+
+fn runner_schema() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "owner": { "type": "string" },
+            "repo": { "type": "string" },
+            "repository": { "type": "string", "description": "owner/name, alternative to owner and repo" }
+        }
+    })
 }
 
 pub async fn call(
@@ -379,7 +416,7 @@ async fn list_repositories(
     let limit = arg_u64(args, "limit")?.unwrap_or(30).clamp(1, 100);
     let mine = user.id == owner.id;
     let mut shown: Vec<Repo> = Vec::new();
-    let mut scan = None;
+    let mut scan = opt_str(args, "after")?.map(str::to_owned);
     loop {
         let rows = state
             .store
@@ -395,9 +432,15 @@ async fn list_repositories(
             break;
         }
     }
+    let more = shown.len() as u64 > limit;
     shown.truncate(limit as usize);
+    let next_after = if more {
+        shown.last().map(|r| r.id.clone())
+    } else {
+        None
+    };
     let items: Vec<Value> = shown.into_iter().map(|r| repo_json(principal, r)).collect();
-    Ok(json!({ "items": items }))
+    Ok(json!({ "items": items, "next_after": next_after }))
 }
 
 async fn get_repository(
@@ -441,16 +484,34 @@ async fn list_runs(
                 status: opt_str(args, "status")?.map(str::to_owned),
                 branch: opt_str(args, "branch")?.map(str::to_owned),
                 commit: None,
-                before: None,
+                before: arg_i64(args, "before")?,
             },
-            limit,
+            limit + 1,
         )
         .await?;
-    let mut items = Vec::new();
-    for r in runs {
-        items.push(run_json(state, r).await);
+    let more = runs.len() as u64 > limit;
+    let page: Vec<Run> = runs.into_iter().take(limit as usize).collect();
+    let mut actors = std::collections::HashMap::<String, Option<String>>::new();
+    for id in page.iter().filter_map(|r| r.actor_id.as_deref()) {
+        if !actors.contains_key(id) {
+            let name = state.store.user_by_id(id).await?.map(|u| u.username);
+            actors.insert(id.to_owned(), name);
+        }
     }
-    Ok(json!({ "items": items }))
+    let mut items = Vec::new();
+    for r in page {
+        let actor = r
+            .actor_id
+            .as_ref()
+            .and_then(|id| actors.get(id).cloned().flatten());
+        items.push(run_value(r, actor));
+    }
+    let next_before = if more {
+        items.last().and_then(|r| r["number"].as_i64())
+    } else {
+        None
+    };
+    Ok(json!({ "items": items, "next_before": next_before }))
 }
 
 async fn get_run(state: &AppState, principal: &Principal, args: &Value) -> Result<Value, ApiError> {
@@ -480,7 +541,6 @@ async fn get_run_logs(
         .ok_or_else(|| ApiError::not_found("No such run."))?;
     let jobs = state.store.run_jobs(&run.id).await?;
     let want = opt_str(args, "job")?;
-    let filtered = want.is_some();
     let selected: Vec<RunJob> = if let Some(want) = want {
         let found: Vec<RunJob> = jobs
             .into_iter()
@@ -494,7 +554,7 @@ async fn get_run_logs(
         jobs
     };
     const MAX_LOG_JOBS: usize = 20;
-    let jobs_truncated = !filtered && selected.len() > MAX_LOG_JOBS;
+    let selected_total = selected.len();
     let selected: Vec<RunJob> = selected.into_iter().take(MAX_LOG_JOBS).collect();
     let tail = arg_u64(args, "tail")?
         .unwrap_or(DEFAULT_TAIL)
@@ -519,6 +579,7 @@ async fn get_run_logs(
             break;
         }
     }
+    let jobs_truncated = items.len() < selected_total;
     Ok(json!({
         "run": number,
         "step": opt_str(args, "step")?,
@@ -540,13 +601,12 @@ async fn trigger_run(
     let at = opt_str(args, "ref")?
         .map(str::to_owned)
         .unwrap_or_else(|| repo.default_branch.clone());
-    let commit = actions::resolve_commit(&dir, &at)
-        .await
-        .ok_or_else(|| ApiError::field("ref", "No such branch, tag or commit."))?;
-    let branch = crate::git::rev_parse(&dir, &format!("refs/heads/{at}"))
-        .await
-        .ok()
-        .map(|_| at.clone());
+    let commit = resolve_ref(&dir, &at).await?;
+    let branch = match crate::git::rev_parse(&dir, &format!("refs/heads/{at}")).await {
+        Ok(_) => Some(at.clone()),
+        Err(e) if missing_revision(&e) => None,
+        Err(e) => return Err(ApiError::internal(e)),
+    };
     let set = actions::workflows_at(&dir, &commit)
         .await
         .map_err(ApiError::internal)?;
@@ -872,7 +932,8 @@ async fn list_pull_requests(
             })?),
         };
     let limit = arg_u64(args, "limit")?.unwrap_or(30).clamp(1, 100);
-    let (rows, totals, _) = state
+    let offset = arg_u64(args, "offset")?.unwrap_or(0);
+    let (rows, totals, more) = state
         .store
         .change_requests(
             &repo.id,
@@ -881,7 +942,7 @@ async fn list_pull_requests(
                 author_id: None,
                 q: None,
                 sort: None,
-                offset: 0,
+                offset,
                 limit,
             },
         )
@@ -890,9 +951,11 @@ async fn list_pull_requests(
     for cr in rows {
         items.push(cr_summary(state, &cr).await?);
     }
+    let next_offset = if more { Some(offset + limit) } else { None };
     Ok(json!({
         "items": items,
-        "totals": { "open": totals.open, "merged": totals.merged, "closed": totals.closed }
+        "totals": { "open": totals.open, "merged": totals.merged, "closed": totals.closed },
+        "next_offset": next_offset
     }))
 }
 
@@ -944,22 +1007,21 @@ async fn cr_summary(state: &AppState, cr: &lorx_db::ChangeRequest) -> Result<Val
     }))
 }
 
-async fn run_json(state: &AppState, r: Run) -> Value {
+async fn run_json(state: &AppState, r: Run) -> Result<Value, ApiError> {
     let actor = match &r.actor_id {
-        Some(id) => state
-            .store
-            .user_by_id(id)
-            .await
-            .ok()
-            .flatten()
-            .map(|u| u.username),
+        Some(id) => state.store.user_by_id(id).await?.map(|u| u.username),
         None => None,
     };
+    Ok(run_value(r, actor))
+}
+
+fn run_value(r: Run, actor: Option<String>) -> Value {
     json!({
         "number": r.number,
         "workflow": r.workflow,
         "trigger": r.trigger,
         "actor": actor,
+        "base": crate::api::runners::run_base(&r.trigger_detail),
         "commit": r.commit_sha,
         "branch": r.branch,
         "status": r.status,
@@ -971,6 +1033,29 @@ async fn run_json(state: &AppState, r: Run) -> Value {
     })
 }
 
+async fn resolve_ref(dir: &std::path::Path, at: &str) -> Result<String, ApiError> {
+    match crate::git::rev_parse(dir, &format!("{at}^{{commit}}")).await {
+        Ok(sha) => Ok(sha),
+        Err(e) if missing_revision(&e) => {
+            Err(ApiError::field("ref", "No such branch, tag or commit."))
+        }
+        Err(e) => Err(ApiError::internal(e)),
+    }
+}
+
+fn missing_revision(err: &crate::git::GitError) -> bool {
+    match err {
+        crate::git::GitError::Failed { stderr, .. } => {
+            let stderr = stderr.to_ascii_lowercase();
+            stderr.contains("needed a single revision")
+                || stderr.contains("unknown revision")
+                || stderr.contains("ambiguous argument")
+                || stderr.contains("not a valid object name")
+        }
+        crate::git::GitError::Spawn(_) => false,
+    }
+}
+
 async fn run_detail(state: &AppState, r: Run) -> Result<Value, ApiError> {
     let jobs = state.store.run_jobs(&r.id).await?;
     let mut names = std::collections::HashMap::<String, Option<String>>::new();
@@ -980,7 +1065,7 @@ async fn run_detail(state: &AppState, r: Run) -> Result<Value, ApiError> {
             names.insert(id.to_owned(), name);
         }
     }
-    let mut out = run_json(state, r).await;
+    let mut out = run_json(state, r).await?;
     let jobs_json: Vec<Value> = jobs
         .into_iter()
         .map(|j| {
