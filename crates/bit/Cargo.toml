@@ -36,6 +36,7 @@ zip = { version = "8.6.0", default-features = false, features = ["deflate-flate2
 
 [target.'cfg(unix)'.dependencies]
 rustix = { workspace = true, features = ["termios"] }
+signal-hook = "0.3"
 
 [dev-dependencies]
 lorx-core.workspace = true

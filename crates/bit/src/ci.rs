@@ -20,6 +20,39 @@ use lorx_actions::{
 
 use crate::ui::{self, Style};
 
+/// Ctrl-C or SIGTERM: the first asks the engine to stop running steps (their process groups
+/// included); a second ends the process at once, in case a step ignored the first.
+fn watch_stop(cancel: std::sync::Arc<std::sync::atomic::AtomicBool>) {
+    #[cfg(unix)]
+    {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let interrupted = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let _ = signal_hook::flag::register(signal_hook::consts::SIGINT, interrupted.clone());
+        let _ = signal_hook::flag::register(signal_hook::consts::SIGTERM, interrupted.clone());
+        let presses = std::sync::Arc::new(AtomicUsize::new(0));
+        std::thread::spawn(move || {
+            loop {
+                if interrupted.swap(false, Ordering::Relaxed) {
+                    let n = presses.fetch_add(1, Ordering::Relaxed) + 1;
+                    cancel.store(true, Ordering::Relaxed);
+                    if n == 1 {
+                        eprintln!(
+                            "Stopping: waiting for running steps to end (Ctrl-C again to stop now)."
+                        );
+                    } else {
+                        std::process::exit(130);
+                    }
+                }
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+        });
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = cancel;
+    }
+}
+
 fn git(root: &Path, args: &[&str]) -> Option<String> {
     let out = Command::new("git")
         .args(args)
@@ -390,12 +423,14 @@ pub fn run(opts: RunOptions) -> Result<()> {
             }
         );
     }
+    let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    watch_stop(cancel.clone());
     let runner = LocalRunner {
         root: root.clone(),
         cache: store,
         reuse: !opts.no_cache,
         container: container_tool(),
-        cancel: None,
+        cancel: Some(cancel),
         workflow: set.only_name().map(str::to_owned),
         cache_scope: None,
         // Only the ones a planned job names; a job whose secret was found nowhere fails, naming it.

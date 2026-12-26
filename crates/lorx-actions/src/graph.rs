@@ -187,4 +187,59 @@ mod tests {
         assert!(d.contains("n0 -> n2;"));
         assert!(d.contains("label=\"Level 2\""));
     }
+
+    #[test]
+    fn quotes_in_ids_are_escaped_and_partly_cached_is_marked() {
+        let w = parse("t:\n  matrix:\n    os: [linux]\n  run: echo\n").workflow;
+        let p = plan(
+            &w,
+            &Trigger::Push {
+                branch: "main".into(),
+                changed: None,
+            },
+        );
+        let m = mermaid(&p, |_| NodeState::PartlyCached);
+        assert!(m.contains("class n0 partly"), "{m}");
+        let d = dot(&p, |_| NodeState::Cached);
+        assert!(d.contains("fillcolor=\"#d9f2e3\""), "{d}");
+        assert!(d.contains("style=\"rounded,filled\""), "{d}");
+    }
+
+    #[test]
+    fn an_empty_plan_still_draws_a_graph() {
+        let p = Plan {
+            levels: vec![],
+            skipped: vec![],
+            scheduled: vec![],
+            problems: vec![],
+        };
+        let m = mermaid(&p, |_| NodeState::Runs);
+        assert!(m.starts_with("flowchart LR\n"));
+        assert!(!m.contains("subgraph"));
+        let d = dot(&p, |_| NodeState::Runs);
+        assert!(d.starts_with("digraph plan {"));
+        assert!(d.ends_with("}\n"));
+    }
+
+    #[test]
+    fn skipped_and_scheduled_appear_without_running_jobs() {
+        let w = parse(
+            "docs:\n  paths: [docs/**]\n  run: echo\n\
+             nightly:\n  on: schedule 0 3 * * *\n  run: echo\n",
+        )
+        .workflow;
+        let p = plan(
+            &w,
+            &Trigger::Push {
+                branch: "main".into(),
+                changed: Some(vec!["README.md".into()]),
+            },
+        );
+        let m = mermaid(&p, |_| NodeState::Runs);
+        assert!(m.contains("Not in this run"), "{m}");
+        assert!(m.contains("docs:"), "{m}");
+        assert!(m.contains("nightly (scheduled"), "{m}");
+        let d = dot(&p, |_| NodeState::Runs);
+        assert!(d.contains("scheduled 0 3 * * *"), "{d}");
+    }
 }

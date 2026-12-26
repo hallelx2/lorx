@@ -326,4 +326,75 @@ mod tests {
         assert_eq!(parse("").unwrap(), None);
         assert_eq!(parse("# only a comment\n").unwrap(), None);
     }
+
+    #[test]
+    fn a_list_or_mapping_cannot_be_a_key() {
+        let e = parse("? [a, b]\n: value\n").unwrap_err();
+        assert!(
+            e.message.contains("plain name") || e.message.contains("key"),
+            "{e:?}"
+        );
+    }
+
+    #[test]
+    fn nested_maps_and_block_lists_keep_their_places() {
+        let doc = parse("job:\n  steps:\n    - one\n    - name: two\n      run: echo\n")
+            .unwrap()
+            .unwrap();
+        let Node::Map { entries, .. } = doc else {
+            panic!()
+        };
+        let Node::Map { entries: job, .. } = &entries[0].1 else {
+            panic!()
+        };
+        assert_eq!(job[0].0.name, "steps");
+        let Node::Seq { items, .. } = &job[0].1 else {
+            panic!()
+        };
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0].as_str(), Some("one"));
+        assert_eq!(items[0].pos().line, 3);
+    }
+
+    #[test]
+    fn null_and_quoted_scalars() {
+        let doc = parse("a:\nb: ~\nc: 'null'\n").unwrap().unwrap();
+        let Node::Map { entries, .. } = doc else {
+            panic!()
+        };
+        assert!(entries[0].1.is_null());
+        assert!(entries[1].1.is_null());
+        assert!(!entries[2].1.is_null());
+        assert_eq!(entries[2].1.as_str(), Some("null"));
+        assert!(matches!(entries[2].1, Node::Scalar { quoted: true, .. }));
+    }
+
+    #[test]
+    fn kind_names_each_shape() {
+        assert_eq!(
+            Node::Scalar {
+                value: "x".into(),
+                quoted: false,
+                pos: Pos::default()
+            }
+            .kind(),
+            "text"
+        );
+        assert_eq!(
+            Node::Seq {
+                items: vec![],
+                pos: Pos::default()
+            }
+            .kind(),
+            "a list"
+        );
+        assert_eq!(
+            Node::Map {
+                entries: vec![],
+                pos: Pos::default()
+            }
+            .kind(),
+            "a set of keys"
+        );
+    }
 }

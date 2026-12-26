@@ -470,7 +470,28 @@ impl LocalRunner {
             .map(|j| (workflow_of(j), Stop::default()))
             .collect();
         let stopped_by = |inst: &Instance| stops[workflow_of(&inst.job)].by();
+        let cancelled = || {
+            self.cancel
+                .as_ref()
+                .is_some_and(|c| c.load(Ordering::Relaxed))
+        };
         for level in &plan.levels {
+            // Ctrl-C / a runner cancel: jobs not yet started do not start.
+            if cancelled() {
+                for inst in level {
+                    let r = JobResult {
+                        id: inst.id.clone(),
+                        outcome: JobOutcome::Cancelled,
+                        steps: Vec::new(),
+                        seconds: 0.0,
+                        error: Some("cancelled".to_owned()),
+                    };
+                    let _ = events.send(Event::JobFinished { result: r.clone() });
+                    results.push(r);
+                }
+                failed = true;
+                continue;
+            }
             let (blocked, ready): (Vec<&Instance>, Vec<&Instance>) =
                 level.iter().partition(|inst| {
                     inst.needs.iter().any(|n| not_passed.contains(n)) || stopped_by(inst).is_some()
@@ -916,12 +937,7 @@ impl LocalRunner {
                 let id = inst.id.clone();
                 let masker = masker.clone();
                 std::thread::spawn(move || {
-                    for line in BufReader::new(p).lines().map_while(Result::ok) {
-                        let _ = tx.send(Event::Line {
-                            id: id.clone(),
-                            line: masker.mask(&line),
-                        });
-                    }
+                    emit_lines(p, &tx, &id, &masker);
                 })
             })
             .collect();
@@ -968,6 +984,38 @@ impl LocalRunner {
                 seconds,
                 code: None,
             },
+        }
+    }
+}
+
+/// Forwards every line a step prints. Invalid UTF-8 is decoded lossily so one bad byte does
+/// not stop capture of the rest of the log (`BufRead::lines` would).
+fn emit_lines(
+    pipe: impl std::io::Read,
+    events: &mpsc::Sender<Event>,
+    id: &str,
+    masker: &crate::secrets::Masker,
+) {
+    let mut reader = BufReader::new(pipe);
+    let mut buf = Vec::new();
+    loop {
+        buf.clear();
+        match reader.read_until(b'\n', &mut buf) {
+            Ok(0) => break,
+            Ok(_) => {
+                if buf.last() == Some(&b'\n') {
+                    buf.pop();
+                }
+                if buf.last() == Some(&b'\r') {
+                    buf.pop();
+                }
+                let line = String::from_utf8_lossy(&buf);
+                let _ = events.send(Event::Line {
+                    id: id.to_owned(),
+                    line: masker.mask(&line),
+                });
+            }
+            Err(_) => break,
         }
     }
 }

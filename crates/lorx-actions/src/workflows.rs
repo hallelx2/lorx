@@ -337,4 +337,62 @@ mod tests {
         assert_eq!(s.resolve("ci:lint"), Ok("lint".into()));
         assert_eq!(s.resolve("lint"), Ok("lint".into()));
     }
+
+    #[test]
+    fn ignored_paths_and_empty_sets() {
+        let s = Set::read(files(&[
+            (".lorx/review.yml", "a: echo\n"),
+            (".lorx/actions/sub/x.yml", "a: echo\n"),
+            (".lorx/actions/notes.md", "a: echo\n"),
+            (".lorx/actions/bad name.yml", "a: echo\n"),
+        ]));
+        assert!(s.is_empty());
+        assert!(s.only_name().is_none());
+        assert!(Set::default().is_empty());
+    }
+
+    #[test]
+    fn single_keeps_the_given_name_and_path() {
+        let s = Set::single("local", "ci.local.yml", "a: echo\n");
+        assert_eq!(s.only_name(), Some("local"));
+        assert_eq!(s.get("local").unwrap().path, "ci.local.yml");
+        assert!(s.is_valid());
+        assert_eq!(s.combined().jobs.keys().collect::<Vec<_>>(), ["a"]);
+    }
+
+    #[test]
+    fn resolve_errors_name_the_missing_workflow_or_job() {
+        let s = Set::read(files(&[
+            (".lorx/actions/ci.yml", "lint: echo\n"),
+            (".lorx/actions/docs.yml", "build: echo\n"),
+        ]));
+        assert!(s.resolve("ci:nope").unwrap_err().contains("no job"));
+        assert!(s.resolve("other:lint").unwrap_err().contains("no workflow"));
+        assert_eq!(s.resolve("docs:build"), Ok("docs:build".into()));
+        assert!(s.resolve("missing").is_err());
+    }
+
+    #[test]
+    fn a_parse_error_in_one_file_makes_the_set_invalid() {
+        let s = Set::read(files(&[
+            (".lorx/actions/ci.yml", "a: echo\n"),
+            (
+                ".lorx/actions/bad.yml",
+                "a:\n  needs: [nope]\n  run: echo\n",
+            ),
+        ]));
+        assert!(!s.is_valid());
+        assert!(s.get("ci").unwrap().parsed.is_valid());
+        assert!(!s.get("bad").unwrap().parsed.is_valid());
+    }
+
+    #[test]
+    fn yaml_extension_is_accepted() {
+        assert_eq!(
+            workflow_name(".lorx/actions/nightly.yaml").as_deref(),
+            Some("nightly")
+        );
+        let s = Set::read(files(&[(".lorx/actions/ci.yaml", "a: echo\n")]));
+        assert_eq!(s.workflows[0].path, ".lorx/actions/ci.yaml");
+    }
 }
