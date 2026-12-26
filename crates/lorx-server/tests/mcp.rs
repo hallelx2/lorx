@@ -462,8 +462,8 @@ async fn private_repo_and_write_tools_are_denied() {
         json!({ "repository": "anna/app", "run": 1, "failed_only": "true" }),
     )
     .await;
-    assert_eq!(bad_rerun["result"]["isError"], true, "{bad_rerun}");
-    let msg = bad_rerun["result"]["content"][0]["text"].as_str().unwrap();
+    assert_eq!(bad_rerun["error"]["code"], -32602, "{bad_rerun}");
+    let msg = bad_rerun["error"]["message"].as_str().unwrap();
     assert!(msg.contains("failed_only"), "{msg}");
 
     let bad_ref = call(
@@ -473,7 +473,7 @@ async fn private_repo_and_write_tools_are_denied() {
         json!({ "repository": "anna/app", "ref": 1 }),
     )
     .await;
-    assert_eq!(bad_ref["result"]["isError"], true, "{bad_ref}");
+    assert_eq!(bad_ref["error"]["code"], -32602, "{bad_ref}");
     let bad_jobs = call(
         &f.server,
         &f.write,
@@ -481,7 +481,7 @@ async fn private_repo_and_write_tools_are_denied() {
         json!({ "repository": "anna/app", "jobs": "build" }),
     )
     .await;
-    assert_eq!(bad_jobs["result"]["isError"], true, "{bad_jobs}");
+    assert_eq!(bad_jobs["error"]["code"], -32602, "{bad_jobs}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -563,7 +563,106 @@ async fn session_can_list_runners_and_mint_token() {
         .await
         .unwrap();
     let body: Value = res.json().await.unwrap();
-    assert_eq!(body["result"]["isError"], true, "{body}");
+    assert_eq!(body["error"]["code"], -32602, "{body}");
+    assert!(
+        body["result"]["structuredContent"]["token"].is_null(),
+        "{body}"
+    );
+
+    for arguments in [
+        json!({ "owner": "anna" }),
+        json!({ "repository": "anna" }),
+        json!({ "repository": 1 }),
+        json!({ "repo": "app" }),
+    ] {
+        let csrf = f.anna.csrf().await;
+        let res = f
+            .anna
+            .http()
+            .post(f.anna.url("/mcp"))
+            .header("content-type", "application/json")
+            .header("x-csrf-token", csrf)
+            .json(&json!({
+                "jsonrpc": "2.0",
+                "id": 4,
+                "method": "tools/call",
+                "params": { "name": "create_runner_token", "arguments": arguments }
+            }))
+            .send()
+            .await
+            .unwrap();
+        let body: Value = res.json().await.unwrap();
+        assert_eq!(body["error"]["code"], -32602, "{body}");
+        assert!(
+            body["result"]["structuredContent"]["token"].is_null(),
+            "{body}"
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn invalid_failed_only_and_repo_selector_are_rejected() {
+    let f = fixture("private").await;
+    f.push_workflow();
+    let started = call(
+        &f.server,
+        &f.write,
+        "trigger_run",
+        json!({ "repository": "anna/app", "ref": "main" }),
+    )
+    .await;
+    let run = tool_json(&started)["items"][0]["number"].as_i64().unwrap();
+
+    let bad_rerun = call(
+        &f.server,
+        &f.write,
+        "rerun_run",
+        json!({ "repository": "anna/app", "run": run, "failed_only": "true" }),
+    )
+    .await;
+    assert_eq!(bad_rerun["error"]["code"], -32602, "{bad_rerun}");
+    assert!(
+        bad_rerun["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("failed_only"),
+        "{bad_rerun}"
+    );
+    let still = call(
+        &f.server,
+        &f.write,
+        "get_run",
+        json!({ "repository": "anna/app", "run": run }),
+    )
+    .await;
+    assert_eq!(still["result"]["isError"], false, "{still}");
+    assert_eq!(tool_json(&still)["number"], run);
+
+    let csrf = f.anna.csrf().await;
+    let res = f
+        .anna
+        .http()
+        .post(f.anna.url("/mcp"))
+        .header("content-type", "application/json")
+        .header("x-csrf-token", csrf)
+        .json(&json!({
+            "jsonrpc": "2.0",
+            "id": 9,
+            "method": "tools/call",
+            "params": {
+                "name": "create_runner_token",
+                "arguments": { "owner": "anna", "repo": "" }
+            }
+        }))
+        .send()
+        .await
+        .unwrap();
+    let body: Value = res.json().await.unwrap();
+    assert_eq!(body["error"]["code"], -32602, "{body}");
+    assert!(
+        body["result"]["structuredContent"]["token"].is_null(),
+        "{body}"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
