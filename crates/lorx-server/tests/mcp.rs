@@ -266,6 +266,30 @@ async fn jsonrpc_errors_for_unknown_method_tool_and_params() {
     )
     .await;
     assert_eq!(note.status(), StatusCode::ACCEPTED);
+
+    let batch = mcp(
+        &f.server,
+        Some(&f.write),
+        json!([
+            { "jsonrpc": "2.0", "id": 1, "method": "ping" },
+            { "jsonrpc": "2.0", "id": 2, "method": "tools/list" }
+        ]),
+    )
+    .await;
+    assert_eq!(batch.status(), StatusCode::OK);
+    let replies: Value = batch.json().await.unwrap();
+    let replies = replies.as_array().unwrap();
+    assert_eq!(replies.len(), 2);
+    assert!(
+        replies
+            .iter()
+            .any(|r| r["id"] == 1 && r["result"].is_object())
+    );
+    assert!(
+        replies
+            .iter()
+            .any(|r| r["id"] == 2 && r["result"]["tools"].is_array())
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -414,10 +438,9 @@ async fn private_repo_and_write_tools_are_denied() {
         json!({ "owner": "anna" }),
     )
     .await;
-    let items = tool_json(&listed)["items"]
-        .as_array()
-        .cloned()
-        .unwrap_or_default();
+    assert_eq!(listed["result"]["isError"], false, "{listed}");
+    let listed_body = tool_json(&listed);
+    let items = listed_body["items"].as_array().unwrap();
     assert!(items.iter().all(|r| r["full_name"] != "anna/app"));
 
     let denied = call(
@@ -431,11 +454,55 @@ async fn private_repo_and_write_tools_are_denied() {
 
     let runners = call(&f.server, &f.write, "list_runners", json!({})).await;
     assert_eq!(runners["result"]["isError"], true, "{runners}");
+
+    let bad_rerun = call(
+        &f.server,
+        &f.write,
+        "rerun_run",
+        json!({ "repository": "anna/app", "run": 1, "failed_only": "true" }),
+    )
+    .await;
+    assert_eq!(bad_rerun["result"]["isError"], true, "{bad_rerun}");
+    let msg = bad_rerun["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(msg.contains("failed_only"), "{msg}");
+
+    let bad_ref = call(
+        &f.server,
+        &f.write,
+        "trigger_run",
+        json!({ "repository": "anna/app", "ref": 1 }),
+    )
+    .await;
+    assert_eq!(bad_ref["result"]["isError"], true, "{bad_ref}");
+    let bad_jobs = call(
+        &f.server,
+        &f.write,
+        "trigger_run",
+        json!({ "repository": "anna/app", "jobs": "build" }),
+    )
+    .await;
+    assert_eq!(bad_jobs["result"]["isError"], true, "{bad_jobs}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn session_can_list_runners_and_mint_token() {
     let f = fixture("private").await;
+    let refused = f
+        .anna
+        .http()
+        .post(f.anna.url("/mcp"))
+        .header("content-type", "application/json")
+        .json(&json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": { "name": "list_runners", "arguments": {} }
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(refused.status(), StatusCode::FORBIDDEN);
+
     let csrf = f.anna.csrf().await;
     let res = f
         .anna
@@ -478,6 +545,25 @@ async fn session_can_list_runners_and_mint_token() {
         .as_str()
         .unwrap();
     assert!(token.starts_with("lorx_rr_"), "{token}");
+
+    let csrf = f.anna.csrf().await;
+    let res = f
+        .anna
+        .http()
+        .post(f.anna.url("/mcp"))
+        .header("content-type", "application/json")
+        .header("x-csrf-token", csrf)
+        .json(&json!({
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "tools/call",
+            "params": { "name": "create_runner_token", "arguments": { "repo": "" } }
+        }))
+        .send()
+        .await
+        .unwrap();
+    let body: Value = res.json().await.unwrap();
+    assert_eq!(body["result"]["isError"], true, "{body}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -523,6 +609,72 @@ async fn large_logs_are_tailed() {
         .as_str()
         .unwrap();
     assert!(last.contains("log line 399"), "{last}");
+
+    let default_tail = call(
+        &f.server,
+        &f.write,
+        "get_run_logs",
+        json!({ "repository": "anna/app", "run": run, "job": job }),
+    )
+    .await;
+    assert_eq!(
+        tool_json(&default_tail)["jobs"][0]["lines"]
+            .as_array()
+            .unwrap()
+            .len(),
+        200
+    );
+
+    let more: Vec<String> = (400..1100)
+        .map(|i| format!("log line {i} {}", "x".repeat(40)))
+        .collect();
+    f.server
+        .state
+        .store
+        .append_runner_log(&job, &more, 100_000, 16_000_000)
+        .await
+        .unwrap();
+    let clamped = call(
+        &f.server,
+        &f.write,
+        "get_run_logs",
+        json!({ "repository": "anna/app", "run": run, "job": job, "tail": 5000 }),
+    )
+    .await;
+    assert_eq!(
+        tool_json(&clamped)["jobs"][0]["lines"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1000
+    );
+
+    let fat: Vec<String> = (0..80)
+        .map(|i| format!("{i} {}", "y".repeat(2000)))
+        .collect();
+    f.server
+        .state
+        .store
+        .append_runner_log(&job, &fat, 100_000, 16_000_000)
+        .await
+        .unwrap();
+    let capped = call(
+        &f.server,
+        &f.write,
+        "get_run_logs",
+        json!({ "repository": "anna/app", "run": run, "job": job, "tail": 1000 }),
+    )
+    .await;
+    let capped_log = &tool_json(&capped)["jobs"][0];
+    assert_eq!(capped_log["truncated"], true);
+    let bytes: usize = capped_log["lines"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|l| l["line"].as_str().unwrap().len())
+        .sum();
+    assert!(bytes <= 64 * 1024, "{bytes}");
+    assert!(capped_log["lines"].as_array().unwrap().len() < 80);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
