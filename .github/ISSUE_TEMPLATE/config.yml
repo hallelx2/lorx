@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security vulnerability
+    url: https://github.com/hallelx2/lorx/security/advisories/new
+    about: Report privately through GitHub's advisory form.
+  - name: Lorx docs
+    url: https://lorx.space/docs
+    about: Install bit, connect a repository, run CI, and use the API.
+  - name: Hosted Lorx
+    url: https://lorx.space
+    about: The managed instance. Self-hosting is documented in docs/SELF_HOSTING.md.
