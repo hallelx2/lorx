@@ -73,13 +73,6 @@ pub fn tool_text(value: &Value, is_error: bool) -> Value {
     })
 }
 
-pub fn tool_error(code: &str, message: impl Into<String>) -> Value {
-    tool_text(
-        &json!({ "error": { "code": code, "message": message.into() } }),
-        true,
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

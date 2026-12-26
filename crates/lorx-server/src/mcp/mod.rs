@@ -38,7 +38,7 @@ async fn handle(
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    let principal = match authenticate(&state, &headers).await {
+    let principal = match authenticate(&state, &headers, ctx.ip.as_deref()).await {
         Ok(p) => p,
         Err(res) => return *res,
     };
@@ -64,14 +64,18 @@ async fn handle(
     dispatch(state, ctx, principal, headers, body).await
 }
 
-async fn authenticate(state: &AppState, headers: &HeaderMap) -> Result<Principal, Box<Response>> {
+async fn authenticate(
+    state: &AppState,
+    headers: &HeaderMap,
+    ip: Option<&str>,
+) -> Result<Principal, Box<Response>> {
     if headers.contains_key(header::AUTHORIZATION) {
         let Some(secret) = bearer_token(headers) else {
             return Err(Box::new(unauthorized(
                 "Send a token as `Authorization: Bearer <token>`.",
             )));
         };
-        return match Principal::from_secret(state, secret, None).await {
+        return match Principal::from_secret(state, secret, ip).await {
             Ok(Some(p)) if p.user().is_some() => Ok(p),
             Ok(_) => Err(Box::new(unauthorized(
                 "That token is not valid: it may be mistyped, expired or revoked.",
@@ -154,39 +158,62 @@ async fn dispatch(
             );
         }
     };
-    if value.is_array() {
-        return json_rpc(
-            StatusCode::OK,
-            protocol::error(
-                None,
-                protocol::INVALID_REQUEST,
-                "Batch requests are not supported",
-            ),
-        );
-    }
-    let req: protocol::RpcRequest = match serde_json::from_value(value) {
-        Ok(r) => r,
-        Err(_) => {
+    if let Some(batch) = value.as_array() {
+        if batch.is_empty() {
             return json_rpc(
                 StatusCode::OK,
                 protocol::error(None, protocol::INVALID_REQUEST, "Invalid Request"),
             );
         }
+        let mut replies = Vec::new();
+        for item in batch {
+            if let Some(reply) = handle_one(&state, &ctx, &principal, &headers, item.clone()).await
+            {
+                replies.push(reply);
+            }
+        }
+        if replies.is_empty() {
+            return StatusCode::ACCEPTED.into_response();
+        }
+        return json_rpc(StatusCode::OK, Value::Array(replies));
+    }
+    match handle_one(&state, &ctx, &principal, &headers, value).await {
+        Some(reply) => json_rpc(StatusCode::OK, reply),
+        None => StatusCode::ACCEPTED.into_response(),
+    }
+}
+
+async fn handle_one(
+    state: &AppState,
+    ctx: &RequestContext,
+    principal: &Principal,
+    headers: &HeaderMap,
+    value: Value,
+) -> Option<Value> {
+    let req: protocol::RpcRequest = match serde_json::from_value(value) {
+        Ok(r) => r,
+        Err(_) => {
+            return Some(protocol::error(
+                None,
+                protocol::INVALID_REQUEST,
+                "Invalid Request",
+            ));
+        }
     };
     if req.jsonrpc.as_deref() != Some("2.0") || req.method.as_deref().is_none_or(str::is_empty) {
-        return json_rpc(
-            StatusCode::OK,
-            protocol::error(req.id.clone(), protocol::INVALID_REQUEST, "Invalid Request"),
-        );
+        return Some(protocol::error(
+            req.id.clone(),
+            protocol::INVALID_REQUEST,
+            "Invalid Request",
+        ));
     }
     let method = req.method.clone().unwrap_or_default();
     if req.is_notification() {
-        // Notifications have no response body.
-        return StatusCode::ACCEPTED.into_response();
+        return None;
     }
     let id = req.id.clone().unwrap_or(Value::Null);
     let params = req.params.clone().unwrap_or(Value::Null);
-    let reply = match method.as_str() {
+    Some(match method.as_str() {
         "initialize" => {
             let requested = params.get("protocolVersion").and_then(Value::as_str);
             protocol::result(
@@ -197,7 +224,7 @@ async fn dispatch(
         "ping" => protocol::result(id, json_empty()),
         "tools/list" => protocol::result(id, tools::catalog()),
         "tools/call" => {
-            match tools_call(&state, &ctx, &principal, &headers, id.clone(), &params).await {
+            match tools_call(state, ctx, principal, headers, id.clone(), &params).await {
                 Ok(v) => v,
                 Err(v) => v,
             }
@@ -207,8 +234,7 @@ async fn dispatch(
             protocol::METHOD_NOT_FOUND,
             format!("Method not found: {other}"),
         ),
-    };
-    json_rpc(StatusCode::OK, reply)
+    })
 }
 
 async fn tools_call(

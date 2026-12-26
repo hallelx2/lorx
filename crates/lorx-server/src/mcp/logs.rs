@@ -1,7 +1,5 @@
 //! Bounded log reads for MCP: keep a tail so a huge job log cannot fill an agent's context.
 
-use std::collections::VecDeque;
-
 use chrono::{DateTime, Utc};
 use serde::Serialize;
 
@@ -13,7 +11,6 @@ pub const DEFAULT_TAIL: u64 = 200;
 pub const MAX_TAIL: u64 = 1_000;
 /// Hard cap on log text bytes in one tool call, across jobs.
 pub const MAX_BYTES: usize = 64 * 1024;
-const PAGE: u64 = 5_000;
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct LogLineOut {
@@ -41,30 +38,13 @@ pub async fn tail_job_log(
     tail: u64,
     max_bytes: usize,
 ) -> Result<JobLogOut, lorx_db::Error> {
-    let tail = tail.clamp(1, MAX_TAIL) as usize;
-    let mut after = 0i64;
-    let mut kept: VecDeque<LogLineOut> = VecDeque::new();
-    let mut total = 0u64;
-    loop {
-        let page = state.store.log_lines(job_id, after, PAGE).await?;
-        let Some((last, _, _)) = page.last() else {
-            break;
-        };
-        after = *last;
-        let full = page.len() as u64 == PAGE;
-        for (seq, line, at) in page {
-            total += 1;
-            kept.push_back(LogLineOut { seq, line, at });
-            if kept.len() > tail {
-                kept.pop_front();
-            }
-        }
-        if !full {
-            break;
-        }
-    }
-    let mut truncated = total > kept.len() as u64;
-    let mut lines: Vec<LogLineOut> = kept.into_iter().collect();
+    let tail = tail.clamp(1, MAX_TAIL);
+    let (rows, total) = state.store.log_tail(job_id, tail).await?;
+    let mut truncated = total > rows.len() as u64;
+    let mut lines: Vec<LogLineOut> = rows
+        .into_iter()
+        .map(|(seq, line, at)| LogLineOut { seq, line, at })
+        .collect();
     trim_bytes(&mut lines, max_bytes, &mut truncated);
     Ok(JobLogOut {
         job_id: job_id.to_owned(),

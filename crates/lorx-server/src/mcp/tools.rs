@@ -222,15 +222,86 @@ pub async fn call(
     };
     Ok(match outcome {
         Ok(v) => protocol::tool_text(&v, false),
-        Err(e) => protocol::tool_error(e.code(), e.message()),
+        Err(e) => tool_api_error(&e),
     })
 }
 
-fn arg_str<'a>(args: &'a Value, key: &str) -> Option<&'a str> {
-    args.get(key)
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
+fn tool_api_error(e: &ApiError) -> Value {
+    let mut message = e.message().to_owned();
+    if let Some(fields) = e.fields() {
+        for (name, detail) in fields {
+            message.push(' ');
+            message.push_str(name);
+            message.push_str(": ");
+            message.push_str(detail);
+        }
+    }
+    let mut body = json!({ "error": { "code": e.code(), "message": message } });
+    if let Some(fields) = e.fields() {
+        body["error"]["fields"] = json!(fields);
+    }
+    protocol::tool_text(&body, true)
+}
+
+fn present<'a>(args: &'a Value, key: &str) -> Option<&'a Value> {
+    match args.get(key) {
+        None | Some(Value::Null) => None,
+        Some(v) => Some(v),
+    }
+}
+
+fn opt_str<'a>(args: &'a Value, key: &str) -> Result<Option<&'a str>, ApiError> {
+    match present(args, key) {
+        None => Ok(None),
+        Some(Value::String(s)) => {
+            let s = s.trim();
+            if s.is_empty() {
+                Err(ApiError::field(key, "Use a non-empty string."))
+            } else {
+                Ok(Some(s))
+            }
+        }
+        Some(_) => Err(ApiError::field(key, "Use a string.")),
+    }
+}
+
+fn opt_bool(args: &Value, key: &str) -> Result<Option<bool>, ApiError> {
+    match present(args, key) {
+        None => Ok(None),
+        Some(Value::Bool(v)) => Ok(Some(*v)),
+        Some(_) => Err(ApiError::field(key, "Use true or false.")),
+    }
+}
+
+fn opt_strings(args: &Value, key: &str) -> Result<Vec<String>, ApiError> {
+    match present(args, key) {
+        None => Ok(Vec::new()),
+        Some(Value::Array(items)) => items
+            .iter()
+            .map(|v| {
+                v.as_str()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned)
+                    .ok_or_else(|| ApiError::field(key, "Use an array of strings."))
+            })
+            .collect(),
+        Some(_) => Err(ApiError::field(key, "Use an array of strings.")),
+    }
+}
+
+fn repo_scope_requested(args: &Value) -> Result<bool, ApiError> {
+    let repo = present(args, "repo").is_some();
+    let repository = present(args, "repository").is_some();
+    let owner = present(args, "owner").is_some();
+    if !(repo || repository || owner) {
+        return Ok(false);
+    }
+    let _ = opt_str(args, "repo")?;
+    let _ = opt_str(args, "repository")?;
+    let _ = opt_str(args, "owner")?;
+    repo_slug(args)?;
+    Ok(true)
 }
 
 fn arg_i64(args: &Value, key: &str) -> Result<Option<i64>, ApiError> {
@@ -256,12 +327,8 @@ fn arg_u64(args: &Value, key: &str) -> Result<Option<u64>, ApiError> {
     }
 }
 
-fn arg_bool(args: &Value, key: &str) -> bool {
-    args.get(key).and_then(Value::as_bool).unwrap_or(false)
-}
-
 fn repo_slug(args: &Value) -> Result<(String, String), ApiError> {
-    if let Some(full) = arg_str(args, "repository") {
+    if let Some(full) = opt_str(args, "repository")? {
         let (owner, name) = full
             .split_once('/')
             .ok_or_else(|| ApiError::field("repository", "Use owner/name."))?;
@@ -270,8 +337,8 @@ fn repo_slug(args: &Value) -> Result<(String, String), ApiError> {
         }
         return Ok((owner.to_owned(), name.to_owned()));
     }
-    let owner = arg_str(args, "owner").ok_or_else(|| ApiError::field("owner", "Required."))?;
-    let repo = arg_str(args, "repo").ok_or_else(|| ApiError::field("repo", "Required."))?;
+    let owner = opt_str(args, "owner")?.ok_or_else(|| ApiError::field("owner", "Required."))?;
+    let repo = opt_str(args, "repo")?.ok_or_else(|| ApiError::field("repo", "Required."))?;
     Ok((owner.to_owned(), repo.to_owned()))
 }
 
@@ -285,7 +352,7 @@ async fn list_repositories(
     args: &Value,
 ) -> Result<Value, ApiError> {
     let user = principal.user().ok_or_else(ApiError::unauthenticated)?;
-    let owner_name = arg_str(args, "owner").unwrap_or(&user.username);
+    let owner_name = opt_str(args, "owner")?.unwrap_or(&user.username);
     let owner = state
         .store
         .user_by_username(owner_name)
@@ -353,8 +420,8 @@ async fn list_runs(
         .runs_of_repo(
             &repo.id,
             &RunFilter {
-                status: arg_str(args, "status").map(str::to_owned),
-                branch: arg_str(args, "branch").map(str::to_owned),
+                status: opt_str(args, "status")?.map(str::to_owned),
+                branch: opt_str(args, "branch")?.map(str::to_owned),
                 commit: None,
                 before: None,
             },
@@ -394,7 +461,8 @@ async fn get_run_logs(
         .await?
         .ok_or_else(|| ApiError::not_found("No such run."))?;
     let jobs = state.store.run_jobs(&run.id).await?;
-    let want = arg_str(args, "job");
+    let want = opt_str(args, "job")?;
+    let filtered = want.is_some();
     let selected: Vec<RunJob> = if let Some(want) = want {
         let found: Vec<RunJob> = jobs
             .into_iter()
@@ -407,6 +475,9 @@ async fn get_run_logs(
     } else {
         jobs
     };
+    const MAX_LOG_JOBS: usize = 20;
+    let jobs_truncated = !filtered && selected.len() > MAX_LOG_JOBS;
+    let selected: Vec<RunJob> = selected.into_iter().take(MAX_LOG_JOBS).collect();
     let tail = arg_u64(args, "tail")?
         .unwrap_or(DEFAULT_TAIL)
         .clamp(1, MAX_TAIL);
@@ -432,8 +503,9 @@ async fn get_run_logs(
     }
     Ok(json!({
         "run": number,
-        "step": arg_str(args, "step"),
+        "step": opt_str(args, "step")?,
         "jobs": items,
+        "jobs_truncated": jobs_truncated,
         "note": "Logs are stored per job. A step filter does not split the stream; the job tail is returned."
     }))
 }
@@ -447,7 +519,7 @@ async fn trigger_run(
     let repo = load(state, principal, &owner, &name, Action::Write(Area::Runs)).await?;
     let actor = principal.user().map(|u| u.id.clone());
     let dir = state.data.repo(&repo.id);
-    let at = arg_str(args, "ref")
+    let at = opt_str(args, "ref")?
         .map(str::to_owned)
         .unwrap_or_else(|| repo.default_branch.clone());
     let commit = actions::resolve_commit(&dir, &at)
@@ -470,7 +542,7 @@ async fn trigger_run(
             ),
         ));
     }
-    let workflow = arg_str(args, "workflow").map(str::to_owned);
+    let workflow = opt_str(args, "workflow")?.map(str::to_owned);
     if let Some(w) = &workflow
         && set.get(w).is_none()
     {
@@ -479,16 +551,7 @@ async fn trigger_run(
             &format!("There is no workflow “{w}” at {at}."),
         ));
     }
-    let jobs: Vec<String> = args
-        .get("jobs")
-        .and_then(Value::as_array)
-        .map(|a| {
-            a.iter()
-                .filter_map(Value::as_str)
-                .map(str::to_owned)
-                .collect()
-        })
-        .unwrap_or_default();
+    let jobs = opt_strings(args, "jobs")?;
     let mut wanted: std::collections::BTreeMap<String, Vec<String>> = Default::default();
     for asked in &jobs {
         let (wf, job) = match (asked.split_once(lorx_actions::workflows::SEP), &workflow) {
@@ -646,7 +709,7 @@ async fn rerun_run(
             "That run never started: its workflow has errors. Fix them and push.",
         ));
     }
-    let failed_only = arg_bool(args, "failed_only");
+    let failed_only = opt_bool(args, "failed_only")?.unwrap_or(false);
     let r = match state.store.rerun(&r.id, failed_only).await {
         Ok(r) => r,
         Err(lorx_db::Error::RunStillGoing) => {
@@ -675,7 +738,7 @@ async fn list_runners(
     args: &Value,
 ) -> Result<Value, ApiError> {
     let user = person(principal)?;
-    let items = if arg_str(args, "repo").is_some() || arg_str(args, "repository").is_some() {
+    let items = if repo_scope_requested(args)? {
         let (owner, name) = repo_slug(args)?;
         let repo = load(state, principal, &owner, &name, Action::Admin).await?;
         state
@@ -696,7 +759,7 @@ async fn create_runner_token(
     args: &Value,
 ) -> Result<Value, ApiError> {
     let user = person(principal)?;
-    let scope = if arg_str(args, "repo").is_some() || arg_str(args, "repository").is_some() {
+    let scope = if repo_scope_requested(args)? {
         let (owner, name) = repo_slug(args)?;
         let repo = load(state, principal, &owner, &name, Action::Admin).await?;
         step_up::require(state, principal, headers).await?;
@@ -783,7 +846,7 @@ async fn list_pull_requests(
     )
     .await?;
     let st =
-        match arg_str(args, "state") {
+        match opt_str(args, "state")? {
             None | Some("open") => Some(CrState::Open),
             Some("all") => None,
             Some(s) => Some(CrState::parse(s).ok_or_else(|| {
