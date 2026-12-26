@@ -220,10 +220,28 @@ pub async fn call(
             ));
         }
     };
-    Ok(match outcome {
-        Ok(v) => protocol::tool_text(&v, false),
-        Err(e) => tool_api_error(&e),
-    })
+    match outcome {
+        Ok(v) => Ok(protocol::tool_text(&v, false)),
+        Err(e) if e.code() == "validation_failed" => Err(protocol::error(
+            None,
+            protocol::INVALID_PARAMS,
+            validation_message(&e),
+        )),
+        Err(e) => Ok(tool_api_error(&e)),
+    }
+}
+
+fn validation_message(e: &ApiError) -> String {
+    let mut message = e.message().to_owned();
+    if let Some(fields) = e.fields() {
+        for (name, detail) in fields {
+            message.push(' ');
+            message.push_str(name);
+            message.push_str(": ");
+            message.push_str(detail);
+        }
+    }
+    message
 }
 
 fn tool_api_error(e: &ApiError) -> Value {
@@ -696,6 +714,7 @@ async fn rerun_run(
 ) -> Result<Value, ApiError> {
     let (owner, name) = repo_slug(args)?;
     let number = need_i64(args, "run")?;
+    let failed_only = opt_bool(args, "failed_only")?.unwrap_or(false);
     let repo = load(state, principal, &owner, &name, Action::Write(Area::Runs)).await?;
     let r = state
         .store
@@ -709,7 +728,6 @@ async fn rerun_run(
             "That run never started: its workflow has errors. Fix them and push.",
         ));
     }
-    let failed_only = opt_bool(args, "failed_only")?.unwrap_or(false);
     let r = match state.store.rerun(&r.id, failed_only).await {
         Ok(r) => r,
         Err(lorx_db::Error::RunStillGoing) => {
