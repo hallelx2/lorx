@@ -55,6 +55,16 @@ impl Machine {
         (out.status.code().unwrap_or(1), text(&out))
     }
 
+    fn bit_stdout(&self, dir: &Path, args: &[&str]) -> (i32, String) {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_bit"));
+        self.env(&mut c);
+        let out = c.current_dir(dir).args(args).output().unwrap();
+        (
+            out.status.code().unwrap_or(1),
+            String::from_utf8_lossy(&out.stdout).into_owned(),
+        )
+    }
+
     fn git(&self, dir: &Path, args: &[&str]) -> String {
         let mut c = Command::new("git");
         self.env(&mut c);
@@ -169,6 +179,13 @@ impl Fixture {
         out
     }
 
+    fn ok_json(&self, args: &[&str]) -> Value {
+        let (code, out) = self.machine.bit_stdout(&self.app, args);
+        no_secrets(&out);
+        assert_eq!(code, 0, "bit {args:?} failed:\n{out}");
+        serde_json::from_str(&out).unwrap_or_else(|e| panic!("bit {args:?} json: {e}\n{out}"))
+    }
+
     fn fails(&self, args: &[&str]) -> String {
         let (code, out) = self.bit(args);
         assert_ne!(code, 0, "bit {args:?} succeeded:\n{out}");
@@ -200,6 +217,20 @@ impl Fixture {
         }
         panic!("run {n} never started");
     }
+
+    async fn start_run(&self) -> Value {
+        let res = self
+            .anna
+            .post("/api/v1/repos/anna/app/runs", json!({ "ref": "main" }))
+            .await;
+        assert_eq!(
+            res.status(),
+            201,
+            "{}",
+            res.text().await.unwrap_or_default()
+        );
+        res.json().await.unwrap()
+    }
 }
 
 #[test]
@@ -208,8 +239,17 @@ fn help_lists_the_runs_commands() {
     let dir = machine.path("work");
     let (code, out) = machine.bit_in(&dir, &["runs", "--help"]);
     assert_eq!(code, 0, "{out}");
+    let commands = out
+        .split("Commands:")
+        .nth(1)
+        .unwrap_or_else(|| panic!("help has no Commands listing:\n{out}"));
     for word in ["list", "view", "logs", "watch", "cancel", "rerun"] {
-        assert!(out.contains(word), "help missing {word}:\n{out}");
+        assert!(
+            commands
+                .lines()
+                .any(|line| line.split_whitespace().next() == Some(word)),
+            "help listing missing {word}:\n{out}"
+        );
     }
     let (code, out) = machine.bit_in(&dir, &["runs", "list", "--help"]);
     assert_eq!(code, 0, "{out}");
@@ -251,9 +291,15 @@ async fn list_view_logs_cancel_rerun_and_watch_a_run() {
     assert!(listed.contains("ci"), "{listed}");
 
     let g = f.clone();
-    let json = blocking(move || g.ok(&["runs", "list", "--json", "--status", "queued"])).await;
-    assert!(json.contains("\"workflow\""), "{json}");
-    assert!(json.contains("\"ci\""), "{json}");
+    let queued =
+        blocking(move || g.ok_json(&["runs", "list", "--json", "--status", "queued"])).await;
+    let queued = queued.as_array().expect("list --json is an array");
+    assert!(
+        queued
+            .iter()
+            .any(|r| r["number"] == 1 && r["workflow"] == "ci"),
+        "{queued:?}"
+    );
 
     let g = f.clone();
     let view = blocking(move || g.ok(&["runs", "view", "1"])).await;
@@ -283,17 +329,21 @@ async fn list_view_logs_cancel_rerun_and_watch_a_run() {
 
     let g = f.clone();
     let watched = blocking(move || g.fails(&["runs", "watch", "1"])).await;
+    assert!(watched.contains("cancelled"), "{watched}");
     assert!(
-        watched.contains("cancelled") || watched.contains("run #1"),
-        "{watched}"
+        !watched.to_lowercase().contains("could not"),
+        "watch failed while reading logs:\n{watched}"
     );
 
     let g = f.clone();
     let rerun = blocking(move || g.ok(&["runs", "rerun", "1"])).await;
-    assert!(
-        rerun.contains("attempt 2") || rerun.contains("run #1"),
-        "{rerun}"
-    );
+    assert!(rerun.contains("attempt 2"), "{rerun}");
+    let after = f.wait_run(1).await;
+    assert_eq!(after["attempt"], 2, "{after}");
+
+    // Leave run 1 cancelled again so the filter checks below have mixed statuses.
+    let g = f.clone();
+    blocking(move || g.ok(&["runs", "cancel", "1"])).await;
 
     // --repo works away from the checkout.
     let g = f.clone();
@@ -316,10 +366,53 @@ async fn list_view_logs_cancel_rerun_and_watch_a_run() {
     })
     .await;
 
+    // A second run, left queued, so status/branch/limit filters have something to exclude.
+    f.start_run().await;
+    f.wait_run(2).await;
+
     let g = f.clone();
-    let filtered =
-        blocking(move || g.ok(&["runs", "list", "--branch", "main", "--limit", "5"])).await;
-    assert!(filtered.contains("ci"), "{filtered}");
+    let cancelled_only =
+        blocking(move || g.ok_json(&["runs", "list", "--json", "--status", "cancelled"])).await;
+    let cancelled_nums: Vec<i64> = cancelled_only
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["number"].as_i64().unwrap())
+        .collect();
+    assert_eq!(cancelled_nums, vec![1], "{cancelled_only}");
+
+    let g = f.clone();
+    let queued_only =
+        blocking(move || g.ok_json(&["runs", "list", "--json", "--status", "queued"])).await;
+    let queued_nums: Vec<i64> = queued_only
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["number"].as_i64().unwrap())
+        .collect();
+    assert_eq!(queued_nums, vec![2], "{queued_only}");
+
+    let g = f.clone();
+    let limited = blocking(move || g.ok_json(&["runs", "list", "--json", "--limit", "1"])).await;
+    let limited = limited.as_array().unwrap();
+    assert_eq!(limited.len(), 1, "{limited:?}");
+    assert_eq!(limited[0]["number"], 2, "{limited:?}");
+
+    let g = f.clone();
+    let on_main =
+        blocking(move || g.ok_json(&["runs", "list", "--json", "--branch", "main"])).await;
+    let main_nums: Vec<i64> = on_main
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["number"].as_i64().unwrap())
+        .collect();
+    assert_eq!(main_nums, vec![2, 1], "{on_main}");
+
+    let g = f.clone();
+    let other_branch =
+        blocking(move || g.ok_json(&["runs", "list", "--json", "--branch", "no-such"])).await;
+    assert_eq!(other_branch.as_array().unwrap().len(), 0, "{other_branch}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

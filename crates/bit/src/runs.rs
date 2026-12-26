@@ -52,7 +52,7 @@ pub enum RunsCmd {
         /// At most this many.
         #[arg(long, short = 'L', default_value_t = 30, value_parser = clap::value_parser!(u64).range(1..=10_000))]
         limit: u64,
-        /// Print the API's JSON instead of a table.
+        /// Print the runs as a JSON array (the list API's `items`).
         #[arg(long)]
         json: bool,
     },
@@ -106,7 +106,7 @@ const STATUSES: [&str; 6] = [
 ];
 
 pub fn dispatch(args: RunsArgs) -> Result<()> {
-    let ctx = Ctx::new(args.repo.as_ref(), args.host.as_deref())?;
+    let mut ctx = Ctx::new(args.repo.as_ref(), args.host.as_deref())?;
     match args.cmd {
         RunsCmd::List {
             status,
@@ -124,7 +124,7 @@ pub fn dispatch(args: RunsArgs) -> Result<()> {
         ),
         RunsCmd::View { run_id, json } => view(&ctx, run_id, json),
         RunsCmd::Logs { run_id, job } => logs(&ctx, run_id, job.as_deref()),
-        RunsCmd::Watch { run_id, job } => watch(&ctx, run_id, job.as_deref()),
+        RunsCmd::Watch { run_id, job } => watch(&mut ctx, run_id, job.as_deref()),
         RunsCmd::Cancel { run_id } => cancel(&ctx, run_id),
         RunsCmd::Rerun {
             run_id,
@@ -168,6 +168,9 @@ struct JobOut {
     job: String,
     status: String,
     ran_on: Option<String>,
+    /// 0 after a rerun reset this job's logs; otherwise the attempt that last ran it.
+    #[serde(default)]
+    attempt: i32,
     #[serde(default)]
     steps: Vec<StepOut>,
     error: Option<String>,
@@ -181,6 +184,12 @@ struct RunDetail {
     run: RunOut,
     #[serde(default)]
     jobs: Vec<JobOut>,
+}
+
+#[derive(Debug, Deserialize)]
+struct RunList {
+    items: Vec<Value>,
+    next_before: Option<i64>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -267,9 +276,20 @@ struct Ctx {
 impl Ctx {
     fn new(repo: Option<&lorx_core::RepoSlug>, host: Option<&str>) -> Result<Self> {
         let target = target::resolve(repo, host)?;
-        let token = auth::fresh_credential(&target.host)?.map(|c| c.secret().to_owned());
-        let api = Api::new(&target.host, token)?;
-        Ok(Self { target, api })
+        let mut ctx = Self {
+            api: Api::new(&target.host, None)?,
+            target,
+        };
+        ctx.refresh()?;
+        Ok(ctx)
+    }
+
+    /// Reloads the stored credential, refreshing a device token that is about to expire.
+    /// `watch` does this on every poll so a long run does not outlive the access token.
+    fn refresh(&mut self) -> Result<()> {
+        let token = auth::fresh_credential(&self.target.host)?.map(|c| c.secret().to_owned());
+        self.api = Api::new(&self.target.host, token)?;
+        Ok(())
     }
 
     fn runs_path(&self) -> String {
@@ -384,14 +404,13 @@ fn list(ctx: &Ctx, opts: ListOptions) -> Result<()> {
         if let Some(n) = before {
             q.push(("before", n.to_string()));
         }
-        let page = ctx
-            .api
-            .get(&ctx.runs_path(), &q)
-            .map_err(|e| failed(e, &format!("could not list runs in {}", ctx.target.slug())))?;
-        let got = page["items"].as_array().cloned().unwrap_or_default();
-        let empty = got.is_empty();
-        items.extend(got);
-        before = page["next_before"].as_i64();
+        let page: RunList =
+            parse(ctx.api.get(&ctx.runs_path(), &q).map_err(|e| {
+                failed(e, &format!("could not list runs in {}", ctx.target.slug()))
+            })?)?;
+        let empty = page.items.is_empty();
+        items.extend(page.items);
+        before = page.next_before;
         if before.is_none() || empty {
             break;
         }
@@ -591,12 +610,32 @@ fn logs(ctx: &Ctx, n: i64, job: Option<&str>) -> Result<()> {
 // ---------------------------------------------------------------------------------------------
 // watch
 
-fn watch(ctx: &Ctx, n: i64, job: Option<&str>) -> Result<()> {
+fn watch(ctx: &mut Ctx, n: i64, job: Option<&str>) -> Result<()> {
     let mut last_status: Option<String> = None;
     let mut last_jobs: BTreeMap<String, String> = BTreeMap::new();
     let mut cursors: BTreeMap<String, i64> = BTreeMap::new();
+    let mut attempt: Option<i32> = None;
     loop {
+        ctx.refresh()?;
         let (_, detail) = ctx.detail(n)?;
+        if attempt != Some(detail.run.attempt) {
+            if attempt.is_some() {
+                println!(
+                    "run #{} started attempt {}",
+                    detail.run.number, detail.run.attempt
+                );
+            }
+            // A rerun keeps job ids and starts log sequence numbers again. Jobs whose logs
+            // were kept (`--failed-only` leaves passed jobs alone) keep their cursors.
+            for j in &detail.jobs {
+                if j.attempt == 0 || !job_kept_logs(&j.status) {
+                    cursors.insert(j.id.clone(), 0);
+                    last_jobs.remove(&j.id);
+                }
+            }
+            last_status = None;
+            attempt = Some(detail.run.attempt);
+        }
         if last_status.as_deref() != Some(detail.run.status.as_str()) {
             println!(
                 "run #{} {}  {}",
@@ -638,6 +677,12 @@ fn watch(ctx: &Ctx, n: i64, job: Option<&str>) -> Result<()> {
                     }
                 }
             }
+            // A rerun may have started after the terminal status we just printed.
+            ctx.refresh()?;
+            let (_, again) = ctx.detail(n)?;
+            if again.run.attempt != detail.run.attempt || !finished(&again.run.status) {
+                continue;
+            }
             if detail.run.status == "passed" {
                 return Ok(());
             }
@@ -645,6 +690,11 @@ fn watch(ctx: &Ctx, n: i64, job: Option<&str>) -> Result<()> {
         }
         thread::sleep(WATCH_EVERY);
     }
+}
+
+/// Jobs a `--failed-only` rerun leaves alone: their logs stay, so watch keeps its cursor.
+fn job_kept_logs(status: &str) -> bool {
+    matches!(status, "passed" | "cached")
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -802,6 +852,7 @@ mod tests {
             job: "test".into(),
             status: "passed".into(),
             ran_on: None,
+            attempt: 1,
             steps: vec![],
             error: None,
             started_at: None,
@@ -813,5 +864,17 @@ mod tests {
         assert!(!job_matches(&job, "lint"));
         assert!(finished("failed"));
         assert!(!finished("running"));
+        assert!(job_kept_logs("passed"));
+        assert!(job_kept_logs("cached"));
+        assert!(!job_kept_logs("waiting"));
+        assert!(!job_kept_logs("failed"));
+    }
+
+    #[test]
+    fn a_list_page_needs_items() {
+        assert!(parse::<RunList>(json!({"next_before": null})).is_err());
+        let page: RunList = parse(json!({"items": [], "next_before": null})).unwrap();
+        assert!(page.items.is_empty());
+        assert!(page.next_before.is_none());
     }
 }

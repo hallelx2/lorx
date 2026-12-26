@@ -449,7 +449,7 @@ Options:
   -b, --branch <BRANCH>    Only runs of this branch
       --host <HOST>        The Lorx host (default: LORX_HOST, else the hosts you signed in to and then git.lorx.space, matched against this checkout's remotes)
   -L, --limit <LIMIT>      At most this many [default: 30]
-      --json               Print the API's JSON instead of a table
+      --json               Print the runs as a JSON array (the list API's `items`)
   -h, --help               Print help
 ```
 
