@@ -1,0 +1,300 @@
+//! Hosted MCP Streamable HTTP endpoint at `/mcp`.
+//!
+//! JSON-RPC 2.0 over POST. Authentication reuses the server's Bearer tokens and browser
+//! sessions; every tool call goes through the same `permit` / `load` checks as REST.
+
+mod logs;
+mod protocol;
+mod tools;
+
+use axum::{
+    Router,
+    body::Bytes,
+    extract::State,
+    http::{HeaderMap, HeaderValue, Method, StatusCode, header},
+    response::{IntoResponse, Response},
+    routing::any,
+};
+use serde_json::Value;
+
+use crate::{
+    auth::{
+        context::RequestContext,
+        csrf,
+        session::{CurrentUser, bearer_token, from_cookie},
+    },
+    authz::Principal,
+    state::AppState,
+};
+
+pub fn routes() -> Router<AppState> {
+    Router::new().route("/mcp", any(handle))
+}
+
+async fn handle(
+    State(state): State<AppState>,
+    ctx: RequestContext,
+    method: Method,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    let principal = match authenticate(&state, &headers).await {
+        Ok(p) => p,
+        Err(res) => return *res,
+    };
+    if method != Method::POST {
+        return method_not_allowed();
+    }
+    if let Err(res) = check_csrf(&state, &headers, &principal) {
+        return *res;
+    }
+    if !json_content_type(&headers) {
+        return (
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            [(header::CONTENT_TYPE, "application/json")],
+            protocol::error(
+                None,
+                protocol::INVALID_REQUEST,
+                "Content-Type must be application/json",
+            )
+            .to_string(),
+        )
+            .into_response();
+    }
+    dispatch(state, ctx, principal, headers, body).await
+}
+
+async fn authenticate(state: &AppState, headers: &HeaderMap) -> Result<Principal, Box<Response>> {
+    if headers.contains_key(header::AUTHORIZATION) {
+        let Some(secret) = bearer_token(headers) else {
+            return Err(Box::new(unauthorized(
+                "Send a token as `Authorization: Bearer <token>`.",
+            )));
+        };
+        return match Principal::from_secret(state, secret, None).await {
+            Ok(Some(p)) if p.user().is_some() => Ok(p),
+            Ok(_) => Err(Box::new(unauthorized(
+                "That token is not valid: it may be mistyped, expired or revoked.",
+            ))),
+            Err(_) => Err(Box::new(unauthorized("Could not check that token."))),
+        };
+    }
+    // Cookie sessions are accepted so runner tools can match the REST session rules.
+    match cookie_principal(state, headers).await {
+        Ok(Some(p)) => Ok(p),
+        Ok(None) => Err(Box::new(unauthorized("Sign in to do this."))),
+        Err(_) => Err(Box::new(unauthorized("Could not check that session."))),
+    }
+}
+
+async fn cookie_principal(
+    state: &AppState,
+    headers: &HeaderMap,
+) -> Result<Option<Principal>, crate::error::ApiError> {
+    // from_cookie needs request Parts; rebuild a tiny request.
+    let req = axum::http::Request::builder().uri("/mcp").body(()).unwrap();
+    let (mut parts, _) = req.into_parts();
+    parts.headers = headers.clone();
+    Ok(from_cookie(&mut parts, state)
+        .await?
+        .map(|CurrentUser { user, session }| Principal::Session { user, session }))
+}
+
+fn check_csrf(
+    state: &AppState,
+    headers: &HeaderMap,
+    principal: &Principal,
+) -> Result<(), Box<Response>> {
+    if bearer_token(headers).is_some() {
+        return Ok(());
+    }
+    if !matches!(principal, Principal::Session { .. }) {
+        return Ok(());
+    }
+    let jar = axum_extra::extract::cookie::CookieJar::from_headers(headers);
+    let cookie = csrf::token_from(&jar, state);
+    let header = headers
+        .get(csrf::HEADER)
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_owned);
+    let ok = matches!((&cookie, &header), (Some(c), Some(h)) if crate::auth::tokens::constant_time_eq(c, h));
+    if ok {
+        Ok(())
+    } else {
+        Err(Box::new(
+            (
+                StatusCode::FORBIDDEN,
+                [(header::CONTENT_TYPE, "application/json")],
+                protocol::error(
+                    None,
+                    protocol::INVALID_REQUEST,
+                    "Missing or wrong x-csrf-token header.",
+                )
+                .to_string(),
+            )
+                .into_response(),
+        ))
+    }
+}
+
+async fn dispatch(
+    state: AppState,
+    ctx: RequestContext,
+    principal: Principal,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    let parsed: Result<Value, _> = serde_json::from_slice(&body);
+    let value = match parsed {
+        Ok(v) => v,
+        Err(_) => {
+            return json_rpc(
+                StatusCode::BAD_REQUEST,
+                protocol::error(None, protocol::PARSE_ERROR, "Parse error"),
+            );
+        }
+    };
+    if value.is_array() {
+        return json_rpc(
+            StatusCode::OK,
+            protocol::error(
+                None,
+                protocol::INVALID_REQUEST,
+                "Batch requests are not supported",
+            ),
+        );
+    }
+    let req: protocol::RpcRequest = match serde_json::from_value(value) {
+        Ok(r) => r,
+        Err(_) => {
+            return json_rpc(
+                StatusCode::OK,
+                protocol::error(None, protocol::INVALID_REQUEST, "Invalid Request"),
+            );
+        }
+    };
+    if req.jsonrpc.as_deref() != Some("2.0") || req.method.as_deref().is_none_or(str::is_empty) {
+        return json_rpc(
+            StatusCode::OK,
+            protocol::error(req.id.clone(), protocol::INVALID_REQUEST, "Invalid Request"),
+        );
+    }
+    let method = req.method.clone().unwrap_or_default();
+    if req.is_notification() {
+        // Notifications have no response body.
+        return StatusCode::ACCEPTED.into_response();
+    }
+    let id = req.id.clone().unwrap_or(Value::Null);
+    let params = req.params.clone().unwrap_or(Value::Null);
+    let reply = match method.as_str() {
+        "initialize" => {
+            let requested = params.get("protocolVersion").and_then(Value::as_str);
+            protocol::result(
+                id,
+                protocol::initialize_result(protocol::negotiate(requested)),
+            )
+        }
+        "ping" => protocol::result(id, json_empty()),
+        "tools/list" => protocol::result(id, tools::catalog()),
+        "tools/call" => {
+            match tools_call(&state, &ctx, &principal, &headers, id.clone(), &params).await {
+                Ok(v) => v,
+                Err(v) => v,
+            }
+        }
+        other => protocol::error(
+            Some(id),
+            protocol::METHOD_NOT_FOUND,
+            format!("Method not found: {other}"),
+        ),
+    };
+    json_rpc(StatusCode::OK, reply)
+}
+
+async fn tools_call(
+    state: &AppState,
+    ctx: &RequestContext,
+    principal: &Principal,
+    headers: &HeaderMap,
+    id: Value,
+    params: &Value,
+) -> Result<Value, Value> {
+    let name = params.get("name").and_then(Value::as_str).ok_or_else(|| {
+        protocol::error(
+            Some(id.clone()),
+            protocol::INVALID_PARAMS,
+            "tools/call needs a tool name",
+        )
+    })?;
+    let args = params
+        .get("arguments")
+        .cloned()
+        .unwrap_or(Value::Object(Default::default()));
+    match tools::call(state, ctx, principal, headers, name, &args).await {
+        Ok(result) => Ok(protocol::result(id, result)),
+        Err(mut e) => {
+            if e.get("id").is_none() || e["id"].is_null() {
+                e["id"] = id;
+            }
+            Err(e)
+        }
+    }
+}
+
+fn json_empty() -> Value {
+    Value::Object(Default::default())
+}
+
+fn json_content_type(headers: &HeaderMap) -> bool {
+    headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| {
+            let mime = v.split(';').next().unwrap_or("").trim();
+            mime.eq_ignore_ascii_case("application/json")
+        })
+}
+
+fn json_rpc(status: StatusCode, body: Value) -> Response {
+    match serde_json::to_string(&body) {
+        Ok(s) => (status, [(header::CONTENT_TYPE, "application/json")], s).into_response(),
+        Err(_) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            [(header::CONTENT_TYPE, "application/json")],
+            protocol::error(None, protocol::INTERNAL_ERROR, "Internal error").to_string(),
+        )
+            .into_response(),
+    }
+}
+
+fn unauthorized(message: &str) -> Response {
+    let mut res = (
+        StatusCode::UNAUTHORIZED,
+        [(header::CONTENT_TYPE, "application/json")],
+        serde_json::json!({
+            "error": { "code": "unauthenticated", "message": message }
+        })
+        .to_string(),
+    )
+        .into_response();
+    res.headers_mut().insert(
+        header::WWW_AUTHENTICATE,
+        HeaderValue::from_static("Bearer realm=\"lorx\""),
+    );
+    res
+}
+
+fn method_not_allowed() -> Response {
+    let mut res = (
+        StatusCode::METHOD_NOT_ALLOWED,
+        [(header::CONTENT_TYPE, "application/json")],
+        serde_json::json!({
+            "error": { "code": "method_not_allowed", "message": "POST JSON-RPC to /mcp." }
+        })
+        .to_string(),
+    )
+        .into_response();
+    res.headers_mut()
+        .insert(header::ALLOW, HeaderValue::from_static("POST"));
+    res
+}
