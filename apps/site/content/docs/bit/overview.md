@@ -17,7 +17,7 @@ bit sits beside git, not in place of it. Everything you do with git still works,
 | Open a change request | `bit cr create` |
 | Merge one, now or when it's ready | `bit cr merge 42`, `bit cr merge 42 --auto` |
 | Bring pull requests from GitHub | `bit import github owner/app` |
-| Make this machine a runner | `bit runner register`, `bit runner run` |
+| Make this machine a runner | `bit runner install --token …`, `bit runner run` |
 | Update bit | `bit upgrade` |
 
 ## Which host, which repository
