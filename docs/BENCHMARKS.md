@@ -263,7 +263,7 @@ Each sample also requires the job SHA to match the commit that system pushed. Cr
 |---|---|---|
 | `lorx-local` | Builds `lorx` and `bit`, starts a loopback server and runner | Yes |
 | `lorx-remote` | `--lorx-url`, `--lorx-token`, `--lorx-repo` against a server you run. Production `git.lorx.space` is refused | Yes, once that server exists |
-| `act` | `act push` with `-P ubuntu-latest=-self-hosted`, a local cache server and an artifact server | Yes |
+| `act` | `act push` with `-P ubuntu-latest=-self-hosted`, a local cache server and an artifact server. The host workspace is kept outside `~/.cache`, because Express `sendFile` treats a hidden path segment as missing. Go jobs make the module cache writable again so act can remove that workspace. | Yes |
 | `forgejo` | Forgejo 17 in Docker with host networking. Admin user via CLI, runner token via CLI/API, `forgejo-runner` on the host with label `ubuntu-latest:host` and the cache server enabled | Yes |
 | `gitlab` | GitLab CE in Docker, project and runner via API, `gitlab-runner` shell executor on the host | Yes; first boot is slow |
 | `woodpecker` | Uses the local Forgejo. OAuth app via Forgejo API; login is the authorization-code flow driven with cookies, no browser. Server in Docker; `woodpecker-agent` on the host with the local backend. Cache is a host directory because that backend cannot mount volumes | Yes |

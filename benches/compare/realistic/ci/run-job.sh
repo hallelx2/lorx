@@ -430,6 +430,16 @@ if [ "$matrix" != host ]; then
   esac
 fi
 
+# Go marks module-cache directories read-only. act removes the host workspace
+# after the job and fails the run if those directories cannot be unlinked.
+if [ "$LANGUAGE" = go ]; then
+  for dir in "$VENDOR/.gomodcache" "$CHECKOUT/vendor/.gomodcache"; do
+    if [ -d "$dir" ]; then
+      chmod -R u+w "$dir"
+    fi
+  done
+fi
+
 echo "$line"
 echo "$line" > "$ROOT/.bench/out/${job}-${matrix}.verify"
 

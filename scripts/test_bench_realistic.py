@@ -435,6 +435,7 @@ class HarnessControlTests(unittest.TestCase):
         self.assertIn("lorx-bench-job-", text)
         self.assertNotIn('.bench/job-', text)
         self.assertIn("path segment is hidden", text)
+        self.assertIn("chmod -R u+w", text)
         self.assertIn("cargo_rust test --workspace", text)
         self.assertNotIn("nextest run", text)
         self.assertIn('go build -trimpath -o "$DIST/cobra.a" .', text)
