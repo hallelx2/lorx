@@ -486,6 +486,9 @@ class ActDriver(Driver):
         self.work = work
         self.cache_path = os.path.join(work, "act-cache")
         self.artifact_path = os.path.join(work, "act-artifacts")
+        # Default act host workspaces live under ~/.cache/act. Express sendFile
+        # treats a hidden path segment as missing, so keep the workspace visible.
+        self.action_cache_path = os.path.join(work, "act-host")
 
     def setup(self) -> None:
         if not which("act"):
@@ -494,6 +497,7 @@ class ActDriver(Driver):
             raise RuntimeError("docker is required for act")
         os.makedirs(self.cache_path, exist_ok=True)
         os.makedirs(self.artifact_path, exist_ok=True)
+        os.makedirs(self.action_cache_path, exist_ok=True)
 
     def wipe_caches(self) -> None:
         for path in (self.cache_path, self.artifact_path):
@@ -513,6 +517,8 @@ class ActDriver(Driver):
             "--pull=false",
             "-P",
             "ubuntu-latest=-self-hosted",
+            "--action-cache-path",
+            self.action_cache_path,
             "--cache-server-path",
             self.cache_path,
             "--artifact-server-path",

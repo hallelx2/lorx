@@ -69,6 +69,26 @@ if [ "$matrix" != host ]; then
       restore_matrix_cache "$CHECKOUT/vendor/.gomodcache/$matrix" "$VENDOR/.gomodcache"
       ;;
   esac
+elif [ "$LANGUAGE" = node ]; then
+  # Express sendFile returns 404 when any path segment is hidden. act's
+  # default host workspace is under ~/.cache/act, so run the suite from a
+  # visible copy. Dependency caches stay in the checkout.
+  hidden=0
+  oldifs=$IFS
+  IFS=/
+  for part in $VENDOR; do
+    case "$part" in
+      ""|.|..) ;;
+      .*) hidden=1 ;;
+    esac
+  done
+  IFS=$oldifs
+  if [ "$hidden" -eq 1 ]; then
+    job_root="${TMPDIR_BASE:-/tmp}/lorx-bench-job-${job}-$$"
+    mkdir -p "$job_root/vendor"
+    (cd "$CHECKOUT/vendor" && tar --exclude=./node_modules -cf - .) | (cd "$job_root/vendor" && tar -xf -)
+    VENDOR="$job_root/vendor"
+  fi
 fi
 
 # Idiomatic dependency caches live inside the checkout so Lorx can keep them
