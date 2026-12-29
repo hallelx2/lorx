@@ -1,0 +1,353 @@
+#!/usr/bin/env python3
+"""Unit tests for the realistic CI benchmark harness. Stdlib only."""
+
+from __future__ import annotations
+
+import json
+import os
+import sys
+import tempfile
+import unittest
+import xml.etree.ElementTree as ET
+
+_SCRIPTS = os.path.dirname(os.path.abspath(__file__))
+if _SCRIPTS not in sys.path:
+    sys.path.insert(0, _SCRIPTS)
+
+from realistic import core  # noqa: E402
+
+
+LOCK = {
+    "workloads": [
+        {
+            "id": "flask",
+            "language": "python",
+            "url": "https://github.com/pallets/flask.git",
+            "sha": "2c1b30d0503cfb064f1cb252e6614a06915a362a",
+            "tag": "3.1.2",
+            "matrix": ["3.11", "3.12"],
+            "cache_paths": ["vendor/.venv"],
+            "artifact": "dist/flask.whl",
+        }
+    ]
+}
+
+
+class SpecTests(unittest.TestCase):
+    def test_load_lock_requires_sha_and_language(self) -> None:
+        with self.assertRaises(ValueError):
+            core.load_lock({"workloads": [{"id": "x", "language": "python"}]})
+        loaded = core.load_lock(LOCK)
+        self.assertEqual(loaded[0]["sha"], LOCK["workloads"][0]["sha"])
+        self.assertEqual(len(loaded[0]["sha"]), 40)
+
+    def test_shapes_are_pipeline_matrix_monorepo(self) -> None:
+        spec = core.workload_spec(core.load_lock(LOCK)[0])
+        self.assertEqual(set(spec["shapes"]), {"pipeline", "matrix", "monorepo"})
+        pipeline = spec["shapes"]["pipeline"]
+        names = [job["name"] for job in pipeline["jobs"]]
+        self.assertEqual(names, ["lint", "test", "build"])
+        self.assertEqual(pipeline["jobs"][1]["needs"], ["lint"])
+        self.assertEqual(pipeline["jobs"][2]["needs"], ["test"])
+        matrix = spec["shapes"]["matrix"]["jobs"][0]
+        self.assertEqual(matrix["matrix"]["version"], ["3.11", "3.12"])
+        mono = spec["shapes"]["monorepo"]
+        paths = {job["name"]: job.get("paths") for job in mono["jobs"]}
+        self.assertEqual(paths["app"], ["vendor/**"])
+        self.assertEqual(paths["sidecar"], ["sidecar/**"])
+
+
+class TranslateTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.spec = core.workload_spec(core.load_lock(LOCK)[0])
+
+    def test_lorx_pipeline_uses_needs_and_cache(self) -> None:
+        text = core.translate(self.spec, "pipeline", "lorx")
+        self.assertIn("lint:", text)
+        self.assertIn("needs: [lint]", text)
+        self.assertIn("needs: [test]", text)
+        self.assertIn("cache:", text)
+        self.assertNotIn("jobs:", text)
+        self.assertNotIn("on:", text)
+
+    def test_github_pipeline_has_jobs_and_needs(self) -> None:
+        text = core.translate(self.spec, "pipeline", "github")
+        self.assertIn("jobs:", text)
+        self.assertIn("needs: [lint]", text)
+        self.assertIn("workflow_dispatch", text)
+        self.assertIn(".bench/run-job.sh", text)
+
+    def test_gitlab_uses_stages_and_needs(self) -> None:
+        text = core.translate(self.spec, "pipeline", "gitlab")
+        self.assertIn("stages:", text)
+        self.assertIn("needs:", text)
+        self.assertIn("lint:", text)
+        self.assertIn("cache:", text)
+        self.assertIn("vendor/.venv", text)
+
+    def test_woodpecker_uses_depends_on(self) -> None:
+        text = core.translate(self.spec, "pipeline", "woodpecker")
+        self.assertIn("depends_on:", text)
+        self.assertIn("lint", text)
+
+    def test_matrix_expands_on_github_and_lorx(self) -> None:
+        lorx = core.translate(self.spec, "matrix", "lorx")
+        github = core.translate(self.spec, "matrix", "github")
+        self.assertIn("version: [3.11, 3.12]", lorx)
+        self.assertIn("version:", github)
+        self.assertIn("3.11", github)
+        self.assertIn("3.12", github)
+
+    def test_monorepo_paths_are_emitted(self) -> None:
+        lorx = core.translate(self.spec, "monorepo", "lorx")
+        github = core.translate(self.spec, "monorepo", "github")
+        gitlab = core.translate(self.spec, "monorepo", "gitlab")
+        woodpecker = core.translate(self.spec, "monorepo", "woodpecker")
+        self.assertIn("paths: [vendor/**]", lorx)
+        self.assertIn("paths: [sidecar/**]", lorx)
+        self.assertIn("vendor/**", github)
+        self.assertIn("changes:", gitlab)
+        self.assertIn("path:", woodpecker)
+
+    def test_unknown_platform_raises(self) -> None:
+        with self.assertRaises(ValueError):
+            core.translate(self.spec, "pipeline", "jenkins")
+
+
+VERIFY_OK = (
+    "LORX_BENCH_VERIFY job=test phase=test sha=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa "
+    "exit=0 tests_passed=488 tests_failed=0 tests_skipped=2 "
+    "artifact_sha256=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb skipped=0\n"
+)
+
+
+class ParseTests(unittest.TestCase):
+    def test_parse_verify_line(self) -> None:
+        rec = core.parse_verify_line(VERIFY_OK)
+        self.assertIsNotNone(rec)
+        assert rec is not None
+        self.assertEqual(rec["job"], "test")
+        self.assertEqual(rec["tests_passed"], 488)
+        self.assertEqual(rec["exit"], 0)
+        self.assertEqual(rec["sha"], "a" * 40)
+
+    def test_parse_pytest_counts(self) -> None:
+        text = "488 passed, 2 skipped in 3.04s\n"
+        counts = core.parse_test_counts(text, "python")
+        self.assertEqual(counts["passed"], 488)
+        self.assertEqual(counts["skipped"], 2)
+        self.assertEqual(counts["failed"], 0)
+
+    def test_parse_mocha_counts(self) -> None:
+        text = "  123 passing (2s)\n  1 pending\n"
+        counts = core.parse_test_counts(text, "node")
+        self.assertEqual(counts["passed"], 123)
+        self.assertEqual(counts["skipped"], 1)
+
+    def test_parse_cargo_counts(self) -> None:
+        text = "test result: ok. 80 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out\n"
+        counts = core.parse_test_counts(text, "rust")
+        self.assertEqual(counts["passed"], 80)
+        self.assertEqual(counts["skipped"], 1)
+
+    def test_parse_nextest_counts(self) -> None:
+        text = "     Summary [   1.234s] 80 tests run: 80 passed, 1 skipped\n"
+        counts = core.parse_test_counts(text, "rust")
+        self.assertEqual(counts["passed"], 80)
+        self.assertEqual(counts["skipped"], 1)
+
+    def test_parse_go_counts(self) -> None:
+        text = '{"Action":"pass","Test":"TestFoo"}\n{"Action":"pass","Test":"TestBar"}\n{"Action":"skip","Test":"TestBaz"}\n'
+        counts = core.parse_test_counts(text, "go")
+        self.assertEqual(counts["passed"], 2)
+        self.assertEqual(counts["skipped"], 1)
+
+    def test_missing_counts_are_zero(self) -> None:
+        counts = core.parse_test_counts("nothing here", "python")
+        self.assertEqual(counts["passed"], 0)
+
+
+class VerifyTests(unittest.TestCase):
+    def test_matching_records_pass(self) -> None:
+        rec = core.parse_verify_line(VERIFY_OK)
+        assert rec is not None
+        core.verify_sample(
+            sha="a" * 40,
+            records=[rec],
+            expected_jobs=["test"],
+            job_status={"test": "passed"},
+        )
+
+    def test_sha_mismatch_fails(self) -> None:
+        rec = core.parse_verify_line(VERIFY_OK)
+        assert rec is not None
+        with self.assertRaises(core.VerifyError) as ctx:
+            core.verify_sample(
+                sha="c" * 40,
+                records=[rec],
+                expected_jobs=["test"],
+                job_status={"test": "passed"},
+            )
+        self.assertIn("SHA", str(ctx.exception))
+
+    def test_missing_verify_line_fails_loudly(self) -> None:
+        with self.assertRaises(core.VerifyError) as ctx:
+            core.verify_sample(
+                sha="a" * 40,
+                records=[],
+                expected_jobs=["test"],
+                job_status={"test": "passed"},
+            )
+        self.assertIn("missing", str(ctx.exception).lower())
+
+    def test_cached_skip_without_proof_fails_loudly(self) -> None:
+        with self.assertRaises(core.VerifyError) as ctx:
+            core.verify_sample(
+                sha="a" * 40,
+                records=[],
+                expected_jobs=["test"],
+                job_status={"test": "cached"},
+            )
+        msg = str(ctx.exception).lower()
+        self.assertTrue("cache" in msg or "skip" in msg)
+
+    def test_zero_tests_fails(self) -> None:
+        line = VERIFY_OK.replace("tests_passed=488", "tests_passed=0")
+        rec = core.parse_verify_line(line)
+        assert rec is not None
+        with self.assertRaises(core.VerifyError):
+            core.verify_sample(
+                sha="a" * 40,
+                records=[rec],
+                expected_jobs=["test"],
+                job_status={"test": "passed"},
+            )
+
+    def test_nonzero_exit_fails(self) -> None:
+        line = VERIFY_OK.replace("exit=0", "exit=1")
+        rec = core.parse_verify_line(line)
+        assert rec is not None
+        with self.assertRaises(core.VerifyError):
+            core.verify_sample(
+                sha="a" * 40,
+                records=[rec],
+                expected_jobs=["test"],
+                job_status={"test": "failed"},
+            )
+
+    def test_cross_system_hash_mismatch_fails(self) -> None:
+        a = core.parse_verify_line(VERIFY_OK)
+        b_line = VERIFY_OK.replace("b" * 64, "c" * 64)
+        b = core.parse_verify_line(b_line)
+        assert a is not None and b is not None
+        with self.assertRaises(core.VerifyError) as ctx:
+            core.verify_across_systems(
+                {
+                    "lorx-local": [a],
+                    "act": [b],
+                }
+            )
+        self.assertIn("hash", str(ctx.exception).lower())
+
+    def test_cross_system_matching_hashes_pass(self) -> None:
+        a = core.parse_verify_line(VERIFY_OK)
+        b = core.parse_verify_line(VERIFY_OK)
+        assert a is not None and b is not None
+        core.verify_across_systems({"lorx-local": [a], "act": [b]})
+
+    def test_cross_system_distinct_commit_shas_are_ok(self) -> None:
+        # Each platform pushes into its own repository, so nonce commits differ.
+        # The sample verifier already requires the job SHA to match that push.
+        a = core.parse_verify_line(VERIFY_OK)
+        b_line = VERIFY_OK.replace("a" * 40, "c" * 40)
+        b = core.parse_verify_line(b_line)
+        assert a is not None and b is not None
+        core.verify_across_systems({"lorx-local": [a], "act": [b]})
+
+    def test_path_skipped_job_is_allowed_when_marked(self) -> None:
+        rec = core.parse_verify_line(
+            VERIFY_OK.replace("job=test", "job=sidecar").replace("phase=test", "phase=sidecar")
+        )
+        assert rec is not None
+        core.verify_sample(
+            sha="a" * 40,
+            records=[rec],
+            expected_jobs=["sidecar"],
+            job_status={"app": "skipped", "sidecar": "passed"},
+            allowed_skips=["app"],
+        )
+
+
+class StatsTests(unittest.TestCase):
+    def test_percentile_nearest_rank(self) -> None:
+        samples = [float(i) for i in range(1, 101)]
+        self.assertEqual(core.percentile(samples, 50), 50.0)
+        self.assertEqual(core.percentile(samples, 95), 95.0)
+
+    def test_summarize_wall(self) -> None:
+        stats = core.summarize([10.0, 20.0, 30.0, 40.0])
+        self.assertEqual(stats["n"], 4.0)
+        self.assertEqual(stats["p50"], 20.0)
+        self.assertEqual(stats["min"], 10.0)
+        self.assertEqual(stats["max"], 40.0)
+
+    def test_cost_uses_price_table(self) -> None:
+        # 3_600_000 ms = 1 hour. Price 0.20 USD/h → 0.20.
+        self.assertAlmostEqual(core.cost_usd(3_600_000, 0.20), 0.20)
+        self.assertAlmostEqual(core.cost_usd(1_800_000, 0.20), 0.10)
+
+    def test_cost_omitted_when_price_missing(self) -> None:
+        self.assertIsNone(core.cost_usd(1000.0, None))
+        table = {"hourly_usd": {"lorx-local": None}}
+        self.assertIsNone(core.price_for(table, "lorx-local"))
+
+    def test_refuse_production_lorx(self) -> None:
+        with self.assertRaises(ValueError):
+            core.refuse_production_url("https://git.lorx.space")
+        core.refuse_production_url("http://127.0.0.1:4040")
+
+
+class ReportTests(unittest.TestCase):
+    def test_markdown_and_svg(self) -> None:
+        report = {
+            "schema": "lorx.bench.realistic.v1",
+            "timestamp": "20261229T000000Z",
+            "machine": {
+                "hostname": "bench",
+                "cpu": "Test",
+                "cores": 4,
+                "ram_bytes": 8 * 1024 ** 3,
+                "kernel": "6.12.0",
+            },
+            "runs": 2,
+            "systems": ["lorx-local"],
+            "workloads": ["flask"],
+            "shapes": ["pipeline"],
+            "results": {
+                "lorx-local": {
+                    "flask/pipeline/cold": {
+                        "failures": 0,
+                        "wall_ms": core.summarize([1000.0, 1100.0]),
+                        "cost_usd": None,
+                    }
+                }
+            },
+        }
+        md = core.render_markdown(report)
+        self.assertIn("lorx-local", md)
+        self.assertIn("flask/pipeline/cold", md)
+        self.assertIn("p50", md)
+        svg = core.render_svg(report)
+        root = ET.fromstring(svg)
+        self.assertTrue(root.tag.endswith("svg"))
+        with tempfile.TemporaryDirectory() as tmp:
+            paths = core.write_artifacts(report, tmp, "20261229T000000Z")
+            with open(paths["json"], encoding="utf-8") as f:
+                loaded = json.load(f)
+            self.assertEqual(loaded["schema"], "lorx.bench.realistic.v1")
+            self.assertTrue(os.path.isfile(paths["markdown"]))
+            self.assertTrue(os.path.isfile(paths["svg"]))
+
+
+if __name__ == "__main__":
+    unittest.main()

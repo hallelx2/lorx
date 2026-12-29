@@ -1,0 +1,13 @@
+{
+  "currency": "USD",
+  "notes": "Fill hourly_usd from the VM provider's published list price for this machine class before quoting cost. A null rate omits cost from the summary. Do not invent numbers.",
+  "hourly_usd": {
+    "lorx-local": null,
+    "lorx-remote": null,
+    "act": null,
+    "forgejo": null,
+    "gitlab": null,
+    "woodpecker": null,
+    "github": null
+  }
+}

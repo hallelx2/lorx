@@ -207,6 +207,92 @@ These numbers come from other people's methods and hardware. Read them as contex
 | [RunsOn queue benchmark](https://runs-on.com/benchmarks/queue/) (2026-12-18) | Queue time p50, 15-job burst | GitHub-hosted 4 vCPU 3 s, Blacksmith 8 s, Namespace 8 s, Ubicloud 13 s, RunsOn 14 s |
 | [fullstack.school: run GitHub Actions locally](https://fullstack.school/run-github-actions-locally/) | `nektos/act` simple fixture test | 3.3 s per run, plus 24.1 s for the first image pull |
 
+## Realistic multi-language suite
+
+`scripts/bench-realistic.sh` is the single entrypoint for a fresh Debian 13 VM. It provisions host packages when asked, fetches four pinned open-source trees, translates one workflow spec per shape onto each platform, runs systems sequentially, and writes JSON, Markdown and SVG under `benches/compare/results/`.
+
+The older `scripts/bench-compare.sh` harness still measures pickup overhead on `noop`, `burst-15` and `real-build`. This suite measures push-to-green wall time on real lint, test and build work.
+
+### Workloads
+
+Pinned in `benches/compare/realistic/lock.json`. The harness fetches each tree by SHA; nothing is vendored into this repository.
+
+| Id | Project | Tag | SHA | Language |
+|---|---|---|---|---|
+| `ripgrep` | [BurntSushi/ripgrep](https://github.com/BurntSushi/ripgrep) | 14.1.1 | `4649aa9700619f94cf9c66876e9549d83420e16c` | Rust (`cargo check`, `cargo nextest`, `cargo build --release`) |
+| `express` | [expressjs/express](https://github.com/expressjs/express) | v5.2.1 | `dbac741a49a5a64336b70c06e85c2e2706e36336` | Node (`npm ci`, `npm run lint`, `npm test`, `npm pack`) |
+| `flask` | [pallets/flask](https://github.com/pallets/flask) | 3.1.2 | `2c1b30d0503cfb064f1cb252e6614a06915a362a` | Python (`compileall`, `pytest`, wheel) |
+| `cobra` | [spf13/cobra](https://github.com/spf13/cobra) | v1.10.2 | `88b30ab89da2d0d0abb153818746c5a2d30eccec` | Go (`gofmt`/`go vet`, `go test`, `go build`) |
+
+Each checkout also contains `sidecar/`, a three-assertion package used only by the monorepo shape.
+
+### Shapes
+
+| Shape | Jobs |
+|---|---|
+| `pipeline` | `lint` → `test` → `build` with `needs:` |
+| `matrix` | `test` across two language versions (`MATRIX_VERSION` / platform matrix). Jobs run on the host toolchain so artifact hashes stay comparable; the version axis still expands to two jobs. |
+| `monorepo` | `app` (`vendor/**`) and `sidecar` (`sidecar/**`). A warm sample changes only `sidecar/VERSION`. |
+
+Lorx workflows are native `.lorx/actions/<shape>.yml` files (cache paths, job-level `paths:`, `needs:`). GitHub, act and Forgejo share GitHub-style YAML. GitLab uses `.gitlab-ci.yml` with `cache:` paths. Woodpecker uses `.woodpecker/<shape>.yml`. The GitHub-style files in this suite do not declare `actions/cache`, so a warm act or Forgejo sample reinstalls unless that runner keeps the workspace. That difference is part of the measurement of Lorx cache paths.
+
+### Cold and warm
+
+For each system, workload and shape the harness records **cold** samples (caches wiped) and **warm** samples (a small commit, then a re-run with caches kept). `--runs n` is the sample count of each cell.
+
+### Metrics and cost
+
+Each sample records push-to-green wall time and per-job timestamps when the platform exposes them. The summary reports nearest-rank p50 and p95. Cost is `hourly_usd * wall_hours` from `benches/compare/realistic/prices.json`. Every rate in that file is `null` until the operator fills in the provider's published list price. The docs do not invent prices; a blank cost cell means the rate was unset.
+
+### Correctness
+
+Every job prints a `LORX_BENCH_VERIFY` line with the commit SHA, exit code, parsed test counts and a SHA-256 of the build artifact. The harness fails the sample when:
+
+- the SHA does not match the commit under test
+- a job exits non-zero
+- a test job reports zero passed tests
+- a build job has no artifact hash
+- a job is cached or skipped and no verify line is present
+- two systems disagree on test counts, exit codes or artifact hash
+
+Each sample also requires the job SHA to match the commit that system pushed. Cross-system comparison does not require those commit SHAs to be equal: every platform keeps its own repository, so the nonce commits are different objects.
+
+### Platforms
+
+| System | How it is driven | Unattended |
+|---|---|---|
+| `lorx-local` | Builds `lorx` and `bit`, starts a loopback server and runner | Yes |
+| `lorx-remote` | `--lorx-url`, `--lorx-token`, `--lorx-repo` against a server you run. Production `git.lorx.space` is refused | Yes, once that server exists |
+| `act` | `act push` with `-P ubuntu-latest=-self-hosted` so the host toolchain matches Lorx | Yes |
+| `forgejo` | Forgejo 17 in Docker with host networking. Admin user via CLI, runner token via CLI/API, `forgejo-runner` on the host with label `ubuntu-latest:host` | Yes |
+| `gitlab` | GitLab CE in Docker, project and runner via API, `gitlab-runner` shell executor on the host | Yes; first boot is slow |
+| `woodpecker` | Uses the local Forgejo. OAuth app via Forgejo API; login is the authorization-code flow driven with cookies, no browser. Server in Docker; `woodpecker-agent` on the host with the local backend | Yes |
+| `github` | Push the checkout, then REST `workflow_dispatch` and run timestamps | Behind `--enable-github`. The account is currently billing-locked, so this path is not run here |
+
+### Fresh Debian 13 VM
+
+Use a quiet 4 vCPU machine with **16 GiB RAM** and **80 GiB disk** (GitLab CE and language caches need the disk). Do not point the suite at production.
+
+```sh
+# Install Docker, git 2.45+, Rust, Node, Go, Python, act, cargo-nextest,
+# forgejo-runner, gitlab-runner, woodpecker-agent and plugin-git
+./scripts/bench-realistic.sh --provision
+
+# Full suite, n=3 cold and n=3 warm per cell
+./scripts/bench-realistic.sh --systems lorx-local,lorx-remote,act,forgejo,gitlab,woodpecker --runs 3
+
+# Smoke: Flask pipeline, lorx-local and act, n=2
+./scripts/bench-realistic.sh --smoke
+```
+
+`--lorx-url` for `lorx-remote` must be a server you started. `--enable-github --github-repo owner/name --github-token "$GITHUB_TOKEN"` turns GitHub Actions on; the token must be able to push to that repository. `--prices path` overrides the price table. `--keep-going` records failures and continues.
+
+GitHub, act and Forgejo do not share Lorx job-level `paths:` filters, so a warm monorepo sample still runs both jobs on those platforms. Lorx can skip the unchanged `app` job. That difference is part of the measurement.
+
+Expected runtime on 4 vCPU, order of magnitude, not a measurement: smoke is a few minutes after the Lorx release build; the full suite with GitLab is several hours because each cold cell rebuilds dependencies and GitLab CE boots slowly.
+
+A proposal for later sharding and OS-level speedups is in [BENCH_SHARDING.md](BENCH_SHARDING.md). It is not implemented here.
+
 ## Fair comparison
 
 - **Same inputs.** Use the fixtures and workflows in this repository. Do not shorten the log job or drop matrix sizes and still quote these tables.
