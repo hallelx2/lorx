@@ -214,8 +214,11 @@ ensure_rust() {
   # different repository on every sample, so hide it and keep the artifact stable.
   export GIT_DIR="$ROOT/.bench/no-git"
   # rustc embeds absolute source and registry paths in the release binary.
-  # Remap them so lorx-local and act produce the same artifact hash.
-  export RUSTFLAGS="--remap-path-prefix=${VENDOR}=/lorx-bench/vendor --remap-path-prefix=${CARGO_HOME}=/lorx-bench/cargo${RUSTFLAGS:+ $RUSTFLAGS}"
+  # Lorx cache links make CARGO_HOME a symlink, and rustc records the real
+  # path, so remap the canonical directories as well as the checkout paths.
+  vendor_real=$(CDPATH='' cd -- "$VENDOR" && pwd -P)
+  cargo_real=$(CDPATH='' cd -- "$CARGO_HOME" && pwd -P)
+  export RUSTFLAGS="--remap-path-prefix=${vendor_real}=/lorx-bench/vendor --remap-path-prefix=${cargo_real}=/lorx-bench/cargo --remap-path-prefix=${VENDOR}=/lorx-bench/vendor --remap-path-prefix=${CARGO_HOME}=/lorx-bench/cargo${RUSTFLAGS:+ $RUSTFLAGS}"
 }
 
 cargo_rust() {
