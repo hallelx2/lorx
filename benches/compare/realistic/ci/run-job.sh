@@ -213,6 +213,9 @@ ensure_rust() {
   # ripgrep's build.rs records `git rev-parse HEAD`. The bench checkout is a
   # different repository on every sample, so hide it and keep the artifact stable.
   export GIT_DIR="$ROOT/.bench/no-git"
+  # rustc embeds absolute source and registry paths in the release binary.
+  # Remap them so lorx-local and act produce the same artifact hash.
+  export RUSTFLAGS="--remap-path-prefix=${VENDOR}=/lorx-bench/vendor --remap-path-prefix=${CARGO_HOME}=/lorx-bench/cargo${RUSTFLAGS:+ $RUSTFLAGS}"
 }
 
 cargo_rust() {

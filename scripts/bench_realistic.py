@@ -325,18 +325,18 @@ def main(argv: list[str] | None = None) -> int:
             label="preflight",
         )
         failures = preflight_failures(report)
-        if failures:
+        if failures or code != 0:
             print("preflight failed:", file=sys.stderr)
             for line in failures:
                 print(f"  {line}", file=sys.stderr)
+            if not failures:
+                print("  cross-system check failed", file=sys.stderr)
             print(
                 f"preflight: {len(failures)} failed cell(s); measured matrix not started",
                 file=sys.stderr,
             )
             return 1
         print("preflight: all cells passed", file=sys.stderr)
-        if code != 0:
-            return code
 
     code, report = execute_matrix(
         args,
