@@ -36,7 +36,10 @@ mkdir -p "$TMPDIR"
 # a virtualenv, or a Go cache.
 CACHE_ROOT="$ROOT/.cache"
 if [ "$matrix" != host ]; then
-  job_root="$ROOT/.bench/job-${matrix}-$$"
+  # Keep this outside the checkout and out of any dot-directory. Express
+  # sendFile refuses paths with a hidden segment, so a tree under .bench
+  # makes fixture requests return 404.
+  job_root="${TMPDIR_BASE:-/tmp}/lorx-bench-job-${matrix}-$$"
   mkdir -p "$job_root/vendor" "$job_root/.cache"
   (cd "$CHECKOUT/vendor" && tar --exclude=./target --exclude=./node_modules --exclude=./.venv --exclude=./.gocache --exclude=./.gomodcache -cf - .) | (cd "$job_root/vendor" && tar -xf -)
   VENDOR="$job_root/vendor"

@@ -432,6 +432,8 @@ class HarnessControlTests(unittest.TestCase):
         self.assertIn("TMPDIR=", text)
         self.assertIn("CARGO_TARGET_DIR=", text)
         self.assertIn("VERSION:-host", text)
+        self.assertIn("lorx-bench-job-", text)
+        self.assertNotIn('.bench/job-', text)
         self.assertIn("cargo_rust test --workspace", text)
         self.assertNotIn("nextest run", text)
         self.assertIn('go build -trimpath -o "$DIST/cobra.a" .', text)
