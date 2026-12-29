@@ -430,8 +430,33 @@ class HarnessControlTests(unittest.TestCase):
         self.assertIn("clippy", text)
         self.assertIn("cargo_rust fmt", text)
         self.assertIn("TMPDIR=", text)
+        self.assertIn("CARGO_TARGET_DIR=", text)
+        self.assertIn("VERSION:-host", text)
+        self.assertIn("cargo_rust test --workspace", text)
+        self.assertNotIn("nextest run", text)
+        self.assertIn('go build -trimpath -o "$DIST/cobra.a" .', text)
+        self.assertNotIn('go build -trimpath -o "$DIST/cobra.a" ./...', text)
         self.assertIn("npm install", text)
         self.assertIn("package-lock.json", text)
+
+    def test_matrix_cache_paths_are_per_version(self) -> None:
+        spec = core.workload_spec(
+            {
+                "id": "ripgrep",
+                "language": "rust",
+                "url": "https://github.com/BurntSushi/ripgrep.git",
+                "sha": "4649aa9700619f94cf9c66876e9549d83420e16c",
+                "matrix": ["1.83.0", "1.85.0"],
+                "cache_paths": [".cache/cargo", "vendor/target"],
+            }
+        )
+        github = core.translate(spec, "matrix", "github")
+        woodpecker = core.translate(spec, "matrix", "woodpecker")
+        gitlab = core.translate(spec, "matrix", "gitlab")
+        self.assertIn("vendor/target/${{ matrix.version }}", github)
+        self.assertIn(".cache/cargo/${{ matrix.version }}", github)
+        self.assertIn("/var/tmp/lorx-realistic-woodpecker-cache/vendor/target/1.85.0", woodpecker)
+        self.assertIn("key: ripgrep-rust-$VERSION", gitlab)
 
     def test_completed_cell_can_be_resumed(self) -> None:
         block = {

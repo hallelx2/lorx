@@ -362,9 +362,15 @@ def _github(
             lines.append(f"        uses: {cache_action}")
             lines.append("        with:")
             lines.append("          path: |")
-            for path in cache_paths:
-                lines.append(f"            {path}")
             matrix = bool(job.get("matrix"))
+            for path in cache_paths:
+                # Concurrent matrix jobs can share one checkout on act and the
+                # Forgejo host runner. Version the restored directory so one
+                # entry does not overwrite the other.
+                if matrix:
+                    lines.append(f"            {path}/${{{{ matrix.version }}}}")
+                else:
+                    lines.append(f"            {path}")
             lines.append(f"          key: {_cache_key(language, workload_id, matrix)}")
             lines.append("          restore-keys: |")
             lines.append(f"            ${{{{ runner.os }}}}-{workload_id}-{language}-")
@@ -422,7 +428,10 @@ def _gitlab(jobs: list[dict[str, Any]], *, language: str, workload_id: str) -> s
                 lines.append(f"        - {path}")
         if job.get("cache"):
             lines.append("  cache:")
-            lines.append(f"    key: {workload_id}-{language}")
+            if job.get("matrix"):
+                lines.append(f"    key: {workload_id}-{language}-$VERSION")
+            else:
+                lines.append(f"    key: {workload_id}-{language}")
             lines.append("    paths:")
             for path in job["cache"]:
                 lines.append(f"      - {path}")
@@ -463,10 +472,15 @@ def _woodpecker(jobs: list[dict[str, Any]]) -> str:
                 # paths from a host directory the driver wipes on cold samples.
                 lines.append(f"      - mkdir -p {WOODPECKER_HOST_CACHE}")
                 for path in job["cache"]:
-                    lines.append(f"      - mkdir -p {WOODPECKER_HOST_CACHE}/{path}")
-                    lines.append(f"      - mkdir -p $(dirname {path})")
-                    lines.append(f"      - rm -rf {path}")
-                    lines.append(f"      - ln -s {WOODPECKER_HOST_CACHE}/{path} {path}")
+                    host_path = f"{WOODPECKER_HOST_CACHE}/{path}"
+                    checkout_path = path
+                    if matrix_values:
+                        host_path = f"{host_path}/{matrix_values[1][i]}"
+                        checkout_path = f"{path}/{matrix_values[1][i]}"
+                    lines.append(f"      - mkdir -p {host_path}")
+                    lines.append(f"      - mkdir -p $(dirname {checkout_path})")
+                    lines.append(f"      - rm -rf {checkout_path}")
+                    lines.append(f"      - ln -s {host_path} {checkout_path}")
             if matrix_values:
                 axis, values = matrix_values
                 lines.append(f"      - export MATRIX_{axis.upper()}={values[i]}")

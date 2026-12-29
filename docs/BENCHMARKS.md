@@ -219,10 +219,10 @@ Pinned in `benches/compare/realistic/lock.json`. The harness fetches each tree b
 
 | Id | Project | Tag | SHA | Language |
 |---|---|---|---|---|
-| `ripgrep` | [BurntSushi/ripgrep](https://github.com/BurntSushi/ripgrep) | 14.1.1 | `4649aa9700619f94cf9c66876e9549d83420e16c` | Rust (`cargo check`, `cargo nextest`, `cargo build --release`); caches `.cache/cargo` and `vendor/target` |
+| `ripgrep` | [BurntSushi/ripgrep](https://github.com/BurntSushi/ripgrep) | 14.1.1 | `4649aa9700619f94cf9c66876e9549d83420e16c` | Rust (`cargo fmt`/`clippy`, `cargo test`, `cargo build --release`); caches `.cache/cargo` and `vendor/target` |
 | `express` | [expressjs/express](https://github.com/expressjs/express) | v5.2.1 | `dbac741a49a5a64336b70c06e85c2e2706e36336` | Node (`npm ci`, `npm run lint`, `npm test`, `npm pack`); caches `.cache/npm` |
 | `flask` | [pallets/flask](https://github.com/pallets/flask) | 3.1.2 | `2c1b30d0503cfb064f1cb252e6614a06915a362a` | Python (`compileall`, `pytest`, wheel); caches `.cache/pip` |
-| `cobra` | [spf13/cobra](https://github.com/spf13/cobra) | v1.10.2 | `88b30ab89da2d0d0abb153818746c5a2d30eccec` | Go (`gofmt`/`go vet`, `go test`, `go build`); caches `vendor/.gomodcache` and `vendor/.gocache` |
+| `cobra` | [spf13/cobra](https://github.com/spf13/cobra) | v1.10.2 | `88b30ab89da2d0d0abb153818746c5a2d30eccec` | Go (`gofmt`/`go vet`, `go test`, `go build -o dist/cobra.a .`); caches `vendor/.gomodcache` and `vendor/.gocache`. The build writes the root package only, so the artifact is one archive. |
 
 Each checkout also contains `sidecar/`, a three-assertion package used only by the monorepo shape.
 
@@ -231,7 +231,7 @@ Each checkout also contains `sidecar/`, a three-assertion package used only by t
 | Shape | Jobs |
 |---|---|
 | `pipeline` | `lint` → `test` → `build` with `needs:` |
-| `matrix` | `test` across two language versions (`MATRIX_VERSION` / platform matrix). The version axis still expands to two jobs. Rust jobs use the pinned 1.85.0 toolchain so artifact hashes stay comparable and ripgrep's tests can find the `rg` binary. |
+| `matrix` | `test` across two language versions (`MATRIX_VERSION` / platform matrix). The version axis still expands to two jobs. Each entry gets its own `TMPDIR`, `CARGO_TARGET_DIR`, and dependency cache directory, because some runners start both jobs in one checkout. Rust jobs use the pinned 1.85.0 toolchain and `cargo test`: `cargo-nextest` runs each ripgrep 14.1.1 test in its own process, and those processes collide on `$TMPDIR/rust-ignore/N`. |
 | `monorepo` | `app` (`vendor/**`) and `sidecar` (`sidecar/**`). A warm sample changes only `sidecar/VERSION`. |
 
 Lorx workflows are native `.lorx/actions/<shape>.yml` files (cache paths, job-level `paths:`, `needs:`). GitHub, act and Forgejo use `actions/cache` (Forgejo uses `https://data.forgejo.org/actions/cache@v4`) with those same paths. act starts a local cache server and artifact server so restore works without GitHub's cache service. The Forgejo runner config enables its cache server. GitLab uses `.gitlab-ci.yml` `cache:` with the same paths. Woodpecker's local backend cannot mount Docker volumes, so each step restores those paths from a host directory; the results metadata records that limitation.

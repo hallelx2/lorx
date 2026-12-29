@@ -11,19 +11,62 @@ if [ -z "$phase" ]; then
 fi
 
 ROOT=$(CDPATH='' cd -- "$(dirname "$0")/.." && pwd)
+CHECKOUT="$ROOT"
 VENDOR="$ROOT/vendor"
 DIST="$ROOT/dist"
 LANG_FILE="$ROOT/.bench/language"
 LANGUAGE=$(cat "$LANG_FILE")
 mkdir -p "$DIST" "$ROOT/.bench/out" "$ROOT/.cache"
-# Matrix jobs run together. Give each process its own temp directory so
-# ripgrep's tests do not delete each other's fixtures. Keep it outside the
-# checkout: ripgrep treats a parent .git as a repository and applies .gitignore.
-tmpdir_key="lorx-bench-${job}-${MATRIX_VERSION:-host}-$$"
+# Matrix jobs run together. Platforms disagree on the variable name:
+# Lorx, GitHub, act, Forgejo and Woodpecker set MATRIX_VERSION; GitLab sets VERSION.
+matrix_raw=${MATRIX_VERSION:-${VERSION:-host}}
+matrix=$(printf '%s' "$matrix_raw" | tr -c 'A-Za-z0-9._-' '_')
+# Give each process its own temp directory so ripgrep's tests do not delete
+# each other's fixtures. Keep it outside the checkout: ripgrep treats a parent
+# .git as a repository and applies .gitignore.
+tmpdir_key="lorx-bench-${job}-${matrix}-$$"
 export TMPDIR="${TMPDIR_BASE:-/tmp}/$tmpdir_key"
 export TMP="$TMPDIR"
 export TEMP="$TMPDIR"
 mkdir -p "$TMPDIR"
+
+# act's self-hosted runner, and some shell executors, run matrix jobs in one
+# checkout. Copy the sources into a private tree and keep each entry's caches
+# under a versioned directory so the jobs do not share target, node_modules,
+# a virtualenv, or a Go cache.
+CACHE_ROOT="$ROOT/.cache"
+if [ "$matrix" != host ]; then
+  job_root="$ROOT/.bench/job-${matrix}-$$"
+  mkdir -p "$job_root/vendor" "$job_root/.cache"
+  (cd "$CHECKOUT/vendor" && tar --exclude=./target --exclude=./node_modules --exclude=./.venv --exclude=./.gocache --exclude=./.gomodcache -cf - .) | (cd "$job_root/vendor" && tar -xf -)
+  VENDOR="$job_root/vendor"
+  CACHE_ROOT="$job_root/.cache"
+  restore_matrix_cache() {
+    src=$1
+    dst=$2
+    if [ -d "$src" ]; then
+      mkdir -p "$(dirname "$dst")"
+      rm -rf "$dst"
+      cp -a "$src" "$dst"
+    fi
+  }
+  case "$LANGUAGE" in
+    rust)
+      restore_matrix_cache "$CHECKOUT/.cache/cargo/$matrix" "$CACHE_ROOT/cargo"
+      restore_matrix_cache "$CHECKOUT/vendor/target/$matrix" "$VENDOR/target"
+      ;;
+    node)
+      restore_matrix_cache "$CHECKOUT/.cache/npm/$matrix" "$CACHE_ROOT/npm"
+      ;;
+    python)
+      restore_matrix_cache "$CHECKOUT/.cache/pip/$matrix" "$CACHE_ROOT/pip"
+      ;;
+    go)
+      restore_matrix_cache "$CHECKOUT/vendor/.gocache/$matrix" "$VENDOR/.gocache"
+      restore_matrix_cache "$CHECKOUT/vendor/.gomodcache/$matrix" "$VENDOR/.gomodcache"
+      ;;
+  esac
+fi
 
 # Idiomatic dependency caches live inside the checkout so Lorx can keep them
 # with cache: and the other platforms can restore the same paths.
@@ -40,10 +83,11 @@ if [ -n "${HOME:-}" ]; then
 else
   export PATH="/usr/local/cargo/bin:/usr/local/bin:$PATH"
 fi
-export CARGO_HOME="$ROOT/.cache/cargo"
-export PIP_CACHE_DIR="${PIP_CACHE_DIR:-$ROOT/.cache/pip}"
-export npm_config_cache="${npm_config_cache:-$ROOT/.cache/npm}"
-mkdir -p "$CARGO_HOME" "$PIP_CACHE_DIR" "$npm_config_cache"
+export CARGO_HOME="$CACHE_ROOT/cargo"
+export CARGO_TARGET_DIR="$VENDOR/target"
+export PIP_CACHE_DIR="${PIP_CACHE_DIR:-$CACHE_ROOT/pip}"
+export npm_config_cache="${npm_config_cache:-$CACHE_ROOT/npm}"
+mkdir -p "$CARGO_HOME" "$CARGO_TARGET_DIR" "$PIP_CACHE_DIR" "$npm_config_cache"
 
 # Pinned so ripgrep lint and tests do not follow the host stable toolchain.
 # Cargo newer than 1.85 places integration-test binaries where ripgrep 14.1.1
@@ -59,7 +103,7 @@ elif [ -f "$ROOT/.bench/sha" ]; then
   sha=$(cat "$ROOT/.bench/sha")
 fi
 
-log="$ROOT/.bench/out/${job}.log"
+log="$ROOT/.bench/out/${job}-${matrix}.log"
 : > "$log"
 
 run() {
@@ -177,20 +221,15 @@ case "$LANGUAGE:$phase" in
     ;;
   rust:test)
     ensure_rust
-    if command -v cargo-nextest >/dev/null 2>&1 || cargo_rust nextest --version >/dev/null 2>&1; then
-      (cd "$VENDOR" && cargo_rust nextest run --workspace --offline) >>"$log" 2>&1
+    # cargo test keeps one process per test binary, so ripgrep 14.1.1's
+    # per-process temp counter stays unique. A process-per-test runner starts
+    # every test at $TMPDIR/rust-ignore/0, and those processes delete each
+    # other's fixtures even when the job TMPDIR is already private.
+    (cd "$VENDOR" && cargo_rust test --workspace --offline) >>"$log" 2>&1
+    rc=$?
+    if [ $rc -ne 0 ]; then
+      (cd "$VENDOR" && cargo_rust test --workspace) >>"$log" 2>&1
       rc=$?
-      if [ $rc -ne 0 ]; then
-        (cd "$VENDOR" && cargo_rust nextest run --workspace) >>"$log" 2>&1
-        rc=$?
-      fi
-    else
-      (cd "$VENDOR" && cargo_rust test --workspace --offline) >>"$log" 2>&1
-      rc=$?
-      if [ $rc -ne 0 ]; then
-        (cd "$VENDOR" && cargo_rust test --workspace) >>"$log" 2>&1
-        rc=$?
-      fi
     fi
     exit_code=$rc
     ;;
@@ -203,8 +242,8 @@ case "$LANGUAGE:$phase" in
       rc=$?
     fi
     exit_code=$rc
-    if [ -f "$VENDOR/target/release/rg" ]; then
-      artifact_sha256=$(hash_file "$VENDOR/target/release/rg")
+    if [ -f "$CARGO_TARGET_DIR/release/rg" ]; then
+      artifact_sha256=$(hash_file "$CARGO_TARGET_DIR/release/rg")
     fi
     ;;
   node:lint)
@@ -262,7 +301,9 @@ case "$LANGUAGE:$phase" in
     ;;
   go:build)
     ensure_go_env
-    (cd "$VENDOR" && CGO_ENABLED=0 go build -trimpath -o "$DIST/cobra.a" ./...) >>"$log" 2>&1
+    # cobra is a library with more than one package, so ./... cannot write one
+    # archive. Build the root package to a single file whose hash can be compared.
+    (cd "$VENDOR" && CGO_ENABLED=0 go build -trimpath -o "$DIST/cobra.a" .) >>"$log" 2>&1
     exit_code=$?
     if [ -f "$DIST/cobra.a" ]; then
       artifact_sha256=$(hash_file "$DIST/cobra.a")
@@ -337,8 +378,37 @@ fi
 cat "$log"
 
 line="LORX_BENCH_VERIFY job=${job} phase=${phase} sha=${sha} exit=${exit_code} tests_passed=${tests_passed} tests_failed=${tests_failed} tests_skipped=${tests_skipped} artifact_sha256=${artifact_sha256} skipped=0"
+# Copy matrix caches back to the versioned checkout paths the platform saves.
+if [ "$matrix" != host ]; then
+  save_matrix_cache() {
+    src=$1
+    dst=$2
+    if [ -e "$src" ]; then
+      mkdir -p "$(dirname "$dst")"
+      rm -rf "$dst"
+      cp -a "$src" "$dst"
+    fi
+  }
+  case "$LANGUAGE" in
+    rust)
+      save_matrix_cache "$CARGO_HOME" "$CHECKOUT/.cache/cargo/$matrix"
+      save_matrix_cache "$CARGO_TARGET_DIR" "$CHECKOUT/vendor/target/$matrix"
+      ;;
+    node)
+      save_matrix_cache "$npm_config_cache" "$CHECKOUT/.cache/npm/$matrix"
+      ;;
+    python)
+      save_matrix_cache "$PIP_CACHE_DIR" "$CHECKOUT/.cache/pip/$matrix"
+      ;;
+    go)
+      save_matrix_cache "$VENDOR/.gocache" "$CHECKOUT/vendor/.gocache/$matrix"
+      save_matrix_cache "$VENDOR/.gomodcache" "$CHECKOUT/vendor/.gomodcache/$matrix"
+      ;;
+  esac
+fi
+
 echo "$line"
-echo "$line" > "$ROOT/.bench/out/${job}.verify"
+echo "$line" > "$ROOT/.bench/out/${job}-${matrix}.verify"
 
 if [ "$exit_code" -ne 0 ]; then
   exit "$exit_code"
