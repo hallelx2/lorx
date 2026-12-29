@@ -15,7 +15,14 @@ VENDOR="$ROOT/vendor"
 DIST="$ROOT/dist"
 LANG_FILE="$ROOT/.bench/language"
 LANGUAGE=$(cat "$LANG_FILE")
-mkdir -p "$DIST" "$ROOT/.bench/out"
+mkdir -p "$DIST" "$ROOT/.bench/out" "$ROOT/.cache"
+
+# Idiomatic dependency caches live inside the checkout so Lorx can keep them
+# with cache: and the other platforms can restore the same paths.
+export CARGO_HOME="${CARGO_HOME:-$ROOT/.cache/cargo}"
+export PIP_CACHE_DIR="${PIP_CACHE_DIR:-$ROOT/.cache/pip}"
+export npm_config_cache="${npm_config_cache:-$ROOT/.cache/npm}"
+mkdir -p "$CARGO_HOME" "$PIP_CACHE_DIR" "$npm_config_cache"
 
 sha="-"
 if command -v git >/dev/null 2>&1 && [ -d "$ROOT/.git" ]; then
@@ -91,8 +98,8 @@ ensure_node() {
 }
 
 ensure_go_env() {
-  export GOCACHE="$VENDOR/.gocache"
-  export GOMODCACHE="$VENDOR/.gomodcache"
+  export GOCACHE="${GOCACHE:-$VENDOR/.gocache}"
+  export GOMODCACHE="${GOMODCACHE:-$VENDOR/.gomodcache}"
   mkdir -p "$GOCACHE" "$GOMODCACHE"
 }
 

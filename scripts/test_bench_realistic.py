@@ -26,7 +26,7 @@ LOCK = {
             "sha": "2c1b30d0503cfb064f1cb252e6614a06915a362a",
             "tag": "3.1.2",
             "matrix": ["3.11", "3.12"],
-            "cache_paths": ["vendor/.venv"],
+            "cache_paths": [".cache/pip"],
             "artifact": "dist/flask.whl",
         }
     ]
@@ -67,6 +67,7 @@ class TranslateTests(unittest.TestCase):
         self.assertIn("needs: [lint]", text)
         self.assertIn("needs: [test]", text)
         self.assertIn("cache:", text)
+        self.assertIn(".cache/pip", text)
         self.assertNotIn("jobs:", text)
         self.assertNotIn("on:", text)
 
@@ -76,6 +77,20 @@ class TranslateTests(unittest.TestCase):
         self.assertIn("needs: [lint]", text)
         self.assertIn("workflow_dispatch", text)
         self.assertIn(".bench/run-job.sh", text)
+        self.assertIn("uses: actions/cache@v4", text)
+        self.assertIn(".cache/pip", text)
+        self.assertIn("hashFiles('.bench/run-job.sh')", text)
+
+    def test_act_pipeline_uses_actions_cache(self) -> None:
+        text = core.translate(self.spec, "pipeline", "act")
+        self.assertIn("uses: actions/cache@v4", text)
+        self.assertIn("actions/checkout@v4", text)
+        self.assertIn(".cache/pip", text)
+
+    def test_forgejo_pipeline_uses_forgejo_cache_action(self) -> None:
+        text = core.translate(self.spec, "pipeline", "forgejo")
+        self.assertIn("https://data.forgejo.org/actions/cache@v4", text)
+        self.assertIn(".cache/pip", text)
 
     def test_gitlab_uses_stages_and_needs(self) -> None:
         text = core.translate(self.spec, "pipeline", "gitlab")
@@ -83,12 +98,36 @@ class TranslateTests(unittest.TestCase):
         self.assertIn("needs:", text)
         self.assertIn("lint:", text)
         self.assertIn("cache:", text)
-        self.assertIn("vendor/.venv", text)
+        self.assertIn(".cache/pip", text)
+        self.assertIn("key: flask-python", text)
 
     def test_woodpecker_uses_depends_on(self) -> None:
         text = core.translate(self.spec, "pipeline", "woodpecker")
         self.assertIn("depends_on:", text)
         self.assertIn("lint", text)
+        self.assertIn(core.WOODPECKER_HOST_CACHE, text)
+        self.assertIn(".cache/pip", text)
+
+    def test_lock_cache_paths_are_idiomatic(self) -> None:
+        lock_path = os.path.join(
+            os.path.dirname(_SCRIPTS),
+            "benches",
+            "compare",
+            "realistic",
+            "lock.json",
+        )
+        by_id = {w["id"]: w for w in core.load_lock(lock_path)}
+        self.assertEqual(by_id["ripgrep"]["cache_paths"], [".cache/cargo", "vendor/target"])
+        self.assertEqual(by_id["express"]["cache_paths"], [".cache/npm"])
+        self.assertEqual(by_id["flask"]["cache_paths"], [".cache/pip"])
+        self.assertEqual(
+            by_id["cobra"]["cache_paths"],
+            ["vendor/.gocache", "vendor/.gomodcache"],
+        )
+
+    def test_cache_restore_seen(self) -> None:
+        self.assertTrue(core.cache_restore_seen("Cache restored from key: Linux-flask-python-abc"))
+        self.assertFalse(core.cache_restore_seen("Cache not found for input keys"))
 
     def test_matrix_expands_on_github_and_lorx(self) -> None:
         lorx = core.translate(self.spec, "matrix", "lorx")

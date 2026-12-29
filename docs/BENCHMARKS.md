@@ -219,10 +219,10 @@ Pinned in `benches/compare/realistic/lock.json`. The harness fetches each tree b
 
 | Id | Project | Tag | SHA | Language |
 |---|---|---|---|---|
-| `ripgrep` | [BurntSushi/ripgrep](https://github.com/BurntSushi/ripgrep) | 14.1.1 | `4649aa9700619f94cf9c66876e9549d83420e16c` | Rust (`cargo check`, `cargo nextest`, `cargo build --release`) |
-| `express` | [expressjs/express](https://github.com/expressjs/express) | v5.2.1 | `dbac741a49a5a64336b70c06e85c2e2706e36336` | Node (`npm ci`, `npm run lint`, `npm test`, `npm pack`) |
-| `flask` | [pallets/flask](https://github.com/pallets/flask) | 3.1.2 | `2c1b30d0503cfb064f1cb252e6614a06915a362a` | Python (`compileall`, `pytest`, wheel) |
-| `cobra` | [spf13/cobra](https://github.com/spf13/cobra) | v1.10.2 | `88b30ab89da2d0d0abb153818746c5a2d30eccec` | Go (`gofmt`/`go vet`, `go test`, `go build`) |
+| `ripgrep` | [BurntSushi/ripgrep](https://github.com/BurntSushi/ripgrep) | 14.1.1 | `4649aa9700619f94cf9c66876e9549d83420e16c` | Rust (`cargo check`, `cargo nextest`, `cargo build --release`); caches `.cache/cargo` and `vendor/target` |
+| `express` | [expressjs/express](https://github.com/expressjs/express) | v5.2.1 | `dbac741a49a5a64336b70c06e85c2e2706e36336` | Node (`npm ci`, `npm run lint`, `npm test`, `npm pack`); caches `.cache/npm` |
+| `flask` | [pallets/flask](https://github.com/pallets/flask) | 3.1.2 | `2c1b30d0503cfb064f1cb252e6614a06915a362a` | Python (`compileall`, `pytest`, wheel); caches `.cache/pip` |
+| `cobra` | [spf13/cobra](https://github.com/spf13/cobra) | v1.10.2 | `88b30ab89da2d0d0abb153818746c5a2d30eccec` | Go (`gofmt`/`go vet`, `go test`, `go build`); caches `vendor/.gomodcache` and `vendor/.gocache` |
 
 Each checkout also contains `sidecar/`, a three-assertion package used only by the monorepo shape.
 
@@ -234,7 +234,7 @@ Each checkout also contains `sidecar/`, a three-assertion package used only by t
 | `matrix` | `test` across two language versions (`MATRIX_VERSION` / platform matrix). Jobs run on the host toolchain so artifact hashes stay comparable; the version axis still expands to two jobs. |
 | `monorepo` | `app` (`vendor/**`) and `sidecar` (`sidecar/**`). A warm sample changes only `sidecar/VERSION`. |
 
-Lorx workflows are native `.lorx/actions/<shape>.yml` files (cache paths, job-level `paths:`, `needs:`). GitHub, act and Forgejo share GitHub-style YAML. GitLab uses `.gitlab-ci.yml` with `cache:` paths. Woodpecker uses `.woodpecker/<shape>.yml`. The GitHub-style files in this suite do not declare `actions/cache`, so a warm act or Forgejo sample reinstalls unless that runner keeps the workspace. That difference is part of the measurement of Lorx cache paths.
+Lorx workflows are native `.lorx/actions/<shape>.yml` files (cache paths, job-level `paths:`, `needs:`). GitHub, act and Forgejo use `actions/cache` (Forgejo uses `https://data.forgejo.org/actions/cache@v4`) with those same paths. act starts a local cache server and artifact server so restore works without GitHub's cache service. The Forgejo runner config enables its cache server. GitLab uses `.gitlab-ci.yml` `cache:` with the same paths. Woodpecker's local backend cannot mount Docker volumes, so each step restores those paths from a host directory; the results metadata records that limitation.
 
 ### Cold and warm
 
@@ -263,10 +263,10 @@ Each sample also requires the job SHA to match the commit that system pushed. Cr
 |---|---|---|
 | `lorx-local` | Builds `lorx` and `bit`, starts a loopback server and runner | Yes |
 | `lorx-remote` | `--lorx-url`, `--lorx-token`, `--lorx-repo` against a server you run. Production `git.lorx.space` is refused | Yes, once that server exists |
-| `act` | `act push` with `-P ubuntu-latest=-self-hosted` so the host toolchain matches Lorx | Yes |
-| `forgejo` | Forgejo 17 in Docker with host networking. Admin user via CLI, runner token via CLI/API, `forgejo-runner` on the host with label `ubuntu-latest:host` | Yes |
+| `act` | `act push` with `-P ubuntu-latest=-self-hosted`, a local cache server and an artifact server | Yes |
+| `forgejo` | Forgejo 17 in Docker with host networking. Admin user via CLI, runner token via CLI/API, `forgejo-runner` on the host with label `ubuntu-latest:host` and the cache server enabled | Yes |
 | `gitlab` | GitLab CE in Docker, project and runner via API, `gitlab-runner` shell executor on the host | Yes; first boot is slow |
-| `woodpecker` | Uses the local Forgejo. OAuth app via Forgejo API; login is the authorization-code flow driven with cookies, no browser. Server in Docker; `woodpecker-agent` on the host with the local backend | Yes |
+| `woodpecker` | Uses the local Forgejo. OAuth app via Forgejo API; login is the authorization-code flow driven with cookies, no browser. Server in Docker; `woodpecker-agent` on the host with the local backend. Cache is a host directory because that backend cannot mount volumes | Yes |
 | `github` | Push the checkout, then REST `workflow_dispatch` and run timestamps | Behind `--enable-github`. The account is currently billing-locked, so this path is not run here |
 
 ### Fresh Debian 13 VM

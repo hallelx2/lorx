@@ -151,6 +151,7 @@ def layout_repo(
     shape: str,
     vendor_src: str,
     realistic_dir: str,
+    system: str = "github",
 ) -> None:
     os.makedirs(dest, exist_ok=True)
     vendor_dst = os.path.join(dest, "vendor")
@@ -158,6 +159,7 @@ def layout_repo(
         shutil.rmtree(vendor_dst)
     copy_tree(vendor_src, vendor_dst)
     copy_tree(os.path.join(realistic_dir, "sidecar"), os.path.join(dest, "sidecar"))
+    os.makedirs(os.path.join(dest, ".cache"), exist_ok=True)
     bench = os.path.join(dest, ".bench")
     os.makedirs(bench, exist_ok=True)
     shutil.copy2(
@@ -177,8 +179,9 @@ def layout_repo(
     gh = os.path.join(dest, ".github", "workflows")
     os.makedirs(gh, exist_ok=True)
     with open(os.path.join(gh, f"{shape}.yml"), "w", encoding="utf-8") as f:
-        # act -self-hosted starts in an empty directory, so the workflow checks out.
-        f.write(core.translate(spec, shape, "github"))
+        # act, Forgejo and GitHub share this path. Forgejo needs its own cache action URL.
+        platform = "forgejo" if system == "forgejo" else "github"
+        f.write(core.translate(spec, shape, platform))
     with open(os.path.join(dest, ".gitlab-ci.yml"), "w", encoding="utf-8") as f:
         f.write(core.translate(spec, shape, "gitlab"))
     wp = os.path.join(dest, ".woodpecker")
@@ -459,12 +462,22 @@ class ActDriver(Driver):
 
     def __init__(self, work: str) -> None:
         self.work = work
+        self.cache_path = os.path.join(work, "act-cache")
+        self.artifact_path = os.path.join(work, "act-artifacts")
 
     def setup(self) -> None:
         if not which("act"):
             raise RuntimeError("act is not on PATH")
         if not which("docker"):
             raise RuntimeError("docker is required for act")
+        os.makedirs(self.cache_path, exist_ok=True)
+        os.makedirs(self.artifact_path, exist_ok=True)
+
+    def wipe_caches(self) -> None:
+        for path in (self.cache_path, self.artifact_path):
+            if os.path.isdir(path):
+                shutil.rmtree(path, ignore_errors=True)
+            os.makedirs(path, exist_ok=True)
 
     def run_workflow(
         self, repo_dir: str, shape: str, sha: str, timeout: float
@@ -478,6 +491,14 @@ class ActDriver(Driver):
             "--pull=false",
             "-P",
             "ubuntu-latest=-self-hosted",
+            "--cache-server-path",
+            self.cache_path,
+            "--artifact-server-path",
+            self.artifact_path,
+            "--cache-server-addr",
+            "127.0.0.1",
+            "--artifact-server-addr",
+            "127.0.0.1",
         ]
         t0 = time.perf_counter()
         proc = subprocess.run(
@@ -735,14 +756,70 @@ class ForgejoDriver(ComposeDriver):
                 "forgejo-runner register failed: "
                 + (registered.stderr or registered.stdout or "")
             )
+        self.cache_dir = os.path.join(self.work, "forgejo-cache")
+        os.makedirs(self.cache_dir, exist_ok=True)
+        config_path = os.path.join(runner_dir, "config.yaml")
+        generated = subprocess.run(
+            [runner_bin, "generate-config"],
+            capture_output=True,
+            text=True,
+        )
+        config_text = generated.stdout or ""
+        config_text = config_text.replace("enabled: false", "enabled: true")
+        if "dir:" in config_text:
+            # Point the internal cache server at a directory the harness can wipe.
+            lines = []
+            in_cache = False
+            replaced_dir = False
+            for line in config_text.splitlines():
+                if line.startswith("cache:"):
+                    in_cache = True
+                elif line and not line.startswith(" ") and not line.startswith("#"):
+                    in_cache = False
+                if in_cache and line.strip().startswith("dir:"):
+                    lines.append(f'  dir: "{self.cache_dir}"')
+                    replaced_dir = True
+                    continue
+                if in_cache and line.strip().startswith("enabled:"):
+                    lines.append("  enabled: true")
+                    continue
+                if in_cache and line.strip().startswith("host:"):
+                    lines.append('  host: "127.0.0.1"')
+                    continue
+                lines.append(line)
+            config_text = "\n".join(lines) + "\n"
+            if not replaced_dir:
+                config_text += f'\ncache:\n  enabled: true\n  dir: "{self.cache_dir}"\n  host: "127.0.0.1"\n'
+        else:
+            config_text += (
+                f'\ncache:\n  enabled: true\n  dir: "{self.cache_dir}"\n'
+                '  host: "127.0.0.1"\n'
+            )
+        with open(config_path, "w", encoding="utf-8") as f:
+            f.write(config_text)
         log_f = open(os.path.join(self.work, "runner.log"), "w", encoding="utf-8")
         self.children.start(
-            [runner_bin, "daemon"],
+            [runner_bin, "daemon", "-c", config_path],
             cwd=runner_dir,
             stdout=log_f,
             stderr=subprocess.STDOUT,
         )
         self.ready = True
+
+    def wipe_caches(self) -> None:
+        cache_dir = getattr(self, "cache_dir", None)
+        if not cache_dir:
+            return
+        os.makedirs(cache_dir, exist_ok=True)
+        for name in os.listdir(cache_dir):
+            path = os.path.join(cache_dir, name)
+            if os.path.isdir(path) and not os.path.islink(path):
+                shutil.rmtree(path, ignore_errors=True)
+            else:
+                try:
+                    os.remove(path)
+                except OSError:
+                    pass
 
     def _runner_token(self) -> str:
         gen = subprocess.run(
@@ -1163,6 +1240,7 @@ class WoodpeckerDriver(Driver):
         self.repo_id: int | None = None
         self.compose = os.path.join(realistic_dir, "compose", "woodpecker.yml")
         self.children = bench_compare.ChildProcs()
+        self.cache_dir = core.WOODPECKER_HOST_CACHE
 
     def _headers(self) -> dict[str, str]:
         return {"Authorization": f"Bearer {self.token}"}
@@ -1171,6 +1249,7 @@ class WoodpeckerDriver(Driver):
         from realistic import oauth
 
         os.makedirs(self.work, exist_ok=True)
+        os.makedirs(self.cache_dir, exist_ok=True)
         self.forgejo.setup()
         client_id, client_secret = oauth.create_oauth_app(
             self.forgejo.url, self.forgejo.user, self.forgejo.password, self.url
@@ -1393,6 +1472,11 @@ class WoodpeckerDriver(Driver):
             "run": number,
             "sha": sha,
         }
+
+    def wipe_caches(self) -> None:
+        if os.path.isdir(self.cache_dir):
+            shutil.rmtree(self.cache_dir, ignore_errors=True)
+        os.makedirs(self.cache_dir, exist_ok=True)
 
     def teardown(self) -> None:
         self.children.stop()

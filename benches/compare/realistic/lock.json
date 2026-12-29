@@ -7,7 +7,7 @@
       "sha": "4649aa9700619f94cf9c66876e9549d83420e16c",
       "tag": "14.1.1",
       "matrix": ["1.83.0", "1.85.0"],
-      "cache_paths": ["vendor/target"],
+      "cache_paths": [".cache/cargo", "vendor/target"],
       "artifact": "vendor/target/release/rg",
       "smoke": false
     },
@@ -18,7 +18,7 @@
       "sha": "dbac741a49a5a64336b70c06e85c2e2706e36336",
       "tag": "v5.2.1",
       "matrix": ["20", "22"],
-      "cache_paths": ["vendor/node_modules"],
+      "cache_paths": [".cache/npm"],
       "artifact": "dist/express.tgz",
       "smoke": false
     },
@@ -29,7 +29,7 @@
       "sha": "2c1b30d0503cfb064f1cb252e6614a06915a362a",
       "tag": "3.1.2",
       "matrix": ["3.11", "3.12"],
-      "cache_paths": ["vendor/.venv"],
+      "cache_paths": [".cache/pip"],
       "artifact": "dist/flask.whl",
       "smoke": true
     },

@@ -246,6 +246,7 @@ def main(argv: list[str] | None = None) -> int:
                             shape,
                             os.path.join(vendor_root, wid),
                             REALISTIC_DIR,
+                            system=system,
                         )
                         import bench_e2e
 
@@ -294,6 +295,18 @@ def main(argv: list[str] | None = None) -> int:
                                         raise core.VerifyError(
                                             f"{system} {cell} ended {raw.get('status')}"
                                         )
+                                    logs = raw.get("logs") or ""
+                                    cache_hit = core.cache_restore_seen(logs)
+                                    if (
+                                        cache_state == "warm"
+                                        and system in ("act", "forgejo", "github")
+                                        and logs
+                                        and not cache_hit
+                                    ):
+                                        raise core.VerifyError(
+                                            f"{system} {cell} warm sample did not "
+                                            "restore the dependency cache"
+                                        )
                                     sample = {
                                         "ok": True,
                                         "wall_ms": raw["wall_ms"],
@@ -301,6 +314,7 @@ def main(argv: list[str] | None = None) -> int:
                                         "records": records,
                                         "job_times": raw.get("job_times") or {},
                                         "run": raw.get("run"),
+                                        "cache_hit": cache_hit,
                                     }
                                     walls.append(float(raw["wall_ms"]))
                                     goldens.setdefault(cell, {})[system] = records
@@ -360,11 +374,16 @@ def main(argv: list[str] | None = None) -> int:
             "shapes": shapes,
             "prices": prices,
             "results": results,
+            "cache": {
+                system: dict(core.CACHE_SUPPORT.get(system) or {"enabled": False})
+                for system in systems
+            },
             "notes": [
                 "Systems ran sequentially on this host.",
                 "Cold samples start with empty caches; warm samples apply a small commit and re-run.",
                 "Cost is omitted when prices.json has a null hourly rate.",
                 "No production Lorx host is contacted.",
+                "Each system records how it caches dependencies in the cache metadata.",
             ],
         }
         paths = core.write_artifacts(report, args.output_dir, stamp)
