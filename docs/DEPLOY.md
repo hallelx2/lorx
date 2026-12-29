@@ -79,8 +79,11 @@ Between steps 2 and 3, web requests carry a key Caddy does not know yet, so they
 
 Secrets come from `~/.config/lorx` (`mail.env`, `relay.env`) and go straight onto the VM over SSH, never as an argument or a log line.
 
+GitHub App CI lives in the VM's `/etc/lorx/lorx.toml`. `server-config.py` rewrites that file from the laptop settings. After the new file is staged, deploy copies an existing `[github_app]` section from the running config on the VM (`server-config.py --in-place --merge-github-app`), so a deploy keeps App CI on. The webhook secret stays on the VM. `/etc/lorx/github-app.pem` is left as it is. A VM with no `[github_app]` section gets the generated file as written, so App CI stays off. See [GITHUB_CI.md](GITHUB_CI.md). `--release-22` rewrites the config the same way.
+
 Every step can safely run twice and retries, since the connection it was first run over dropped often:
 - the config is generated and checked on the laptop, then installed next to the running one and swapped in, so a failing generator installs nothing;
+- a `[github_app]` table already on the VM is merged into that staged file on the VM; a failed merge installs nothing;
 - a new Caddyfile is validated with the key before it replaces the running one;
 - the health wait is one minute on the VM itself.
 

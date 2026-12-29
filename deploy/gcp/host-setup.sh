@@ -15,7 +15,7 @@ export DEBIAN_FRONTEND=noninteractive
 apt-get update -q
 apt-get install -y -q --no-install-recommends \
   ca-certificates curl gnupg gpg xz-utils make gcc libc6-dev zlib1g-dev libssl-dev \
-  libcurl4-openssl-dev libexpat1-dev libpcre2-dev gettext sqlite3 debian-keyring \
+  libcurl4-openssl-dev libexpat1-dev libpcre2-dev gettext sqlite3 python3 debian-keyring \
   debian-archive-keyring apt-transport-https
 
 # The data disk: formatted only if it has no filesystem, mounted by UUID.

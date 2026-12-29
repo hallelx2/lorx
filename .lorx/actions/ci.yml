@@ -79,4 +79,4 @@ site:
 
 installers:
   paths: [apps/site/public/install.sh, apps/site/public/install-runner.sh, apps/site/public/install.ps1, deploy/**]
-  run: sh -n apps/site/public/install.sh && sh -n apps/site/public/install-runner.sh && bash -n deploy/gcp/publish-bit.sh && bash -n deploy/build-bit.sh
+  run: sh -n apps/site/public/install.sh && sh -n apps/site/public/install-runner.sh && bash -n deploy/gcp/publish-bit.sh && bash -n deploy/build-bit.sh && bash -n deploy/gcp/deploy.sh && python3 deploy/gcp/server-config.test.py

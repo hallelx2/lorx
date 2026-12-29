@@ -37,6 +37,18 @@ Or with the environment (`LORX_GITHUB_APP__APP_ID`, `LORX_GITHUB_APP__PRIVATE_KE
 
 Keep the PEM readable only by the server user.
 
+### Production VM (`deploy/gcp/deploy.sh`)
+
+`deploy.sh` rewrites `/etc/lorx/lorx.toml` from `server-config.py` on every deploy. The generator writes the VM settings and carries GitHub sign-in from the laptop. GitHub App CI stays in the VM's own config.
+
+To turn App CI on:
+
+1. Put the App PEM at `/etc/lorx/github-app.pem`, owned `root:lorx`, mode `0640`. Deploy leaves this file as it is.
+2. Append the `[github_app]` table to `/etc/lorx/lorx.toml` (`app_id`, `private_key_file = "/etc/lorx/github-app.pem"`, `webhook_secret`). Keep the webhook secret on the VM: out of the repository, out of `~/.config/lorx`, and out of deploy logs.
+3. Restart `lorx serve`. Confirm the journal has `GitHub App CI is on`.
+
+The next `deploy/gcp/deploy.sh` (and `deploy.sh --release-22`) copies that table from the running config into the rewritten file on the VM, with `server-config.py --in-place --merge-github-app`. The webhook secret stays on the VM. A VM whose config has no `[github_app]` gets the generated file as written, so App CI stays off. If the running table is incomplete, or the merge cannot run, the deploy stops and leaves the running config in place.
+
 ## 3. Link a repository
 
 The Lorx repository owner links it from a browser session. Tokens cannot administer a repository, and an `Authorization` header makes the server ignore session cookies. The owner must have a linked GitHub account that is an admin of the GitHub repository. The GitHub App must already be installed on that repository, and `installation_id` must match that installation.

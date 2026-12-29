@@ -10,6 +10,8 @@
 # The binary is built in a Debian 13 container (the laptop's glibc is newer than the VM's).
 # Secrets go from ~/.config/lorx (the mailbox in mail.env, the relay key in relay.env) straight
 # onto the VM over SSH: never an argument, a log line or a file in the repository.
+# A [github_app] section already on the VM is merged back into the rewritten lorx.toml there,
+# so GitHub App CI stays on and its webhook secret never leaves the machine.
 set -euo pipefail
 
 PROJECT="${LORX_GCP_PROJECT:-mbprep-selfhosted}"
@@ -65,6 +67,29 @@ vm() {
 # put <local file> <remote path>: through stdin, so nothing lands on the VM world-readable.
 put() { VM_STDIN=1 vm "sudo install -m ${3:-0644} /dev/stdin $2 && sudo test -s $2" < "$1"; }
 
+# Rewrite /etc/lorx/lorx.toml from this checkout, keeping a [github_app] section already on the
+# VM. The generated file is staged as lorx.toml.new; the merge runs on the VM with --in-place so
+# the webhook secret is never copied here or printed. A missing running config, or one with no
+# [github_app], leaves the generated file as it is.
+install_lorx_config() {
+  local ssh_flag="${1:-}"
+  local cfg
+  cfg=$(mktemp)
+  chmod 600 "$cfg"
+  python3 "$HERE/server-config.py" $ssh_flag "$CONF/lorx.toml" > "$cfg" \
+    || { rm -f "$cfg"; fail "server-config.py failed; nothing was installed"; }
+  grep -q '^public_url = ' "$cfg" || { rm -f "$cfg"; fail "the generated config is incomplete; nothing was installed"; }
+  put "$cfg" /etc/lorx/lorx.toml.new 0640
+  rm -f "$cfg"
+  vm "command -v python3 >/dev/null" \
+    || fail "python3 is required on $VM to keep a [github_app] section across deploys"
+  put "$HERE/server-config.py" /tmp/lorx-server-config.py 0700
+  vm "sudo python3 /tmp/lorx-server-config.py --in-place --merge-github-app /etc/lorx/lorx.toml /etc/lorx/lorx.toml.new \
+    && sudo chown root:lorx /etc/lorx/lorx.toml.new && sudo chmod 0640 /etc/lorx/lorx.toml.new \
+    && sudo rm -f /tmp/lorx-server-config.py /etc/lorx/lorx.toml.new.merge" \
+    || fail "could not keep [github_app] from the running config; nothing was installed"
+}
+
 case "${1:-}" in
   --setup)
     put "$HERE/host-setup.sh" /tmp/host-setup.sh 0700
@@ -85,9 +110,10 @@ case "${1:-}" in
     put "$HERE/build-git.sh" /tmp/build-git.sh 0700
     PORT=2222
     vm "sudo GIT_VERSION=$GIT_VERSION bash /tmp/host-setup.sh --release-22 && sudo touch /etc/lorx/ssh-on-22"
-    python3 "$HERE/server-config.py" --ssh "$CONF/lorx.toml" \
-      | VM_STDIN=1 vm "sudo install -o root -g lorx -m 0640 /dev/stdin /etc/lorx/lorx.toml"
-    vm "sudo systemctl restart lorx && sleep 3 && sudo ss -ltnp 'sport = :22'"
+    [ -f "$CONF/lorx.toml" ] || fail "no $CONF/lorx.toml to carry settings over from"
+    [ -f "$CONF/mail.env" ] || fail "no $CONF/mail.env with the mailbox to send from"
+    install_lorx_config --ssh
+    vm "sudo mv /etc/lorx/lorx.toml.new /etc/lorx/lorx.toml && sudo systemctl restart lorx && sleep 3 && sudo ss -ltnp 'sport = :22'"
     exit 0
     ;;
   --migrate-data)
@@ -145,13 +171,7 @@ done
 SSH_FLAG=$(vm "sudo test -f /etc/lorx/ssh-on-22 && echo --ssh || true")
 [ -n "$SSH_FLAG" ] || [ "${LORX_NO_SSH_YET:-}" = 1 ] || vm "! sudo test -d /etc/lorx || ! sudo ss -ltnp 'sport = :22' | grep -q lorx" \
   || fail "lorx serves git over SSH on 22 but no marker says so; refusing to drop it"
-CFG=$(mktemp)
-trap 'rm -f "$CFG"' EXIT
-chmod 600 "$CFG"
-python3 "$HERE/server-config.py" $SSH_FLAG "$CONF/lorx.toml" > "$CFG" \
-  || fail "server-config.py failed; nothing was installed"
-grep -q '^public_url = ' "$CFG" || fail "the generated config is incomplete; nothing was installed"
-put "$CFG" /etc/lorx/lorx.toml.new 0640
+install_lorx_config $SSH_FLAG
 put "$CONF/relay.env" /etc/caddy/lorx.env 0600
 # The Caddyfile is checked as it will run (with the key) before it replaces the running one.
 put "$HERE/Caddyfile" /etc/caddy/Caddyfile.new 0644

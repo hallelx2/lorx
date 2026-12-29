@@ -6,11 +6,20 @@ file of its own, a log or a terminal.
 
     deploy/gcp/server-config.py [--ssh] [laptop lorx.toml]
     deploy/gcp/server-config.py --runner-machines
+    deploy/gcp/server-config.py --merge-github-app EXISTING GENERATED
+    deploy/gcp/server-config.py --in-place --merge-github-app EXISTING GENERATED
 
 `--ssh` serves git over SSH on port 22, once the admin sshd has moved off it. `--runner-machines`
 lists the runner pools' machines instead.
+
+`--merge-github-app` copies a `[github_app]` table from EXISTING into GENERATED. Deploy runs that
+on the VM with `--in-place`, so a hand-written GitHub App section (and its webhook secret) stays
+on the server and never appears in a deploy log. A missing EXISTING, or one with no
+`[github_app]`, leaves GENERATED unchanged. An incomplete `[github_app]` fails rather than
+dropping GitHub App CI.
 """
 
+import os
 import sys
 import tomllib
 from pathlib import Path
@@ -40,6 +49,137 @@ RUNNER_POOLS = [
     }
 ]
 
+
+def value(v):
+    if isinstance(v, bool):
+        return "true" if v else "false"
+    if isinstance(v, int):
+        return str(v)
+    if isinstance(v, Path):
+        v = str(v)
+    if isinstance(v, str):
+        escaped = (
+            v.replace("\\", "\\\\")
+            .replace('"', '\\"')
+            .replace("\n", "\\n")
+            .replace("\r", "\\r")
+            .replace("\t", "\\t")
+        )
+        return '"' + escaped + '"'
+    if isinstance(v, list):
+        return "[" + ", ".join(value(x) for x in v) + "]"
+    raise TypeError(f"cannot write {type(v).__name__}")
+
+
+def tables(v):
+    return isinstance(v, list) and v and all(isinstance(x, dict) for x in v)
+
+
+def emit(table, prefix=""):
+    lines = [
+        f"{k} = {value(v)}"
+        for k, v in table.items()
+        if not isinstance(v, dict) and not tables(v)
+    ]
+    for k, v in table.items():
+        name = f"{prefix}.{k}" if prefix else k
+        if isinstance(v, dict):
+            lines += ["", f"[{name}]"] + emit(v, name)
+        elif tables(v):
+            for item in v:
+                lines += ["", f"[[{name}]]"] + emit(item, name)
+    return lines
+
+
+def load_toml(path):
+    """Parse a TOML file. Decode errors name the path only: the file may hold secrets."""
+    try:
+        return tomllib.loads(Path(path).read_text())
+    except FileNotFoundError:
+        raise
+    except OSError as e:
+        sys.exit(f"{path}: {e.strerror}")
+    except tomllib.TOMLDecodeError:
+        sys.exit(f"{path} is not valid TOML")
+
+
+def github_app_from(existing, path):
+    """The `[github_app]` table to keep, or None when GitHub App CI is off."""
+    if "github_app" not in existing:
+        return None
+    section = existing["github_app"]
+    if not isinstance(section, dict):
+        sys.exit(f"{path}: [github_app] is not a table")
+    app_id = section.get("app_id")
+    secret = section.get("webhook_secret")
+    key = section.get("private_key")
+    key_file = section.get("private_key_file")
+    if not isinstance(app_id, str) or not app_id.strip():
+        sys.exit(f"{path}: github_app.app_id is missing")
+    if not isinstance(secret, str) or not secret:
+        sys.exit(f"{path}: github_app.webhook_secret is missing")
+    has_key = isinstance(key, str) and bool(key.strip())
+    has_file = isinstance(key_file, str) and bool(str(key_file).strip())
+    if not has_key and not has_file:
+        sys.exit(f"{path}: github_app needs private_key or private_key_file")
+    kept = {}
+    for k, v in section.items():
+        if v is None:
+            continue
+        kept[k] = v
+    return kept
+
+
+def merged_config(generated_text, existing_path):
+    """GENERATED, plus `[github_app]` from EXISTING when that file has one."""
+    generated = generated_text if generated_text.endswith("\n") else generated_text + "\n"
+    existing_file = Path(existing_path)
+    if not existing_file.is_file():
+        return generated
+    existing = load_toml(existing_file)
+    section = github_app_from(existing, existing_path)
+    if section is None:
+        return generated
+    new = load_toml_text(generated, "generated config")
+    new["github_app"] = section
+    header = ""
+    first = generated.splitlines()[0] if generated.splitlines() else ""
+    if first.startswith("#"):
+        header = first + "\n"
+    return header + "\n".join(emit(new)) + "\n"
+
+
+def load_toml_text(text, label):
+    try:
+        return tomllib.loads(text)
+    except tomllib.TOMLDecodeError:
+        sys.exit(f"{label} is not valid TOML")
+
+
+def write_in_place(path, text):
+    dest = Path(path)
+    tmp = dest.with_name(dest.name + ".merge")
+    tmp.write_text(text)
+    os.chmod(tmp, 0o640)
+    os.replace(tmp, dest)
+
+
+def merge_github_app(argv):
+    in_place = "--in-place" in argv
+    args = [a for a in argv if a not in ("--in-place", "--merge-github-app")]
+    if len(args) != 2:
+        sys.exit("usage: server-config.py [--in-place] --merge-github-app EXISTING GENERATED")
+    existing_path, generated_path = args
+    generated_file = Path(generated_path)
+    if not generated_file.is_file():
+        sys.exit(f"{generated_path} is missing")
+    merged = merged_config(generated_file.read_text(), existing_path)
+    if in_place:
+        write_in_place(generated_path, merged)
+        return
+    sys.stdout.write(merged)
+
+
 # `--runner-machines`: the pools' machines, one "project zone instance" a line, for deploy.sh to
 # bring each one's startup script up to date. Reads no secrets.
 if "--runner-machines" in sys.argv[1:]:
@@ -47,6 +187,10 @@ if "--runner-machines" in sys.argv[1:]:
         gce = pool["gce"]
         for instance in gce["instances"]:
             print(gce["project"], gce["zone"], instance)
+    sys.exit(0)
+
+if "--merge-github-app" in sys.argv[1:]:
+    merge_github_app(sys.argv[1:])
     sys.exit(0)
 
 args = [a for a in sys.argv[1:] if a != "--ssh"]
@@ -88,38 +232,6 @@ config["mail"] = {
 if "github" in laptop:
     config["github"] = laptop["github"]
 config["runner_pools"] = RUNNER_POOLS
-
-def value(v):
-    if isinstance(v, bool):
-        return "true" if v else "false"
-    if isinstance(v, int):
-        return str(v)
-    if isinstance(v, str):
-        return '"' + v.replace("\\", "\\\\").replace('"', '\\"') + '"'
-    if isinstance(v, list):
-        return "[" + ", ".join(value(x) for x in v) + "]"
-    raise TypeError(f"cannot write {type(v).__name__}")
-
-
-def tables(v):
-    return isinstance(v, list) and v and all(isinstance(x, dict) for x in v)
-
-
-def emit(table, prefix=""):
-    lines = [
-        f"{k} = {value(v)}"
-        for k, v in table.items()
-        if not isinstance(v, dict) and not tables(v)
-    ]
-    for k, v in table.items():
-        name = f"{prefix}.{k}" if prefix else k
-        if isinstance(v, dict):
-            lines += ["", f"[{name}]"] + emit(v, name)
-        elif tables(v):
-            for item in v:
-                lines += ["", f"[[{name}]]"] + emit(item, name)
-    return lines
-
 
 print("# Written by deploy/gcp/server-config.py (HAL-1544). Redeploying rewrites it.")
 print("\n".join(emit(config)))
