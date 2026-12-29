@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="452" viewBox="0 0 920 452" role="img" aria-label="Queue-to-first-log p50 and p95 by system and workload">
+<style>
+  .bg { fill: #f7f7f4; }
+  .title { fill: #1b1b1b; font: 600 18px ui-sans-serif, system-ui, sans-serif; }
+  .sub { fill: #444; font: 12px ui-sans-serif, system-ui, sans-serif; }
+  .label { fill: #1b1b1b; font: 12px ui-sans-serif, system-ui, sans-serif; }
+  .axis { stroke: #888; stroke-width: 1; }
+  .p50 { fill: #1f6feb; }
+  .p95 { fill: #d97706; }
+  .legend { fill: #1b1b1b; font: 12px ui-sans-serif, system-ui, sans-serif; }
+  @media (prefers-color-scheme: dark) {
+    .bg { fill: #111418; }
+    .title, .label, .legend { fill: #f3f4f6; }
+    .sub { fill: #c4c8ce; }
+    .axis { stroke: #6b7280; }
+    .p50 { fill: #58a6ff; }
+    .p95 { fill: #f0b429; }
+  }
+</style>
+<rect class="bg" x="0" y="0" width="920" height="452"/>
+<text class="title" x="24" y="32">Queue-to-first-log latency (ms)</text>
+<text class="sub" x="24" y="52">Nearest-rank p50 and p95. Systems ran sequentially.</text>
+<rect class="p50" x="710" y="22" width="12" height="12"/>
+<text class="legend" x="728" y="32">p50</text>
+<rect class="p95" x="770" y="22" width="12" height="12"/>
+<text class="legend" x="788" y="32">p95</text>
+<line class="axis" x1="240" y1="64" x2="240" y2="416"/>
+<line class="axis" x1="240" y1="416" x2="880" y2="416"/>
+<text class="label" x="16" y="88">lorx-local / noop</text>
+<rect class="p50" x="240" y="76" width="237.38" height="10"/>
+<rect class="p95" x="240" y="88" width="247.62" height="10"/>
+<text class="sub" x="493.62" y="96">312.2 / 325.7</text>
+<text class="label" x="16" y="124">lorx-local / burst-15</text>
+<rect class="p50" x="240" y="112" width="315.91" height="10"/>
+<rect class="p95" x="240" y="124" width="328.36" height="10"/>
+<text class="sub" x="574.36" y="132">415.5 / 431.9</text>
+<text class="label" x="16" y="160">lorx-local / real-build</text>
+<rect class="p50" x="240" y="148" width="244.09" height="10"/>
+<rect class="p95" x="240" y="160" width="248.12" height="10"/>
+<text class="sub" x="494.12" y="168">321.1 / 326.4</text>
+<text class="label" x="16" y="196">lorx-remote / noop</text>
+<rect class="p50" x="240" y="184" width="308.67" height="10"/>
+<rect class="p95" x="240" y="196" width="313.24" height="10"/>
+<text class="sub" x="559.24" y="204">406.0 / 412.0</text>
+<text class="label" x="16" y="232">lorx-remote / burst-15</text>
+<rect class="p50" x="240" y="220" width="578.83" height="10"/>
+<rect class="p95" x="240" y="232" width="592.59" height="10"/>
+<text class="sub" x="838.59" y="240">761.4 / 779.5</text>
+<text class="label" x="16" y="268">lorx-remote / real-build</text>
+<rect class="p50" x="240" y="256" width="309.36" height="10"/>
+<rect class="p95" x="240" y="268" width="317.56" height="10"/>
+<text class="sub" x="563.56" y="276">406.9 / 417.7</text>
+<text class="label" x="16" y="304">act / noop</text>
+<rect class="p50" x="240" y="292" width="10.88" height="10"/>
+<rect class="p95" x="240" y="304" width="12.86" height="10"/>
+<text class="sub" x="258.86" y="312">14.3 / 16.9</text>
+<text class="label" x="16" y="340">act / burst-15</text>
+<rect class="p50" x="240" y="328" width="21.12" height="10"/>
+<rect class="p95" x="240" y="340" width="22.21" height="10"/>
+<text class="sub" x="268.21" y="348">27.8 / 29.2</text>
+<text class="label" x="16" y="376">act / real-build</text>
+<rect class="p50" x="240" y="364" width="11.24" height="10"/>
+<rect class="p95" x="240" y="376" width="12.61" height="10"/>
+<text class="sub" x="258.61" y="384">14.8 / 16.6</text>
+<text class="sub" x="240" y="436">0</text>
+<text class="sub" x="832" y="436">842 ms</text>
+</svg>

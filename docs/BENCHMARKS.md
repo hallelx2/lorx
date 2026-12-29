@@ -104,7 +104,7 @@ Pinned under `benches/compare/`:
 
 GitHub Actions and `act` use `benches/compare/workflows/*.yml`. Lorx uses the equivalent files in `benches/compare/lorx/`. Woodpecker uses `benches/compare/woodpecker.yml` and the per-workload files in `benches/compare/woodpecker/`. `benches/compare/woodpecker-compose.yml` is a single-node Woodpecker server and agent for a 4 vCPU VPS (`WOODPECKER_MAX_WORKFLOWS=4`).
 
-Each timed sample records queue-to-first-log latency, execution time, total wall-clock time, and log/API fetch latency (Lorx `/mcp` `get_run_logs`, GitHub REST logs, or the local `act` output already captured). One warmup sample is discarded. Percentiles are nearest-rank p50, p95 and p99.
+Each timed sample records queue-to-first-log latency, execution time, total wall-clock time, and log/API fetch latency (Lorx `/mcp` `get_run_logs`, GitHub REST logs, or the local `act` output already captured). For `lorx-local` and `lorx-remote` the harness pushes a nonce commit before each sample (outside the timed window), so no run is answered from the job cache. `lorx-remote` fetches the repository's existing `main` and pushes on top of it. For `act`, the first log is the first job line (`[workflow/job] …`). CLI banners do not count. One warmup sample is discarded. Percentiles are nearest-rank p50, p95 and p99.
 
 ### 4 vCPU VPS
 
@@ -151,6 +151,61 @@ Each run writes:
 - **Raw JSON.** Publish the `results-<timestamp>.json` file with the table. Do not paste competitor numbers that this harness did not measure.
 - **Hardware and path.** Record CPU, core count, RAM, kernel, and whether GitHub Actions used hosted runners or the VPS. Local Lorx, `act` and Woodpecker numbers are on the VPS; GitHub-hosted runners are a different machine class and must be labelled as such.
 - **No cherry-picking.** If a sample fails, fix the failure and re-run. Do not drop slow samples after the fact.
+
+### Results: 2026-12-29, GCP e2-standard-4
+
+**Measured** with this harness on a fresh, temporary Google Cloud VM that was deleted after the run. Raw samples: [`benches/compare/results/published/2026-12-29-gcp-e2-standard-4/results-20261229T171410Z.json`](../benches/compare/results/published/2026-12-29-gcp-e2-standard-4/results-20261229T171410Z.json). Generated table: [`summary-20261229T171410Z.md`](../benches/compare/results/published/2026-12-29-gcp-e2-standard-4/summary-20261229T171410Z.md). Chart: [`chart-20261229T171410Z.svg`](../benches/compare/results/published/2026-12-29-gcp-e2-standard-4/chart-20261229T171410Z.svg).
+
+| | |
+|---|---|
+| Date | 2026-12-29 (run started 17:14:10 UTC) |
+| Machine | GCP `e2-standard-4`, `europe-west1-b`, KVM guest |
+| CPU | Intel(R) Xeon(R) CPU @ 2.20GHz, 4 vCPU |
+| RAM | 15.6 GiB |
+| OS | Debian 13, Linux 6.12.121+deb13-cloud-amd64 x86_64 |
+| Commit | `f93a493` (`bit` 0.1.7 and `lorx` release binaries built from it) |
+| act | 0.2.99, Docker 26.1.5, `-P ubuntu-latest=catthehacker/ubuntu:act-latest` (1.67 GB, pre-pulled in 41.1 s before timing) |
+| Samples | 20 timed per system and workload after 1 discarded warmup. 0 failures |
+
+Systems:
+
+- **lorx-local**: `lorx serve` and a `bit runner run --slots 4` runner on the VM, over loopback.
+- **lorx-remote**: the production server at `https://git.lorx.space` (GCP `europe-west1-b`), with a `bit runner` registered from the benchmark VM in the same zone. Every sample pushes a fresh nonce commit first, so the job cache cannot answer. Log fetch is `/mcp` `get_run_logs` over HTTPS.
+- **act**: `nektos/act` on the same VM, Docker runtime.
+
+Times are in milliseconds, nearest-rank percentiles.
+
+| System | Workload | n | failures | queue→first log p50 | queue→first log p95 | wall p50 | wall p95 | wall p99 | log fetch p50 |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| lorx-local | noop | 20 | 0 | 312.2 | 325.7 | 315.8 | 329.0 | 332.6 | 3.14 |
+| lorx-local | burst-15 | 20 | 0 | 415.5 | 431.9 | 2020 | 2054 | 2058 | 4.02 |
+| lorx-local | real-build | 20 | 0 | 321.1 | 326.4 | 324.6 | 330.0 | 339.6 | 3.34 |
+| lorx-remote | noop | 20 | 0 | 406.0 | 412.0 | 419.2 | 424.1 | 428.8 | 12.3 |
+| lorx-remote | burst-15 | 20 | 0 | 761.4 | 779.5 | 2333 | 2416 | 2417 | 12.7 |
+| lorx-remote | real-build | 20 | 0 | 406.9 | 417.7 | 419.1 | 430.1 | 496.2 | 11.9 |
+| act | noop | 20 | 0 | 14.3 | 16.9 | 789.9 | 824.9 | 825.9 | 0.01 |
+| act | burst-15 | 20 | 0 | 27.8 | 29.2 | 4341 | 4405 | 4457 | 0.03 |
+| act | real-build | 20 | 0 | 14.8 | 16.6 | 901.1 | 930.0 | 938.6 | 0.01 |
+
+Reading the table:
+
+- **Use wall time when you compare Lorx with act.** act has no server queue. Its `queue→first log` is the time until act prints its first job line (`[workflow/job] …`), and that line comes before the container starts. Its log fetch is reading output it has already captured. Lorx's `queue→first log` covers trigger, dispatch to the runner, and the first log line coming back through the API.
+- On this VM, Lorx finished the whole single-job run (`noop`, `real-build`) in about 0.32 s locally and 0.42 s against production. act took 0.79 to 0.90 s. For the 15-job burst, Lorx took 2.0 s locally and 2.3 s against production. act took 4.3 s.
+- Remote minus local is the network and TLS path from the VM to `git.lorx.space`, plus the production server: about 95 to 105 ms at p50 for single jobs.
+
+**Not run in this pass:**
+
+- **GitHub Actions** was not run. The account's Actions is billing-locked, so jobs do not start. See the published baselines below.
+- **Woodpecker CI** was not run. `benches/compare/woodpecker-compose.yml` needs a GitHub OAuth app (`WOODPECKER_GITHUB_CLIENT` / `WOODPECKER_GITHUB_SECRET`) and a browser login to get an API token, and neither can be set up without someone at the keyboard.
+
+#### Published baselines (quoted, not measured here)
+
+These numbers come from other people's methods and hardware. Read them as context. Do not put them in the same column as the table above.
+
+| Source | What it measures | Number |
+|---|---|---|
+| [RunsOn queue benchmark](https://runs-on.com/benchmarks/queue/) (2026-12-18) | Queue time p50, 15-job burst | GitHub-hosted 4 vCPU 3 s, Blacksmith 8 s, Namespace 8 s, Ubicloud 13 s, RunsOn 14 s |
+| [fullstack.school: run GitHub Actions locally](https://fullstack.school/run-github-actions-locally/) | `nektos/act` simple fixture test | 3.3 s per run, plus 24.1 s for the first image pull |
 
 ## Fair comparison
 

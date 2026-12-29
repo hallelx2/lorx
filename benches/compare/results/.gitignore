@@ -1,2 +1,6 @@
+# Local runs land here and stay untracked.
 *
 !.gitignore
+# Published runs are committed under published/<date>-<host>/.
+!published/
+!published/**
