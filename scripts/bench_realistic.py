@@ -8,6 +8,7 @@ import json
 import os
 import platform
 import shutil
+import signal
 import socket
 import sys
 import tempfile
@@ -173,7 +174,96 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default=os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN"),
     )
     p.add_argument("--keep-going", action="store_true")
+    p.add_argument(
+        "--skip-preflight",
+        action="store_true",
+        help="Skip the cold n=1 preflight that runs before the measured matrix",
+    )
+    p.add_argument(
+        "--resume",
+        action="store_true",
+        help="Skip cells already recorded as successful in the output directory",
+    )
     return p.parse_args(argv)
+
+
+RESUME_NAME = "realistic-resume.json"
+PARTIAL_STAMP = "partial"
+
+
+def cell_complete(block: dict[str, Any] | None, runs: int) -> bool:
+    if not block:
+        return False
+    samples = block.get("samples") or []
+    if len(samples) < runs or int(block.get("failures") or 0) != 0:
+        return False
+    return all(sample.get("ok") for sample in samples)
+
+
+def resume_path(output_dir: str) -> str:
+    return os.path.join(output_dir, RESUME_NAME)
+
+
+def load_resume(output_dir: str) -> dict[str, Any]:
+    path = resume_path(output_dir)
+    if not os.path.isfile(path):
+        return {}
+    with open(path, encoding="utf-8") as f:
+        data = json.load(f)
+    return data if isinstance(data, dict) else {}
+
+
+def log_tail(logs: str, limit: int = 160) -> str:
+    lines = (logs or "").splitlines()
+    if not lines:
+        return ""
+    return "\n".join(lines[-limit:])
+
+
+def build_report(
+    *,
+    stamp: str,
+    args: argparse.Namespace,
+    systems: list[str],
+    wanted: list[str],
+    shapes: list[str],
+    prices: dict[str, Any],
+    results: dict[str, Any],
+    partial: bool,
+) -> dict[str, Any]:
+    return {
+        "schema": core.SCHEMA,
+        "timestamp": stamp,
+        "machine": machine_metadata(),
+        "runs": args.runs,
+        "systems": systems,
+        "workloads": wanted,
+        "shapes": shapes,
+        "prices": prices,
+        "results": results,
+        "partial": partial,
+        "cache": {
+            system: dict(core.CACHE_SUPPORT.get(system) or {"enabled": False})
+            for system in systems
+        },
+        "notes": [
+            "Systems ran sequentially on this host.",
+            "Cold samples start with empty caches; warm samples apply a small commit and re-run.",
+            "Cost is omitted when prices.json has a null hourly rate.",
+            "No production Lorx host is contacted.",
+            "Each system records how it caches dependencies in the cache metadata.",
+            "Rust jobs use the pinned 1.85.0 toolchain with rustfmt and clippy.",
+        ],
+    }
+
+
+def flush_report(report: dict[str, Any], output_dir: str, stamp: str) -> dict[str, str]:
+    os.makedirs(output_dir, exist_ok=True)
+    paths = core.write_artifacts(report, output_dir, stamp)
+    with open(resume_path(output_dir), "w", encoding="utf-8") as f:
+        json.dump(report, f, indent=2)
+        f.write("\n")
+    return paths
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -214,29 +304,162 @@ def main(argv: list[str] | None = None) -> int:
             prices = json.load(f)
 
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+
+    run_preflight = not args.smoke and not args.skip_preflight
+    if run_preflight:
+        preflight_args = argparse.Namespace(**vars(args))
+        preflight_args.runs = 1
+        preflight_args.keep_going = True
+        preflight_args.resume = False
+        preflight_args.output_dir = os.path.join(args.output_dir, "preflight")
+        print("preflight: cold n=1 for every system, workload and shape", file=sys.stderr)
+        code, report = execute_matrix(
+            preflight_args,
+            systems=systems,
+            wanted=wanted,
+            shapes=shapes,
+            by_id=by_id,
+            prices=prices,
+            cache_states=("cold",),
+            stamp=stamp + "-preflight",
+            label="preflight",
+        )
+        failures = preflight_failures(report)
+        if failures:
+            print("preflight failed:", file=sys.stderr)
+            for line in failures:
+                print(f"  {line}", file=sys.stderr)
+            print(
+                f"preflight: {len(failures)} failed cell(s); measured matrix not started",
+                file=sys.stderr,
+            )
+            return 1
+        print("preflight: all cells passed", file=sys.stderr)
+        if code != 0:
+            return code
+
+    code, report = execute_matrix(
+        args,
+        systems=systems,
+        wanted=wanted,
+        shapes=shapes,
+        by_id=by_id,
+        prices=prices,
+        cache_states=core.CACHE_STATES,
+        stamp=stamp,
+        label="measure",
+    )
+    sys.stdout.write(core.render_markdown(report))
+    return code
+
+
+def preflight_failures(report: dict[str, Any]) -> list[str]:
+    lines: list[str] = []
+    results = report.get("results") or {}
+    for system, cells in results.items():
+        for cell, block in (cells or {}).items():
+            if int((block or {}).get("failures") or 0) == 0 and cell_complete(block, 1):
+                continue
+            error = ""
+            for sample in (block or {}).get("samples") or []:
+                if not sample.get("ok"):
+                    error = str(sample.get("error") or "failed")
+                    break
+            lines.append(f"{system} {cell}: {error or 'incomplete'}")
+    return lines
+
+
+def execute_matrix(
+    args: argparse.Namespace,
+    *,
+    systems: list[str],
+    wanted: list[str],
+    shapes: list[str],
+    by_id: dict[str, Any],
+    prices: dict[str, Any],
+    cache_states: tuple[str, ...],
+    stamp: str,
+    label: str,
+) -> tuple[int, dict[str, Any]]:
     work = tempfile.mkdtemp(prefix="lorx-bench-realistic-")
     vendor_root = os.path.join(work, "vendor-src")
     os.makedirs(vendor_root, exist_ok=True)
-    print("fetching pinned workloads", file=sys.stderr)
+    print(f"{label}: fetching pinned workloads", file=sys.stderr)
     for wid in wanted:
         w = by_id[wid]
         drivers.fetch_sha(w["url"], w["sha"], os.path.join(vendor_root, wid))
 
     results: dict[str, Any] = {}
+    if args.resume:
+        prior = load_resume(args.output_dir)
+        if prior.get("results"):
+            results = prior["results"]
+            print(f"resume: loaded {resume_path(args.output_dir)}", file=sys.stderr)
     goldens: dict[str, dict[str, list[dict[str, Any]]]] = {}
     forgejo_holder: dict[str, Any] = {}
     failed = 0
+    report_holder: dict[str, Any] = {}
+
+    def flush(partial: bool) -> dict[str, Any]:
+        report = build_report(
+            stamp=stamp,
+            args=args,
+            systems=systems,
+            wanted=wanted,
+            shapes=shapes,
+            prices=prices,
+            results=results,
+            partial=partial,
+        )
+        report_holder["report"] = report
+        flush_stamp = PARTIAL_STAMP if partial else stamp
+        paths = flush_report(report, args.output_dir, flush_stamp)
+        if partial:
+            print(f"{label}: wrote partial results {paths['json']}", file=sys.stderr)
+        else:
+            print(f"JSON report: {paths['json']}", file=sys.stderr)
+            print(f"Markdown report: {paths['markdown']}", file=sys.stderr)
+            print(f"SVG chart: {paths['svg']}", file=sys.stderr)
+        return report
+
+    def _on_signal(signum: int, _frame: Any) -> None:
+        print(f"{label}: signal {signum}, flushing partial results", file=sys.stderr)
+        try:
+            flush(True)
+        finally:
+            raise SystemExit(128 + signum)
+
+    previous = {}
+    for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+        previous[sig] = signal.signal(sig, _on_signal)
 
     try:
         for system in systems:
+            sys_out: dict[str, Any] = dict(results.get(system) or {})
+            pending = []
+            for wid in wanted:
+                for shape in shapes:
+                    for cache_state in cache_states:
+                        cell = f"{wid}/{shape}/{cache_state}"
+                        if args.resume and cell_complete(sys_out.get(cell), args.runs):
+                            print(f"resume: skip {system} {cell}", file=sys.stderr)
+                            continue
+                        pending.append((wid, shape, cache_state))
+            results[system] = sys_out
+            if not pending:
+                continue
             print(f"setup {system}", file=sys.stderr)
             driver = build_driver(system, args, work, forgejo_holder)
             driver.setup()
-            sys_out: dict[str, Any] = {}
             try:
-                for wid in wanted:
-                    spec = core.workload_spec(by_id[wid])
-                    for shape in shapes:
+                current_repo = None
+                sha = ""
+                nonce = 0
+                spec: dict[str, Any] = {}
+                for wid, shape, cache_state in pending:
+                    repo_key = (wid, shape)
+                    if current_repo != repo_key:
+                        spec = core.workload_spec(by_id[wid])
                         repo_dir = os.path.join(work, "repos", system, wid, shape)
                         if os.path.isdir(repo_dir):
                             shutil.rmtree(repo_dir)
@@ -251,97 +474,112 @@ def main(argv: list[str] | None = None) -> int:
                         import bench_e2e
 
                         bench_e2e.git(repo_dir, ["init", "-qb", "main"])
+                        # A force-pushed shape can leave vendor/ and sidecar/
+                        # unchanged. Touch those paths so monorepo jobs start.
+                        drivers.touch_cold_paths(repo_dir, f"{wid}/{shape}/0")
                         sha = drivers.git_commit_all(repo_dir, "bench cold")
                         nonce = 0
-                        for cache_state in core.CACHE_STATES:
-                            cell = f"{wid}/{shape}/{cache_state}"
-                            print(f"{system} {cell}: {args.runs} samples", file=sys.stderr)
-                            samples = []
-                            failures = 0
-                            walls: list[float] = []
-                            if cache_state == "cold":
-                                driver.wipe_caches()
-                            for i in range(args.runs):
-                                if cache_state == "warm" or i > 0:
-                                    nonce += 1
-                                    sha = drivers.small_commit(repo_dir, shape, nonce)
-                                if cache_state == "cold" and i > 0:
-                                    driver.wipe_caches()
-                                try:
-                                    raw = driver.run_workflow(
-                                        repo_dir, shape, sha, args.timeout
-                                    )
-                                    records = collect_records(raw.get("logs") or "", repo_dir)
-                                    expect, skips = expected_jobs(spec, shape, cache_state)
-                                    status = raw.get("jobs") or {
-                                        job: ("passed" if raw.get("ok") else "failed")
-                                        for job in expect
-                                    }
-                                    # Map unknown keys onto expected names when the
-                                    # driver did not return per-job status.
-                                    if not raw.get("jobs"):
-                                        status = {
-                                            job: ("passed" if raw.get("ok") else "failed")
-                                            for job in expect
-                                        }
-                                    core.verify_sample(
-                                        sha=sha,
-                                        records=records,
-                                        expected_jobs=expect,
-                                        job_status=status,
-                                        allowed_skips=skips,
-                                    )
-                                    if not raw.get("ok"):
-                                        raise core.VerifyError(
-                                            f"{system} {cell} ended {raw.get('status')}"
-                                        )
-                                    logs = raw.get("logs") or ""
-                                    cache_hit = core.cache_restore_seen(logs)
-                                    if (
-                                        cache_state == "warm"
-                                        and system in ("act", "forgejo", "github")
-                                        and logs
-                                        and not cache_hit
-                                    ):
-                                        raise core.VerifyError(
-                                            f"{system} {cell} warm sample did not "
-                                            "restore the dependency cache"
-                                        )
-                                    sample = {
-                                        "ok": True,
-                                        "wall_ms": raw["wall_ms"],
-                                        "sha": sha,
-                                        "records": records,
-                                        "job_times": raw.get("job_times") or {},
-                                        "run": raw.get("run"),
-                                        "cache_hit": cache_hit,
-                                    }
-                                    walls.append(float(raw["wall_ms"]))
-                                    goldens.setdefault(cell, {})[system] = records
-                                except Exception as e:  # noqa: BLE001
-                                    failures += 1
-                                    failed += 1
-                                    sample = {
-                                        "ok": False,
-                                        "error": str(e),
-                                        "wall_ms": None,
-                                        "sha": sha,
-                                    }
-                                    print(f"FAIL {system} {cell}: {e}", file=sys.stderr)
-                                    if not args.keep_going:
-                                        samples.append(sample)
-                                        break
-                                samples.append(sample)
-                            price = core.price_for(prices, system)
-                            cost = None
-                            if walls and price is not None:
-                                cost = core.cost_usd(core.percentile(walls, 50), price)
-                            sys_out[cell] = {
-                                "failures": failures,
-                                "samples": samples,
-                                "wall_ms": core.summarize(walls),
-                                "cost_usd": cost,
+                        current_repo = repo_key
+                    else:
+                        repo_dir = os.path.join(work, "repos", system, wid, shape)
+                    cell = f"{wid}/{shape}/{cache_state}"
+                    print(f"{system} {cell}: {args.runs} samples", file=sys.stderr)
+                    samples = []
+                    failures = 0
+                    walls: list[float] = []
+                    if cache_state == "cold":
+                        driver.wipe_caches()
+                    for i in range(args.runs):
+                        logs = ""
+                        if cache_state == "warm" or i > 0:
+                            nonce += 1
+                            sha = drivers.small_commit(repo_dir, shape, nonce)
+                        if cache_state == "cold" and i > 0:
+                            driver.wipe_caches()
+                            drivers.touch_cold_paths(repo_dir, f"{wid}/{shape}/{nonce}")
+                            sha = drivers.git_commit_all(repo_dir, f"bench cold {nonce}")
+                        try:
+                            raw = driver.run_workflow(
+                                repo_dir, shape, sha, args.timeout
+                            )
+                            logs = raw.get("logs") or ""
+                            records = collect_records(logs, repo_dir)
+                            expect, skips = expected_jobs(spec, shape, cache_state)
+                            if raw.get("jobs"):
+                                status = raw.get("jobs") or {}
+                            else:
+                                # act does not return per-job status. A failed
+                                # workflow is not evidence that the first job failed.
+                                status = {}
+                            core.verify_sample(
+                                sha=sha,
+                                records=records,
+                                expected_jobs=expect,
+                                job_status=status,
+                                allowed_skips=skips,
+                            )
+                            if not raw.get("ok"):
+                                detail = log_tail(logs)
+                                raise core.VerifyError(
+                                    f"{system} {cell} ended {raw.get('status')}"
+                                    + (f"\n{detail}" if detail else "")
+                                )
+                            cache_hit = core.cache_restore_seen(logs)
+                            if (
+                                cache_state == "warm"
+                                and system in ("act", "forgejo", "github")
+                                and logs
+                                and not cache_hit
+                            ):
+                                raise core.VerifyError(
+                                    f"{system} {cell} warm sample did not "
+                                    "restore the dependency cache"
+                                )
+                            sample = {
+                                "ok": True,
+                                "wall_ms": raw["wall_ms"],
+                                "sha": sha,
+                                "records": records,
+                                "job_times": raw.get("job_times") or {},
+                                "run": raw.get("run"),
+                                "cache_hit": cache_hit,
                             }
+                            walls.append(float(raw["wall_ms"]))
+                            goldens.setdefault(cell, {})[system] = records
+                        except Exception as e:  # noqa: BLE001
+                            failures += 1
+                            failed += 1
+                            message = str(e)
+                            tail = log_tail(logs)
+                            if tail and tail not in message:
+                                message = f"{message}\n{tail}"
+                            sample = {
+                                "ok": False,
+                                "error": message,
+                                "wall_ms": None,
+                                "sha": sha,
+                            }
+                            print(f"FAIL {system} {cell}: {message}", file=sys.stderr)
+                            if not args.keep_going:
+                                samples.append(sample)
+                                break
+                        samples.append(sample)
+                    price = core.price_for(prices, system)
+                    cost = None
+                    if walls and price is not None:
+                        cost = core.cost_usd(core.percentile(walls, 50), price)
+                    sys_out[cell] = {
+                        "failures": failures,
+                        "samples": samples,
+                        "wall_ms": core.summarize(walls),
+                        "cost_usd": cost,
+                    }
+                    results[system] = sys_out
+                    flush(True)
+                    if failures and not args.keep_going:
+                        break
+                if failed and not args.keep_going:
+                    break
             finally:
                 # Woodpecker reuses the Forgejo started for the forgejo system.
                 hold_forgejo = system == "forgejo" and "woodpecker" in systems
@@ -352,7 +590,7 @@ def main(argv: list[str] | None = None) -> int:
                 else:
                     print(f"teardown {system}", file=sys.stderr)
                     driver.teardown()
-            results[system] = sys_out
+            flush(True)
 
         # Cross-system test-count, exit-code and artifact-hash match.
         if len(systems) > 1:
@@ -364,35 +602,17 @@ def main(argv: list[str] | None = None) -> int:
                         failed += 1
                         print(f"FAIL cross-system {cell}: {e}", file=sys.stderr)
 
-        report = {
-            "schema": core.SCHEMA,
-            "timestamp": stamp,
-            "machine": machine_metadata(),
-            "runs": args.runs,
-            "systems": systems,
-            "workloads": wanted,
-            "shapes": shapes,
-            "prices": prices,
-            "results": results,
-            "cache": {
-                system: dict(core.CACHE_SUPPORT.get(system) or {"enabled": False})
-                for system in systems
-            },
-            "notes": [
-                "Systems ran sequentially on this host.",
-                "Cold samples start with empty caches; warm samples apply a small commit and re-run.",
-                "Cost is omitted when prices.json has a null hourly rate.",
-                "No production Lorx host is contacted.",
-                "Each system records how it caches dependencies in the cache metadata.",
-            ],
-        }
-        paths = core.write_artifacts(report, args.output_dir, stamp)
-        sys.stdout.write(core.render_markdown(report))
-        print(f"JSON report: {paths['json']}", file=sys.stderr)
-        print(f"Markdown report: {paths['markdown']}", file=sys.stderr)
-        print(f"SVG chart: {paths['svg']}", file=sys.stderr)
-        return 1 if failed else 0
+        report = flush(False)
+        return (1 if failed else 0), report
+    except BaseException:
+        try:
+            flush(True)
+        except Exception:
+            pass
+        raise
     finally:
+        for sig, handler in previous.items():
+            signal.signal(sig, handler)
         if forgejo_holder.get("owned") and forgejo_holder.get("driver"):
             try:
                 print("teardown forgejo", file=sys.stderr)

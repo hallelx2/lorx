@@ -231,7 +231,7 @@ Each checkout also contains `sidecar/`, a three-assertion package used only by t
 | Shape | Jobs |
 |---|---|
 | `pipeline` | `lint` → `test` → `build` with `needs:` |
-| `matrix` | `test` across two language versions (`MATRIX_VERSION` / platform matrix). Jobs run on the host toolchain so artifact hashes stay comparable; the version axis still expands to two jobs. |
+| `matrix` | `test` across two language versions (`MATRIX_VERSION` / platform matrix). The version axis still expands to two jobs. Rust jobs use the pinned 1.85.0 toolchain so artifact hashes stay comparable and ripgrep's tests can find the `rg` binary. |
 | `monorepo` | `app` (`vendor/**`) and `sidecar` (`sidecar/**`). A warm sample changes only `sidecar/VERSION`. |
 
 Lorx workflows are native `.lorx/actions/<shape>.yml` files (cache paths, job-level `paths:`, `needs:`). GitHub, act and Forgejo use `actions/cache` (Forgejo uses `https://data.forgejo.org/actions/cache@v4`) with those same paths. act starts a local cache server and artifact server so restore works without GitHub's cache service. The Forgejo runner config enables its cache server. GitLab uses `.gitlab-ci.yml` `cache:` with the same paths. Woodpecker's local backend cannot mount Docker volumes, so each step restores those paths from a host directory; the results metadata records that limitation.
@@ -274,18 +274,23 @@ Each sample also requires the job SHA to match the commit that system pushed. Cr
 Use a quiet 4 vCPU machine with **16 GiB RAM** and **80 GiB disk** (GitLab CE and language caches need the disk). Do not point the suite at production.
 
 ```sh
-# Install Docker, git 2.45+, Rust, Node, Go, Python, act, cargo-nextest,
-# forgejo-runner, gitlab-runner, woodpecker-agent and plugin-git
+# Install Docker, git 2.45+, Rust 1.85.0 with rustfmt and clippy, Node, Go,
+# Python, act, cargo-nextest, forgejo-runner, gitlab-runner, woodpecker-agent
+# and plugin-git. Debian 13 installs the Compose plugin from `docker-compose`.
 ./scripts/bench-realistic.sh --provision
 
-# Full suite, n=3 cold and n=3 warm per cell
-./scripts/bench-realistic.sh --systems lorx-local,lorx-remote,act,forgejo,gitlab,woodpecker --runs 3
+# Full suite, n=3 cold and n=3 warm per cell.
+# A cold n=1 preflight runs first and aborts if any cell fails.
+./scripts/bench-realistic.sh --systems lorx-local,act,forgejo,gitlab,woodpecker --runs 3
+
+# Resume a stopped run. Successful cells already in the output directory are skipped.
+./scripts/bench-realistic.sh --systems lorx-local,act,forgejo,gitlab,woodpecker --runs 3 --resume
 
 # Smoke: Flask pipeline, lorx-local and act, n=2
 ./scripts/bench-realistic.sh --smoke
 ```
 
-`--lorx-url` for `lorx-remote` must be a server you started. `--enable-github --github-repo owner/name --github-token "$GITHUB_TOKEN"` turns GitHub Actions on; the token must be able to push to that repository. `--prices path` overrides the price table. `--keep-going` records failures and continues.
+`--lorx-url` for `lorx-remote` must be a server you started, and `--lorx-repo` must name a disposable repository. Each workload and shape force-pushes a new history to `main`. `--enable-github --github-repo owner/name --github-token "$GITHUB_TOKEN"` turns GitHub Actions on; the token must be able to push to that repository, and that repository must be disposable because the driver force-pushes `main`. `--prices path` overrides the price table. `--keep-going` records failures and continues. `--skip-preflight` skips the cold n=1 check. Results are flushed after every cell, so a stopped run still leaves JSON in the output directory.
 
 GitHub, act and Forgejo do not share Lorx job-level `paths:` filters, so a warm monorepo sample still runs both jobs on those platforms. Lorx can skip the unchanged `app` job. That difference is part of the measurement.
 

@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import getpass
 import os
 import shutil
 import subprocess
 import sys
 from typing import Callable
+
+RUST_PIN = "1.85.0"
 
 
 def _run(cmd: list[str], check: bool = True) -> subprocess.CompletedProcess[str]:
@@ -18,15 +21,100 @@ def _have(name: str) -> bool:
     return shutil.which(name) is not None
 
 
+def _priv(cmd: list[str]) -> list[str]:
+    if os.geteuid() == 0:
+        return cmd
+    return ["sudo", *cmd]
+
+
+def os_release(path: str = "/etc/os-release") -> dict[str, str]:
+    data: dict[str, str] = {}
+    try:
+        with open(path, encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                key, value = line.split("=", 1)
+                data[key] = value.strip().strip('"')
+    except OSError:
+        pass
+    return data
+
+
+def compose_package(release: dict[str, str] | None = None) -> str:
+    """Debian 13 ships Compose V2 as `docker-compose`. Ubuntu uses `docker-compose-v2`."""
+    info = release if release is not None else os_release()
+    distro = (info.get("ID") or "").lower()
+    version = info.get("VERSION_ID") or "0"
+    try:
+        major = int(version.split(".", 1)[0])
+    except ValueError:
+        major = 0
+    if distro == "debian" and major >= 13:
+        return "docker-compose"
+    return "docker-compose-v2"
+
+
+def cargo_bin_dir() -> str:
+    return os.path.join(os.path.expanduser("~"), ".cargo", "bin")
+
+
+def ensure_cargo_on_path() -> None:
+    bindir = cargo_bin_dir()
+    path = os.environ.get("PATH", "")
+    parts = path.split(os.pathsep) if path else []
+    if bindir not in parts:
+        os.environ["PATH"] = bindir + os.pathsep + path
+    rustup_home = os.environ.get("RUSTUP_HOME") or os.path.join(
+        os.path.expanduser("~"), ".rustup"
+    )
+    if os.path.isdir(rustup_home):
+        os.environ["RUSTUP_HOME"] = rustup_home
+
+
+def _link_rust_tools() -> None:
+    bindir = cargo_bin_dir()
+    for name in ("cargo", "rustc", "rustup"):
+        src = os.path.join(bindir, name)
+        if not os.path.exists(src):
+            continue
+        dest = os.path.join("/usr/local/bin", name)
+        _run(_priv(["ln", "-sfn", src, dest]), check=False)
+
+
+def _print_versions(emit: Callable[[str], None]) -> None:
+    commands = (
+        ["git", "--version"],
+        ["docker", "--version"],
+        ["docker", "compose", "version"],
+        ["cargo", "--version"],
+        ["rustc", "--version"],
+        ["go", "version"],
+        ["node", "--version"],
+        ["python3", "--version"],
+        ["act", "--version"],
+    )
+    for cmd in commands:
+        if not _have(cmd[0]):
+            emit(f"{cmd[0]}: missing")
+            continue
+        proc = subprocess.run(cmd, capture_output=True, text=True)
+        text = (proc.stdout or proc.stderr or "").strip().splitlines()
+        emit(text[0] if text else f"{' '.join(cmd)}: exit {proc.returncode}")
+
+
 def provision(log: Callable[[str], None] | None = None) -> None:
     emit = log or (lambda m: print(m, file=sys.stderr))
     if os.geteuid() != 0 and not _have("sudo"):
         raise RuntimeError("provision needs root or sudo")
-    apt = ["sudo", "apt-get"] if os.geteuid() != 0 else ["apt-get"]
+    apt = _priv(["apt-get"])
     env = os.environ.copy()
     env["DEBIAN_FRONTEND"] = "noninteractive"
     emit("apt packages")
     subprocess.run(apt + ["update", "-qq"], check=True, env=env)
+    compose = compose_package()
+    emit(f"compose package {compose}")
     subprocess.run(
         apt
         + [
@@ -43,8 +131,9 @@ def provision(log: Callable[[str], None] | None = None) -> None:
             "pkg-config",
             "libssl-dev",
             "libcurl4-openssl-dev",
+            "libpcre2-dev",
             "docker.io",
-            "docker-compose-v2",
+            compose,
             "nodejs",
             "npm",
             "golang-go",
@@ -54,7 +143,14 @@ def provision(log: Callable[[str], None] | None = None) -> None:
     )
     if not _have("docker"):
         raise RuntimeError("docker did not install")
-    subprocess.run(["sudo", "systemctl", "enable", "--now", "docker"], check=False)
+    subprocess.run(_priv(["systemctl", "enable", "--now", "docker"]), check=False)
+    if os.geteuid() != 0:
+        user = getpass.getuser()
+        subprocess.run(_priv(["usermod", "-aG", "docker", user]), check=False)
+        emit(
+            "added the current user to the docker group; "
+            "start a new login session before running the suite"
+        )
     # git 2.45+ if the distro git is older
     ver = subprocess.run(["git", "--version"], capture_output=True, text=True)
     emit(ver.stdout.strip())
@@ -79,6 +175,7 @@ def provision(log: Callable[[str], None] | None = None) -> None:
             ],
             check=True,
         )
+    ensure_cargo_on_path()
     if not _have("rustc") or not _have("cargo"):
         emit("installing rustup stable")
         subprocess.run(
@@ -89,6 +186,25 @@ def provision(log: Callable[[str], None] | None = None) -> None:
             ],
             check=True,
         )
+        ensure_cargo_on_path()
+    emit(f"installing pinned Rust {RUST_PIN} with rustfmt and clippy")
+    subprocess.run(
+        [
+            "rustup",
+            "toolchain",
+            "install",
+            RUST_PIN,
+            "--profile",
+            "minimal",
+            "--component",
+            "rustfmt",
+            "--component",
+            "clippy",
+        ],
+        check=True,
+    )
+    _link_rust_tools()
+    ensure_cargo_on_path()
     if not _have("act"):
         emit("installing act")
         subprocess.run(
@@ -164,4 +280,5 @@ def provision(log: Callable[[str], None] | None = None) -> None:
             ],
             check=True,
         )
+    _print_versions(emit)
     emit("provision complete")

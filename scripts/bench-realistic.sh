@@ -7,6 +7,7 @@ set -eu
 ROOT=$(CDPATH='' cd -- "$(dirname "$0")/.." && pwd)
 PATH="/usr/local/bin:/usr/local/cargo/bin:${HOME}/.cargo/bin:${PATH}"
 export PATH
+export PYTHONUNBUFFERED=1
 
 if ! command -v python3 >/dev/null 2>&1; then
   echo "bench-realistic.sh: python3 is required" >&2

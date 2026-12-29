@@ -15,6 +15,8 @@ if _SCRIPTS not in sys.path:
     sys.path.insert(0, _SCRIPTS)
 
 from realistic import core  # noqa: E402
+from realistic import provision  # noqa: E402
+import bench_realistic  # noqa: E402
 
 
 LOCK = {
@@ -386,6 +388,91 @@ class ReportTests(unittest.TestCase):
             self.assertEqual(loaded["schema"], "lorx.bench.realistic.v1")
             self.assertTrue(os.path.isfile(paths["markdown"]))
             self.assertTrue(os.path.isfile(paths["svg"]))
+
+
+class HarnessControlTests(unittest.TestCase):
+    def test_debian_13_uses_docker_compose_package(self) -> None:
+        self.assertEqual(
+            provision.compose_package({"ID": "debian", "VERSION_ID": "13"}),
+            "docker-compose",
+        )
+        self.assertEqual(
+            provision.compose_package({"ID": "ubuntu", "VERSION_ID": "24.04"}),
+            "docker-compose-v2",
+        )
+
+    def test_version_print_uses_go_version(self) -> None:
+        with open(provision.__file__, encoding="utf-8") as f:
+            text = f.read()
+        self.assertIn('["go", "version"]', text)
+        self.assertNotIn('["go", "-version"]', text)
+
+    def test_lorx_push_replaces_main(self) -> None:
+        path = os.path.join(_SCRIPTS, "realistic", "drivers.py")
+        with open(path, encoding="utf-8") as f:
+            text = f.read()
+        self.assertIn('["push", "-q", "-f", "-u", "origin", "HEAD:main"]', text)
+
+    def test_rust_job_pins_toolchain_and_components(self) -> None:
+        path = os.path.join(
+            os.path.dirname(_SCRIPTS),
+            "benches",
+            "compare",
+            "realistic",
+            "ci",
+            "run-job.sh",
+        )
+        with open(path, encoding="utf-8") as f:
+            text = f.read()
+        self.assertIn("RUST_PIN", text)
+        self.assertIn("1.85.0", text)
+        self.assertIn("rustfmt", text)
+        self.assertIn("clippy", text)
+        self.assertIn("cargo_rust fmt", text)
+        self.assertIn("TMPDIR=", text)
+        self.assertIn("npm install", text)
+        self.assertIn("package-lock.json", text)
+
+    def test_completed_cell_can_be_resumed(self) -> None:
+        block = {
+            "failures": 0,
+            "samples": [{"ok": True}, {"ok": True}],
+        }
+        self.assertTrue(bench_realistic.cell_complete(block, 2))
+        self.assertFalse(bench_realistic.cell_complete(block, 3))
+        failed = {"failures": 1, "samples": [{"ok": False}]}
+        self.assertFalse(bench_realistic.cell_complete(failed, 1))
+
+    def test_cold_path_touch_changes_with_the_cell(self) -> None:
+        from realistic import drivers
+
+        with tempfile.TemporaryDirectory() as tmp:
+            os.makedirs(os.path.join(tmp, "vendor"))
+            os.makedirs(os.path.join(tmp, "sidecar"))
+            drivers.touch_cold_paths(tmp, "ripgrep/matrix/0")
+            with open(os.path.join(tmp, "vendor", ".bench-cell"), encoding="utf-8") as f:
+                first = f.read()
+            drivers.touch_cold_paths(tmp, "ripgrep/monorepo/0")
+            with open(os.path.join(tmp, "vendor", ".bench-cell"), encoding="utf-8") as f:
+                second = f.read()
+            with open(os.path.join(tmp, "sidecar", "VERSION"), encoding="utf-8") as f:
+                sidecar = f.read()
+        self.assertNotEqual(first, second)
+        self.assertIn("ripgrep/monorepo/0", sidecar)
+
+    def test_preflight_summary_lists_failed_cells(self) -> None:
+        report = {
+            "results": {
+                "act": {
+                    "ripgrep/pipeline/cold": {
+                        "failures": 1,
+                        "samples": [{"ok": False, "error": "job test ended failed"}],
+                    }
+                }
+            }
+        }
+        lines = bench_realistic.preflight_failures(report)
+        self.assertEqual(lines, ["act ripgrep/pipeline/cold: job test ended failed"])
 
 
 if __name__ == "__main__":

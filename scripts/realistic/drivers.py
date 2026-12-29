@@ -203,6 +203,18 @@ def git_commit_all(repo: str, message: str) -> str:
     return run(["git", "rev-parse", "HEAD"], cwd=repo).stdout.strip()
 
 
+def touch_cold_paths(repo: str, nonce: str | int) -> None:
+    """Change the paths monorepo jobs watch so a later shape still starts them."""
+    vendor = os.path.join(repo, "vendor", ".bench-cell")
+    os.makedirs(os.path.dirname(vendor), exist_ok=True)
+    with open(vendor, "w", encoding="utf-8") as f:
+        f.write(f"{nonce}\n")
+    sidecar = os.path.join(repo, "sidecar", "VERSION")
+    os.makedirs(os.path.dirname(sidecar), exist_ok=True)
+    with open(sidecar, "w", encoding="utf-8") as f:
+        f.write(f"sidecar cold {nonce}\n")
+
+
 def small_commit(repo: str, shape: str, nonce: int) -> str:
     if shape == "monorepo":
         path = os.path.join(repo, "sidecar", "VERSION")
@@ -324,6 +336,14 @@ class LorxDriver(Driver):
         ns.repo_name = "realistic"
         state = bench_e2e.setup_local(ns)
         runner_env = os.environ.copy()
+        real_home = os.environ.get("HOME") or os.path.expanduser("~")
+        runner_env["RUSTUP_HOME"] = os.environ.get("RUSTUP_HOME") or os.path.join(
+            real_home, ".rustup"
+        )
+        cargo_bin = os.path.join(real_home, ".cargo", "bin")
+        runner_env["PATH"] = os.pathsep.join(
+            [cargo_bin, "/usr/local/cargo/bin", "/usr/local/bin", runner_env.get("PATH", "")]
+        )
         home = os.path.join(self.work, "home")
         for key, path in (
             ("HOME", home),
@@ -381,7 +401,9 @@ class LorxDriver(Driver):
             bench_e2e.git(
                 repo_dir, ["remote", "add", "origin", bench_e2e.remote_url(self.state)]
             )
-        bench_e2e.git(repo_dir, ["push", "-q", "-u", "origin", "HEAD:main"])
+        # Each workload and shape is a new history. The bench repository is
+        # disposable, so replace main instead of requiring a fast-forward.
+        bench_e2e.git(repo_dir, ["push", "-q", "-f", "-u", "origin", "HEAD:main"])
 
     def _wait_run(self, sha: str, shape: str, timeout: float) -> dict[str, Any]:
         deadline = time.time() + timeout
@@ -1297,7 +1319,18 @@ class WoodpeckerDriver(Driver):
                 )
             os.chmod(plugin_path, 0o755)
         env = os.environ.copy()
-        env["PATH"] = plugin_dir + os.pathsep + env.get("PATH", "")
+        real_home = os.environ.get("HOME") or os.path.expanduser("~")
+        env["RUSTUP_HOME"] = os.environ.get("RUSTUP_HOME") or os.path.join(
+            real_home, ".rustup"
+        )
+        env["PATH"] = os.pathsep.join(
+            [
+                plugin_dir,
+                os.path.join(real_home, ".cargo", "bin"),
+                "/usr/local/cargo/bin",
+                env.get("PATH", ""),
+            ]
+        )
         env["WOODPECKER_SERVER"] = "127.0.0.1:9000"
         env["WOODPECKER_AGENT_SECRET"] = os.environ["WOODPECKER_AGENT_SECRET"]
         env["WOODPECKER_BACKEND"] = "local"

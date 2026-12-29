@@ -16,13 +16,39 @@ DIST="$ROOT/dist"
 LANG_FILE="$ROOT/.bench/language"
 LANGUAGE=$(cat "$LANG_FILE")
 mkdir -p "$DIST" "$ROOT/.bench/out" "$ROOT/.cache"
+# Matrix jobs run together. Give each process its own temp directory so
+# ripgrep's tests do not delete each other's fixtures. Keep it outside the
+# checkout: ripgrep treats a parent .git as a repository and applies .gitignore.
+tmpdir_key="lorx-bench-${job}-${MATRIX_VERSION:-host}-$$"
+export TMPDIR="${TMPDIR_BASE:-/tmp}/$tmpdir_key"
+export TMP="$TMPDIR"
+export TEMP="$TMPDIR"
+mkdir -p "$TMPDIR"
 
 # Idiomatic dependency caches live inside the checkout so Lorx can keep them
 # with cache: and the other platforms can restore the same paths.
-export CARGO_HOME="${CARGO_HOME:-$ROOT/.cache/cargo}"
+# Keep the rustup toolchain home even when a runner rewrites HOME.
+if [ -z "${RUSTUP_HOME:-}" ]; then
+  if [ -d /usr/local/rustup ]; then
+    export RUSTUP_HOME=/usr/local/rustup
+  elif [ -n "${HOME:-}" ] && [ -d "$HOME/.rustup" ]; then
+    export RUSTUP_HOME="$HOME/.rustup"
+  fi
+fi
+if [ -n "${HOME:-}" ]; then
+  export PATH="$HOME/.cargo/bin:/usr/local/cargo/bin:/usr/local/bin:$PATH"
+else
+  export PATH="/usr/local/cargo/bin:/usr/local/bin:$PATH"
+fi
+export CARGO_HOME="$ROOT/.cache/cargo"
 export PIP_CACHE_DIR="${PIP_CACHE_DIR:-$ROOT/.cache/pip}"
 export npm_config_cache="${npm_config_cache:-$ROOT/.cache/npm}"
 mkdir -p "$CARGO_HOME" "$PIP_CACHE_DIR" "$npm_config_cache"
+
+# Pinned so ripgrep lint and tests do not follow the host stable toolchain.
+# Cargo newer than 1.85 places integration-test binaries where ripgrep 14.1.1
+# cannot find ../rg, and host clippy drift changes which lints fail.
+RUST_PIN="${RUST_PIN:-1.85.0}"
 
 sha="-"
 if command -v git >/dev/null 2>&1 && [ -d "$ROOT/.git" ]; then
@@ -93,7 +119,12 @@ ensure_python() {
 ensure_node() {
   # A Lorx cache link is a directory; treat a populated tree as warm.
   if [ ! -d "$VENDOR/node_modules/express" ] && [ ! -x "$VENDOR/node_modules/.bin/mocha" ]; then
-    (cd "$VENDOR" && npm ci) >>"$log" 2>&1
+    # Express 5.2.1 ships no package-lock.json, so npm ci cannot install it.
+    if [ -f "$VENDOR/package-lock.json" ] || [ -f "$VENDOR/npm-shrinkwrap.json" ]; then
+      (cd "$VENDOR" && npm ci) >>"$log" 2>&1
+    else
+      (cd "$VENDOR" && npm install) >>"$log" 2>&1
+    fi
   fi
 }
 
@@ -101,6 +132,24 @@ ensure_go_env() {
   export GOCACHE="${GOCACHE:-$VENDOR/.gocache}"
   export GOMODCACHE="${GOMODCACHE:-$VENDOR/.gomodcache}"
   mkdir -p "$GOCACHE" "$GOMODCACHE"
+}
+
+ensure_rust() {
+  if ! command -v rustup >/dev/null 2>&1; then
+    echo "run-job: rustup is required for the pinned Rust toolchain" >&2
+    exit 1
+  fi
+  if ! rustup toolchain list | grep -q "^${RUST_PIN}"; then
+    rustup toolchain install "$RUST_PIN" --profile minimal --component rustfmt --component clippy >>"$log" 2>&1
+  fi
+  rustup component add rustfmt clippy --toolchain "$RUST_PIN" >>"$log" 2>&1
+  # ripgrep's build.rs records `git rev-parse HEAD`. The bench checkout is a
+  # different repository on every sample, so hide it and keep the artifact stable.
+  export GIT_DIR="$ROOT/.bench/no-git"
+}
+
+cargo_rust() {
+  cargo "+${RUST_PIN}" "$@"
 }
 
 tests_passed=0
@@ -112,35 +161,45 @@ exit_code=0
 set +e
 case "$LANGUAGE:$phase" in
   rust:lint)
-    (cd "$VENDOR" && cargo check --workspace --offline) >>"$log" 2>&1
-    if [ $? -ne 0 ]; then
-      (cd "$VENDOR" && cargo check --workspace) >>"$log" 2>&1
-    fi
-    exit_code=$?
-    ;;
-  rust:test)
-    if command -v cargo-nextest >/dev/null 2>&1 || cargo nextest --version >/dev/null 2>&1; then
-      (cd "$VENDOR" && cargo nextest run --workspace --offline) >>"$log" 2>&1
+    ensure_rust
+    (cd "$VENDOR" && cargo_rust fmt --all -- --check) >>"$log" 2>&1
+    rc=$?
+    if [ $rc -eq 0 ]; then
+      # ripgrep 14.1.1 trips these two deny-by-default clippy lints on 1.83 and 1.85.
+      (cd "$VENDOR" && cargo_rust clippy --workspace --locked --offline -- -A clippy::never_loop -A clippy::unused_io_amount) >>"$log" 2>&1
       rc=$?
       if [ $rc -ne 0 ]; then
-        (cd "$VENDOR" && cargo nextest run --workspace) >>"$log" 2>&1
+        (cd "$VENDOR" && cargo_rust clippy --workspace --locked -- -A clippy::never_loop -A clippy::unused_io_amount) >>"$log" 2>&1
+        rc=$?
+      fi
+    fi
+    exit_code=$rc
+    ;;
+  rust:test)
+    ensure_rust
+    if command -v cargo-nextest >/dev/null 2>&1 || cargo_rust nextest --version >/dev/null 2>&1; then
+      (cd "$VENDOR" && cargo_rust nextest run --workspace --offline) >>"$log" 2>&1
+      rc=$?
+      if [ $rc -ne 0 ]; then
+        (cd "$VENDOR" && cargo_rust nextest run --workspace) >>"$log" 2>&1
         rc=$?
       fi
     else
-      (cd "$VENDOR" && cargo test --workspace --offline) >>"$log" 2>&1
+      (cd "$VENDOR" && cargo_rust test --workspace --offline) >>"$log" 2>&1
       rc=$?
       if [ $rc -ne 0 ]; then
-        (cd "$VENDOR" && cargo test --workspace) >>"$log" 2>&1
+        (cd "$VENDOR" && cargo_rust test --workspace) >>"$log" 2>&1
         rc=$?
       fi
     fi
     exit_code=$rc
     ;;
   rust:build)
-    (cd "$VENDOR" && cargo build --release --offline) >>"$log" 2>&1
+    ensure_rust
+    (cd "$VENDOR" && cargo_rust build --release --offline) >>"$log" 2>&1
     rc=$?
     if [ $rc -ne 0 ]; then
-      (cd "$VENDOR" && cargo build --release) >>"$log" 2>&1
+      (cd "$VENDOR" && cargo_rust build --release) >>"$log" 2>&1
       rc=$?
     fi
     exit_code=$rc
