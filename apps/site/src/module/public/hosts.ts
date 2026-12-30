@@ -18,15 +18,20 @@ export function hostnameOf(hostHeader: string | null | undefined): string {
 }
 
 /**
- * Host used for both routing and links. The proxy pins the choice on `x-lorx-host`.
- * Otherwise a forwarded host wins when the local runtime ignores `Host`, then `Host`.
+ * Host used for routing and links. Production uses `Host` only: a client can
+ * send `X-Forwarded-Host`, and that must not change which site is served.
+ * Local preview may ignore `Host`, so a forwarded host is accepted only when
+ * `Host` itself is local. The proxy pins the result on `x-lorx-host`.
  */
-export function resolveRequestHost(get: (name: string) => string | null | undefined): string {
-  const pinned = get("x-lorx-host");
-  if (pinned) return pinned;
-  const forwarded = (get("x-forwarded-host") ?? "").split(",")[0]?.trim() ?? "";
+export function resolveRequestHost(get: (name: string) => string | null | undefined, trustPin = false): string {
+  if (trustPin) {
+    const pinned = get("x-lorx-host");
+    if (pinned) return pinned;
+  }
   const host = get("host") ?? "";
-  return forwarded || host;
+  const forwarded = (get("x-forwarded-host") ?? "").split(",")[0]?.trim() ?? "";
+  if (isLocalHost(host) && forwarded) return forwarded;
+  return host || forwarded;
 }
 
 export function isDocsHost(hostHeader: string | null | undefined): boolean {

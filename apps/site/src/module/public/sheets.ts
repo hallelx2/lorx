@@ -1,13 +1,10 @@
-/** Stylesheets the approved mockup loads for a public path, in that order. */
-export function sheetsFor(pathname: string): string[] {
-  const base = ["site", "v5"];
-  if (pathname === "/") return [...base, "v6", "v8-hero", "fixes"];
-  if (pathname === "/benchmarks") return [...base, "v7-ill", "v7-pages", "v8-bench", "fixes"];
-  if (pathname === "/product" || pathname === "/bit" || pathname === "/runners" || pathname === "/integrations") {
-    return [...base, "v7-ill", "v7-pages", "fixes"];
-  }
-  if (pathname === "/docs" || pathname.startsWith("/docs/")) return [...base, "v7-ill", "v8-docs", "fixes"];
-  return [...base, "fixes"];
+/**
+ * Public pages share one layout, and that layout does not reload stylesheets on
+ * client navigation. Load every public sheet so a later page is not left with
+ * the previous page's CSS.
+ */
+export function sheetsFor(_pathname: string): string[] {
+  return ["site", "v5", "v6", "v7-ill", "v7-pages", "v8-hero", "v8-bench", "v8-docs", "auth", "fixes"];
 }
 
 export function bodyClassFor(pathname: string): string {

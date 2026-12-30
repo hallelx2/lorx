@@ -95,14 +95,6 @@
 /* The mockup underlines "Docs" unless the page sets an inline style. */
 .docs-bar .docs-label { text-decoration: none; }
 
-/* Real sign-in and sign-up use the app form. Keep it readable on the public tokens. */
-main.auth { width: min(720px, calc(100% - 48px)); margin: 40px auto 80px; }
-main.auth .panel { background: #fff; border: 1px solid var(--ink); padding: 28px; }
-main.auth .input,
-main.auth input.input { width: 100%; min-height: 44px; padding: 8px 10px; border: 1px solid var(--ink); background: #fbfbf9; font: inherit; }
-main.auth .btn { margin-top: 12px; }
-main.auth .brand-panel { display: none; }
-
 /* Docs markdown sits in the designed article. Keep long code inside the block. */
 .dx-article .code pre,
 .dx-article pre { overflow-x: auto; max-width: 100%; }

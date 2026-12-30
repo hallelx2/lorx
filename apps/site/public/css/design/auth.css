@@ -1,0 +1,267 @@
+/* Auth screens use the approved split layout. The old form rules lived in lorx.css,
+   which public pages no longer load. */
+[hidden] { display: none !important; }
+
+.auth-wrap {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  min-height: calc(100vh - 76px);
+}
+.auth-side {
+  position: relative;
+  background: #141414;
+  color: #f6f6f4;
+  padding: 64px 56px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  overflow: hidden;
+}
+.auth-side h2 {
+  font-size: clamp(36px, 4vw, 60px);
+  line-height: 1;
+  letter-spacing: -0.04em;
+  font-weight: 500;
+  margin: 14px 0 0;
+  max-width: 12ch;
+}
+.auth-side h2 em { font-style: normal; color: #3fbf84; }
+.auth-side img { width: min(340px, 80%); align-self: center; }
+.auth-side .kicker {
+  color: #9a9a94;
+  font-family: var(--mono);
+  font-size: 13px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.auth-side ul {
+  list-style: none;
+  padding: 0;
+  margin: 24px 0 0;
+  font-family: var(--mono);
+  font-size: 13.5px;
+  color: #c9c9c2;
+}
+.auth-side li { padding: 6px 0; }
+.auth-side li::before { content: "▪"; color: #3fbf84; margin-right: 10px; }
+.auth-form {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 56px 32px;
+}
+.auth-card {
+  width: min(440px, 100%);
+  background: #fff;
+  border: 1px solid var(--ink);
+  padding: 36px 32px;
+  position: relative;
+  clip-path: polygon(0 0, calc(100% - 22px) 0, 100% 22px, 100% 100%, 0 100%);
+}
+.auth-card h1 {
+  margin: 18px 0 6px;
+  font-size: 36px;
+  font-weight: 500;
+  letter-spacing: -0.03em;
+}
+.auth-card .sub { margin: 0 0 22px; color: var(--muted); }
+.auth-card label { display: block; font-size: 14px; margin: 14px 0 6px; }
+.auth-card input.input,
+.auth-card .input {
+  width: 100%;
+  min-height: 46px;
+  padding: 10px 12px;
+  border: 1px solid var(--ink);
+  background: #fbfbf9;
+  font: inherit;
+  box-sizing: border-box;
+}
+.auth-card .btn {
+  width: 100%;
+  margin-top: 16px;
+  min-height: 48px;
+  padding: 0 18px;
+  border: 1px solid var(--ink);
+  background: var(--green);
+  color: #f6f6f4;
+  font: inherit;
+  font-size: 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  cursor: pointer;
+}
+.auth-card .btn-ghost,
+.auth-card .btn.btn-ghost {
+  background: #fff;
+  color: var(--ink);
+}
+.auth-card .btn svg,
+.auth-card .eye svg,
+.auth-card .link svg {
+  width: 18px;
+  height: 18px;
+  flex: none;
+}
+.auth-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  border: 1px solid var(--ink);
+}
+.auth-tabs button {
+  min-height: 42px;
+  border: 0;
+  background: #fff;
+  font: inherit;
+  cursor: pointer;
+}
+.auth-tabs button[aria-selected="true"] {
+  background: var(--ink);
+  color: #f6f6f4;
+}
+.auth-card .err {
+  display: none;
+  margin: 6px 0 0;
+  color: #9b2c2c;
+  font-size: 13px;
+}
+.auth-card .field-wrap.invalid .err { display: block; }
+.auth-card .pw { position: relative; }
+.auth-card .pw .input { padding-right: 48px; }
+.auth-card .eye {
+  position: absolute;
+  right: 6px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 36px;
+  height: 36px;
+  border: 0;
+  background: transparent;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+.auth-card .meta-row,
+.auth-card .auth-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  margin-top: 12px;
+  font-size: 14px;
+}
+.auth-card .check {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+}
+.auth-card .check input { width: auto; min-height: 0; }
+.auth-card .lnk,
+.auth-card button.lnk {
+  border: 0;
+  background: none;
+  padding: 0;
+  font: inherit;
+  color: var(--ink);
+  text-decoration: underline;
+  cursor: pointer;
+}
+.auth-card .divider,
+.auth-card .or {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 18px 0 4px;
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 12px;
+}
+.auth-card .divider::before,
+.auth-card .divider::after,
+.auth-card .or::before,
+.auth-card .or::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--line);
+}
+.auth-card .alt {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.auth-card .alt .btn { margin-top: 8px; }
+.auth-card .form-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+.auth-card .choice {
+  display: grid;
+  gap: 10px;
+}
+.auth-card .choice label {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 14px;
+  border: 1px solid var(--ink);
+  cursor: pointer;
+}
+.auth-card .choice input { position: absolute; opacity: 0; }
+.auth-card .choice label:has(input:checked) { background: #f3faf6; }
+.auth-card .progress {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  margin: 8px 0 18px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.auth-card .progress i {
+  display: block;
+  height: 4px;
+  background: var(--line);
+  margin-bottom: 6px;
+}
+.auth-card .progress .on { color: var(--ink); }
+.auth-card .progress .on i { background: var(--green); }
+.auth-card .strength {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+  margin-top: 10px;
+}
+.auth-card .strength i { height: 4px; background: var(--line); }
+.auth-card .strength[data-s="1"] i:nth-child(-n+1),
+.auth-card .strength[data-s="2"] i:nth-child(-n+2),
+.auth-card .strength[data-s="3"] i:nth-child(-n+3),
+.auth-card .strength[data-s="4"] i { background: var(--green); }
+.auth-card .strength-lbl,
+.auth-card .fine,
+.auth-card .resend,
+.auth-card .small { color: var(--muted); font-size: 13px; }
+.auth-card .otp {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 8px;
+}
+.auth-card .otp input { text-align: center; padding: 0; }
+.auth-card .form-actions { display: flex; gap: 10px; }
+.auth-card .form-actions .btn { margin-top: 16px; }
+.auth-card .fine { margin-top: 18px; text-align: center; }
+.auth-card .fine a { text-decoration: underline; }
+.auth-card .done { text-align: center; padding: 12px 0; }
+.auth-card .done .ico svg { width: 34px; height: 34px; margin: 0 auto 16px; }
+
+@media (max-width: 860px) {
+  .auth-wrap { grid-template-columns: 1fr; }
+  .auth-side { padding: 36px 24px; }
+  .auth-side img { display: none; }
+  .auth-form { padding: 28px 16px 48px; }
+  .auth-card { padding: 28px 20px; }
+  .auth-card .form-row,
+  .auth-card .alt { grid-template-columns: 1fr; }
+}

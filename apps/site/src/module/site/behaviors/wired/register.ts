@@ -13,6 +13,21 @@ import { api, LorxApiError, unwrap } from "@/lib/api";
 import type { PageTimers } from "@/lib/wire-page";
 import { toast, validate } from "../site";
 
+/** Show a field error only after the person leaves the field or submits. */
+function watchAuthFields() {
+  document.querySelectorAll<HTMLInputElement>(".auth-card input").forEach((input) => {
+    input.addEventListener("blur", () => {
+      if (!input.value && !input.required) return;
+      const wrap = input.closest(".field-wrap");
+      if (!wrap) return;
+      const empty = input.required && !input.value.trim();
+      const badEmail = input.type === "email" && input.value && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(input.value.trim());
+      const short = input.minLength > 0 && input.value && input.value.length < input.minLength;
+      wrap.classList.toggle("invalid", Boolean(empty || badEmail || short));
+    });
+  });
+}
+
 const GITHUB_ERRORS: Record<string, string> = {
   github_state: "That GitHub sign-in expired or was already used. Try again.",
   github_denied: "GitHub sign-in was cancelled.",
@@ -82,6 +97,7 @@ export default function init({
   ];
   const params = new URLSearchParams(location.search);
   const goBack = returnPath(params);
+  watchAuthFields();
 
   // deep links, as the design
   const initial = document.querySelector<HTMLElement>("[data-auth-initial]")?.dataset.authInitial;

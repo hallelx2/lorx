@@ -1,6 +1,6 @@
 // Host routing on the local Workers runtime. fetch() cannot set Host, so this uses node:http.
 // Start the preview with --infer-origin-from-routes=false, or Wrangler rewrites every Host to lorx.space.
-// Some local runtimes ignore Host and honor X-Forwarded-Host, so every request sends both.
+// Production routes on Host only. Local preview may ignore Host, so a local Host may also send X-Forwarded-Host.
 import { readdirSync } from "node:fs";
 import http from "node:http";
 import { join } from "node:path";
@@ -31,7 +31,7 @@ function hit(path, host, extra = {}) {
         port: base.port,
         path,
         method: "GET",
-        headers: { host, "x-forwarded-host": host, ...extra },
+        headers: { host, ...extra },
       },
       (res) => {
         const chunks = [];
@@ -133,6 +133,11 @@ const llms = await hit("/llms.txt", "docs.lorx.space");
 check(llms.status === 200, `docs llms status ${llms.status}`);
 check(llms.text.includes("https://docs.lorx.space/"), "llms.txt does not link to docs.lorx.space");
 check(llms.text.includes("https://docs.lorx.space/api/overview.md"), "llms.txt is missing the API docs page");
+
+const spoofed = await hit("/", "lorx.space", { "x-forwarded-host": "docs.lorx.space" });
+check(spoofed.status === 200, `spoofed forwarded host status ${spoofed.status}`);
+check(!spoofed.text.includes("Build, test and review"), "lorx.space served docs because of X-Forwarded-Host");
+check(spoofed.text.includes("https://lorx.space/og.png") || spoofed.text.includes("CI that only runs"), "spoofed forwarded host did not stay on the marketing site");
 
 const homeHtml = await hit("/", "lorx.space");
 check(homeHtml.text.includes("https://lorx.space/og.png"), "home is missing the absolute OG image");

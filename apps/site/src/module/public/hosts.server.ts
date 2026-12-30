@@ -4,7 +4,7 @@ import { docsBaseForHost, docsHref, resolveRequestHost, siteHref } from "./hosts
 
 export async function requestHost(): Promise<string> {
   const incoming = await headers();
-  return resolveRequestHost((name) => incoming.get(name));
+  return resolveRequestHost((name) => incoming.get(name), true);
 }
 
 export async function docsBase(): Promise<string> {
