@@ -794,5 +794,145 @@ class ForgejoQuiesceTests(unittest.TestCase):
         self.assertEqual(stopped, [True])
 
 
+class LorxLocalDataDirTests(unittest.TestCase):
+    def setUp(self) -> None:
+        import shutil
+        from contextlib import ExitStack
+        from types import SimpleNamespace
+        from unittest import mock
+
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.base = os.path.realpath(self.tmp.name)
+        self.work = os.path.join(self.base, "work")
+        os.makedirs(self.work)
+        self.free: dict[str, int] = {}
+        self.memory: set[str] = set()
+        self.devices: dict[str, int] = {}
+        self.candidates: list[str] = []
+        self.patches = ExitStack()
+        self.addCleanup(self.patches.close)
+        for patch in (
+            mock.patch.object(
+                bench_realistic.shutil,
+                "disk_usage",
+                side_effect=lambda path: SimpleNamespace(
+                    free=self.free.get(path, 57 * 1024**3)
+                ),
+            ),
+            mock.patch.object(
+                core,
+                "mount_fs_type",
+                side_effect=lambda path: "tmpfs" if path in self.memory else "ext4",
+            ),
+            mock.patch.object(core, "has_hidden_segment", return_value=False),
+            mock.patch.object(
+                bench_realistic, "_device", side_effect=lambda path: self.devices.get(path, 1)
+            ),
+            mock.patch.object(
+                bench_realistic, "_lorx_disk_candidates", side_effect=lambda: self.candidates
+            ),
+        ):
+            self.patches.enter_context(patch)
+        self.shutil = shutil
+        import contextlib
+        import io
+
+        self.patches.enter_context(contextlib.redirect_stderr(io.StringIO()))
+        self.patches.enter_context(contextlib.redirect_stdout(io.StringIO()))
+
+    def disk(self, name: str) -> str:
+        path = os.path.join(self.base, name)
+        os.makedirs(path)
+        self.candidates.append(path)
+        return path
+
+    def test_lorx_local_uses_private_root_disk_directory(self) -> None:
+        disk = self.disk("disk")
+        args = bench_realistic.parse_args([])
+        d = bench_realistic.build_driver("lorx-local", args, self.work, {})
+        assert isinstance(d, drivers.LorxDriver)
+        self.addCleanup(self.shutil.rmtree, d.work, True)
+        self.assertEqual(os.path.dirname(d.work), disk)
+        self.assertEqual(os.readlink(os.path.join(self.work, "lorx-local")), d.work)
+        self.assertEqual(os.stat(d.work).st_mode & 0o777, 0o700)
+
+        other = bench_realistic.build_driver("act", args, self.work, {})
+        assert isinstance(other, drivers.ActDriver)
+        self.assertEqual(other.work, os.path.join(self.work, "act"))
+
+    def test_skips_unsuitable_locations(self) -> None:
+        memory = self.disk("memory")
+        small = self.disk("small")
+        other = self.disk("other")
+        good = self.disk("good")
+        self.memory.add(memory)
+        self.free[small] = 15 * 1024**3
+        self.devices[other] = 2
+        path = bench_realistic.make_lorx_local_work()
+        self.addCleanup(self.shutil.rmtree, path, True)
+        self.assertEqual(os.path.dirname(path), good)
+
+        self.candidates.remove(good)
+        with self.assertRaisesRegex(RuntimeError, "no root-disk directory"):
+            bench_realistic.make_lorx_local_work()
+
+    def test_matrix_cleanup_saves_log_and_removes_lorx_data(self) -> None:
+        from unittest import mock
+
+        for fail in (False, True):
+            with self.subTest(fail=fail):
+                disk = self.disk("fail" if fail else "success")
+                self.candidates[:] = [disk]
+                out = os.path.join(self.base, "out-fail" if fail else "out-success")
+                args = bench_realistic.parse_args(
+                    ["--runs", "1", "--keep-going", "--output-dir", out]
+                )
+                seen: list[str] = []
+
+                def setup(d: drivers.LorxDriver) -> None:
+                    seen.append(d.work)
+                    with open(os.path.join(d.work, "runner.log"), "w") as f:
+                        f.write("runner started" + chr(10))
+                    if fail:
+                        raise RuntimeError("setup stopped")
+
+                def run() -> None:
+                    bench_realistic.execute_matrix(
+                        args,
+                        systems=["lorx-local"],
+                        wanted=["flask"],
+                        shapes=["pipeline"],
+                        by_id={"flask": LOCK["workloads"][0]},
+                        prices={},
+                        cache_states=("cold",),
+                        stamp="test",
+                        label="measure",
+                    )
+
+                with mock.patch.object(drivers, "fetch_sha"), mock.patch.object(
+                    drivers.LorxDriver, "setup", setup
+                ), mock.patch.object(drivers, "layout_repo"), mock.patch.object(
+                    bench_realistic, "build_report", return_value={}
+                ), mock.patch.object(
+                    bench_realistic, "flush_report", return_value={
+                        "json": "", "markdown": "", "svg": "", "chart": ""
+                    }
+                ), mock.patch("bench_e2e.git"), mock.patch.object(
+                    drivers, "git_commit_all", return_value="sha"
+                ), mock.patch.object(core, "sweep_job_temps", return_value=[]), mock.patch.object(
+                    drivers.LorxDriver, "run_workflow", side_effect=RuntimeError("stopped")
+                ):
+                    if fail:
+                        with self.assertRaisesRegex(RuntimeError, "setup stopped"):
+                            run()
+                    else:
+                        run()
+                self.assertEqual(len(seen), 1)
+                self.assertFalse(os.path.exists(seen[0]))
+                with open(os.path.join(out, "lorx-local-runner.log")) as f:
+                    self.assertEqual(f.read(), "runner started" + chr(10))
+
+
 if __name__ == "__main__":
     unittest.main()

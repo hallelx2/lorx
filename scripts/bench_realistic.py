@@ -131,9 +131,71 @@ def collect_records(logs: str, repo_dir: str) -> list[dict[str, Any]]:
     return list(by_job.values())
 
 
+# Lorx's runner removes idle checkouts and caches when free space drops below
+# its default --disk-min-free (10G). Leave additional room for parallel builds.
+LORX_DISK_MIN_FREE = 10 * 1024**3
+LORX_DISK_HEADROOM = 12 * 1024**3
+
+
+def _device(path: str) -> int:
+    return os.stat(path).st_dev
+
+
+def _lorx_disk_candidates() -> list[str]:
+    return ["/var/tmp", os.path.expanduser("~")]
+
+
+def make_lorx_local_work() -> str:
+    """Create Lorx's private data directory on the root disk, never a RAM disk."""
+    required = LORX_DISK_MIN_FREE + LORX_DISK_HEADROOM
+    candidates = _lorx_disk_candidates()
+    root_dev = _device("/")
+    problems: list[str] = []
+    for base in candidates:
+        base = os.path.realpath(base)
+        try:
+            if core.has_hidden_segment(base):
+                problems.append(f"{base}: hidden path segment")
+                continue
+            if (
+                core.mount_fs_type(base) in core.MEMORY_FS_TYPES
+                or _device(base) != root_dev
+            ):
+                problems.append(f"{base}: not on the root disk")
+                continue
+            free = shutil.disk_usage(base).free
+            if free < required:
+                problems.append(
+                    f"{base}: {free / 1024**3:.1f} GiB free, "
+                    f"need {required / 1024**3:.0f} GiB"
+                )
+                continue
+            path = tempfile.mkdtemp(prefix="lorx-bench-realistic-lorx-", dir=base)
+        except OSError as e:
+            problems.append(f"{base}: {e}")
+            continue
+        print(
+            f"lorx-local data dir: {path} ({free / 1024**3:.1f} GiB free; "
+            "runner keeps 10G free)",
+            file=sys.stderr,
+        )
+        return path
+    raise RuntimeError(
+        "no root-disk directory for Lorx with enough free space: "
+        + "; ".join(problems)
+    )
+
+
 def build_driver(name: str, args: argparse.Namespace, work: str, forgejo_holder: dict) -> drivers.Driver:
     if name == "lorx-local":
-        return drivers.LorxDriver("lorx-local", os.path.join(work, "lorx-local"), args)
+        lorx_work = make_lorx_local_work()
+        try:
+            # The outer benchmark cleanup follows this record to remove it.
+            os.symlink(lorx_work, os.path.join(work, "lorx-local"))
+            return drivers.LorxDriver("lorx-local", lorx_work, args)
+        except BaseException:
+            shutil.rmtree(lorx_work, ignore_errors=True)
+            raise
     if name == "lorx-remote":
         return drivers.LorxDriver(
             "lorx-remote", os.path.join(work, "lorx-remote"), args, remote=True
@@ -663,6 +725,20 @@ def execute_matrix(
                 forgejo_holder["driver"].teardown()
             except Exception:
                 pass
+        lorx_link = os.path.join(work, "lorx-local")
+        if os.path.islink(lorx_link):
+            lorx_work = os.readlink(lorx_link)
+            runner_log = os.path.join(lorx_work, "runner.log")
+            try:
+                if os.path.isfile(runner_log):
+                    os.makedirs(args.output_dir, exist_ok=True)
+                    shutil.copyfile(
+                        runner_log,
+                        os.path.join(args.output_dir, "lorx-local-runner.log"),
+                    )
+            except OSError as e:
+                print(f"warning: could not save Lorx runner log: {e}", file=sys.stderr)
+            shutil.rmtree(lorx_work, ignore_errors=True)
         shutil.rmtree(work, ignore_errors=True)
 
 
