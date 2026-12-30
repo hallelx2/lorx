@@ -99,6 +99,8 @@ await page.goto(`${SITE}/`);
 const signin = await call("POST", "/auth/signin", { username_or_email: USER, password: PASSWORD });
 check(signin.status === 200, `signed in as ${USER}`);
 
+// A job's log is a page of its own (`&log=1`).
+const LOG = "[data-od-id=job-log]";
 const base = `${SITE}/${OWNER}/${NAME}/actions`;
 const runs = async () => (await call("GET", `/repos/${OWNER}/${NAME}/runs?limit=100`)).json.items;
 
@@ -108,23 +110,21 @@ const homeRuns = (await runs()).slice(0, 50);
 await page.goto(`${SITE}/actions`);
 let text = await mainText();
 check(!text.includes("lorx/lorx") && !text.includes("1,902"), "/actions shows none of the design's sample data");
-check((await page.locator(".kpis .kpi").count()) === 4, "/actions has the four numbers");
-check((await page.locator(".kpis .kpi .spark i").count()) === 28 && (await page.locator(".kpis .kpi .spark i.hi").count()) === 4, "each number has a 7-day sparkline, today highlighted");
-check((await page.locator(".toolbar .seg2 [role=tab]").count()) === 5, "/actions has the status tabs");
-check((await page.locator(".snav a", { hasText: NAME }).count()) === 1, `the sidebar lists ${NAME}`);
+check((await page.locator('nav[aria-label="Status"] a').count()) === 4, "/actions has the status filters");
+check((await page.locator("nav a", { hasText: NAME }).count()) >= 1, `the sidebar lists ${NAME}`);
 const homeRows = await page.locator("[data-run-row]").count();
 check(homeRows === homeRuns.length, `/actions shows the latest runs (${homeRows})`);
-check(text.includes(`${OWNER}/${NAME} · ${homeRuns[0].workflow} #${homeRuns[0].number}`), "each row names its repository");
+check(text.includes(`${NAME} · ${homeRuns[0].workflow} #${homeRuns[0].number}`), "each row names its repository");
 const noRunRepos = mine.filter((r) => r.name !== NAME).length;
 if (noRunRepos) {
-  const summary = await page.locator("details.no-runs summary").innerText();
-  check(summary.startsWith(`${noRunRepos} `) && !(await page.locator("details.no-runs").getAttribute("open")), `repositories without runs sit behind one collapsed line (${summary})`);
+  const line = await page.locator(".faint-note", { hasText: "no runs yet" }).innerText();
+  check(line.startsWith(`${noRunRepos} `), `repositories without runs are one line (${line})`);
 }
 await shot("home");
 await page.goto(`${SITE}/actions?status=error`);
 check((await page.locator("[data-run-row]").count()) === homeRuns.filter((r) => r.status === "error").length, "/actions?status=error filters the rows");
 await page.goto(`${SITE}/actions?repo=${OWNER}/${NAME}`);
-check((await page.locator(".ph h1").innerText()) === NAME && !(await mainText()).includes(`${OWNER}/${NAME} · `), "?repo= narrows the page to one repository");
+check((await page.locator(".dd [data-dd=m-repo] b").innerText()) === NAME && !(await mainText()).includes(`${NAME} · ${homeRuns[0].workflow}`), "?repo= narrows the page to one repository");
 await page.goto(`${SITE}/actions?repo=${OWNER}/no-such-repository`);
 check((await page.locator("[data-run-row]").count()) === 0 && (await mainText()).includes(`No runs for ${OWNER}/no-such-repository`), "a ?repo= that matches nothing says so, and shows no runs");
 
@@ -172,7 +172,7 @@ for (const trig of [...new Set(all.map((r) => r.trigger))]) {
 // The text box filters the rows on the page.
 await page.goto(base);
 const pick = wfs[wfs.length - 1];
-await page.locator(".toolbar .search input").fill(pick);
+await page.locator("[data-od-id=run-list] .search input").fill(pick);
 const want = all.slice(0, 30).filter((r) => r.workflow === pick).length;
 const visible = await page.locator("[data-run-row]:visible").count();
 check(visible === want && visible < rows, `the text filter narrows the rows to ${pick} (${visible} of ${rows})`);
@@ -182,7 +182,7 @@ const broken = all.find((r) => r.status === "error");
 if (broken) {
   await page.goto(`${base}/runs/${broken.number}`);
   text = await mainText();
-  check(text.includes("Workflow error"), `run #${broken.number} says Workflow error`);
+  check(/workflow error/i.test(text), `run #${broken.number} says Workflow error`);
   const p = broken.problems[0];
   check(!!p && text.includes(p.message) && text.includes(`:${p.line}`), "its problem is shown with its line");
   await shot("run-error");
@@ -192,7 +192,7 @@ if (broken) {
 await page.goto(`${base}/workflows`);
 text = await mainText();
 for (const w of wfs) check(text.includes(w), `workflows page lists ${w}`);
-check((await page.locator(".wf-src .ln").count()) > 5, "workflow sources are shown with line numbers");
+check((await page.locator(".wf .cb-body .cl").count()) > 5, "workflow sources are shown with line numbers");
 await shot("workflows");
 
 // 7. The CI run while queued: the graph shows the planner's levels, and the log says why it waits.
@@ -200,8 +200,8 @@ const ci = all.find((r) => r.workflow === "ci" && r.status !== "error");
 check(!!ci, "there is a planned ci run");
 const detail = (await call("GET", `/repos/${OWNER}/${NAME}/runs/${ci.number}`)).json;
 await page.goto(`${base}/runs/${ci.number}`);
-check((await page.locator(".graph .job").count()) === detail.jobs.length, `the graph has all ${detail.jobs.length} jobs`);
-check((await page.locator(".graph .gcol").count()) === new Set(detail.jobs.map((j) => j.level)).size, "one column per level");
+check((await page.locator(".graph [data-job]").count()) === detail.jobs.length, `the graph has all ${detail.jobs.length} jobs`);
+check((await page.locator(".graph .glevel").count()) === new Set(detail.jobs.map((j) => j.level)).size, "one column per level");
 if (ci.status === "queued") {
   text = await mainText();
   check(/waiting for a runner|Queued/i.test(text), "a queued run says it is waiting");
@@ -217,28 +217,28 @@ if (RUNNER_TOKEN) {
   runner = spawn("bit", ["runner", "run"], { env, stdio: ["ignore", "ignore", "ignore"] });
 
   // The list and the run page follow the run without a reload.
-  await page.goto(`${base}/runs/${ci.number}?job=build`);
-  await waitFor("build to start", async () => (await page.locator(".graph .job[data-job='build'] .tm").innerText()) !== "queued" && (await page.locator(".graph .job[data-job='build'] .tm").innerText()) !== "waiting");
-  await waitFor("log lines of build while it runs", async () => (await page.locator(".log .lline").allInnerTexts()).some((t) => t.includes("Compiling crate-")), 60);
+  await page.goto(`${base}/runs/${ci.number}?job=build&log=1`);
+  await waitFor("log lines of build while it runs", async () => (await page.locator(LOG + " .cl").allInnerTexts()).some((t) => t.includes("Compiling crate-")), 60);
   check(true, "the build log streams while the job runs");
   await shot("run-live");
   // Switching jobs while build's log is being read must show only the new job's lines.
-  await page.locator(".graph .job[data-job='lint']").click();
-  await waitFor("lint's log", async () => (await page.locator(".log").innerText()).includes("lint passed"), 20);
+  await page.locator(".ljobs a", { hasText: "lint" }).click();
+  await waitFor("lint's log", async () => (await page.locator(LOG).innerText()).includes("lint passed"), 20);
   await page.waitForTimeout(3500);
-  check(!(await page.locator(".log").innerText()).includes("Compiling crate-"), "switching jobs mid-read keeps the other job's lines out");
-  await page.goto(`${base}/runs/${ci.number}?job=build`);
-  await waitFor("the run to finish", async () => /Failed|Passed/.test(await page.locator(".summary").innerText()), 120);
+  check(!(await page.locator(LOG).innerText()).includes("Compiling crate-"), "switching jobs mid-read keeps the other job's lines out");
+  await page.goto(`${base}/runs/${ci.number}`);
+  await waitFor("the run to finish", async () => /failed|passed/i.test(await page.locator(".ph").innerText()), 120);
   text = await mainText();
-  check(text.includes("Failed"), "the run finishes Failed (test fails)");
-  await page.goto(`${base}/runs/${ci.number}?job=test`);
-  await waitFor("the test log", async () => (await page.locator(".log").innerText()).includes("error: 1 test failed"), 30);
+  check(/failed/i.test(text), "the run finishes Failed (test fails)");
+  await page.goto(`${base}/runs/${ci.number}?job=test&log=1`);
+  await waitFor("the test log", async () => (await page.locator(LOG).innerText()).includes("error: 1 test failed"), 30);
   check(true, "the failing job's log shows the failure, opened on its step");
   // Watching a job through its end must not duplicate its log (polls racing a re-render).
-  const stepNames = await page.locator(".log .lstep > button span:not(.tm)").allInnerTexts();
-  const lineNos = await page.locator(".log .lline .n").allInnerTexts();
+  const stepNames = await page.locator(LOG + " .lg-h > .ell").allInnerTexts();
+  const lineNos = await page.locator(LOG + " .cl > b").allInnerTexts();
   check(new Set(stepNames).size === stepNames.length && new Set(lineNos).size === lineNos.length, `each step and line appears once (${stepNames.join(", ")})`);
-  const pkg = await page.locator(".graph .job[data-job='package'] .tm").innerText();
+  await page.goto(`${base}/runs/${ci.number}`);
+  const pkg = await page.locator(".graph [data-job='package'] .t").innerText();
   check(/not run/i.test(pkg), `package did not run (${pkg})`);
   await shot("run-failed");
 
@@ -248,7 +248,7 @@ if (RUNNER_TOKEN) {
   const again = (await call("GET", `/repos/${OWNER}/${NAME}/runs/${ci.number}`)).json;
   const lint = again.jobs.find((j) => j.key === "lint");
   check(again.attempt === 2 && lint.attempt === 1, "re-run failed kept lint's first attempt and re-ran the rest");
-  await waitFor("attempt 2 to finish", async () => /Failed|Passed/.test(await page.locator(".summary").innerText()), 120);
+  await waitFor("attempt 2 to finish", async () => /failed|passed/i.test(await page.locator(".ph").innerText()), 120);
 
   // Cancel: start a run by hand, cancel it from the page.
   // From the ci filter, the button starts ci alone (its build takes ~12s: time to cancel it).
@@ -257,14 +257,14 @@ if (RUNNER_TOKEN) {
   await page.waitForURL(/\/actions\/runs\/\d+/, { timeout: 20000 });
   check(true, `Run on main opened ${new URL(page.url()).pathname}`);
   await page.getByRole("button", { name: "Cancel run" }).click();
-  await waitFor("cancelled", async () => (await page.locator(".summary").innerText()).includes("Cancelled"), 60);
+  await waitFor("cancelled", async () => (await page.locator(".ph").innerText()).toLowerCase().includes("cancelled"), 60);
   check(true, "cancel from the page cancels the run");
   await shot("run-cancelled");
 
   await page.goto(base);
   all = await runs();
   text = await mainText();
-  check(text.includes("Pass rate") && !/waiting for a runner/.test(text), "with the runner online, nothing is left waiting");
+  check(!/waiting for a runner/.test(text), "with the runner online, nothing is left waiting");
   await shot("list-after");
   stopRunner();
 }

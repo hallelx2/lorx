@@ -15,7 +15,7 @@ rsync -a "$SRC/assets/people/" "$DST/public/assets/people/"
 rsync -a "$SRC/site/press/" "$DST/public/press/"
 cp "$SRC/brand-spec.md" "$DST/public/brand-spec.md"
 # Design stylesheets are served untouched (see README): only the font paths change.
-for css in lorx app; do
+for css in lorx; do
   sed "s#url('../../fonts/#url('/fonts/#g" "$DST/design-source/site/css/$css.css" > "$DST/public/css/$css.css"
 done
 echo "synced from $SRC"

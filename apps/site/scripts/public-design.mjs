@@ -2,7 +2,7 @@
 import { chromium } from "playwright";
 
 const base = process.env.BASE ?? "http://127.0.0.1:4042";
-const browser = await chromium.launch();
+const browser = await chromium.launch({ chromiumSandbox: true });
 const failures = [];
 const check = (ok, msg) => {
   if (!ok) failures.push(msg);

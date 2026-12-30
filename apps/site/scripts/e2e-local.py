@@ -35,6 +35,8 @@ USER, EMAIL = "ci-demo", "ci-demo@example.test"
 
 CI = """# Demo CI for the Actions e2e: a pass, a slow job to watch live, a failure, and a job that
 # does not run because one it needs failed.
+fail_fast: false
+
 lint: echo lint passed with 0 warnings
 
 build:
@@ -171,6 +173,7 @@ def main(mode):
         git("push", "-q", f"http://{USER}@127.0.0.1:4090/{USER}/demo.git", "main")
         print("pushed the demo workflows")
     elif mode == "push":
+        write(os.path.join(DEMO, ".lorx/actions/ci.yml"), CI)
         with open(os.path.join(DEMO, "NOTES"), "a") as f:
             f.write(f"{time.time()}\n")
         git("add", "-A")

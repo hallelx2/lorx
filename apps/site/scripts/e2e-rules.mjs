@@ -74,7 +74,7 @@ const codeFor = async (email) => {
 const browser = await chromium.launch({ chromiumSandbox: true });
 async function signUp(name, username, email) {
   const page = await (await browser.newContext()).newPage();
-  page.on("pageerror", (e) => fail(`${username}: page error ${e.message}`));
+  page.on("pageerror", (e) => fail(`${username}: page error on ${page.url()}: ${e.message.slice(0, 160)}`));
   await page.goto(`${SITE}/register`);
   await page.waitForSelector('#main[data-behaviors="ready"]');
   await page.fill("#r-first", name);
@@ -109,6 +109,13 @@ const confirmed = async (page, method, path, body) => {
   return call(page, method, path, body, { "x-lorx-step-up": su.body.step_up_id });
 };
 
+// Opens a rule's switches; the default branch's rule starts open.
+const openRule = async (page, pattern) => {
+  await page.waitForSelector('#main[data-behaviors="ready"]');
+  const head = page.locator(`[data-rule="${pattern}"] button.rh`);
+  if ((await head.getAttribute("aria-expanded")) !== "true") await head.click();
+};
+
 const anna = await signUp("Anna Okafor", "anna", "anna@lorx.test");
 let res = await call(anna, "POST", "/api/v1/repos", { name: "app", visibility: "public", init_readme: true });
 if (res.status !== 201) die(`creating the repository answered ${res.status}`);
@@ -116,8 +123,8 @@ ok("anna signs up and has a repository");
 
 // The Settings tab, and the empty state.
 await anna.goto(`${SITE}/anna/app`);
-if ((await anna.locator("[data-settings-tab]").count()) !== 1) fail("an admin sees no Settings tab");
-await anna.click("[data-settings-tab]");
+if ((await anna.locator('.tabs a[href$="/app/settings/rules"]').count()) !== 1) fail("an admin sees no Settings tab");
+await anna.click('.tabs a[href$="/app/settings/rules"]');
 await anna.waitForURL(`${SITE}/anna/app/settings/rules`);
 await anna.waitForSelector("[data-no-rules]");
 ok("Settings leads to the rules, which start empty");
@@ -128,7 +135,7 @@ if ((await anna.inputValue("[data-add-rule-form] input.inp")) !== "main") fail("
 await anna.click("[data-create-rule]");
 await anna.waitForSelector("#stepup-pw", { state: "visible" });
 await anna.fill("#stepup-pw", PASSWORD);
-await anna.click("dialog.modal .btn-dark");
+await anna.click("dialog.modal[open] .btn-dark");
 await anna.waitForSelector('[data-rule="main"]', { timeout: 10000 }).catch(() => fail("the new rule never showed"));
 res = await call(anna, "GET", "/api/v1/repos/anna/app/rules");
 const main = res.body?.items?.find((r) => r.pattern === "main");
@@ -155,12 +162,12 @@ else ok(`git refuses a direct push to main: ${why}`);
 
 // Change it: turn force-push blocking off.
 await anna.goto(`${SITE}/anna/app/settings/rules`);
-await anna.click('[data-rule="main"] button.rh');
+await openRule(anna, "main");
 await anna.click('[data-rule="main"] [aria-label="Block force pushes"]');
 await anna.click('[data-rule="main"] [data-save-rule]');
 await anna.waitForSelector("#stepup-pw", { state: "visible" });
 await anna.fill("#stepup-pw", PASSWORD);
-await anna.click("dialog.modal .btn-dark");
+await anna.click("dialog.modal[open] .btn-dark");
 for (let i = 0; i < 40; i++) {
   res = await call(anna, "GET", "/api/v1/repos/anna/app/rules");
   if (res.body?.items?.[0]?.block_force_push === false) break;
@@ -171,19 +178,19 @@ else ok("changing a rule saves it");
 
 // A wrong password is refused and asked again; nothing changes.
 await anna.goto(`${SITE}/anna/app/settings/rules`);
-await anna.click('[data-rule="main"] button.rh');
+await openRule(anna, "main");
 await anna.click('[data-rule="main"] [data-del-rule]');
 // Deleting asks first; keeping it changes nothing.
 await anna.waitForSelector('[data-rule="main"] [data-confirm-delete]');
 await anna.click('[data-rule="main"] [data-del-rule-confirm]');
 await anna.waitForSelector("#stepup-pw", { state: "visible" });
 await anna.fill("#stepup-pw", "not the password");
-await anna.click("dialog.modal .btn-dark");
-await anna.waitForSelector("dialog.modal .err-t", { timeout: 10000 }).catch(async () =>
+await anna.click("dialog.modal[open] .btn-dark");
+await anna.waitForSelector("dialog.modal[open] .err-t", { timeout: 10000 }).catch(async () =>
   die(`a wrong password was not flagged; the page says: ${await anna.locator("[data-rule-error]").allInnerTexts()}`),
 );
 await anna.fill("#stepup-pw", PASSWORD);
-await anna.click("dialog.modal .btn-dark");
+await anna.click("dialog.modal[open] .btn-dark");
 await anna.waitForSelector("[data-no-rules]", { timeout: 10000 }).catch(() => fail("the deleted rule is still shown"));
 res = await call(anna, "GET", "/api/v1/repos/anna/app/rules");
 if (res.body?.items?.length !== 0) fail(`server still holds ${JSON.stringify(res.body)}`);
@@ -201,16 +208,16 @@ if (res.status !== 201) die(`adding release/* answered ${res.status}`);
 // bob can read the rules, not change them, and has no Settings tab.
 const bob = await signUp("Bob Mensah", "bob", "bob@lorx.test");
 await bob.goto(`${SITE}/anna/app`);
-if ((await bob.locator("[data-settings-tab]").count()) !== 0) fail("a reader sees the Settings tab");
+if ((await bob.locator('.tabs a[href$="/app/settings/rules"]').count()) !== 0) fail("a reader sees the Settings tab");
 await bob.goto(`${SITE}/anna/app/settings/rules`);
 await bob.waitForSelector('[data-rule="release/*"]');
 if ((await bob.locator("[data-add-rule], [data-save-rule], [data-del-rule]").count()) !== 0) fail("a reader sees editing controls");
+if (!(await bob.locator('[data-rule="release/*"] .rh .r').innerText()).includes("can't be deleted")) fail("the summary leaves out that deletion is blocked");
 await bob.click('[data-rule="release/*"] button.rh');
 if (!(await bob.locator('[data-rule="release/*"] [role=switch]').first().isDisabled())) fail("a reader's switches are live");
 // release/* has deletion off, but the server blocks it anyway while the others are on: say so.
 const del = bob.locator('[data-rule="release/*"] [aria-label="Block deletion"]');
 if ((await del.getAttribute("aria-checked")) !== "true") fail("deletion shows as allowed where the server blocks it");
-if (!(await bob.locator('[data-rule="release/*"] small').innerText()).includes("can't be deleted")) fail("the summary leaves out that deletion is blocked");
 ok("a reader sees the rules read-only, and no Settings tab");
 
 await browser.close();

@@ -134,14 +134,14 @@ ok("signed in");
 
 await page.goto(`${SITE}/settings/account`);
 await page.locator('#main[data-behaviors="ready"]').waitFor({ timeout: 30000 });
-check((await page.locator(".acct-h div > span").innerText()).startsWith(`${USER} ·`), "the header shows the signed-in account");
+check((await page.locator("main .ph").innerText()).toLowerCase().includes(USER.toLowerCase()), "the header shows the signed-in account");
 check(!(await page.locator("main").innerText()).includes("Halleluyah Oludele") || USER === "hallelx2", "no design example names on the page");
 await shot("profile");
-for (const id of ["appearance", "notifications", "security"]) {
+for (const id of ["tokens", "security", "account"]) {
   await section(id);
   await shot(id);
 }
-check((await page.locator("section#security [data-security-log] .krow").count()) > 0, "the security log lists events");
+check((await page.locator("section#security [data-security-log] .srow, section#security [data-security-log] li").count()) > 0, "the security log lists events");
 
 // ── wait out the step-up grace period, so the password dialog is exercised for real ──
 const wait = GRACE * 1000 + 5000 - (Date.now() - signedInAt);
@@ -245,10 +245,10 @@ const fingerprint = execFileSync("ssh-keygen", ["-lf", join(dir, "id_e2e.pub")],
 const sshEnv = gitEnv({
   GIT_SSH_COMMAND: `ssh -i ${join(dir, "id_e2e")} -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=${join(dir, "known_hosts")}`,
 });
-const sshLs = () => git(["ls-remote", `${GIT_SSH}:${REPO}.git`], sshEnv);
+const sshLs = () => git(["ls-remote", GIT_SSH.includes("://") ? `${GIT_SSH}/${REPO}.git` : `${GIT_SSH}:${REPO}.git`], sshEnv);
 check(sshLs().status !== 0, "before it is added, the key cannot reach the repository");
 
-await section("keys");
+await section("tokens");
 const keyName = `e2e-${stamp}`;
 await page.locator("[data-add-key]").click();
 await page.locator("#k-n").fill(keyName);
@@ -266,7 +266,7 @@ await page.locator('#key [data-k-kind] [data-v="auth"]').click();
 await page.locator("#key").getByRole("button", { name: "Add key" }).click();
 const krow = page.locator(`[data-key="${keyName}"]`);
 await krow.waitFor({ timeout: 15000 });
-check((await krow.locator("code").innerText()).trim() === fingerprint, "the key is listed with the fingerprint ssh-keygen prints");
+check((await krow.locator(".st2").first().innerText()).trim() === fingerprint, "the key is listed with the fingerprint ssh-keygen prints");
 await shot("key-added");
 const ls = sshLs();
 check(ls.status === 0, `the added key runs git ls-remote over SSH${ls.status === 0 ? "" : `: ${ls.stderr.trim().split("\n").pop()}`}`);
@@ -283,7 +283,7 @@ await page.locator('#key-edit [data-v="both"]').click();
 await page.locator("#key-edit").getByRole("button", { name: "Save" }).click();
 const renamedRow = page.locator(`[data-key="${keyName}-renamed"]`);
 await renamedRow.waitFor({ timeout: 10000 });
-check((await renamedRow.innerText()).includes("Push and signing"), "rename and change usage");
+check((await renamedRow.innerText()).toLowerCase().includes("push and signing"), "rename and change usage");
 await renamedRow.locator("[data-rm-key]").click();
 await page.getByRole("button", { name: "Remove key" }).click();
 check(/^Removed /.test(await toast(/^Removed /)), "remove the key");

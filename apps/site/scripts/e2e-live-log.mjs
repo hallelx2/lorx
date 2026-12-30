@@ -122,7 +122,7 @@ git("push", "-q", API.replace("http://", `http://x:${made.git}@`) + "/anna/app.g
 step("pushed a workflow that prints its clock every second");
 
 // The run page, open before the runner takes the job.
-await page.goto(`${SITE}/anna/app/actions/runs/1`);
+await page.goto(`${SITE}/anna/app/actions/runs/1?job=talk&log=1`);
 await page.waitForSelector('[data-od-id="job-log"], .empty, main');
 await page.evaluate(() => {
   window.__seen = new Map();
@@ -150,7 +150,7 @@ const exited = new Promise((r) => runner.on("exit", r));
 
 // The run's status on the page turns to passed: when, against the runner's report.
 const passedAt = await page
-  .waitForFunction(() => [...document.querySelectorAll("svg[aria-label]")].some((s) => /passed/i.test(s.getAttribute("aria-label") ?? "")), null, { timeout: 60000 })
+  .waitForFunction(() => [...document.querySelectorAll("[role=img][aria-label]")].some((s) => /passed/i.test(s.getAttribute("aria-label") ?? "")), null, { timeout: 60000 })
   .then(() => Date.now())
   .catch(() => fail(`the page never showed the run as passed\n${runnerOut}`));
 await exited;

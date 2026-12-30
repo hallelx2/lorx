@@ -1,4 +1,5 @@
-// Behaviour check: every interaction in the handoff works in the port.
+// Behaviour check of the sign-in pages and the app shell, on the stub API. The public site has its
+// own: `bun run test:design`.
 //
 //   bun run build && bun run test:interactions          # against `next start`
 //   DEV=1 bun run test:interactions                     # against `next dev` (catches double wiring)
@@ -49,115 +50,6 @@ const expectEq = (a, b, what) => {
 const ready = (page) => page.locator("#main[data-behaviors='ready']").waitFor({ state: "attached", timeout: 10000 });
 const toastText = (page) => page.locator(".toast.show").textContent({ timeout: 3000 });
 
-await check("theme toggle switches and persists", async (page) => {
-  await page.goto(`${BASE}/?theme=light`);
-  await ready(page);
-  await page.click("[data-theme-toggle]");
-  expectEq(await page.evaluate(() => document.documentElement.dataset.theme), "dark", "theme after click");
-  await page.goto(`${BASE}/pricing`);
-  await ready(page);
-  expectEq(await page.evaluate(() => document.documentElement.dataset.theme), "dark", "theme after reload");
-  await page.evaluate(() => localStorage.removeItem("lorx-theme"));
-});
-
-await check("mobile menu opens and closes", async (page) => {
-  await page.setViewportSize({ width: 390, height: 800 });
-  await page.goto(BASE);
-  await ready(page);
-  await page.click(".menu-btn");
-  expectEq(await page.locator(".nav").evaluate((n) => n.classList.contains("menu-open")), true, "menu open");
-  await page.click(".menu-btn");
-  expectEq(await page.locator(".nav").evaluate((n) => n.classList.contains("menu-open")), false, "menu closed");
-});
-
-await check("home: bit command tabs play the terminal", async (page) => {
-  await page.goto(BASE);
-  await ready(page);
-  const tabs = page.locator(".bit-cmds button");
-  await tabs.nth(1).scrollIntoViewIfNeeded();
-  await tabs.nth(1).click();
-  expectEq(await tabs.nth(1).getAttribute("aria-selected"), "true", "selected tab");
-  await page.locator("#try-term .tb-cmd", { hasText: "bit run" }).waitFor({ timeout: 5000 });
-});
-
-await check("home: feature cards in a row are the same height, with no gaps", async (page) => {
-  for (const width of [1440, 1280, 1100, 800]) {
-    await page.setViewportSize({ width, height: 900 });
-    await page.goto(BASE);
-    await ready(page);
-    const rows = await page.evaluate(() => {
-      const by = {};
-      for (const e of document.querySelectorAll(".bento > .feature")) {
-        const r = e.getBoundingClientRect();
-        (by[Math.round(r.top)] ??= []).push({ h: Math.round(r.height), w: Math.round(r.width) });
-      }
-      return Object.values(by);
-    });
-    const grid = await page.evaluate(() => document.querySelector(".bento").getBoundingClientRect().width);
-    for (const row of rows) {
-      if (new Set(row.map((c) => c.h)).size !== 1) throw new Error(`@${width}: heights ${row.map((c) => c.h)}`);
-      const used = row.reduce((a, c) => a + c.w, 0);
-      if (used < grid * 0.85) throw new Error(`@${width}: a row fills ${used} of ${Math.round(grid)}px`);
-    }
-  }
-});
-
-await check("home: copy install command shows a toast", async (page) => {
-  await page.goto(BASE);
-  await ready(page);
-  await page.locator("[data-copy-install]").first().click();
-  expectEq(await toastText(page), "Install command copied. Paste it into your terminal.", "toast");
-});
-
-await check("pricing: FAQ accordion opens one item at a time", async (page) => {
-  await page.goto(`${BASE}/pricing`);
-  await ready(page);
-  const items = page.locator("[data-accordion] > *");
-  if ((await items.count()) < 2) throw new Error("no accordion items");
-  await items.nth(1).locator("button").click();
-  expectEq(await items.nth(1).evaluate((i) => i.classList.contains("open")), true, "second open");
-  expectEq(await page.locator("[data-accordion] > .open").count(), 1, "open count");
-});
-
-await check("product: tabs, approve and toasts", async (page) => {
-  await page.goto(`${BASE}/product`);
-  await ready(page);
-  const tab = page.locator('[role="tab"][aria-controls="panel-teams"]');
-  await tab.click();
-  expectEq(await page.locator("#panel-teams").isHidden(), false, "collaborate panel visible");
-  expectEq(await page.locator("#panel-you").isHidden(), true, "build panel hidden");
-  await page.locator("[data-onclick='approve']").first().click();
-  await page.locator(".approve[data-state='approved']").first().waitFor({ timeout: 2000 });
-});
-
-await check("docs: search finds pages, a page has its sections, contents and copy, / focuses search", async (page) => {
-  await page.goto(`${BASE}/docs`);
-  await ready(page);
-  expectEq(await page.locator(".cats .cat").count(), 6, "topic cards");
-  await page.fill("#q", "mirror");
-  const hits = await page.locator("[data-results] .article b").allInnerTexts();
-  if (!hits.includes("Move from GitHub")) throw new Error(`search "mirror" found ${JSON.stringify(hits)}`);
-  await page.fill("#q", "zzzqqq");
-  expectEq(await page.locator("[data-none]").isVisible(), true, "nothing-matches message");
-  await page.fill("#q", "workflow");
-  await page.locator("[data-results] .article", { hasText: "Workflow files" }).click();
-  await page.waitForURL(`${BASE}/docs/ci/workflows`);
-  expectEq(await page.locator(".docs-side [aria-current=page]").first().innerText(), "Workflow files", "current page in the sidebar");
-  if ((await page.locator(".docs-toc a").count()) < 3) throw new Error("no contents");
-  if ((await page.locator(".doc-code .copy").count()) < 1) throw new Error("no copy buttons");
-  expectEq(await page.locator(".doc-pager .next b").innerText(), "Run CI on your machine", "next page");
-  await page.goto(`${BASE}/docs`);
-  await ready(page);
-  await page.locator("body").click({ position: { x: 5, y: 400 } });
-  await page.keyboard.press("/");
-  expectEq(await page.evaluate(() => document.activeElement?.id), "q", "focused search");
-  for (const [url, type] of [["/docs/ci/workflows.md", "text/markdown"], ["/llms.txt", "text/plain"], ["/skills/lorx/SKILL.md", "text/plain"]]) {
-    const res = await page.request.get(`${BASE}${url}`);
-    expectEq(res.status(), 200, url);
-    if (!res.headers()["content-type"].startsWith(type)) throw new Error(`${url}: ${res.headers()["content-type"]}`);
-  }
-});
-
 await check("register: validation, stepper and deep links", async (page) => {
   await page.goto(`${BASE}/register`);
   await ready(page);
@@ -196,12 +88,12 @@ await check("register: signing in opens the dashboard", async (page) => {
 });
 
 await check("register: signing in goes back to ?return", async (page) => {
-  await page.goto(`${BASE}/register?return=${encodeURIComponent("/inbox?filter=mine")}#signin`);
+  await page.goto(`${BASE}/register?return=${encodeURIComponent("/actions?status=failed")}#signin`);
   await ready(page);
   await page.fill("#s-email", "hallelx2@lorx.dev");
   await page.fill("#s-pw", STUB_PASSWORD);
   await page.locator("#signin-form [type=submit]").click();
-  await page.waitForURL(`${BASE}/inbox?filter=mine`, { timeout: 5000 });
+  await page.waitForURL(`${BASE}/actions?status=failed`, { timeout: 5000 });
 });
 
 for (const evil of ["//evil.example/steal", "/.//evil.example/steal", "/a/..//evil.example/steal", "/\t/evil.example/steal", "/\\evil.example/steal", "https://evil.example/steal"]) {
@@ -217,7 +109,7 @@ for (const evil of ["//evil.example/steal", "/.//evil.example/steal", "/a/..//ev
 
 await check("reset link: choose a new password, then sign in", async (page) => {
   await page.goto(`${BASE}/reset-password#token=stub-good`);
-  await page.waitForURL((u) => u.pathname === "/register", { timeout: 5000 });
+  await page.waitForURL((u) => u.pathname === "/sign-in", { timeout: 5000 });
   await ready(page);
   await page.locator("#np-pw").waitFor({ timeout: 5000 });
   expectEq(new URL(page.url()).hash, "#signin", "token left the address bar");
@@ -237,7 +129,7 @@ await check("reset link: choose a new password, then sign in", async (page) => {
 
 await check("reset link: an old ?token= link still works, and Cancel returns to sign-in", async (page) => {
   await page.goto(`${BASE}/reset-password?token=stub-good`);
-  await page.waitForURL((u) => u.pathname === "/register", { timeout: 5000 });
+  await page.waitForURL((u) => u.pathname === "/sign-in", { timeout: 5000 });
   await ready(page);
   await page.locator("#np-pw").waitFor({ timeout: 5000 });
   await page.click("[data-np-cancel]");
@@ -247,7 +139,7 @@ await check("reset link: an old ?token= link still works, and Cancel returns to 
 
 await check("reset link (expired): says so", async (page) => {
   await page.goto(`${BASE}/reset-password#token=stub-used`);
-  await page.waitForURL((u) => u.pathname === "/register", { timeout: 5000 });
+  await page.waitForURL((u) => u.pathname === "/sign-in", { timeout: 5000 });
   await ready(page);
   await page.locator("#np-pw").waitFor({ timeout: 5000 });
   await page.fill("#np-pw", "a much better passphrase");
@@ -262,67 +154,23 @@ await check("unknown URLs get the design's 404 in the app shell", async (page) =
   expectEq(res.status(), 404, "status");
   await ready(page);
   expectEq(await page.evaluate(() => document.body.classList.contains("app")), true, "app shell");
-  expectEq(await page.locator(".code-big").textContent(), "404", "error code");
-});
-
-// The design reloads on every navigation, so its timers die with the page; ours must be cleared on leave.
-for (const [from, wait] of [["/repo-new", 10000], ["/agents", 30000]]) {
-  await check(`timers on ${from} stop when you leave it`, async (page) => {
-    await page.goto(`${BASE}${from}`);
-    await ready(page);
-    await page.click(".app-links >> text=Dashboard");
-    await page.waitForURL(`${BASE}/dashboard`);
-    await page.waitForTimeout(wait);
-    expectEq(await page.locator(".toast.show").count(), 0, "stray toast from the previous page");
-  });
-}
-
-await check("company: the contact form writes the email in the visitor's mail app", async (page) => {
-  await page.goto(`${BASE}/company`);
-  await ready(page);
-  await page.locator("#contact-form [type=submit]").click();
-  if ((await page.locator("#contact-form [aria-invalid='true']").count()) === 0) throw new Error("contact empty submit not flagged");
-  // No server takes the message: it becomes a mailto: link to Lorx, filled in, and clicked.
-  await page.evaluate(() => {
-    window.__mailto = null;
-    document.addEventListener("click", (e) => {
-      const a = e.target.closest?.("a[href^='mailto:']");
-      if (a) { window.__mailto = a.href; e.preventDefault(); }
-    }, true);
-  });
-  await page.fill("#cf-name", "Ada Lovelace");
-  await page.fill("#cf-email", "ada@example.com");
-  await page.selectOption("#cf-topic", "Press");
-  await page.fill("#cf-msg", "Could we write about Lorx next month?");
-  await page.locator("#contact-form [type=submit]").click();
-  const to = await page.evaluate(() => window.__mailto);
-  if (!to?.startsWith("mailto:hello@lorx.space?")) throw new Error(`no mailto to Lorx: ${to}`);
-  const q = new URLSearchParams(to.split("?")[1]);
-  expectEq(q.get("subject"), "Press: a message from Ada Lovelace", "subject");
-  if (!q.get("body").includes("ada@example.com")) throw new Error("the reply address is not in the body");
-  expectEq(await page.locator(".form-card.done [data-sent-email]").textContent(), "ada@example.com", "sent state");
-});
-
-await check("about: quote words wrapped exactly once", async (page) => {
-  await page.goto(`${BASE}/about`);
-  await ready(page);
-  expectEq(await page.locator("[data-quote] .w .w").count(), 0, "nested word spans");
-  if ((await page.locator("[data-quote] .w").count()) === 0) throw new Error("quote not wrapped");
+  expectEq(await page.locator(".errpage .eyebrow").textContent(), "404", "error code");
 });
 
 await check("client navigation keeps behaviours wired once", async (page) => {
-  await page.goto(BASE);
+  await page.goto(`${BASE}/dashboard`);
   await ready(page);
-  await page.click(".nav-links >> text=Pricing");
-  await page.waitForURL(`${BASE}/pricing`);
-  await page.click(".nav-links >> text=Docs");
-  await page.waitForURL(`${BASE}/docs`);
-  await page.click(".nav-links >> text=Pricing");
-  await page.waitForURL(`${BASE}/pricing`);
-  await ready(page);
-  const items = page.locator("[data-accordion] > *");
-  await items.nth(1).locator("button").click();
-  expectEq(await items.nth(1).evaluate((i) => i.classList.contains("open")), true, "accordion toggled exactly once");
+  for (const [name, path] of [["Runners", "/settings/runners"], ["All runs", "/actions"], ["Integrations", "/settings/integrations"], ["Runners", "/settings/runners"]]) {
+    await page.locator("aside").getByRole("link", { name }).click();
+    await page.waitForURL(`${BASE}${path}`);
+    await ready(page);
+  }
+  // Wired twice, a toggle would open and close again.
+  await page.click('[data-dd="m-me"]');
+  expectEq(await page.locator("#m-me").isVisible(), true, "the account menu opens on one click");
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Control+k");
+  expectEq(await page.locator("#pal").evaluate((d) => d.open), true, "the command palette opens on one press");
 });
 
 await browser.close();

@@ -18,12 +18,12 @@ const BASE = live ?? `http://localhost:${PORT}`;
 const WIDTHS = (process.env.WIDTHS ?? "320,360,390,430,768,820,1024,1180").split(",").map(Number);
 
 // Signed out: the marketing site and the pages a visitor can reach.
-const PUBLIC = ["/", "/pricing", "/product", "/about", "/company", "/docs", "/docs/ci/workflows", "/docs/bit/reference", "/register", "/reset-password", "/login", "/explore"];
-// Signed in (the stub's session): the app's screens.
+const PUBLIC = ["/", "/pricing", "/product", "/about", "/company", "/docs", "/docs/ci/workflows", "/docs/bit/reference", "/sign-up", "/sign-in"];
+// Signed in (the stub's session): the app's screens outside a repository. shots.mjs measures those
+// inside one, on a real server with real content.
 const APP = [
-  "/dashboard", "/inbox", "/actions", "/run", "/workflows", "/change-requests", "/change-request", "/issues", "/issue",
-  "/projects", "/agents", "/releases", "/search", "/profile", "/org", "/new", "/settings/general", "/settings/account", "/settings/runners",
-  "/hallelx2",
+  "/dashboard", "/dashboard/repositories", "/actions", "/change-requests", "/new", "/device",
+  "/settings/account", "/settings/runners", "/settings/integrations", "/hallelx2",
 ];
 const pick = process.env.ROUTES?.split(",");
 const routes = (list) => (pick ? list.filter((r) => pick.includes(r)) : list);
@@ -68,18 +68,24 @@ async function measure(ctx, path, width) {
   return { status: res?.status(), ...out };
 }
 
+/** Pages measured at once: enough to finish in about a minute, few enough not to starve each other. */
+const AT_ONCE = Number(process.env.AT_ONCE ?? 6);
+
 async function run(list, ctx, label) {
-  for (const path of routes(list)) {
-    for (const w of WIDTHS) {
+  const todo = routes(list).flatMap((path) => WIDTHS.map((w) => [path, w]));
+  const worker = async () => {
+    for (let next; (next = todo.shift()); ) {
+      const [path, w] = next;
       const m = await measure(ctx, path, w);
-      if (m.sw > m.W) {
+      if (m.sw > m.W || !m.status || m.status >= 400) {
         failures++;
         console.log(`FAIL ${label} ${path} @${w}: ${m.sw}px wide (status ${m.status})\n     ${m.where.join("\n     ")}`);
       } else {
         console.log(`PASS ${label} ${path} @${w}`);
       }
     }
-  }
+  };
+  await Promise.all(Array.from({ length: AT_ONCE }, worker));
 }
 
 try {
