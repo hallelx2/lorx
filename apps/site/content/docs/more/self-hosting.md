@@ -54,7 +54,7 @@ signup_open = true
 listen = "0.0.0.0:2222"
 ```
 
-GitHub sign-in is off until `[github]` is set (`client_id`, `client_secret`). Google sign-in is off until `[google]` is set (`client_id`, `client_secret`). The Google callback URL is `<web_url>/api/v1/auth/google/callback`.
+GitHub sign-in is off until `[github]` is set (`client_id`, `client_secret`). The GitHub callback URL is `<web_url>/api/v1/auth/github/callback`. Google sign-in is off until `[google]` is set (`client_id`, `client_secret`). The Google callback URL is `<web_url>/api/v1/auth/google/callback`.
 
 ## Docker Compose
 

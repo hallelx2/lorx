@@ -41,6 +41,12 @@ async function authState(page, path) {
       google: [...document.querySelectorAll("[data-google]")].some((b) => !b.hidden && getComputedStyle(b).display !== "none" && !b.closest("[hidden]")),
       passkey: [...document.querySelectorAll("button")].some((b) => b.textContent.includes("Passkey") && !b.hidden && getComputedStyle(b).display !== "none"),
       dividerHidden: [...document.querySelectorAll("[data-alt-divider]")].every((el) => el.hidden || getComputedStyle(el).display === "none" || el.closest("[hidden]")),
+      fieldGap: (() => {
+        const sub = [...document.querySelectorAll(".auth .sub")].find(visible);
+        const label = [...document.querySelectorAll(".auth label.f, .auth .legend")].find(visible);
+        if (!sub || !label) return 0;
+        return label.getBoundingClientRect().top - sub.getBoundingClientRect().bottom;
+      })(),
       overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
       checkMark: (() => {
         const box = [...document.querySelectorAll(".auth .check input:checked")].find(visible);
@@ -82,6 +88,7 @@ for (const width of [1440, 390, 320]) {
     check(!state.passkey, `${path} ${width} Passkey button is visible`);
     check(!state.google, `${path} ${width} Google button shows before the server offers it`);
     if (!state.github) check(state.dividerHidden, `${path} ${width} divider shows with no provider buttons`);
+    if (!state.github && !state.google) check(state.fieldGap >= 20, `${path} ${width} first field sits ${state.fieldGap}px under the subtitle`);
     if (path === "/sign-in") check(state.forgotDelta <= 2, `${path} ${width} Forgot password is off by ${state.forgotDelta}px`);
     check(state.overflow <= 0, `${path} ${width} horizontal overflow ${state.overflow}`);
     if (path === "/sign-in") check(parseFloat(state.checkMark) > 0, `${path} ${width} checked box has no checkmark`);

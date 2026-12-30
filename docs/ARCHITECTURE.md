@@ -962,7 +962,7 @@ Otherwise `reason` says why not: `unknown_key`, `not_signing_key`, `email_mismat
 
 ## Sign in with GitHub
 
-Built in Step 1a (HAL-1479). Offered when the server has a `[github]` OAuth app configured (`client_id`, `client_secret`; the callback URL is `<public_url>/api/v1/auth/github/callback`); `GET /auth/providers` tells the web app whether to show the button.
+Built in Step 1a (HAL-1479). Offered when the server has a `[github]` OAuth app configured (`client_id`, `client_secret`; the callback URL is `<web_url>/api/v1/auth/github/callback`, so the browser returns to the same origin that started the flow and holds the `__Host-` cookie); `GET /auth/providers` tells the web app whether to show the button.
 
 **The flow** is OAuth 2.0's authorization code flow with PKCE (S256), limited to 30 starts per address per 10 minutes. `GET /auth/github/start` stores the flow under the hash of a random `state`, bound to the browser by a cookie nonce, and redirects to GitHub; `GET /auth/github/callback` claims the flow once, from that browser only, within 10 minutes, so a replayed callback or one finished in another browser (login CSRF) is refused. The browser always lands on the web app, with `?error=<code>` if something went wrong (on `/register#signin` for sign-in), and every way out is audited with its reason. `return_to` is a path on this site only; parameters are added to its query, before any fragment.
 

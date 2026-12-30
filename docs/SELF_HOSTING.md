@@ -76,7 +76,7 @@ The same settings as environment variables:
 | `LORX_MAIL__FROM` | `mail.from` |
 | `LORX_SECRETS__MASTER_KEY_FILE` | `secrets.master_key_file` |
 
-GitHub sign-in is off until `[github]` is set (`client_id`, `client_secret`). The OAuth callback URL is `<public_url>/api/v1/auth/github/callback`.
+GitHub sign-in is off until `[github]` is set (`client_id`, `client_secret`). The OAuth callback URL is `<web_url>/api/v1/auth/github/callback` (the same origin the browser used to start, so the `__Host-` cookie is sent). On lorx.space that URL is `https://lorx.space/api/v1/auth/github/callback`.
 
 Google sign-in is off until `[google]` is set (`client_id`, `client_secret`). The OAuth callback URL is `<web_url>/api/v1/auth/google/callback` (the same origin the browser used to start, so the `__Host-` cookie is sent). Create a Web application client in Google Cloud and add that URL as an authorized redirect URI. On lorx.space that URL is `https://lorx.space/api/v1/auth/google/callback`.
 

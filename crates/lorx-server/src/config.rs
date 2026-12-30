@@ -250,7 +250,7 @@ pub struct AuthConfig {
 
 /// A GitHub OAuth app this server signs people in with. Create one at
 /// <https://github.com/settings/developers> with the callback URL
-/// `<public_url>/api/v1/auth/github/callback`.
+/// `<web_url>/api/v1/auth/github/callback` (the web origin; on lorx.space the site proxies `/api/v1`).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GitHubConfig {
     pub client_id: String,

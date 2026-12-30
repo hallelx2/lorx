@@ -154,8 +154,8 @@ git, bit ──> lorx-relay.halleluyaholudele.workers.dev (Worker, deploy/relay)
   - Hostinger refuses any other From address than the signed-in one: `553 not owned by user`, measured 2026-09-24. So mail says `Lorx <founder@hallelx2.com>`. Sending as `lorx@` needs a mailbox or alias of its own.
   - At startup the server signs in and logs `SMTP sign-in works`, or says why not.
   - With `provider = "log"`, codes go to `~/.local/state/lorx/lorx.log` instead.
-- GitHub sign-in is off until an OAuth app exists (`[github]` in `lorx.toml`).
-- Google sign-in is off until an OAuth client exists (`[google]` in `lorx.toml`). The callback URL is `<web_url>/api/v1/auth/google/callback`. On lorx.space that is `https://lorx.space/api/v1/auth/google/callback`: the site proxies `/api/v1/*` to the API, including `/api/v1/auth/google/start`, `/callback` and `/complete`.
+- GitHub sign-in is off until an OAuth app exists (`[github]` in `lorx.toml`). The callback URL is `<web_url>/api/v1/auth/github/callback`. On lorx.space that is `https://lorx.space/api/v1/auth/github/callback`.
+- Google sign-in is off until an OAuth client exists (`[google]` in `lorx.toml`). The callback URL is `<web_url>/api/v1/auth/google/callback`. On lorx.space that is `https://lorx.space/api/v1/auth/google/callback`. The site proxies `/api/v1/*` to the API, including both providers' `/start`, `/callback` and `/complete`, and it forwards `Cookie` and every `Set-Cookie`.
 - GitHub App CI is off until `[github_app]` is set. See [docs/GITHUB_CI.md](GITHUB_CI.md).
 - The quick tunnel's address is random and is kept only in KV. Someone who learned it could reach the server without the relay and choose the address it sees. Acceptable for temporary hosting; a real server with Cloudflare in front closes this.
 
