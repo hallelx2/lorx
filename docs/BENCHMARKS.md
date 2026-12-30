@@ -222,7 +222,7 @@ Pinned in `benches/compare/realistic/lock.json`. The harness fetches each tree b
 | `ripgrep` | [BurntSushi/ripgrep](https://github.com/BurntSushi/ripgrep) | 14.1.1 | `4649aa9700619f94cf9c66876e9549d83420e16c` | Rust (`cargo fmt`/`clippy`, `cargo test`, `cargo build --release`); caches `.cache/cargo` and `vendor/target` |
 | `express` | [expressjs/express](https://github.com/expressjs/express) | v5.2.1 | `dbac741a49a5a64336b70c06e85c2e2706e36336` | Node (`npm ci`, `npm run lint`, `npm test`, `npm pack`); caches `.cache/npm` |
 | `flask` | [pallets/flask](https://github.com/pallets/flask) | 3.1.2 | `2c1b30d0503cfb064f1cb252e6614a06915a362a` | Python (`compileall`, `pytest`, wheel); caches `.cache/pip` |
-| `cobra` | [spf13/cobra](https://github.com/spf13/cobra) | v1.10.2 | `88b30ab89da2d0d0abb153818746c5a2d30eccec` | Go (`gofmt`/`go vet`, `go test`, `go build -o dist/cobra.a .`); caches `vendor/.gomodcache` and `vendor/.gocache`. The build writes the root package only, so the artifact is one archive. |
+| `cobra` | [spf13/cobra](https://github.com/spf13/cobra) | v1.10.2 | `88b30ab89da2d0d0abb153818746c5a2d30eccec` | Go (`gofmt`/`go vet`, `go test`, `go build -o dist/cobra.a .`); caches `vendor/.gomodcache` and `vendor/.gocache`. `gofmt` checks the project's own Go files and skips those cache directories. The build writes the root package only, so the artifact is one archive. |
 
 Each checkout also contains `sidecar/`, a three-assertion package used only by the monorepo shape.
 
@@ -254,6 +254,8 @@ Every job prints a `LORX_BENCH_VERIFY` line with the commit SHA, exit code, pars
 - a build job has no artifact hash
 - a job is cached or skipped and no verify line is present
 - two systems disagree on test counts, exit codes or artifact hash
+
+A warm monorepo sample may omit the unchanged `app` job on a platform that honors job path filters. Cross-system comparison still matches every job that both platforms recorded. GitHub, act and Forgejo keep running `app`, and those samples still require that job's verify line.
 
 Each sample also requires the job SHA to match the commit that system pushed. Cross-system comparison does not require those commit SHAs to be equal: every platform keeps its own repository, so the nonce commits are different objects.
 

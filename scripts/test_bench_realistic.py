@@ -296,6 +296,44 @@ class VerifyTests(unittest.TestCase):
         assert a is not None and b is not None
         core.verify_across_systems({"lorx-local": [a], "act": [b]})
 
+    def test_cross_system_allows_path_skipped_app_on_one_side(self) -> None:
+        sidecar = core.parse_verify_line(
+            VERIFY_OK.replace("job=test", "job=sidecar").replace("phase=test", "phase=sidecar")
+        )
+        app = core.parse_verify_line(
+            VERIFY_OK.replace("job=test", "job=app").replace("phase=test", "phase=build")
+        )
+        assert sidecar is not None and app is not None
+        core.verify_across_systems(
+            {"lorx-local": [sidecar], "act": [sidecar, app]},
+            allowed_one_sided=["app"],
+        )
+        with self.assertRaises(core.VerifyError):
+            core.verify_across_systems({"lorx-local": [sidecar], "act": [sidecar, app]})
+
+    def test_warm_monorepo_requires_app_when_the_platform_has_no_path_filter(self) -> None:
+        spec = core.workload_spec(
+            {
+                "id": "flask",
+                "language": "python",
+                "url": "https://github.com/pallets/flask.git",
+                "sha": "2c1b30d0503cfb064f1cb252e6614a06915a362a",
+                "matrix": ["3.11", "3.12"],
+                "cache_paths": [".cache/pip"],
+                "artifact": "dist/flask.whl",
+            }
+        )
+        lorx_jobs, lorx_skips = bench_realistic.expected_jobs(
+            spec, "monorepo", "warm", "lorx-local"
+        )
+        act_jobs, act_skips = bench_realistic.expected_jobs(
+            spec, "monorepo", "warm", "act"
+        )
+        self.assertEqual(lorx_jobs, ["sidecar"])
+        self.assertEqual(lorx_skips, ["app"])
+        self.assertEqual(act_jobs, ["app", "sidecar"])
+        self.assertEqual(act_skips, [])
+
     def test_cross_system_distinct_commit_shas_are_ok(self) -> None:
         # Each platform pushes into its own repository, so nonce commits differ.
         # The sample verifier already requires the job SHA to match that push.
@@ -441,6 +479,8 @@ class HarnessControlTests(unittest.TestCase):
         self.assertNotIn("nextest run", text)
         self.assertIn('go build -trimpath -o "$DIST/cobra.a" .', text)
         self.assertNotIn('go build -trimpath -o "$DIST/cobra.a" ./...', text)
+        self.assertIn("! -path './.gomodcache/*'", text)
+        self.assertNotIn('gofmt -l .', text)
         self.assertIn("npm install", text)
         self.assertIn("package-lock.json", text)
 

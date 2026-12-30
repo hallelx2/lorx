@@ -317,8 +317,21 @@ case "$LANGUAGE:$phase" in
     ;;
   go:lint)
     ensure_go_env
-    (cd "$VENDOR" && test -z "$(gofmt -l .)") >>"$log" 2>&1
+    # Walking the checkout with gofmt includes a restored module cache.
+    # Those files are not this project's sources, and some upstream
+    # packages are not gofmt-clean.
+    # Lorx links the cache directory, which gofmt does not follow; act
+    # restores a real tree, so a warm lint would otherwise fail.
+    unformatted=$(
+      cd "$VENDOR" && find . -type f -name '*.go' \
+        ! -path './.gomodcache/*' ! -path './.gocache/*' ! -path './.git/*' \
+        -exec gofmt -l {} +
+    ) 2>>"$log"
     rc=$?
+    if [ -n "$unformatted" ]; then
+      printf '%s\n' "$unformatted" >>"$log"
+      rc=1
+    fi
     (cd "$VENDOR" && go vet ./...) >>"$log" 2>&1
     rc2=$?
     if [ $rc -ne 0 ]; then exit_code=$rc; else exit_code=$rc2; fi
