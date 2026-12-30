@@ -1,6 +1,7 @@
 // What an account has been doing (HAL-1597): commits to default branches grouped by repository
 // and day, change requests opened and merged, and reviews, newest first. From GET
 // /users/{username}/activity, rendered on the server.
+import { Icon, type IconId } from "@/module/app/components/Icon";
 import Link from "next/link";
 import { commitPath, crPath, repoPath } from "@/lib/paths";
 import { agoPhrase, exact } from "../format";
@@ -40,13 +41,11 @@ const VERDICT: Record<string, string> = {
   comment: "reviewed",
 };
 
-function Row({ icon, children }: { icon: string; children: React.ReactNode }) {
+function Row({ icon, children }: { icon: IconId; children: React.ReactNode }) {
   return (
     <article className="act" data-activity="">
       <span className="act-ic" aria-hidden="true">
-        <svg>
-          <use href={icon} />
-        </svg>
+        <Icon id={icon} />
       </span>
       <div style={{ minWidth: 0 }}>{children}</div>
     </article>
@@ -66,7 +65,7 @@ function Item({ item, now }: { item: ActivityItem; now: number }) {
     case "commits": {
       const [o, n] = split(item.repo);
       return (
-        <Row icon="#i-commit">
+        <Row icon="i-commit">
           <p className="act-l">
             {`Committed ${item.count} time${item.count === 1 ? "" : "s"} to `}
             <RepoLink full={item.repo} />
@@ -89,7 +88,7 @@ function Item({ item, now }: { item: ActivityItem; now: number }) {
     case "change_request_opened": {
       const [o, n] = split(item.repo);
       return (
-        <Row icon="#i-cr">
+        <Row icon="i-cr">
           <p className="act-l">
             {"Opened "}
             <Link href={crPath(o, n, item.number)}>{`#${item.number} ${item.title}`}</Link>
@@ -104,7 +103,7 @@ function Item({ item, now }: { item: ActivityItem; now: number }) {
     case "change_request_merged": {
       const [o, n] = split(item.repo);
       return (
-        <Row icon="#i-merge">
+        <Row icon="i-merge">
           <p className="act-l">
             {"Merged "}
             <Link href={crPath(o, n, item.number)}>{`#${item.number} ${item.title}`}</Link>
@@ -118,7 +117,7 @@ function Item({ item, now }: { item: ActivityItem; now: number }) {
     case "review": {
       const [o, n] = split(item.repo);
       return (
-        <Row icon="#i-review">
+        <Row icon="i-review">
           <p className="act-l">
             {`${VERDICT[item.verdict] ? VERDICT[item.verdict][0].toUpperCase() + VERDICT[item.verdict].slice(1) : "Reviewed"} `}
             <Link href={crPath(o, n, item.number)}>{`#${item.number} ${item.title}`}</Link>

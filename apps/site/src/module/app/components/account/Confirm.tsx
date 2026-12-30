@@ -3,6 +3,7 @@
 // A yes-or-no question before something that cannot be undone (revoking a token, removing a
 // key, unlinking a sign-in method), in the design's modal.
 
+import { Icon } from "@/module/app/components/Icon";
 import { useCallback, useId, useRef, useState } from "react";
 
 type Question = { title: string; body: string; yes: string };
@@ -33,9 +34,7 @@ export function useConfirm(): [React.ReactNode, (q: Question) => Promise<boolean
       <div className="modal-h">
         <h2 id={titleId}>{q.title}</h2>
         <button type="button" className="icon-btn sm" aria-label="Close" onClick={() => settle(false)}>
-          <svg aria-hidden="true">
-            <use href="#d-x" />
-          </svg>
+          <Icon id="d-x" />
         </button>
       </div>
       <div className="modal-b">

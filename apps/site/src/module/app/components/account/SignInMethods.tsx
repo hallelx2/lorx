@@ -4,6 +4,7 @@
 // (/api/v1/user/identities). Unlinking needs step-up, and the server refuses to remove the last
 // way in (409 `last_sign_in_method`). Linking goes through GitHub and comes back with ?linked=.
 
+import { Icon } from "@/module/app/components/Icon";
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import type { components } from "@lorx/api";
@@ -75,49 +76,36 @@ export function SignInMethods({ hasPassword, identities, githubSignIn, now: serv
 
   return (
     <>
-      <div className="sec-card" data-method="password">
-        <span className="ic">
-          <svg aria-hidden="true">
-            <use href="#d-lock" />
-          </svg>
-        </span>
+      <div className="srow" data-method="password">
+        <Icon id="d-lock" />
         <div>
-          <b>Password</b>
-          <small>
+          <p className="st1">Password</p>
+          <p className="st2">
             {hasPassword
               ? "Sign in with your username or email and password. It also confirms risky actions. Changing it here is not available yet; use “Forgot password” on the sign-in page."
               : "You have no password: you sign in with GitHub, which also confirms risky actions."}
-          </small>
+          </p>
         </div>
-        <div>{hasPassword ? <span className="on-t">On</span> : <span className="muted" style={{ fontSize: 12.5 }}>Off</span>}</div>
+        <span className="btns">{hasPassword ? <span className="pill cached">on</span> : <span className="pill">off</span>}</span>
       </div>
       {!identities.ok ? (
-        <div className="sec-card">
-          <span className="ic">
-            <svg aria-hidden="true">
-              <use href="#i-github" />
-            </svg>
-          </span>
+        <div className="srow">
+          <Icon id="i-github" />
           <div>
-            <b>GitHub</b>
-            <small className="bad-t">
+            <p className="st1">GitHub</p>
+            <p className="st2 bad">
               Couldn&rsquo;t load linked accounts: {identities.message}
               {identities.requestId ? ` (${identities.requestId})` : ""}
-            </small>
+            </p>
           </div>
-          <div />
         </div>
       ) : github.length ? (
         github.map((i) => (
-          <div className="sec-card" key={i.id} data-method="github">
-            <span className="ic">
-              <svg aria-hidden="true">
-                <use href="#i-github" />
-              </svg>
-            </span>
+          <div className="srow" key={i.id} data-method="github">
+            <Icon id="i-github" />
             <div>
-              <b>GitHub · @{i.login}</b>
-              <small>
+              <p className="st1">GitHub · @{i.login}</p>
+              <p className="st2">
                 {i.email ? `${i.email} · ` : ""}linked {day(i.created_at)}
                 {i.last_used_at ? (
                   <>
@@ -127,34 +115,30 @@ export function SignInMethods({ hasPassword, identities, githubSignIn, now: serv
                 ) : (
                   " · not used to sign in yet"
                 )}
-              </small>
+              </p>
             </div>
-            <div>
-              <span className="on-t">On</span>
-              <button className="btn btn-ghost btn-xs" disabled={busy === i.id} onClick={() => void unlink(i)}>
+            <span className="btns">
+              <span className="pill cached">on</span>
+              <button className="btn ghost sm" disabled={busy === i.id} onClick={() => void unlink(i)}>
                 Unlink
               </button>
-            </div>
+            </span>
           </div>
         ))
       ) : (
-        <div className="sec-card" data-method="github">
-          <span className="ic">
-            <svg aria-hidden="true">
-              <use href="#i-github" />
-            </svg>
-          </span>
+        <div className="srow" data-method="github">
+          <Icon id="i-github" />
           <div>
-            <b>GitHub</b>
-            <small>{githubSignIn ? "Not linked. Link it to sign in with GitHub." : "This Lorx server does not offer GitHub sign-in."}</small>
+            <p className="st1">GitHub</p>
+            <p className="st2">{githubSignIn ? "Not linked. Link it to sign in with GitHub." : "This Lorx server does not offer GitHub sign-in."}</p>
           </div>
-          <div>
+          <span className="btns">
             {githubSignIn ? (
-              <button className="btn btn-ghost btn-xs" onClick={link}>
+              <button className="btn ghost sm" onClick={link}>
                 Link
               </button>
             ) : null}
-          </div>
+          </span>
         </div>
       )}
       {confirmNode}

@@ -5,6 +5,7 @@
 // button, and dropped from memory when the dialog closes. After that the list shows only the
 // token's `display` (its prefix and last four characters).
 
+import { Icon } from "@/module/app/components/Icon";
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import type { components } from "@lorx/api";
@@ -168,22 +169,21 @@ export function TokensPanel({ tokens, scopeRepos, gitHttps, now: serverNow }: { 
 
   return (
     <>
-      <div className="ph">
-        <div>
-          <h1>Access tokens</h1>
-          <p>For scripts and tools that talk to the Lorx API or push over HTTPS. For agents, use agent tokens in a repository&rsquo;s Access settings.</p>
+      <section className="panel raised">
+        <div className="panel-h">
+          <Icon id="d-key" />
+          <h2>Access tokens</h2>
+          <span className="mono faint hide-m" style={{ fontSize: 11.5 }}>
+            for bit, agents and MCP
+          </span>
+          <div className="r">
+            <button type="button" className="btn sm" data-add-token="" onClick={open} disabled={!tokens.ok}>
+              <Icon id="d-plus" />
+              New token
+            </button>
+          </div>
         </div>
-        <div className="acts">
-          <button className="btn btn-dark btn-s" data-add-token="" onClick={open} disabled={!tokens.ok}>
-            <svg aria-hidden="true">
-              <use href="#d-plus" />
-            </svg>
-            New token
-          </button>
-        </div>
-      </div>
-      <section className="box">
-        <div className="rows" data-tokens="">
+        <div data-tokens="">
           {!tokens.ok ? (
             <div className="empty">
               <b>Couldn&rsquo;t load your tokens</b>
@@ -199,35 +199,33 @@ export function TokensPanel({ tokens, scopeRepos, gitHttps, now: serverNow }: { 
               const dead = t.status !== "active";
               const atLimit = new Date(t.expires_at).getTime() >= new Date(t.max_expires_at).getTime();
               return (
-                <div className="krow" key={t.id} data-token={t.name}>
-                  <svg aria-hidden="true">
-                    <use href="#d-lock" />
-                  </svg>
+                <div className="srow" key={t.id} data-token={t.name}>
+                  <Icon id="d-key" />
                   <div>
-                    <b>{t.name}</b>
-                    <code>{t.display}</code>
-                    <small>
-                      {scopeLabel(t)} ·{" "}
-                      <span className={dead ? "bad-t" : ""} title={exact(t.status === "revoked" && t.revoked_at ? t.revoked_at : t.expires_at)}>
-                        {statusText(t, now)}
-                      </span>{" "}
-                      ·{" "}
-                      {t.last_used_at ? (
-                        <span title={`${exact(t.last_used_at)}${t.last_used_ip ? ` from ${t.last_used_ip}` : ""}`}>{`${dead ? "last used" : "used"} ${relative(t.last_used_at, now)}`}</span>
-                      ) : (
-                        "never used"
-                      )}
-                    </small>
-                    <div className="scopes">
-                      {scopes(t).map((s) => (
-                        <code key={s}>{s}</code>
-                      ))}
-                    </div>
+                    <p className="st1">{t.name}</p>
+                    <p className="st2 mono" style={{ fontSize: 11.5 }}>
+                      {scopes(t).join(", ")}
+                    </p>
+                    <p className="st2">
+                      {scopeLabel(t)} · <code>{t.display}</code>
+                    </p>
                   </div>
-                  <div style={{ display: "flex", gap: 6 }}>
+                  <span className="when">
+                    {t.last_used_at ? (
+                      <span title={`${exact(t.last_used_at)}${t.last_used_ip ? ` from ${t.last_used_ip}` : ""}`}>{`used ${relative(t.last_used_at, now)}`}</span>
+                    ) : (
+                      "never used"
+                    )}
+                    <br />
+                    <span className={dead ? "bad-t" : ""} title={exact(t.status === "revoked" && t.revoked_at ? t.revoked_at : t.expires_at)}>
+                      {statusText(t, now)}
+                    </span>
+                  </span>
+                  <span className="btns">
                     {!dead ? (
                       <button
-                        className="btn btn-ghost btn-xs"
+                        type="button"
+                        className="btn ghost sm"
                         data-renew=""
                         disabled={busy === t.id || atLimit}
                         title={atLimit ? "This token has reached its one-year limit. Create a new one." : "Add 30 days. Same token, same permissions."}
@@ -236,10 +234,10 @@ export function TokensPanel({ tokens, scopeRepos, gitHttps, now: serverNow }: { 
                         Renew
                       </button>
                     ) : null}
-                    <button className="btn btn-ghost btn-xs" data-revoke="" disabled={busy === t.id} onClick={() => void revoke(t)}>
+                    <button type="button" className="btn ghost sm" data-revoke="" disabled={busy === t.id} onClick={() => void revoke(t)}>
                       {dead ? "Delete" : "Revoke"}
                     </button>
-                  </div>
+                  </span>
                 </div>
               );
             })
@@ -252,9 +250,7 @@ export function TokensPanel({ tokens, scopeRepos, gitHttps, now: serverNow }: { 
           <div className="modal-h">
             <h2 id="tk-t">{secret ? "Your new token" : "New access token"}</h2>
             <button type="button" className="icon-btn sm" aria-label="Close" onClick={() => dialog.current?.close()}>
-              <svg aria-hidden="true">
-                <use href="#d-x" />
-              </svg>
+              <Icon id="d-x" />
             </button>
           </div>
           {secret ? (
@@ -263,9 +259,7 @@ export function TokensPanel({ tokens, scopeRepos, gitHttps, now: serverNow }: { 
               <div className="tok-once">
                 <code data-secret="">{secret}</code>
                 <button type="button" className="btn btn-ghost btn-xs" style={{ justifySelf: "start" }} onClick={() => void copySecret()}>
-                  <svg aria-hidden="true">
-                    <use href="#d-copy" />
-                  </svg>
+                  <Icon id="d-copy" />
                   Copy token
                 </button>
               </div>

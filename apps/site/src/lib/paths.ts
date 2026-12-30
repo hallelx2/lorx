@@ -19,6 +19,9 @@ export const comparePath = (owner: string, repo: string, base: string, head: str
 export const crsPath = (owner: string, repo: string) => `${repoPath(owner, repo)}/crs`;
 export const repoRulesPath = (owner: string, repo: string) => `${repoPath(owner, repo)}/settings/rules`;
 export const repoRunnersPath = (owner: string, repo: string) => `${repoPath(owner, repo)}/settings/runners`;
+export const repoSecretsPath = (owner: string, repo: string) => `${repoPath(owner, repo)}/settings/secrets`;
+export const repoGithubPath = (owner: string, repo: string) => `${repoPath(owner, repo)}/settings/github`;
+export const repoAccessPath = (owner: string, repo: string) => `${repoPath(owner, repo)}/settings/access`;
 export const crPath = (owner: string, repo: string, n: number | string) => `${repoPath(owner, repo)}/cr/${seg(String(n))}`;
 export const actionsPath = (owner: string, repo: string) => `${repoPath(owner, repo)}/actions`;
 export const runPath = (owner: string, repo: string, n: number | string, job?: string) =>
