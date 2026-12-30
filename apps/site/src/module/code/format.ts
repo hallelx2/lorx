@@ -17,6 +17,14 @@ export function day(iso: string): string {
   return new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
 }
 
+/** "Today", "Yesterday", then the date (days in UTC, like every date here). */
+export function dayLabel(iso: string, now: number = Date.now()): string {
+  const d = day(iso);
+  if (d === day(new Date(now).toISOString())) return "Today";
+  if (d === day(new Date(now - 86_400_000).toISOString())) return "Yesterday";
+  return d;
+}
+
 /** "Sep 25, 2026, 14:57 UTC" */
 export function stamp(iso: string): string {
   const d = new Date(iso);

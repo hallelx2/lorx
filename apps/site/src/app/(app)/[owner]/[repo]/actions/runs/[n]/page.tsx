@@ -3,7 +3,7 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { runPath } from "@/lib/paths";
 import { gate } from "@/module/code/loaders.server";
-import { getRepo } from "@/module/code/data.server";
+import { getCompare, getRepo } from "@/module/code/data.server";
 import { getRun } from "@/module/actions/data.server";
 import { RunView } from "@/module/actions/views/RunView";
 import { finished } from "@/module/actions/format";
@@ -28,6 +28,11 @@ export default async function Page({ params, searchParams }: { params: Promise<P
   // and the job's panel when it is selected.
   const raw = log === "1";
   const reviewJob = run.jobs.find((j) => isReviewJob(j.steps));
-  const review = reviewJob && finished(reviewJob.status) && reviewJob.status !== "not_run" && run.base ? await loadReview(owner, repo, run.commit, run.base) : null;
-  return <RunView repo={r} run={run} job={job ?? null} now={Date.now()} log={raw} review={review} />;
+  const wantReview = reviewJob && finished(reviewJob.status) && reviewJob.status !== "not_run" && run.base;
+  const [review, changes] = await Promise.all([
+    wantReview ? loadReview(owner, repo, run.commit, run.base!) : null,
+    // What the run was planned from: the files changed since its base. Extra to the page.
+    run.base && !raw ? getCompare(owner, repo, run.base, run.commit).catch(() => null) : null,
+  ]);
+  return <RunView repo={r} run={run} job={job ?? null} now={Date.now()} log={raw} review={review} changes={changes} />;
 }

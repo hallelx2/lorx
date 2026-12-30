@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { currentUser } from "@/lib/session.server";
 import { crsPath } from "@/lib/paths";
+import { recentRuns } from "@/module/actions/data.server";
 import { loadList } from "@/module/cr/data";
 import { LIST_STATES, SORTS, type ListState, type Sort } from "@/module/cr/types";
 import { CrListView } from "@/module/cr/views/CrListView";
@@ -24,5 +25,7 @@ export default async function Page({ params, searchParams }: Props) {
   const sort = (one(sp.sort) ?? "") in SORTS ? (one(sp.sort) as Sort) : "new";
   const query = { state, sort, author: one(sp.author), q: one(sp.q), cursor: one(sp.cursor) };
   const { repo: r, list } = await loadList(owner, repo, query, here);
-  return <CrListView repo={r} list={list} query={query} me={me?.username ?? null} />;
+  // The CI column is extra: without runs, the list still stands.
+  const runs = r.empty ? [] : await recentRuns(r.owner.username, r.name).catch(() => []);
+  return <CrListView repo={r} list={list} runs={runs} query={query} me={me?.username ?? null} />;
 }

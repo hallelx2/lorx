@@ -5,6 +5,7 @@
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { runPath } from "@/lib/paths";
+import { Ico } from "@/module/app/components/Ico";
 import { api, messageOf, send } from "@/module/cr/client/mutate";
 
 type Base = { owner: string; repo: string };
@@ -53,10 +54,8 @@ export function RunNow({ owner, repo, workflow, branch, label, dark }: Base & { 
     });
   return (
     <span className="act-wrap">
-      <button className={`btn ${dark ? "btn-dark" : "btn-ghost"} btn-s`} onClick={start} disabled={busy !== null}>
-        <svg>
-          <use href="#i-play" />
-        </svg>
+      <button className={`btn sm ${dark ? "pri" : "ghost"}`} onClick={start} disabled={busy !== null}>
+        <Ico n="runs" />
         {busy ? "Starting…" : (label ?? `Run ${workflow ?? "workflows"} on ${branch}`)}
       </button>
       <Err error={error} />
@@ -85,29 +84,23 @@ export function RunControls({ owner, repo, run, status, hasFailed }: Base & { ru
       );
     });
   return (
-    <div className="acts">
+    <div className="acts run-acts">
       {live ? (
-        <button className="btn btn-ghost btn-s" onClick={cancel} disabled={busy !== null}>
-          <svg>
-            <use href="#d-stop" />
-          </svg>
+        <button className="btn ghost sm" onClick={cancel} disabled={busy !== null}>
+          <Ico n="stop" />
           {busy === "cancel" ? "Cancelling…" : "Cancel run"}
         </button>
       ) : (
         <>
           {hasFailed ? (
-            <button className="btn btn-ghost btn-s" onClick={() => rerun(true)} disabled={busy !== null}>
-              <svg>
-                <use href="#d-rerun" />
-              </svg>
+            <button className="btn ghost sm" onClick={() => rerun(true)} disabled={busy !== null}>
+              <Ico n="rerun" />
               {busy === "failed" ? "Starting…" : "Re-run failed jobs"}
             </button>
           ) : null}
           {status !== "error" ? (
-            <button className="btn btn-dark btn-s" onClick={() => rerun(false)} disabled={busy !== null}>
-              <svg>
-                <use href="#d-rerun" />
-              </svg>
+            <button className="btn sm" onClick={() => rerun(false)} disabled={busy !== null}>
+              <Ico n="rerun" />
               {busy === "all" ? "Starting…" : "Re-run all jobs"}
             </button>
           ) : null}
@@ -144,33 +137,25 @@ export function RowMenuActions({ owner, repo, run, status }: Base & { run: numbe
     <>
       {["queued", "running"].includes(status) ? (
         <button className="mi" onClick={() => post("cancel")} disabled={busy !== null}>
-          <svg>
-            <use href="#d-stop" />
-          </svg>
+          <Ico n="stop" />
           Cancel run
         </button>
       ) : status !== "error" ? (
         <>
           <button className="mi" onClick={() => post("rerun")} disabled={busy !== null}>
-            <svg>
-              <use href="#d-rerun" />
-            </svg>
+            <Ico n="rerun" />
             Re-run all jobs
           </button>
           {status === "failed" ? (
             <button className="mi" onClick={() => post("rerun", true)} disabled={busy !== null}>
-              <svg>
-                <use href="#d-rerun" />
-              </svg>
+              <Ico n="rerun" />
               Re-run failed jobs
             </button>
           ) : null}
         </>
       ) : null}
       <button className="mi" onClick={copy}>
-        <svg>
-          <use href="#d-link" />
-        </svg>
+        <Ico n="copy" />
         Copy link
       </button>
       {error ? (

@@ -4,7 +4,7 @@ import { blobPath, commitPath, treePath } from "@/lib/paths";
 import type { CommitDetail, Repo } from "../data.server";
 import { ago, plural, stamp } from "../format";
 import { CodePage } from "../components/CodePage";
-import { SigBadge } from "../components/bits";
+import { Av, SigBadge } from "../components/bits";
 import { DiffFileBlock, FileToc, diffId } from "../components/Diff";
 
 export function CommitView({ repo, detail }: { repo: Repo; detail: CommitDetail }) {
@@ -14,12 +14,12 @@ export function CommitView({ repo, detail }: { repo: Repo; detail: CommitDetail 
   const sameCommitter = c.committer.name === c.author.name && c.committer.email === c.author.email;
   return (
     <CodePage repo={repo}>
-      <section className="box" data-od-id="commit-head">
+      <section className="panel" data-od-id="commit-head">
         <div className="chead">
-          <h1>{c.summary}</h1>
+          <h2>{c.summary}</h2>
           {c.body ? <pre>{c.body}</pre> : null}
           <div className="who">
-            <Icon id="i-commit" />
+            <Av name={c.author.name} />
             <b title={c.author.email}>{c.author.name}</b>
             <span>
               authored{" "}
@@ -52,7 +52,7 @@ export function CommitView({ repo, detail }: { repo: Repo; detail: CommitDetail 
           </span>
           <span>
             Commit <code>{c.sha}</code>{" "}
-            <button className="icon-btn sm" data-copy={c.sha} data-copy-msg="Commit sha copied." aria-label="Copy the full sha" style={{ display: "inline-grid", verticalAlign: "middle" }}>
+            <button className="iconbtn" data-copy={c.sha} data-copy-msg="Commit sha copied." aria-label="Copy the full sha" style={{ display: "inline-grid", verticalAlign: "middle" }}>
               <Icon id="d-copy" />
             </button>
           </span>
@@ -82,11 +82,9 @@ export function CommitView({ repo, detail }: { repo: Repo; detail: CommitDetail 
         />
       ))}
       {!detail.files.length ? (
-        <section className="box">
-          <div className="code-empty">
-            <b>No changes</b>This commit changes no files.
-          </div>
-        </section>
+        <div className="panel code-empty">
+          <b>No changes</b>This commit changes no files.
+        </div>
       ) : null}
     </CodePage>
   );

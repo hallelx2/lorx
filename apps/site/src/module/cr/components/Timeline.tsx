@@ -1,7 +1,7 @@
 // The conversation: the request's timeline (every kind TimelineEntry documents), its threads
 // and its reviews, merged in time order, in the design's .thread / .tl-item markup.
 import Link from "next/link";
-import { Icon } from "@/module/app/components/Icon";
+import { Icon, type IconId } from "@/module/app/components/Icon";
 import { commitPath, crPath } from "@/lib/paths";
 import { ago, exact, METHOD_LABEL, sha7, short } from "../format";
 import type { MergeMethod, Review, Thread, TimelineEntry } from "../types";
@@ -15,7 +15,7 @@ type Item = { at: string; key: string; node: React.ReactNode };
 
 const str = (v: unknown) => (typeof v === "string" ? v : v == null ? "" : String(v));
 
-function Ev({ icon, cls = "", actor, children, at }: { icon: string; cls?: string; actor?: string | null; children: React.ReactNode; at: string }) {
+function Ev({ icon, cls = "", actor, children, at }: { icon: IconId; cls?: string; actor?: string | null; children: React.ReactNode; at: string }) {
   return (
     <div className="tl-item">
       <div className="tl-av">
@@ -189,7 +189,7 @@ function entry(e: TimelineEntry, c: Ctx, i: number): Item | null {
   }
 }
 
-const VERDICT: Record<string, [string, string, string]> = {
+const VERDICT: Record<string, [string, IconId, string]> = {
   approve: ["approved these changes", "d-okc", "ok"],
   request_changes: ["requested changes", "d-fail", "bad"],
   comment: ["reviewed", "i-review", ""],
@@ -223,7 +223,7 @@ function reviewItem(r: Review): Item {
     node: (
       <div className="tl-item" id={`review-${r.id}`}>
         <div className="tl-av">
-          <Initial name={r.author} size={32} ring />
+          <Initial name={r.author} size={24} />
         </div>
         <div className="cmt">
           <div className="cmt-h">
@@ -251,7 +251,7 @@ function threadItem(t: Thread): Item {
     node: (
       <div className="tl-item">
         <div className="tl-av">
-          <Initial name={first?.author} size={32} ring />
+          <Initial name={first?.author} size={24} />
         </div>
         <ThreadCard thread={t} />
       </div>

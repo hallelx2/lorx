@@ -55,6 +55,13 @@ export function counts(findings: Finding[]) {
   return by;
 }
 
+/** Per category: how many findings, and the most severe one's severity. Most severe first. */
+export function countByCategory(findings: Finding[]): [Category, number, Severity][] {
+  return [...counts(findings)]
+    .map(([c, row]) => [c, [...row.values()].reduce((a, b) => a + b, 0), SEVERITIES.find((s) => row.has(s))!] as [Category, number, Severity])
+    .sort((a, b) => SEVERITIES.indexOf(a[2]) - SEVERITIES.indexOf(b[2]));
+}
+
 /** "1 high · 2 medium": the severities present, most severe first. */
 export function severityLine(findings: Finding[]): string[] {
   return bySeverity(findings).map(([s, l]) => `${l.length} ${SEVERITY_WORD[s].toLowerCase()}`);

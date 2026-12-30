@@ -70,10 +70,10 @@ export function CompareView({ repo, base, head, cmp, refs, canOpen, filesFirst }
 
   return (
     <CodePage repo={repo} tab="crs" extraCss={compareCss}>
-      <div className="ph">
+      <div className="ph sub-ph">
         <div>
-          <h1>{canOpen && hasChanges ? "Open a change request" : "Compare changes"}</h1>
-          <p>Pick what to merge into what. The comparison is three-dot: what {head || "the branch"} adds since it left {base}.</p>
+          <h2>{canOpen && hasChanges ? "Open a change request" : "Compare changes"}</h2>
+          <p className="sub">Pick what to merge into what. The comparison is three-dot: what {head || "the branch"} adds since it left {base}.</p>
         </div>
       </div>
       <div className="refs" data-od-id="ref-picker">
@@ -109,7 +109,7 @@ export function CompareView({ repo, base, head, cmp, refs, canOpen, filesFirst }
                 <div className="crow" key={c.sha}>
                   <Icon id="i-commit" />
                   <div>
-                    <Link href={commitPath(o, repo.name, c.sha)} style={{ fontWeight: 600 }}>
+                    <Link href={commitPath(o, repo.name, c.sha)} style={{ fontWeight: 500 }}>
                       {c.summary}
                     </Link>
                     <small>

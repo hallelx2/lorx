@@ -2,12 +2,11 @@
 // CSS), with the repository's real branches (GET /refs) and the real comparison of the pair
 // (GET /compare): commits, files and whether there is anything to merge.
 import css from "@/module/app/styles/compare";
-import { AppPageBehaviors } from "@/module/app/behaviors/AppPageBehaviors";
+import { CodePage } from "@/module/code/components/CodePage";
 import { Icon } from "@/module/app/components/Icon";
 import type { LoadError } from "../data";
 import { ago, plural, sha7 } from "../format";
 import type { Comparison, Ref, Repo } from "../types";
-import { LiveRepoHeader } from "../components/LiveRepoHeader";
 import { NewCrForm, RefPicker } from "../client/NewCrForm";
 import { StepUpDialog } from "../client/StepUpDialog";
 import { Tabs } from "../client/Tabs";
@@ -59,14 +58,11 @@ export function CrNewView({ repo, branches, base, head, comparison, openCount }:
   const defaultBody = firstCommits.length === 1 ? firstCommits[0].body.trim() : firstCommits.length > 1 ? firstCommits.map((x) => `- ${x.summary}`).join("\n") : "";
 
   return (
-    <>
-      <style dangerouslySetInnerHTML={{ __html: css + crCss }} />
-      <LiveRepoHeader repo={repo} rtab="crs" openCount={openCount} />
-      <main id="main" className="wrap page">
-        <div className="ph">
+    <CodePage repo={repo} tab="crs" openCrs={openCount} extraCss={css + crCss}>
+        <div className="ph sub-ph">
           <div>
-            <h1>Open a change request</h1>
-            <p>Pick what to merge into what. Lorx works out whether it merges cleanly as soon as it opens.</p>
+            <h2>Open a change request</h2>
+            <p className="sub">Pick what to merge into what. Lorx works out whether it merges cleanly as soon as it opens.</p>
           </div>
         </div>
 
@@ -127,7 +123,7 @@ export function CrNewView({ repo, branches, base, head, comparison, openCount }:
                           <div className="crow" key={x.sha}>
                             <Icon id="i-commit" />
                             <div>
-                              <b style={{ fontWeight: 600 }}>{x.summary}</b>
+                              <b style={{ fontWeight: 500 }}>{x.summary}</b>
                               <small>
                                 {x.author.name} committed {ago(x.author.at)}
                               </small>
@@ -200,9 +196,7 @@ export function CrNewView({ repo, branches, base, head, comparison, openCount }:
             </section>
           </aside>
         </div>
-      </main>
       <StepUpDialog />
-      <AppPageBehaviors page="cr-new" body={{ nav: "crs", rtab: "crs" }} />
-    </>
+    </CodePage>
   );
 }

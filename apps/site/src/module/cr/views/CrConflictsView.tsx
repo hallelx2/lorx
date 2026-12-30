@@ -3,12 +3,10 @@
 // open), it says so and links back.
 import Link from "next/link";
 import css from "@/module/app/styles/change-request";
-import { AppPageBehaviors } from "@/module/app/behaviors/AppPageBehaviors";
-import { Icon } from "@/module/app/components/Icon";
-import { crPath } from "@/lib/paths";
+import { AppPage, PageHead } from "@/module/app/components/AppPage";
+import { crPath, repoPath } from "@/lib/paths";
 import type { LoadError } from "../data";
 import type { Conflicts, CrDetail, Repo } from "../types";
-import { LiveRepoHeader } from "../components/LiveRepoHeader";
 import { ConflictEditor } from "../client/ConflictEditor";
 import { StepUpDialog } from "../client/StepUpDialog";
 import crCss from "../styles";
@@ -17,10 +15,9 @@ type Props = {
   repo: Repo;
   cr: CrDetail;
   conflicts: { data: Conflicts; error?: undefined } | { data?: undefined; error: LoadError };
-  openCount?: number;
 };
 
-export function CrConflictsView({ repo, cr, conflicts, openCount }: Props) {
+export function CrConflictsView({ repo, cr, conflicts }: Props) {
   const owner = repo.owner.username;
   const n = Number(cr.number);
   const back = (
@@ -76,20 +73,18 @@ export function CrConflictsView({ repo, cr, conflicts, openCount }: Props) {
     );
   }
   return (
-    <>
-      <style dangerouslySetInnerHTML={{ __html: css + crCss }} />
-      <LiveRepoHeader repo={repo} rtab="crs" openCount={openCount} />
-      <main id="main" className="wrap page">
-        <p style={{ marginBottom: "12px", fontSize: "13.5px" }}>
-          <Link href={crPath(owner, repo.name, n)} className="muted" style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}>
-            <Icon id="i-cr" />
-            {cr.title} #{n}
-          </Link>
-        </p>
-        {body}
-      </main>
+    <AppPage page="cr-conflicts" css={css + crCss}>
+      <PageHead
+        eyebrow={
+          <>
+            <Link href={repoPath(owner, repo.name)}>{repo.name}</Link> · <Link href={crPath(owner, repo.name, n)}>change request #{n}</Link>
+          </>
+        }
+        title="Resolve conflicts"
+        sub={cr.title}
+      />
+      {body}
       <StepUpDialog />
-      <AppPageBehaviors page="cr-conflicts" body={{ nav: "crs", rtab: "crs" }} />
-    </>
+    </AppPage>
   );
 }

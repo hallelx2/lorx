@@ -1,28 +1,26 @@
-// Shared app behaviour, ported from design-source/site/js/app.js.
-//
-// The app bar, repo header, settings nav, sprite and dialogs from that file are
-// React components (components/*). Everything else lives here and runs against
-// the server-rendered markup, exactly as the handoff does. Navigation that the
-// design does with `location.href = 'x.html'` goes through `navigate(route('x.html'))`.
-// If js/app.js changes in the design, port the change here.
+// The dashboard's shared behaviour: menus, dialogs, copy buttons, tabs, the command palette, the
+// keyboard, the collapsing sidebar and, on a phone, its drawer. It works on the server-rendered
+// markup through data attributes, so a view gets all of it without shipping any code of its own.
 
 import { toast as siteToast } from "@/module/site/behaviors/site";
-import { ME } from "../components/Icon";
-import { route } from "../routes";
-import { wireCreateRepoForm } from "./create-repo";
+import { api } from "@/lib/api";
+import { actionsPath, branchesPath, commitsPath, crsPath, repoPath, repoRulesPath, repoRunnersPath, repoSecretsPath, reviewRulesPath } from "@/lib/paths";
+import { crNewPath } from "@/module/cr/format";
+import { repoOf } from "../components/nav";
+import { toggleSidebar } from "../components/TopBar";
 
 type Navigate = (href: string) => void;
 
 const $ = <T extends Element = HTMLElement>(s: string, r: ParentNode = document) => r.querySelector<T>(s);
 const $$ = <T extends Element = HTMLElement>(s: string, r: ParentNode = document) => [...r.querySelectorAll<T>(s)];
-const esc = (s: unknown) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
-const I = (id: string, cls = "") => `<svg${cls ? ` class="${cls}"` : ""} aria-hidden="true"><use href="#${id}"/></svg>`;
 const toast = (m: string) => siteToast(m);
-const copy = async (text: string, what = "Copied.") => {
+const copy = async (text: string, what = "Copied to clipboard.") => {
   try {
     await navigator.clipboard.writeText(text);
-  } catch {}
-  toast(what);
+    toast(what);
+  } catch {
+    toast("Your browser didn't allow copying. Select the text and copy it yourself.");
+  }
 };
 const closeMenus = () => {
   $$(".menu").forEach((x) => (x.hidden = true));
@@ -31,277 +29,205 @@ const closeMenus = () => {
 
 declare global {
   interface Window {
-    LorxApp: { $: typeof $; $$: typeof $$; esc: typeof esc; I: typeof I; toast: typeof toast; copy: typeof copy; closeMenus: typeof closeMenus; ME: string };
+    LorxApp: { $: typeof $; $$: typeof $$; toast: typeof toast; copy: typeof copy; closeMenus: typeof closeMenus };
   }
 }
 
-/** Page scripts read `LorxApp` at the top, before any effect of ours has run, so install it on import. */
+/** Client leaves call `LorxApp` before any effect of ours has run, so install it on import. */
 export function installAppGlobals() {
-  window.LorxApp = { $, $$, esc, I, toast, copy, closeMenus, ME };
+  window.LorxApp = { $, $$, toast, copy, closeMenus };
 }
 if (typeof window !== "undefined") installAppGlobals();
 
-const REPOS = ["lorx/lorx", "lorx/runner-images", "hallelx2/bit-demo", "lorx/docs", "lorx/review-rules", "hallelx2/dotfiles", "lorx/microvm-snapshots", "design/lorx-web", "lorx/gix-bench", "runner-crew/firecracker-images", "lorx/nats-bridge", "lorx/ci-importer"];
+type Item = { g: string; t: string; h?: string; k?: string; act?: () => void };
 
-type Item = { g: string; t: string; i: string; h?: string; k?: string; act?: () => void };
+/** The account's repositories for the palette, asked for once per page load, on first use. */
+let repos: Promise<string[]> | null = null;
+function loadRepos(username: string): Promise<string[]> {
+  repos ??= api()
+    .GET("/api/v1/users/{username}/repos", { params: { path: { username }, query: { limit: 100 } } })
+    .then(({ data }) => (data?.items ?? []).filter((r) => !r.deleted_at).map((r) => r.full_name))
+    .catch(() => {
+      repos = null; // a dropped connection: ask again next time
+      return [];
+    });
+  return repos;
+}
 
-/** Wires every shared app behaviour on the current page. Listener cleanup is handled by the caller. */
+/** Wires every shared behaviour on the current page. Listener cleanup is handled by the caller. */
 export function initApp(clientNavigate: Navigate) {
   installAppGlobals();
-  // Page scripts read the query once when they run, so a new query on the same page needs a
-  // full load (as the design does); other pages use client navigation.
   const navigate: Navigate = (href) => {
     const url = new URL(href, location.href);
-    if (url.pathname === location.pathname) location.assign(url.href);
+    if (url.origin !== location.origin) location.assign(url.href);
     else clientNavigate(url.pathname + url.search + url.hash);
   };
-  const body = document.body;
+  const root = document.documentElement;
   // The shell persists across client navigation; reset what a full page load would.
-  closeMenus();
-  $$<HTMLDialogElement>("dialog[open]").forEach((d) => d.close());
-  const palList = $("[data-pal-list]"),
-    palInput = $<HTMLInputElement>("#pq");
-  if (palList) palList.innerHTML = "";
-  if (palInput) palInput.value = "";
-
-  // ?font=urbanist renders the previous type (Urbanist + JetBrains Mono) for before/after comparisons
-  if (new URLSearchParams(location.search).get("font") === "urbanist") {
-    body.style.setProperty("--font", "'Urbanist', ui-sans-serif, system-ui, sans-serif");
-    body.style.setProperty("--mono", "'JetBrains Mono', ui-monospace, monospace");
-    body.style.fontWeight = "500";
-    body.style.letterSpacing = "0";
-  } else {
-    body.style.removeProperty("--font");
-    body.style.removeProperty("--mono");
-    body.style.fontWeight = "";
-    body.style.letterSpacing = "";
-  }
-
-  // ?repo=owner/name overrides the repo shown in the header, as in the design
-  const repoParam = new URLSearchParams(location.search).get("repo");
-  if (repoParam && repoParam.includes("/")) {
-    const [ro, rn] = repoParam.split("/");
-    const own = $(".rhead .own"),
-      name = $(".rhead .rname b");
-    if (own) own.textContent = ro;
-    if (name) name.textContent = rn;
-    const av = $(".rhead .rname .av");
-    if (av && ro !== "lorx")
-      av.outerHTML = `<img src="${ME}" alt="" style="width:28px;height:28px;border-radius:8px;object-fit:cover" />`;
-  }
-
-  /* ─── theme ─── */
-  const root = document.documentElement,
-    tb = $("[data-theme-btn]");
-  const lbl = () => tb && tb.setAttribute("aria-label", root.dataset.theme === "dark" ? "Switch to light mode" : "Switch to dark mode");
-  const flip = () => {
-    root.dataset.theme = root.dataset.theme === "dark" ? "light" : "dark";
-    try {
-      localStorage.setItem("lorx-theme", root.dataset.theme);
-      // An explicit choice: Settings → Account → Appearance shows it as one.
-      localStorage.setItem("lorx-theme-pref", root.dataset.theme);
-    } catch {}
-    lbl();
+  const drawer = (open: boolean) => {
+    root.classList.toggle("sb-open", open);
+    $$("[data-drawer][aria-controls]").forEach((b) => b.setAttribute("aria-expanded", String(open)));
   };
-  tb?.addEventListener("click", flip);
-  lbl();
+  closeMenus();
+  drawer(false);
+  $$<HTMLDialogElement>("dialog[open]").forEach((d) => d.close());
 
-  /* ─── menus ─── */
+  /* ─── menus, dialogs, drawer ─── */
   document.addEventListener("click", (e) => {
-    const t = e.target as Element;
+    const t = e.target as HTMLElement;
     const b = t.closest<HTMLElement>("[data-dd]");
     if (b) {
-      e.stopPropagation();
-      const m = document.getElementById(b.dataset.dd!)!,
-        open = m.hidden;
+      const m = document.getElementById(b.dataset.dd!)!;
+      const open = m.hidden;
       closeMenus();
       m.hidden = !open;
       b.setAttribute("aria-expanded", String(open));
       return;
     }
-    if (!t.closest(".menu")) closeMenus();
-  });
-  document.addEventListener("click", (e) => {
-    const t = e.target as HTMLElement;
-    if (t.closest("[data-mark-read]")) {
-      $(".icon-btn .dot")?.remove();
-      closeMenus();
-      toast("All notifications marked as read.");
-    }
+    // A link or a command in a menu closes it; typing in one (the branch filter) does not.
+    if (!t.closest(".menu") || t.closest(".menu > a, .menu > .mi")) closeMenus();
+    if (t.closest("[data-drawer]")) drawer(!root.classList.contains("sb-open"));
     const mo = t.closest<HTMLElement>("[data-modal]");
     if (mo) {
       e.preventDefault();
-      closeMenus();
-      (document.getElementById(mo.dataset.modal!) as HTMLDialogElement | null)?.showModal();
+      ($(`#${CSS.escape(mo.dataset.modal!)}`) as HTMLDialogElement | null)?.showModal();
     }
     if (t.closest("[data-close]")) t.closest("dialog")?.close();
-    if (t.closest("[data-open-keys]")) {
-      closeMenus();
-      $<HTMLDialogElement>("#keys")!.showModal();
-    }
+    if (t.closest("[data-open-keys]")) $<HTMLDialogElement>("#keys")!.showModal();
     if (t.tagName === "DIALOG" && t.classList.contains("modal")) (t as HTMLDialogElement).close();
   });
 
-  /* ─── repo header actions ─── */
-  document.addEventListener("click", (e) => {
-    const t = e.target as Element;
-    const s = t.closest<HTMLElement>("[data-star-repo]");
-    if (s) {
-      const on = s.getAttribute("aria-pressed") !== "true",
-        n = $("[data-star-n]", s)!;
-      s.setAttribute("aria-pressed", String(on));
-      $("span", s)!.textContent = on ? "Starred" : "Star";
-      n.textContent = String(+n.textContent! + (on ? 1 : -1));
-      s.classList.toggle("btn-dark", on);
-      s.classList.toggle("btn-ghost", !on);
-    }
-    const w = t.closest<HTMLElement>("[data-watch]");
-    if (w) {
-      const on = w.classList.toggle("on");
-      $("span", w)!.textContent = on ? "Watching" : "Watch";
-      toast(on ? "You will be notified about everything in lorx/lorx." : "Back to participating and mentions.");
-    }
-    if (t.closest("[data-fork]")) toast("Forking lorx/lorx to hallelx2/lorx…");
-    const ct = t.closest<HTMLElement>("[data-clone-tabs] button");
-    if (ct) {
-      $$("[data-clone-tabs] button").forEach((x) => x.setAttribute("aria-selected", String(x === ct)));
-      $<HTMLInputElement>("[data-clone-v]")!.value = ct.dataset.v!;
-    }
-  });
-
-  /* ─── copy ─── */
+  /* ─── copy, clone tabs ─── */
   document.addEventListener("click", (e) => {
     const t = e.target as Element;
     const c = t.closest<HTMLElement>("[data-copy]");
-    if (c) copy(c.dataset.copy!, c.dataset.copyMsg || "Copied to clipboard.");
+    if (c) void copy(c.dataset.copy!, c.dataset.copyMsg);
     const cf = t.closest<HTMLElement>("[data-copy-from]");
-    if (cf) copy($<HTMLInputElement>(cf.dataset.copyFrom!)!.value, "Copied to clipboard.");
-  });
-
-  /* ─── generic widgets ─── */
-  // underline / segmented tabs that swap panels: <div data-utabs> buttons[aria-controls]
-  $$("[data-utabs]").forEach((list) => {
-    const tabs = $$('[role="tab"]', list);
-    tabs.forEach((t) =>
-      t.addEventListener("click", () => {
-        tabs.forEach((x) => {
-          x.setAttribute("aria-selected", String(x === t));
-          const p = x.getAttribute("aria-controls");
-          if (p) document.getElementById(p)!.hidden = x !== t;
-        });
-        if (t.dataset.hash) history.replaceState(history.state, "", "#" + t.dataset.hash);
-      }),
-    );
-    const want = location.hash.slice(1);
-    const hit = tabs.find((t) => t.dataset.hash === want);
-    if (hit) hit.click();
-  });
-  document.addEventListener("click", (e) => {
-    const t = e.target as Element;
-    const sw = t.closest<HTMLElement>(".switch");
-    if (sw) {
-      const on = sw.getAttribute("aria-checked") !== "true";
-      sw.setAttribute("aria-checked", String(on));
-      if (sw.dataset.msg) toast(sw.dataset.msg.split("|")[on ? 0 : 1]);
+    if (cf) {
+      const from = $(cf.dataset.copyFrom!)!;
+      void copy(from instanceof HTMLInputElement ? from.value : (from.textContent ?? ""));
+    }
+    const block = t.closest<HTMLElement>("[data-copy-block]")?.closest(".cb")?.querySelector("pre code, pre");
+    if (block) void copy(block.textContent ?? "", "Code copied.");
+    const ct = t.closest<HTMLElement>("[data-clone-tabs] button");
+    if (ct) {
+      $$("button", ct.parentElement!).forEach((x) => {
+        x.setAttribute("aria-selected", String(x === ct));
+        x.classList.toggle("on", x === ct);
+      });
+      const v = $("[data-clone-v]")!;
+      v.textContent = ct.dataset.show ?? ct.dataset.v!;
+      v.title = ct.dataset.v!;
+      $("[data-clone-copy]")!.dataset.copy = ct.dataset.v!;
+    }
+    // A row of the runs ledger opens to show its jobs.
+    const x = t.closest<HTMLElement>("[data-expand]");
+    if (x) {
+      const row = document.getElementById(x.dataset.expand!)!;
+      row.hidden = !row.hidden;
+      x.setAttribute("aria-expanded", String(!row.hidden));
+      x.closest("tr")?.classList.toggle("opened", !row.hidden);
     }
     const f = t.closest<HTMLElement>("[data-fold]");
     if (f) {
-      const d = f.closest(".diff")!;
+      const d = f.closest(".diff, .fdiff")!;
       d.classList.toggle("folded");
       f.setAttribute("aria-expanded", String(!d.classList.contains("folded")));
     }
-    const st = t.closest<HTMLElement>(".lstep > button");
-    if (st) {
-      const s = st.parentElement!;
-      s.classList.toggle("open");
-      st.setAttribute("aria-expanded", String(s.classList.contains("open")));
-    }
-    const r = t.closest<HTMLElement>(".react");
-    if (r) {
-      const on = r.classList.toggle("on");
-      const m = r.textContent!.match(/(\D*)(\d+)/);
-      if (m) r.textContent = m[1] + (+m[2] + (on ? 1 : -1));
-    }
   });
-  document.addEventListener("keydown", (e) => {
-    const t = e.target as HTMLElement;
-    if ((e.key === "Enter" || e.key === " ") && t.classList?.contains("switch")) {
-      e.preventDefault();
-      t.click();
-    }
-  });
-
-  // new repository: the dialog creates it for real, as /new does
-  const nr = $<HTMLFormElement>("[data-new-repo]");
-  if (nr) wireCreateRepoForm(nr, toast);
 
   /* ─── command palette ─── */
-  const pal = $<HTMLDialogElement>("#pal")!,
-    pq = $<HTMLInputElement>("#pq")!,
-    plist = $("[data-pal-list]")!;
-  const ITEMS: Item[] = [
-    { g: "Pages", t: "Dashboard", i: "d-home", h: "dashboard.html", k: "g d" },
-    { g: "Pages", t: "Code · lorx/lorx", i: "i-code", h: "repo.html", k: "g r" },
-    { g: "Pages", t: "Change requests", i: "i-cr", h: "change-requests.html", k: "g c" },
-    { g: "Pages", t: "Issues", i: "d-issue", h: "issues.html", k: "g i" },
-    { g: "Pages", t: "Projects", i: "i-doc", h: "projects.html", k: "g p" },
-    { g: "Pages", t: "Actions", i: "i-actions", h: "actions.html", k: "g a" },
-    { g: "Pages", t: "Workflows and templates", i: "d-template", h: "workflows.html" },
-    { g: "Pages", t: "Secrets and variables", i: "d-key", h: "settings-secrets.html" },
-    { g: "Pages", t: "Access and collaborators", i: "i-users", h: "settings-access.html" },
-    { g: "Pages", t: "Branch and review rules", i: "d-shield", h: "settings-rules.html" },
-    { g: "Pages", t: "Inbox", i: "d-bell", h: "inbox.html", k: "g n" },
-    { g: "Pages", t: "Search everything", i: "i-search", h: "search.html", k: "g s" },
-    { g: "Pages", t: "Open a change request", i: "i-cr", h: "compare.html" },
-    { g: "Pages", t: "Releases", i: "d-tag", h: "releases.html" },
-    { g: "Pages", t: "Your settings", i: "d-gear", h: "settings-account.html" },
-    { g: "Pages", t: "Access tokens", i: "d-lock", h: "settings-account.html#tokens" },
-    { g: "Pages", t: "lorx organisation settings", i: "d-shield", h: "settings-org.html" },
-    { g: "Pages", t: "Sign in bit on a device", i: "i-terminal", h: "device.html" },
-    { g: "Pages", t: "Agent sessions", i: "d-agent", h: "agents.html" },
-    { g: "Pages", t: "Runners", i: "i-runner", h: "settings-runners.html" },
-    { g: "Pages", t: "Webhooks", i: "d-webhook", h: "settings-webhooks.html" },
-    { g: "Pages", t: "Repository settings", i: "d-gear", h: "settings-general.html" },
-    { g: "Pages", t: "Your profile", i: "i-users", h: "profile.html" },
-    { g: "Pages", t: "lorx organisation", i: "d-mark", h: "org.html" },
-    ...REPOS.map((r) => ({ g: "Repositories", t: r, i: "i-repo", h: "repo.html" })),
-    { g: "Issues", t: "LX-123 · Plan jobs from needs", i: "d-issue", h: "issue.html" },
-    { g: "Issues", t: "LX-127 · bit ci check error messages", i: "d-issue", h: "issue.html" },
-    { g: "Issues", t: "LX-131 · Retry failed leases", i: "d-issue", h: "issue.html" },
-    { g: "Change requests", t: "#42 · actions: plan the job graph from needs", i: "i-cr", h: "change-request.html" },
-    { g: "Change requests", t: "#45 · retry failed leases with backoff", i: "i-cr", h: "change-request.html" },
-    { g: "Runs", t: "ci #318 · feat/dag", i: "i-actions", h: "run.html" },
-    { g: "Runs", t: "ci #317 · main · failed", i: "d-fail", h: "run.html?fail" },
-    { g: "Commands", t: "New repository", i: "d-plus", act: () => $<HTMLDialogElement>("#new-repo")!.showModal() },
-    { g: "Commands", t: "New issue", i: "d-plus", h: "issues.html?new", k: "c" },
-    { g: "Commands", t: "Switch theme", i: "d-gear", act: flip, k: "t" },
-    { g: "Commands", t: "Keyboard shortcuts", i: "d-dots", act: () => $<HTMLDialogElement>("#keys")!.showModal(), k: "?" },
-  ].map((x) => ({ ...x, h: x.h && route(x.h) }));
-  let sel = 0,
-    cur: Item[] = [];
+  const pal = $<HTMLDialogElement>("#pal")!;
+  const pq = $<HTMLInputElement>("#pq")!;
+  const plist = $("[data-pal-list]")!;
+  const username = pal.dataset.username ?? "";
+  const here = repoOf(location.pathname);
+  const items = (names: string[]): Item[] => {
+    const out: Item[] = [];
+    if (here) {
+      const { owner: o, name: r } = here;
+      const g = `In ${r}`;
+      out.push(
+        { g, t: "Code", h: repoPath(o, r), k: "g r" },
+        { g, t: "Change requests", h: crsPath(o, r), k: "g c" },
+        { g, t: "New change request", h: crNewPath(o, r) },
+        { g, t: "Runs", h: actionsPath(o, r), k: "g a" },
+        { g, t: "Commits", h: `${repoPath(o, r)}/commits` },
+        { g, t: "Branches", h: branchesPath(o, r) },
+        { g, t: "Review rules", h: reviewRulesPath(o, r) },
+      );
+      if (o.toLowerCase() === username.toLowerCase())
+        out.push({ g, t: "Branch rules", h: repoRulesPath(o, r) }, { g, t: "Secrets", h: repoSecretsPath(o, r) }, { g, t: "Repository runners", h: repoRunnersPath(o, r) });
+    }
+    if (username)
+      out.push(
+        { g: "Pages", t: "Home", h: "/dashboard", k: "g d" },
+        { g: "Pages", t: "Repositories", h: "/dashboard/repositories" },
+        { g: "Pages", t: "All runs", h: "/actions", k: here ? undefined : "g a" },
+        { g: "Pages", t: "All change requests", h: "/change-requests", k: here ? undefined : "g c" },
+        { g: "Pages", t: "Runners", h: "/settings/runners" },
+        { g: "Pages", t: "Integrations", h: "/settings/integrations" },
+        { g: "Pages", t: "Settings", h: "/settings/account" },
+        { g: "Pages", t: "Access tokens", h: "/settings/account#tokens" },
+        { g: "Pages", t: "Approve bit on a device", h: "/device" },
+      );
+    out.push(...names.map((n) => ({ g: "Repositories", t: n, h: repoPath(...(n.split("/") as [string, string])) })));
+    if (username) out.push({ g: "Commands", t: "New repository", h: "/new" });
+    out.push({ g: "Commands", t: "Collapse or open the sidebar", act: toggleSidebar, k: "Ctrl \\" }, { g: "Commands", t: "Keyboard shortcuts", act: () => $<HTMLDialogElement>("#keys")!.showModal(), k: "?" });
+    return out;
+  };
+  let all: Item[] = [];
+  let cur: Item[] = [];
+  let sel = 0;
   const renderPal = () => {
-    const q = pq.value.trim().toLowerCase();
-    cur = ITEMS.filter((x) => (x.g + " " + x.t).toLowerCase().includes(q)).slice(0, 15);
-    if (q) cur.push({ g: "Search", t: `Search everything for “${pq.value.trim()}”`, i: "i-search", h: route(`search.html?q=${encodeURIComponent(pq.value.trim())}`) });
+    const words = pq.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    cur = all.filter((x) => words.every((w) => `${x.g} ${x.t}`.toLowerCase().includes(w))).slice(0, 40);
     sel = Math.min(sel, Math.max(cur.length - 1, 0));
-    let g = "";
-    plist.innerHTML = cur.length
-      ? cur
-          .map(
-            (x, i) =>
-              `${x.g !== g ? `<div class="grp">${esc((g = x.g))}</div>` : ""}<a href="${x.h || "#"}" data-i="${i}" aria-selected="${i === sel}">${I(x.i)}${esc(x.t)}${x.k ? `<code>${esc(x.k)}</code>` : ""}</a>`,
-          )
-          .join("")
-      : '<p style="padding:20px;color:var(--muted)">No results.</p>';
+    const nodes: Node[] = [];
+    cur.forEach((x, i) => {
+      if (x.g !== cur[i - 1]?.g) {
+        const g = document.createElement("div");
+        g.className = "grp";
+        g.textContent = x.g;
+        nodes.push(g);
+      }
+      const a = document.createElement("a");
+      a.href = x.h ?? "#";
+      a.id = `pal-${i}`;
+      a.dataset.i = String(i);
+      a.setAttribute("role", "option");
+      a.setAttribute("aria-selected", String(i === sel));
+      a.textContent = x.t;
+      if (x.k) {
+        const k = document.createElement("code");
+        k.textContent = x.k;
+        a.append(k);
+      }
+      nodes.push(a);
+    });
+    if (!cur.length) {
+      const p = document.createElement("p");
+      p.textContent = "Nothing matches.";
+      nodes.push(p);
+    }
+    plist.replaceChildren(...nodes);
+    pq.setAttribute("aria-activedescendant", cur.length ? `pal-${sel}` : "");
     plist.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest" });
   };
   const openPal = () => {
     closeMenus();
+    drawer(false);
     pq.value = "";
     sel = 0;
+    all = items([]);
     renderPal();
     pal.showModal();
     pq.focus();
+    if (username)
+      void loadRepos(username).then((names) => {
+        all = items(names);
+        if (pal.open) renderPal();
+      });
   };
   const choose = (i: number) => {
     const x = cur[i];
@@ -318,27 +244,21 @@ export function initApp(clientNavigate: Navigate) {
     renderPal();
   });
   pq.addEventListener("keydown", (e) => {
-    if (e.key === "ArrowDown") {
+    const step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+    if (step) {
       e.preventDefault();
-      sel = Math.min(sel + 1, cur.length - 1);
+      sel = Math.max(0, Math.min(sel + step, cur.length - 1));
       renderPal();
-    }
-    if (e.key === "ArrowUp") {
-      e.preventDefault();
-      sel = Math.max(sel - 1, 0);
-      renderPal();
-    }
-    if (e.key === "Enter") {
+    } else if (e.key === "Enter") {
       e.preventDefault();
       choose(sel);
     }
   });
   plist.addEventListener("click", (e) => {
     const a = (e.target as Element).closest<HTMLElement>("[data-i]");
-    if (a) {
-      e.preventDefault();
-      choose(+a.dataset.i!);
-    }
+    if (!a || e.metaKey || e.ctrlKey || e.shiftKey) return;
+    e.preventDefault();
+    choose(+a.dataset.i!);
   });
   pal.addEventListener("click", (e) => {
     if (e.target === pal) pal.close();
@@ -346,7 +266,13 @@ export function initApp(clientNavigate: Navigate) {
 
   /* ─── keyboard ─── */
   let gPending = 0;
-  const GO: Record<string, string> = { s: "search.html", n: "inbox.html", d: "dashboard.html", r: "repo.html", c: "change-requests.html", i: "issues.html", a: "actions.html", p: "projects.html" };
+  const go: Record<string, string | undefined> = {
+    d: "/dashboard",
+    r: here ? repoPath(here.owner, here.name) : "/dashboard/repositories",
+    c: here ? crsPath(here.owner, here.name) : "/change-requests",
+    a: here ? actionsPath(here.owner, here.name) : "/actions",
+    h: here ? commitsPath(here.owner, here.name, "").replace(/\/$/, "") : undefined,
+  };
   document.addEventListener("keydown", (e) => {
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
       e.preventDefault();
@@ -354,13 +280,21 @@ export function initApp(clientNavigate: Navigate) {
       else openPal();
       return;
     }
-    if (e.key === "Escape") closeMenus();
+    if (e.ctrlKey && e.key === "\\") {
+      e.preventDefault();
+      toggleSidebar();
+      return;
+    }
+    if (e.key === "Escape") {
+      closeMenus();
+      drawer(false);
+    }
     const ae = document.activeElement as HTMLElement | null;
     const typing = /INPUT|TEXTAREA|SELECT/.test(ae?.tagName ?? "") || ae?.isContentEditable || $("dialog[open]");
     if (typing || e.metaKey || e.ctrlKey || e.altKey) return;
-    if (gPending && GO[e.key]) {
+    if (gPending && go[e.key]) {
       gPending = 0;
-      navigate(route(GO[e.key]));
+      navigate(go[e.key]!);
       return;
     }
     gPending = 0;
@@ -371,33 +305,5 @@ export function initApp(clientNavigate: Navigate) {
       e.preventDefault();
       openPal();
     } else if (e.key === "?") $<HTMLDialogElement>("#keys")!.showModal();
-    else if (e.key === "t") flip();
-    else if (e.key === "c") navigate(route("issues.html?new"));
-  });
-
-  /* ─── in-app navigation for links the page scripts write as HTML ─── */
-  // Same path, different query: the design reloads the page so its script re-reads the query; do the same.
-  document.addEventListener(
-    "click",
-    (e) => {
-      const a = (e.target as Element).closest<HTMLAnchorElement>("a[href]");
-      if (!a || e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || a.target) return;
-      const url = new URL(a.href, location.href);
-      if (url.origin !== location.origin || url.pathname !== location.pathname) return;
-      if (url.search === location.search) return; // hash-only: let the browser scroll
-      e.preventDefault();
-      e.stopPropagation();
-      location.assign(url.href);
-    },
-    true,
-  );
-  // Plain anchors to another page use client navigation, like the Links React renders.
-  document.addEventListener("click", (e) => {
-    const a = (e.target as Element).closest<HTMLAnchorElement>("a[href]");
-    if (!a || e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || a.target || a.hasAttribute("download")) return;
-    const url = new URL(a.href, location.href);
-    if (url.origin !== location.origin || url.pathname === location.pathname || /\.[a-z0-9]+$/i.test(url.pathname)) return;
-    e.preventDefault();
-    navigate(url.pathname + url.search + url.hash);
   });
 }

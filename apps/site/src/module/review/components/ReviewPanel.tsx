@@ -35,9 +35,7 @@ export function ReviewPanel({ owner, repo, run, job, status, base, result }: Pro
     return (
       <section className="box" aria-labelledby="rv-h">
         <div className="box-h">
-          <svg aria-hidden="true" style={{ width: 16, height: 16, color: "var(--muted)" }}>
-            <use href="#d-skip" />
-          </svg>
+          <Icon id="d-skip" />
           <span id="rv-h">{job}</span>
           <span className="r" style={{ display: "flex", gap: 6, marginLeft: "auto" }}>
             {rawLog}
