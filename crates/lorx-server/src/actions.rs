@@ -365,6 +365,14 @@ pub async fn start(
             .filter(|p| p.severity == Severity::Error)
             .map(|p| json!({ "file": w.path, "line": p.line, "column": p.column, "message": p.message, "severity": p.severity }))
             .collect();
+        // What this trigger left out, and why, kept with the run: the plan is not stored, and
+        // the workflow or the branch may have moved by the time someone asks.
+        let mut detail = detail.clone();
+        if !plan.skipped.is_empty()
+            && let Some(o) = detail.as_object_mut()
+        {
+            o.insert("left_out".to_owned(), json!(plan.skipped));
+        }
         let mut new = NewRun {
             repo_id: repo.id.clone(),
             workflow: w.name.clone(),

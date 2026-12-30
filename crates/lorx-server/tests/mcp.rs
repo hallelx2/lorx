@@ -354,6 +354,22 @@ async fn read_and_write_tools_against_real_server() {
             .any(|r| r["number"] == run)
     );
 
+    // The API can tell a run an agent started from one started by hand.
+    let shown: Value = reqwest::Client::new()
+        .get(format!(
+            "{}/api/v1/repos/anna/app/runs/{run}",
+            f.server.base_url()
+        ))
+        .bearer_auth(&f.write)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(shown["trigger"], "manual");
+    assert_eq!(shown["source"]["kind"], "mcp", "{shown}");
+
     let detail = call(
         &f.server,
         &f.write,

@@ -10381,6 +10381,28 @@
           }
         }
       },
+      "JobSummary": {
+        "type": "object",
+        "description": "One job of a run, as a list shows it.",
+        "required": [
+          "key",
+          "level",
+          "status"
+        ],
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "level": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "status": {
+            "type": "string",
+            "description": "As in `JobOut`."
+          }
+        }
+      },
       "KeyList": {
         "type": "object",
         "required": [
@@ -10629,6 +10651,23 @@
           },
           "workflow": {
             "type": "string"
+          }
+        }
+      },
+      "LeftOut": {
+        "type": "object",
+        "description": "A job of the workflow this run's trigger left out.",
+        "required": [
+          "job",
+          "reason"
+        ],
+        "properties": {
+          "job": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string",
+            "description": "`nothing changed under docs/**`, for example."
           }
         }
       },
@@ -12082,9 +12121,14 @@
           "workflow",
           "trigger",
           "commit",
+          "source",
           "status",
           "attempt",
           "problems",
+          "jobs_summary",
+          "left_out",
+          "steps",
+          "steps_cached",
           "created_at"
         ],
         "properties": {
@@ -12127,6 +12171,20 @@
             ],
             "format": "date-time"
           },
+          "jobs_summary": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/JobSummary"
+            },
+            "description": "Its jobs in plan order."
+          },
+          "left_out": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LeftOut"
+            },
+            "description": "Jobs the trigger left out (their `paths` did not change, another branch, a false\ncondition). Empty for runs recorded before 2026-12-30, which did not keep them."
+          },
           "number": {
             "type": "integer",
             "format": "int64"
@@ -12135,6 +12193,9 @@
             "type": "array",
             "items": {},
             "description": "For `error`: what is wrong with the workflow, with lines."
+          },
+          "source": {
+            "$ref": "#/components/schemas/RunSource"
           },
           "started_at": {
             "type": [
@@ -12147,12 +12208,62 @@
             "type": "string",
             "description": "`queued`, `running`, `passed`, `failed`, `cancelled` or `error` (the workflow could not\nbe planned: see `problems`)."
           },
+          "steps": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Steps in all its jobs.",
+            "minimum": 0
+          },
+          "steps_cached": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Steps that were not run because their key had passed before.",
+            "minimum": 0
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The first line of the commit's message, for callers who may read the code."
+          },
           "trigger": {
             "type": "string",
-            "description": "`push`, `manual`, `schedule` or `change_request`"
+            "description": "`push`, `manual`, `schedule`, `change_request` or `github`"
           },
           "workflow": {
             "type": "string"
+          }
+        }
+      },
+      "RunSource": {
+        "type": "object",
+        "description": "What set a run off, beyond its `trigger`: enough to say \"CR #57\", \"GitHub check\" or \"agent\".",
+        "required": [
+          "kind"
+        ],
+        "properties": {
+          "change_request": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The change request it ran for.",
+            "minimum": 0
+          },
+          "github_pull_request": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The GitHub pull request it ran for. The GitHub repository's name is not given: it may be\nprivate, and only the owner may read the link.",
+            "minimum": 0
+          },
+          "kind": {
+            "type": "string",
+            "description": "`push`, `change_request`, `github`, `mcp`, `manual` or `schedule`."
           }
         }
       },
@@ -12600,6 +12711,13 @@
           "run"
         ],
         "properties": {
+          "key": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Its cache key, once the job has reported. The same key in two jobs is the same step."
+          },
           "name": {
             "type": "string"
           },
