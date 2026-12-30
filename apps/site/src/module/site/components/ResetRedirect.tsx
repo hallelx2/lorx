@@ -9,7 +9,7 @@ export function ResetRedirect() {
     location.replace(token ? `/sign-in#reset=${token}` : "/sign-in");
   }, []);
   return (
-    <main id="main" style={{ padding: "96px 24px", textAlign: "center" }}>
+    <main id="main" className="auth-wait">
       <p>Opening the reset page…</p>
       <noscript>
         <p>

@@ -1,9 +1,15 @@
 // Turns rendered Markdown into the approved docs components: numbered steps,
 // command cards, and the callout already used for notes.
 export function decorateDoc(section: string, page: string, html: string): string {
-  if (section === "bit" && page === "reference") return commandReference(html);
-  if (section === "ci" && page === "workflows") return numberedSections(html);
-  return numberedSteps(html);
+  const body =
+    section === "bit" && page === "reference" ? commandReference(html)
+    : section === "ci" && page === "workflows" ? numberedSections(html)
+    : numberedSteps(html);
+  return wrapTables(body);
+}
+
+function wrapTables(html: string): string {
+  return html.replace(/<table(\s[^>]*)?>/g, '<div class="tbl-wrap"><table class="tbl"$1>').replace(/<\/table>/g, "</table></div>");
 }
 
 function numberedSections(html: string): string {

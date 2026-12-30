@@ -95,6 +95,39 @@
 /* The mockup underlines "Docs" unless the page sets an inline style. */
 .docs-bar .docs-label { text-decoration: none; }
 
+/* Home hero standoffs use class "r". v7-pages.css treats every .r as a 12-column
+   stage row and draws a ::before from -100vw to 100vw, which widens the page. */
+.hero5 .pl8 .pr.r,
+.hero5 .pl8 .pm.r {
+  display: block;
+  position: absolute;
+}
+.hero5 .pl8 .pr.r::before,
+.hero5 .pl8 .pm.r::before { content: none; }
+.hero5 .pl8 .r + .r { margin-top: 0; }
+
+/* Phone nav: brand, Get started and Menu must fit a 320px screen. */
+@media (max-width: 360px) {
+  .nav {
+    padding-left: 14px;
+    padding-right: 14px;
+    gap: 8px;
+  }
+  .nav-actions { gap: 8px; }
+  .nav-cta { padding: 0 12px; font-size: 14px; }
+  .menu-btn { padding-left: 8px; padding-right: 8px; }
+}
+
+/* Docs tables are wider than a 320px or 360px article. Keep the scroll inside the table. */
+.dx-article .tbl-wrap {
+  overflow-x: auto;
+  max-width: 100%;
+  -webkit-overflow-scrolling: touch;
+}
+.dx-article table {
+  max-width: 100%;
+}
+
 /* Docs markdown sits in the designed article. Keep long code inside the block. */
 .dx-article .code pre,
 .dx-article pre { overflow-x: auto; max-width: 100%; }
