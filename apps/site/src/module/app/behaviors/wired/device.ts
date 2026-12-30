@@ -45,9 +45,13 @@ export default function init({ setTimeout }: PageTimers) {
   const bar = (n: number) =>
     `<div class="steps-i" aria-hidden="true">${[1, 2, 3].map((i) => `<i class="${i <= n ? "on" : ""}"></i>`).join("")}</div>`;
   let me = "";
+  let identities: string[] = [];
   const meReady = api()
     .GET("/api/v1/me", {})
-    .then((r) => void (me = r.data?.username ?? ""))
+    .then((r) => {
+      me = r.data?.username ?? "";
+      identities = r.data?.identities ?? [];
+    })
     .catch(() => undefined);
 
   const stepCode = (val = "", err = "") => {
@@ -115,10 +119,11 @@ export default function init({ setTimeout }: PageTimers) {
     const stepUpBox = $("[data-stepup]") as HTMLElement;
     let stepUpId: string | undefined = broughtStepUp;
     let viaGithub = false;
-    // A GitHub-only account confirms with GitHub, which sends it back here with ?step_up=.
+    let stepUpProvider: "github" | "google" = "github";
+    // A passwordless account confirms with a linked provider, which sends it back here with ?step_up=.
     const confirmWithGithub = () => {
       const back = `/device?code=${encodeURIComponent(req.user_code)}`;
-      location.href = `/api/v1/auth/github/start?intent=step_up&return_to=${encodeURIComponent(back)}`;
+      location.href = `/api/v1/auth/${stepUpProvider}/start?intent=step_up&return_to=${encodeURIComponent(back)}`;
     };
     const approve = async () => {
       allow.disabled = true;
@@ -150,9 +155,18 @@ export default function init({ setTimeout }: PageTimers) {
         if (err instanceof LorxApiError && err.code === "no_password") {
           stepUpId = undefined;
           stepUpBox.hidden = true;
-          allow.textContent = "Confirm with GitHub";
+          await meReady;
+          const providers = (await fetch("/api/v1/auth/providers", { credentials: "include" }).then((r) => (r.ok ? r.json() : {})).catch(() => ({}))) as { github?: boolean; google?: boolean };
+          const canGoogle = Boolean(providers.google) && identities.includes("google");
+          const canGithub = Boolean(providers.github) && identities.includes("github");
+          stepUpProvider = canGoogle && !canGithub ? "google" : "github";
+          allow.textContent = stepUpProvider === "google" ? "Confirm with Google" : "Confirm with GitHub";
           viaGithub = true;
-          toast("Your account signs in with GitHub. Confirm it's you there, then allow the device.");
+          toast(
+            stepUpProvider === "google"
+              ? "Your account signs in with Google. Confirm it's you there, then allow the device."
+              : "Your account signs in with GitHub. Confirm it's you there, then allow the device.",
+          );
           return;
         }
         if (err instanceof LorxApiError && err.status === 410) return expired();

@@ -91,7 +91,7 @@ export function AccountSettingsView({ me, data, gitHttps }: { me: Me; data: Acco
           </Link>
         </div>
 
-        <StepUpProvider githubSignIn={data.githubSignIn} hasPassword={me.has_password ?? false}>
+        <StepUpProvider githubSignIn={data.githubSignIn} googleSignIn={data.googleSignIn} identities={me.identities} hasPassword={me.has_password ?? false}>
           <AccountSections
             sections={{
               profile: (
@@ -165,7 +165,7 @@ export function AccountSettingsView({ me, data, gitHttps }: { me: Me; data: Acco
                 <>
                   <Head title="Security and sessions" text="How you sign in, and what has happened on your account." />
                   <section className="box rows" data-sign-in-methods="">
-                    <SignInMethods hasPassword={me.has_password ?? false} identities={data.identities} githubSignIn={data.githubSignIn} now={now} />
+                    <SignInMethods hasPassword={me.has_password ?? false} identities={data.identities} githubSignIn={data.githubSignIn} googleSignIn={data.googleSignIn} now={now} />
                     {SOON.map(([icon, title, text]) => {
                       const on = (title === "Passkeys" && me.second_factors.includes("passkey")) || (title === "Authenticator app" && me.second_factors.includes("totp"));
                       return (

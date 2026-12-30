@@ -23,6 +23,7 @@ export type AccountData = {
   identities: Loaded<Identity[]>;
   events: Loaded<{ items: SecurityEvent[]; nextCursor: string | null }>;
   githubSignIn: boolean;
+  googleSignIn: boolean;
   scopeRepos: Loaded<ScopeRepo[]>;
 };
 
@@ -70,10 +71,18 @@ export async function loadAccountSettings(username: string): Promise<AccountData
     client
       .GET("/api/v1/user/security-events", { params: { query: { limit: 20 } } })
       .then((r) => settle(r, (d) => ({ items: d.items, nextCursor: d.next_cursor ?? null })), unreachable<{ items: SecurityEvent[]; nextCursor: string | null }>),
-    client.GET("/api/v1/auth/providers").then((r) => settle(r, (d) => d.github), unreachable<boolean>),
+    client.GET("/api/v1/auth/providers").then((r) => settle(r, (d) => d), unreachable<{ github: boolean; google: boolean }>),
     adminRepos(username).catch(unreachable<ScopeRepo[]>),
   ]);
-  return { tokens, keys, identities, events, githubSignIn: providers.ok && providers.data, scopeRepos };
+  return {
+    tokens,
+    keys,
+    identities,
+    events,
+    githubSignIn: providers.ok && providers.data.github,
+    googleSignIn: providers.ok && providers.data.google,
+    scopeRepos,
+  };
 }
 
 /**

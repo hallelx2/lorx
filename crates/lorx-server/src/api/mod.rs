@@ -14,6 +14,7 @@ mod cr_revert;
 mod device;
 mod github;
 mod github_app;
+mod google;
 mod health;
 mod keys;
 pub mod me;
@@ -99,6 +100,9 @@ pub fn api_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(github::complete))
         .routes(routes!(github::identities))
         .routes(routes!(github::unlink))
+        .routes(routes!(google::start))
+        .routes(routes!(google::callback))
+        .routes(routes!(google::complete))
         .routes(routes!(
             github_app::get_link,
             github_app::put_link,

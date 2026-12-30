@@ -98,7 +98,7 @@ export function RegisterView({ initial }: { initial?: "signin" | "signup" }) {
                 <p className="sub">Sign in to see your runs, change requests and runners.</p>
                 <p className="banner" data-banner="signin" hidden></p>
                 <Social id="signin" />
-                <form className="fields" id="signin-form" noValidate style={{ marginTop: 0 }}>
+                <form className="fields" id="signin-form" noValidate>
                   <label className="f field-wrap">
                     Email or username
                     <input className="t" id="s-email" name="username" autoComplete="username" required />
@@ -211,7 +211,7 @@ export function RegisterView({ initial }: { initial?: "signin" | "signup" }) {
 
                   <form data-step="1" noValidate>
                     <Social id="signup" />
-                    <div className="fields" style={{ marginTop: 0, gap: 16 }}>
+                    <div className="fields" style={{ gap: 16 }}>
                       <fieldset style={{ border: 0, padding: 0, margin: 0 }}>
                         <legend className="legend">Account type</legend>
                         <div className="types">
@@ -305,7 +305,10 @@ export function RegisterView({ initial }: { initial?: "signin" | "signup" }) {
               </div>
 
               <div data-oauth-view="" hidden>
-                <div className="badge provider" aria-hidden="true" data-oauth-badge="">{GITHUB}</div>
+                <div className="badge provider" aria-hidden="true" data-oauth-badge="">
+                  <span data-oauth-github="">{GITHUB}</span>
+                  <span data-oauth-google="" hidden>{GOOGLE}</span>
+                </div>
                 <h2>Choose your username</h2>
                 <p className="sub" data-oauth-sub="">Your email is verified. Pick how you’ll appear on Lorx.</p>
                 <p className="banner" data-banner="oauth" hidden></p>

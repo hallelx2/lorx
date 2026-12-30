@@ -24,7 +24,7 @@ pub struct Me {
     pub has_password: Option<bool>,
     /// Second factors turned on: `totp`, `passkey` (Step 1b). Empty until then.
     pub second_factors: Vec<String>,
-    /// Connected sign-in identities, e.g. `github`.
+    /// Connected sign-in identities, e.g. `github` or `google`.
     pub identities: Vec<String>,
     pub created_at: chrono::DateTime<chrono::Utc>,
     /// `free` or `pro`. Absent for a personal access token.

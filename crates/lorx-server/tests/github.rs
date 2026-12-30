@@ -60,6 +60,17 @@ async fn through_github(server: &TestServer, b: &reqwest::Client, query: &str) -
         .unwrap();
     assert!(res.status().is_redirection(), "start: {}", res.status());
     let to_github = location(&res);
+    let redirect = reqwest::Url::parse(&to_github)
+        .unwrap()
+        .query_pairs()
+        .find(|(k, _)| k == "redirect_uri")
+        .map(|(_, v)| v.into_owned())
+        .unwrap_or_default();
+    assert_eq!(
+        redirect,
+        format!("{}/api/v1/auth/github/callback", server.base_url()),
+        "{to_github}"
+    );
     let res = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .build()
@@ -745,4 +756,26 @@ async fn every_way_out_is_audited() {
         events[0].details["reason"], "github_state",
         "the replayed callback is refused and recorded"
     );
+}
+
+#[tokio::test]
+async fn the_callback_returns_to_the_web_origin() {
+    let gh = MockGitHub::start().await;
+    let server = server_with(&gh, |c| {
+        c.web_url = Some("https://lorx.example".into());
+    })
+    .await;
+    let res = browser()
+        .get(server.url("/api/v1/auth/github/start"))
+        .send()
+        .await
+        .unwrap();
+    assert!(res.status().is_redirection(), "start: {}", res.status());
+    let redirect = reqwest::Url::parse(&location(&res))
+        .unwrap()
+        .query_pairs()
+        .find(|(k, _)| k == "redirect_uri")
+        .map(|(_, v)| v.into_owned())
+        .unwrap_or_default();
+    assert_eq!(redirect, "https://lorx.example/api/v1/auth/github/callback");
 }

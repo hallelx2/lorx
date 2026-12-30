@@ -324,6 +324,9 @@
 }
 .auth .or::before,
 .auth .or::after { content: ""; flex: 1; height: 1px; background: rgba(28, 28, 28, 0.14); }
+/* The divider already spaces the form when a provider button is shown. */
+.auth .or:not([hidden]) + .fields,
+.auth .or:not([hidden]) + form.fields { margin-top: 0; }
 .auth .btnrow { display: grid; grid-template-columns: 120px 1fr; gap: 10px; margin-top: 26px; }
 .auth .btnrow .btn { margin-top: 0; }
 .auth .ghost {

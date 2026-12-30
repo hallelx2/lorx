@@ -15,6 +15,7 @@
 
 mod git;
 pub mod github;
+pub mod google;
 mod web;
 
 use std::{net::SocketAddr, path::Path, sync::Once};
@@ -28,6 +29,7 @@ pub use git::{Git, require_git};
 pub use github::{
     APP_ID, GitHubUser, INSTALLATION_ID, MockGitHub, MockGitHubApp, RecordedCheck, WEBHOOK_SECRET,
 };
+pub use google::{GoogleUser, MockGoogle};
 pub use web::WebClient;
 
 /// The password [`TestServer::sign_up`] gives every account.
