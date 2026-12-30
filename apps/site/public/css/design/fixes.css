@@ -15,6 +15,33 @@ main.auth .brand-panel { display: none; }
 .dx-article .code pre,
 .dx-article pre { overflow-x: auto; max-width: 100%; }
 
+/* 360-430px: the install command stays in its own column and never paints under Copy. */
+@media (max-width: 430px) {
+  .cmd {
+    align-items: center;
+  }
+  .cmd code,
+  .hero5 .cmd code,
+  .page-hero .cmd code,
+  .pnl .cmd code,
+  .ink-panel .cmd code,
+  .foot-cta .cmd code,
+  .hero-actions .cmd code {
+    flex: 1 1 auto;
+    min-width: 0;
+    max-width: 100%;
+    overflow-x: auto;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+    white-space: normal;
+  }
+  .cmd .copy {
+    flex: none;
+    position: relative;
+    z-index: 1;
+  }
+}
+
 /* Real command summaries are longer than the mockup blurbs. Keep the grid even. */
 .ci-tile span {
   display: -webkit-box;
