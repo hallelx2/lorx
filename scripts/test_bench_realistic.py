@@ -934,5 +934,38 @@ class LorxLocalDataDirTests(unittest.TestCase):
                     self.assertEqual(f.read(), "runner started" + chr(10))
 
 
+
+class WoodpeckerDatabaseTests(unittest.TestCase):
+    def test_wal_database_stays_on_existing_volume(self) -> None:
+        from urllib.parse import parse_qs
+
+        path = os.path.join(
+            os.path.dirname(_SCRIPTS),
+            "benches", "compare", "realistic", "compose", "woodpecker.yml",
+        )
+        driver = drivers.WoodpeckerDriver(
+            "/unused", os.path.dirname(os.path.dirname(path)), None
+        )
+        self.assertEqual(os.path.abspath(driver.compose), path)
+        with open(path, encoding="utf-8") as f:
+            lines = [line.strip() for line in f]
+        values = [
+            line.split(":", 1)[1].strip().strip('"')
+            for line in lines
+            if line.startswith("WOODPECKER_DATABASE_DATASOURCE:")
+        ]
+        self.assertEqual(len(values), 1)
+        db, _, query = values[0].partition("?")
+        self.assertEqual(db, "/var/lib/woodpecker/woodpecker.sqlite")
+        self.assertEqual(
+            parse_qs(query),
+            {
+                "_journal_mode": ["WAL"],
+                "_busy_timeout": ["30000"],
+                "_txlock": ["immediate"],
+            },
+        )
+        self.assertIn("- woodpecker-server-data:/var/lib/woodpecker/", lines)
+
 if __name__ == "__main__":
     unittest.main()

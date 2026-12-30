@@ -8,6 +8,12 @@ services:
     container_name: lorx-bench-woodpecker
     network_mode: host
     environment:
+      # Default SQLite rollback journals block readers while builds and the
+      # agent write logs and pipeline state. WAL lets readers proceed, and
+      # immediate transactions avoid read-to-write lock upgrades returning
+      # "database is locked". Keep the database in its default location.
+      # Driver options: https://github.com/mattn/go-sqlite3#dsn-data-source-name
+      WOODPECKER_DATABASE_DATASOURCE: "/var/lib/woodpecker/woodpecker.sqlite?_journal_mode=WAL&_busy_timeout=30000&_txlock=immediate"
       WOODPECKER_OPEN: "true"
       WOODPECKER_ADMIN: bench
       WOODPECKER_HOST: http://127.0.0.1:8000
