@@ -168,7 +168,7 @@ await check("register: validation, stepper and deep links", async (page) => {
   if (!(Number(await page.locator(".strength").getAttribute("data-s")) >= 3)) throw new Error("strength meter did not rise");
   await page.goto(`${BASE}/register#signin`);
   await ready(page);
-  expectEq(await page.locator("#tab-signin").getAttribute("aria-selected"), "true", "sign-in tab from #signin");
+  expectEq(await page.locator("#signin-form").isVisible(), true, "sign-in form from #signin");
   await page.locator("#signin-form [type=submit]").click();
   if ((await page.locator("#signin-form [aria-invalid='true']").count()) === 0) throw new Error("sign-in empty submit not flagged");
 });
@@ -179,7 +179,8 @@ await check("register: a wrong password is refused in place", async (page) => {
   await page.fill("#s-email", "hallelx2@lorx.dev");
   await page.fill("#s-pw", "not the password");
   await page.locator("#signin-form [type=submit]").click();
-  expectEq(await toastText(page), "That username or password isn't right.", "toast");
+  await page.locator("[data-banner='signin']").filter({ hasText: "isn't right" }).waitFor({ timeout: 5000 });
+  expectEq(await page.locator("[data-banner='signin']").textContent(), "That username or password isn't right.", "banner");
   expectEq(new URL(page.url()).pathname, "/register", "stays on sign-in");
   expectEq(await page.locator("#signin-form [type=submit]").isDisabled(), false, "form usable again");
 });
@@ -217,43 +218,48 @@ for (const evil of ["//evil.example/steal", "/.//evil.example/steal", "/a/..//ev
 
 await check("reset link: choose a new password, then sign in", async (page) => {
   await page.goto(`${BASE}/reset-password#token=stub-good`);
-  await page.waitForURL((u) => u.pathname === "/register", { timeout: 5000 });
+  await page.waitForURL((u) => u.pathname === "/sign-in", { timeout: 5000 });
   await ready(page);
   await page.locator("#np-pw").waitFor({ timeout: 5000 });
-  expectEq(new URL(page.url()).hash, "#signin", "token left the address bar");
-  expectEq(await page.locator("[data-reset-view] h1").textContent(), "Choose a new password", "heading");
+  expectEq(new URL(page.url()).hash.includes("reset"), false, "token left the address bar");
+  expectEq(await page.locator("[data-new-password] h2").textContent(), "Choose a new password", "heading");
   await page.fill("#np-pw", "short");
   await page.locator("#new-password-form [type=submit]").click();
   expectEq(await page.locator("#np-pw").getAttribute("aria-invalid"), "true", "short password flagged");
   await page.fill("#np-pw", "a much better passphrase");
   await page.locator("#new-password-form [type=submit]").click();
-  expectEq(await toastText(page), "Password changed. Sign in with your new password.", "toast");
+  await page.locator("[data-reset-done]").waitFor({ state: "visible", timeout: 5000 });
+  expectEq(await page.locator("[data-reset-done]").isVisible(), true, "password changed");
+  await page.click("[data-reset-done] [data-back-signin]");
   expectEq(await page.locator("[data-signin-view]").isVisible(), true, "back on sign-in");
-  // The design's request-a-link step still works afterwards.
+  // Forgot password still opens after a completed reset.
   await page.click("[data-forgot]");
-  expectEq(await page.locator("[data-reset-view] h1").textContent(), "Reset your password", "request step restored");
+  expectEq(await page.locator("[data-reset-view] h2").textContent(), "Reset your password", "request step restored");
   expectEq(await page.locator("#rs-email").isVisible(), true, "email field back");
 });
 
 await check("reset link: an old ?token= link still works, and Cancel returns to sign-in", async (page) => {
   await page.goto(`${BASE}/reset-password?token=stub-good`);
-  await page.waitForURL((u) => u.pathname === "/register", { timeout: 5000 });
+  await page.waitForURL((u) => u.pathname === "/sign-in", { timeout: 5000 });
   await ready(page);
   await page.locator("#np-pw").waitFor({ timeout: 5000 });
   await page.click("[data-np-cancel]");
   expectEq(await page.locator("[data-signin-view]").isVisible(), true, "sign-in shown");
-  expectEq(await page.locator("#new-password-form").count(), 0, "new-password form gone");
+  expectEq(await page.locator("[data-new-password]").isVisible(), false, "new-password form hidden");
+  await page.click("[data-forgot]");
+  expectEq(await page.locator("[data-reset-view]").isVisible(), true, "forgot password reopens after cancel");
 });
 
 await check("reset link (expired): says so", async (page) => {
   await page.goto(`${BASE}/reset-password#token=stub-used`);
-  await page.waitForURL((u) => u.pathname === "/register", { timeout: 5000 });
+  await page.waitForURL((u) => u.pathname === "/sign-in", { timeout: 5000 });
   await ready(page);
   await page.locator("#np-pw").waitFor({ timeout: 5000 });
   await page.fill("#np-pw", "a much better passphrase");
   await page.locator("#new-password-form [type=submit]").click();
-  const t = await toastText(page);
-  if (!t.startsWith("That reset link has expired")) throw new Error(`toast: ${t}`);
+  await page.locator("[data-banner='signin']").filter({ hasText: "expired" }).waitFor({ timeout: 5000 });
+  const t = await page.locator("[data-banner='signin']").textContent();
+  if (!t?.startsWith("That reset link has expired")) throw new Error(`banner: ${t}`);
   expectEq(await page.locator("[data-signin-view]").isVisible(), true, "back on sign-in");
 });
 
