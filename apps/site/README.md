@@ -1,13 +1,11 @@
 # apps/site
 
-The Lorx web frontend (lorx.space): the marketing site and the app, ported from the OpenDesign handoff in `design-source/`.
+The Lorx web frontend (lorx.space): the public site and the signed-in app.
 
-| Surface | Routes | Type | Styles |
-|---|---|---|---|
-| Marketing, `src/app/(marketing)` | `/`, `/product`, `/pricing`, `/docs`, `/about`, `/company`, `/register` | Urbanist | `lorx.css` |
-| App, `src/app/(app)` | `/dashboard`, `/repo`, `/repo-new`, `/change-requests`, `/change-request`, `/issues`, `/issue`, `/projects`, `/actions`, `/run`, `/workflows`, `/inbox`, `/agents`, `/profile`, `/org`, `/settings/{general,access,rules,secrets,webhooks,runners}` | Geist, Geist Mono | `lorx.css` + `app.css` |
-
-The old `page.html` URLs from the handoff redirect to these routes. Query and hash states from the design work the same way (`/repo?path=…`, `/issues?view=board`, `/run?fail`, `/change-request#files`, `/workflows#templates`).
+| Surface | Code | Styles |
+|---|---|---|
+| Public site, `src/app/(marketing)`: `/`, `/product`, `/pricing`, `/about`, `/docs`, `/sign-in`, `/sign-up` and the rest | `src/module/public`, `src/module/docs`, `src/module/site` | `public/css/design/*`, `lorx.css` |
+| App, `src/app/(app)` | `src/module/{app,actions,code,cr,review}` | `dash.css`, then `dash-app.css` |
 
 ```bash
 bun install
@@ -15,34 +13,52 @@ bun run dev                 # http://localhost:4042
 bun run build && bun run start
 ```
 
-## Keeping it identical to the design
+## The app
 
-The handoff is the source of truth. Pages, page CSS, page scripts, route files, the icon sprites and the brand mark are generated from it; do not edit files marked `GENERATED`.
+Every screen is rendered on the server from the API. A `page.tsx` checks the session, loads the data and renders one view; the interactive parts are client components at the leaves. No screen shows sample data: what the API cannot answer is left out.
 
-```bash
-bun run sync                # pull the latest handoff from OpenDesign and regenerate
-bun run verify              # every screen x 4 widths x 2 themes, pixel diff against the handoff
-bun run test:interactions   # marketing site interactions (DEV=1 for `next dev`)
-bun run test:app            # app: replays interactions on the handoff and the port, diffs the state
-```
+| Screens | Routes |
+|---|---|
+| Home and repositories | `/dashboard`, `/dashboard/repositories`, `/new`, `/{owner}` |
+| Across repositories | `/actions`, `/change-requests` |
+| Settings | `/settings/account`, `/settings/runners`, `/settings/integrations`, `/device` |
+| A repository | `/{owner}/{repo}` and, under it, `tree`, `blob`, `commits`, `commit`, `branches`, `compare` |
+| Its change requests | `crs`, `crs/new`, `cr/{n}` |
+| Its runs | `actions`, `actions/runs/{n}` (`?job=`, `&log=1` for a job's log), `actions/workflows` |
+| Its rules and settings | `review/rules`, `settings/{rules,secrets,runners,github,access}` |
 
-`verify` writes screenshots and diffs to `verify-out/` and fails above 0.1% differing pixels, on any text difference in `<main>`, or on any console error. `PAGES=site`, `PAGES=app` or `PAGES=app:run-fail` narrow it; `SITE_URL=https://lorx.hallelx2.com` checks a deployment.
+`/profile`, `/repo-new`, `/run`, `/workflows` and `/change-request` are old addresses that redirect.
 
-Hand-written parts, to update by hand if the design changes them:
-
-- Marketing: `src/module/site/components/{Nav,Footer}.tsx` (nav and footer templates in `js/lorx.js`) and `src/module/site/behaviors/site.ts` (the rest of `js/lorx.js`).
-- App: `src/module/app/components/{AppBar,RepoHeader,SettingsNav,AppDialogs}.tsx` (templates in `js/app.js`) and `src/module/app/behaviors/app.ts` (the rest of `js/app.js`).
-- Adding a page to the design means adding one line to `MODULES` in `scripts/convert.mjs`.
-
-`public/css/*.css` are served as-is rather than bundled: Next's CSS compiler rewrites `oklch()` colours, which changes `color-mix()` results.
-
-The app renders the design's mock data. Each screen moves to the lorx-server API as its endpoints land, and joins `LIVE` in `src/lib/data-source.ts`.
-
-## Screens on real data
-
-`/dashboard`, `/{owner}` (an account and its repositories; the design's `/profile` redirects there) and `/new` (the design's `/repo-new` redirects there) are rendered on the server from the API with the design's markup and classes (`src/module/app/views/Live*View.tsx`, `NewRepoView.tsx`), and wired by `behaviors/wired/*`. Their `page.tsx` is hand-written, so `bun run convert` leaves it alone. Sections the API cannot fill yet say "Not available yet" rather than show the design's samples.
-
-- `verify` and `test:app` leave live screens out: a diff against the design's sample data says nothing about them.
-- `bun run test:e2e:repos` checks them against a real server instead: `SITE=http://localhost:4051 LORX_E2E_USERNAME=… LORX_E2E_PASSWORD=… bun run test:e2e:repos` (a test account; it creates and deletes a repository).
+- `public/css/dash.css` is the approved design's stylesheet, copied as it is. Do not edit it. `public/css/dash-app.css` holds what the design has no rule for: menus, dialogs, the merge box, diffs, narrow screens.
+- The app is light only. Type is Host Grotesk and Geist Mono.
 - Account and repository URLs come from `src/lib/paths.ts`.
 - Push instructions shown before a repository exists use `LORX_GIT_ORIGIN` (e.g. `https://git.lorx.space`); unset, the API origin with `api.` swapped for `git.`.
+
+## Checking a change
+
+`scripts/app-local.mjs` starts a throwaway Lorx with something on every screen: a real server, a real runner, repositories with history, runs, change requests and an empty repository. It needs `cargo build -p lorx-server`, `bit` on the path and `bun run build`.
+
+```bash
+node scripts/app-local.mjs     # http://localhost:4097, until Ctrl-C
+bun run shots                  # every signed-in screen at 1440, 820 and 390 px, into verify-out/app/
+PAGES=run,cr WIDTHS=390 bun run shots
+```
+
+`shots` fails on a bad status, a console error or a page wider than its window.
+
+```bash
+bun run test:unit              # Markdown, routes, client addresses, no sample data
+bun run test:actions-view      # the run screens' logic
+bun run test:interactions      # sign-in pages and the app shell, on a stub API
+bun run test:mobile            # no page is wider than a phone or tablet, on a stub API
+bun run test:design            # the public site against its design (BASE=…)
+node scripts/e2e-<name>.mjs    # auth, rules, readme, review, live-log: each starts its own server
+```
+
+`e2e-repos.mjs`, `e2e-account.mjs` and `e2e-actions.mjs` take an address and a test account; each file's header says how.
+
+## The old marketing converter
+
+`convert`, `sync` and `verify` regenerate and compare the marketing pages of the first handoff (`design-source/`). The public site was redesigned by hand in #137, so `bun run convert` now overwrites hand-edited files (`RegisterView.tsx`) and brings back a removed `docs` route. Do not run it without checking its diff.
+
+`public/css/*.css` are served as-is rather than bundled: Next's CSS compiler rewrites `oklch()` colours, which changes `color-mix()` results.
