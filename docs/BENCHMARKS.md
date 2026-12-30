@@ -357,3 +357,7 @@ Filled from `./scripts/bench-e2e.sh` on this VM (local ephemeral server and runn
 | MCP get_run_logs round-trip | ms | 20 | 13.544 | 16.757 | 17.278 |
 
 The log-throughput job printed 50 000 `bench-line` lines. The stored log had 50 002 lines (those plus the runner’s start and finish banners), 788 920 bytes, read over SSE in 2.663 s (0.283 MiB/s). Throughput is a single timed stream, so p50/p95/p99 are the same observed rate.
+
+## Results from 30 December 2026
+
+See [realistic CI benchmark results](realbench-results-2026-12-30.md).
