@@ -13,16 +13,25 @@
   padding-bottom: 56px;
 }
 
+/* The footer link rule would otherwise stack the brand mark above the word. */
+.foot-cols .foot-about .brand {
+  display: inline-flex;
+  align-items: center;
+}
+
 /* Benchmark names sit beside a small local mark. */
 .bm-logo {
-  width: 16px;
-  height: 16px;
-  max-width: 16px;
+  width: 20px;
+  height: 20px;
+  max-width: 20px;
   object-fit: contain;
   display: inline-block;
-  vertical-align: -3px;
-  margin-right: 6px;
+  vertical-align: -4px;
+  margin-right: 7px;
   flex: none;
+}
+.bm-act {
+  color: inherit;
 }
 .folder-tab,
 .bar-name,
@@ -41,23 +50,42 @@
   gap: 0;
 }
 .dk-tab b .bm-logo {
-  width: 18px;
-  height: 18px;
-  max-width: 18px;
+  width: 22px;
+  height: 22px;
+  max-width: 22px;
   margin-right: 8px;
   vertical-align: 0;
+  background: #fff;
+  border-radius: 3px;
 }
 @media (max-width: 760px) {
+  .dt-s {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    left: 4px;
+    right: 3px;
+    max-width: calc(100% - 7px);
+    font-size: 10px;
+    letter-spacing: 0;
+  }
+  .dt-s .bm-logo {
+    width: 12px;
+    height: 12px;
+    max-width: 12px;
+    margin-right: 0;
+    vertical-align: 0;
+  }
   .dk-tab b .bm-logo {
-    width: 16px;
-    height: 16px;
-    max-width: 16px;
+    width: 20px;
+    height: 20px;
+    max-width: 20px;
     margin-right: 6px;
   }
 }
 @media (max-width: 430px) {
   .bar-row {
-    grid-template-columns: minmax(124px, 148px) minmax(0, 1fr) auto;
+    grid-template-columns: minmax(136px, 158px) minmax(0, 1fr) auto;
   }
   .bar-name {
     font-size: 12.5px;
