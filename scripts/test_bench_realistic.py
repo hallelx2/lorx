@@ -15,6 +15,7 @@ if _SCRIPTS not in sys.path:
     sys.path.insert(0, _SCRIPTS)
 
 from realistic import core  # noqa: E402
+from realistic import drivers  # noqa: E402
 from realistic import provision  # noqa: E402
 import bench_realistic  # noqa: E402
 
@@ -543,6 +544,123 @@ class HarnessControlTests(unittest.TestCase):
         }
         lines = bench_realistic.preflight_failures(report)
         self.assertEqual(lines, ["act ripgrep/pipeline/cold: job test ended failed"])
+
+
+class ProvisionWorkaroundTests(unittest.TestCase):
+    MOUNTS = "\n".join(
+        [
+            "proc /proc proc rw 0 0",
+            "/dev/sda1 / ext4 rw 0 0",
+            "tmpfs /tmp tmpfs rw 0 0",
+            "tmpfs /dev/shm tmpfs rw 0 0",
+            "",
+        ]
+    )
+
+    def _mounts(self, tmp: str, text: str | None = None) -> str:
+        path = os.path.join(tmp, "mounts")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(self.MOUNTS if text is None else text)
+        return path
+
+    def test_provision_installs_git_lfs(self) -> None:
+        with open(provision.__file__, encoding="utf-8") as f:
+            text = f.read()
+        self.assertIn('"git-lfs",', text)
+
+    def test_mount_fs_type_uses_longest_matching_mount(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            mounts = self._mounts(tmp)
+            self.assertEqual(core.mount_fs_type("/tmp", mounts), "tmpfs")
+            self.assertEqual(core.mount_fs_type("/tmp/job", mounts), "tmpfs")
+            self.assertEqual(core.mount_fs_type("/var/tmp", mounts), "ext4")
+            self.assertEqual(core.mount_fs_type("/tmpfoo", mounts), "ext4")
+
+    def test_job_temp_base_moves_off_ram_backed_tmp(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            mounts = self._mounts(tmp)
+            disk = os.path.join(tmp, "disk-tmp")
+            self.assertEqual(
+                core.default_job_temp_base(
+                    env={}, tmp="/tmp", disk_base=disk, mounts_path=mounts
+                ),
+                disk,
+            )
+            self.assertEqual(
+                core.default_job_temp_base(
+                    env={"TMPDIR_BASE": "/custom"},
+                    tmp="/tmp",
+                    disk_base=disk,
+                    mounts_path=mounts,
+                ),
+                "/custom",
+            )
+            on_disk = self._mounts(tmp, "/dev/sda1 / ext4 rw 0 0\n")
+            self.assertEqual(
+                core.default_job_temp_base(
+                    env={}, tmp="/tmp", disk_base=disk, mounts_path=on_disk
+                ),
+                "/tmp",
+            )
+
+    def test_sweep_removes_only_stale_job_temp_dirs(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            names = {
+                "lorx-bench-test-3.11-123": 600,
+                "lorx-bench-job-lint-456": 600,
+                "lorx-bench-lint-host-789": 10,
+                "lorx-bench-realistic-abc": 600,
+                "other-dir": 600,
+            }
+            now = 1_000_000.0
+            for name, age in names.items():
+                path = os.path.join(tmp, name)
+                os.makedirs(path)
+                os.utime(path, (now - age, now - age))
+            removed = core.sweep_job_temps([tmp, tmp, ""], min_age_s=180, now=now)
+            self.assertEqual(
+                sorted(os.path.basename(p) for p in removed),
+                ["lorx-bench-job-lint-456", "lorx-bench-test-3.11-123"],
+            )
+            self.assertEqual(
+                sorted(os.listdir(tmp)),
+                ["lorx-bench-lint-host-789", "lorx-bench-realistic-abc", "other-dir"],
+            )
+
+    def test_gitlab_setup_unprotects_main(self) -> None:
+        path = os.path.join(_SCRIPTS, "realistic", "drivers.py")
+        with open(path, encoding="utf-8") as f:
+            text = f.read()
+        self.assertGreaterEqual(text.count("self.allow_force_push_main()"), 2)
+        self.assertTrue(hasattr(drivers.GitLabDriver, "allow_force_push_main"))
+
+    def test_gitlab_unprotect_calls_api(self) -> None:
+        calls: list[tuple[str, str]] = []
+
+        def fake(method: str, url: str, body=None, headers=None, timeout=60.0):
+            calls.append((method, url))
+            if method == "GET":
+                return [{"name": "main"}]
+            return None
+
+        driver = drivers.GitLabDriver.__new__(drivers.GitLabDriver)
+        driver.url = "http://127.0.0.1:8929"
+        driver.token = "t"
+        driver.project_id = 7
+        original = drivers.http_json
+        drivers.http_json = fake
+        try:
+            driver.allow_force_push_main()
+        finally:
+            drivers.http_json = original
+        self.assertIn(
+            ("PUT", "http://127.0.0.1:8929/api/v4/application/settings?default_branch_protection=0"),
+            calls,
+        )
+        self.assertIn(
+            ("DELETE", "http://127.0.0.1:8929/api/v4/projects/7/protected_branches/main"),
+            calls,
+        )
 
 
 if __name__ == "__main__":

@@ -76,6 +76,109 @@ CACHE_SUPPORT = {
     },
 }
 WOODPECKER_HOST_CACHE = "/var/tmp/lorx-realistic-woodpecker-cache"
+
+
+MEMORY_FS_TYPES = frozenset({"tmpfs", "ramfs"})
+JOB_TEMP_PREFIX = "lorx-bench-"
+# Harness work directories (and anything else that is not a per-job temp dir).
+JOB_TEMP_KEEP_PREFIXES = (
+    "lorx-bench-realistic-",
+    "lorx-bench-compare-",
+    "lorx-bench-e2e",
+    "lorx-bench-tmp",
+)
+
+
+def mount_fs_type(path: str, mounts_path: str = "/proc/mounts") -> str | None:
+    """Filesystem type of the mount that holds `path`, from /proc/mounts."""
+    target = os.path.realpath(path)
+    best: tuple[int, str] | None = None
+    try:
+        with open(mounts_path, encoding="utf-8") as f:
+            lines = f.read().splitlines()
+    except OSError:
+        return None
+    for line in lines:
+        parts = line.split()
+        if len(parts) < 3:
+            continue
+        mount = parts[1].replace("\\040", " ")
+        fstype = parts[2]
+        if target == mount or target.startswith(mount.rstrip("/") + "/"):
+            if best is None or len(mount) > best[0]:
+                best = (len(mount), fstype)
+    return best[1] if best else None
+
+
+def default_job_temp_base(
+    *,
+    env: dict[str, str] | None = None,
+    tmp: str = "/tmp",
+    disk_base: str | None = None,
+    mounts_path: str = "/proc/mounts",
+) -> str:
+    """Where run-job.sh puts per-job temp dirs (TMPDIR_BASE).
+
+    An explicit TMPDIR_BASE wins. Otherwise, when /tmp is a RAM disk (the
+    Debian default), use a directory on the root disk so leaked job temp dirs
+    cannot fill memory-backed /tmp and fail later cells.
+    """
+    environ = os.environ if env is None else env
+    explicit = environ.get("TMPDIR_BASE")
+    if explicit:
+        return explicit
+    if mount_fs_type(tmp, mounts_path) in MEMORY_FS_TYPES:
+        if disk_base is None:
+            disk_base = os.path.join(
+                os.path.expanduser("~"), ".cache", "lorx-bench-tmp"
+            )
+        return disk_base
+    return tmp
+
+
+def sweep_job_temps(
+    bases: list[str],
+    *,
+    min_age_s: float = 180.0,
+    now: float | None = None,
+) -> list[str]:
+    """Remove leaked per-job temp dirs older than `min_age_s`.
+
+    run-job.sh creates `lorx-bench-<job>-<matrix>-<pid>` and
+    `lorx-bench-job-<...>-<pid>` and never removes them. Only directories with
+    the job prefix are touched, never the harness work directories.
+    """
+    import shutil
+    import time
+
+    current = time.time() if now is None else now
+    removed: list[str] = []
+    seen: set[str] = set()
+    for base in bases:
+        if not base:
+            continue
+        real = os.path.realpath(base)
+        if real in seen or not os.path.isdir(real):
+            continue
+        seen.add(real)
+        for name in os.listdir(real):
+            if not name.startswith(JOB_TEMP_PREFIX):
+                continue
+            if name.startswith(JOB_TEMP_KEEP_PREFIXES):
+                continue
+            path = os.path.join(real, name)
+            if os.path.islink(path) or not os.path.isdir(path):
+                continue
+            try:
+                age = current - os.stat(path).st_mtime
+            except OSError:
+                continue
+            if age < min_age_s:
+                continue
+            shutil.rmtree(path, ignore_errors=True)
+            if not os.path.exists(path):
+                removed.append(path)
+    return removed
 PRODUCTION_HOSTS = ("git.lorx.space",)
 VERIFY_RE = re.compile(
     r"LORX_BENCH_VERIFY\s+"

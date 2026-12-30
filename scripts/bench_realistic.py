@@ -280,6 +280,20 @@ def flush_report(report: dict[str, Any], output_dir: str, stamp: str) -> dict[st
     return paths
 
 
+
+def configure_job_temp_dirs() -> str:
+    """Keep per-job temp dirs off a RAM-backed /tmp and export TMPDIR_BASE."""
+    base = core.default_job_temp_base()
+    os.makedirs(base, exist_ok=True)
+    os.environ["TMPDIR_BASE"] = base
+    if base != "/tmp":
+        print(f"job temp dirs: TMPDIR_BASE={base}", file=sys.stderr)
+    removed = core.sweep_job_temps(["/tmp", base])
+    if removed:
+        print(f"job temp dirs: removed {len(removed)} stale dir(s)", file=sys.stderr)
+    return base
+
+
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     if args.provision:
@@ -316,6 +330,8 @@ def main(argv: list[str] | None = None) -> int:
     if os.path.isfile(args.prices):
         with open(args.prices, encoding="utf-8") as f:
             prices = json.load(f)
+
+    configure_job_temp_dirs()
 
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
 
@@ -512,6 +528,9 @@ def execute_matrix(
                             driver.wipe_caches()
                             drivers.touch_cold_paths(repo_dir, f"{wid}/{shape}/{nonce}")
                             sha = drivers.git_commit_all(repo_dir, f"bench cold {nonce}")
+                        core.sweep_job_temps(
+                            ["/tmp", os.environ.get("TMPDIR_BASE", "/tmp")]
+                        )
                         try:
                             raw = driver.run_workflow(
                                 repo_dir, shape, sha, args.timeout

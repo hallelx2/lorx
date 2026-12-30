@@ -137,6 +137,9 @@ def provision(log: Callable[[str], None] | None = None) -> None:
             "nodejs",
             "npm",
             "golang-go",
+            # Woodpecker's git plugin runs git-lfs while cloning; without it
+            # clone steps fail and later jobs are skipped.
+            "git-lfs",
         ],
         check=True,
         env=env,
