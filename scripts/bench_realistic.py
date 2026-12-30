@@ -68,7 +68,16 @@ def parse_csv(value: str | None) -> list[str]:
     return [p.strip() for p in value.split(",") if p.strip()]
 
 
-def expected_jobs(spec: dict[str, Any], shape: str, cache_state: str) -> tuple[list[str], list[str]]:
+# Platforms whose generated workflow can skip a job when its paths did not change.
+PATH_FILTER_SYSTEMS = frozenset({"lorx-local", "lorx-remote", "gitlab", "woodpecker"})
+
+
+def expected_jobs(
+    spec: dict[str, Any],
+    shape: str,
+    cache_state: str,
+    system: str | None = None,
+) -> tuple[list[str], list[str]]:
     jobs = spec["shapes"][shape]["jobs"]
     names: list[str] = []
     skips: list[str] = []
@@ -81,7 +90,12 @@ def expected_jobs(spec: dict[str, Any], shape: str, cache_state: str) -> tuple[l
                 names.append(job["name"])
         else:
             names.append(job["name"])
-        if shape == "monorepo" and cache_state == "warm" and job["name"] == "app":
+        if (
+            shape == "monorepo"
+            and cache_state == "warm"
+            and job["name"] == "app"
+            and (system is None or system in PATH_FILTER_SYSTEMS)
+        ):
             skips.append("app")
     # Unique, preserve order
     seen = set()
@@ -504,7 +518,9 @@ def execute_matrix(
                             )
                             logs = raw.get("logs") or ""
                             records = collect_records(logs, repo_dir)
-                            expect, skips = expected_jobs(spec, shape, cache_state)
+                            expect, skips = expected_jobs(
+                                spec, shape, cache_state, system
+                            )
                             if raw.get("jobs"):
                                 status = raw.get("jobs") or {}
                             else:
@@ -597,7 +613,10 @@ def execute_matrix(
             for cell, per in goldens.items():
                 if all(s in per for s in systems):
                     try:
-                        core.verify_across_systems(per)
+                        allowed = (
+                            ["app"] if cell.endswith("/monorepo/warm") else None
+                        )
+                        core.verify_across_systems(per, allowed_one_sided=allowed)
                     except core.VerifyError as e:
                         failed += 1
                         print(f"FAIL cross-system {cell}: {e}", file=sys.stderr)

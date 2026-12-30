@@ -627,8 +627,17 @@ def verify_sample(
             raise VerifyError(f"job {job} produced no artifact hash")
 
 
-def verify_across_systems(per_system: dict[str, list[dict[str, Any]]]) -> None:
-    """Require matching test counts and artifact hashes across systems."""
+def verify_across_systems(
+    per_system: dict[str, list[dict[str, Any]]],
+    allowed_one_sided: Iterable[str] | None = None,
+) -> None:
+    """Require matching test counts and artifact hashes across systems.
+
+    A warm monorepo sample may omit `app` on a platform that honors job path
+    filters. That job can still run on a platform without those filters. Jobs
+    present on both sides are still compared.
+    """
+    allowed = set(allowed_one_sided or [])
     gold: dict[str, dict[str, Any]] | None = None
     gold_name = ""
     for system, records in per_system.items():
@@ -642,6 +651,8 @@ def verify_across_systems(per_system: dict[str, list[dict[str, Any]]]) -> None:
             a = gold.get(job)
             b = by_job.get(job)
             if a is None or b is None:
+                if job in allowed:
+                    continue
                 raise VerifyError(
                     f"job {job} verify record missing on "
                     f"{gold_name if a is None else system}"
