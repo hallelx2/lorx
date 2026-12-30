@@ -1,4 +1,592 @@
-[... earlier output omitted: 589 lines, 21839 characters dropped from the start ...]
+"""Platform drivers for the realistic CI benchmark. Stdlib only."""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import socket
+import sys
+import subprocess
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from typing import Any
+
+from realistic import core
+
+import bench_e2e  # noqa: E402
+import bench_compare  # noqa: E402
+
+
+FINISHED_LORX = ("passed", "failed", "cancelled", "error")
+POLL_S = 0.2
+
+
+def which(name: str) -> str | None:
+    return shutil.which(name)
+
+
+def run(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(cmd, text=True, capture_output=True, **kwargs)
+
+
+def http_text(
+    method: str,
+    url: str,
+    headers: dict[str, str] | None = None,
+    timeout: float = 60.0,
+) -> str:
+    hdrs = dict(headers or {})
+    req = urllib.request.Request(url, headers=hdrs, method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return resp.read().decode("utf-8", "replace")
+    except urllib.error.HTTPError as e:
+        err = e.read().decode("utf-8", "replace")
+        raise RuntimeError(f"{method} {url} -> {e.code}: {err[:400]}") from e
+
+
+def ensure_binary(name: str, dest_dir: str, installer: Any) -> str:
+    found = which(name)
+    if found:
+        return found
+    os.makedirs(dest_dir, exist_ok=True)
+    path = os.path.join(dest_dir, name)
+    if not os.path.isfile(path):
+        installer(path)
+    os.chmod(path, 0o755)
+    return path
+
+
+def download(url: str, dest: str) -> None:
+    urllib.request.urlretrieve(url, dest)
+
+
+def wait_forgejo_sha(url: str, owner: str, repo: str, sha: str, token: str, timeout: float = 30.0) -> None:
+    """Forgejo's API can lag a moment behind git-receive before a branch is visible."""
+    deadline = time.time() + timeout
+    headers = {"Authorization": f"token {token}"} if token else None
+    last = None
+    while time.time() < deadline:
+        try:
+            branches = http_json(
+                "GET",
+                f"{url}/api/v1/repos/{owner}/{repo}/branches",
+                headers=headers,
+            ) or []
+        except RuntimeError as e:
+            last = e
+            time.sleep(0.3)
+            continue
+        for branch in branches:
+            commit = ((branch or {}).get("commit") or {}).get("id") or ""
+            if commit == sha:
+                return
+        last = branches
+        time.sleep(0.3)
+    raise RuntimeError(f"Forgejo branch for {sha} did not appear: {last}")
+
+
+def http_json(
+    method: str,
+    url: str,
+    body: Any | None = None,
+    headers: dict[str, str] | None = None,
+    timeout: float = 60.0,
+) -> Any:
+    data = None if body is None else json.dumps(body).encode("utf-8")
+    hdrs = {"Accept": "application/json"}
+    if headers:
+        hdrs.update(headers)
+    if data is not None:
+        hdrs["Content-Type"] = "application/json"
+    req = urllib.request.Request(url, data=data, headers=hdrs, method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            payload = resp.read()
+            if not payload:
+                return None
+            ctype = resp.headers.get("Content-Type", "")
+            if "json" in ctype:
+                return json.loads(payload.decode("utf-8"))
+            return payload.decode("utf-8")
+    except urllib.error.HTTPError as e:
+        err = e.read().decode("utf-8", "replace")
+        raise RuntimeError(f"{method} {url} -> {e.code}: {err[:400]}") from e
+
+
+def fetch_sha(url: str, sha: str, dest: str) -> None:
+    os.makedirs(dest, exist_ok=True)
+    if os.path.isdir(os.path.join(dest, ".git")):
+        head = run(["git", "rev-parse", "HEAD"], cwd=dest)
+        if (head.stdout or "").strip() == sha:
+            return
+        shutil.rmtree(dest)
+        os.makedirs(dest, exist_ok=True)
+    bench_e2e.git(dest, ["init", "-q"])
+    bench_e2e.git(dest, ["remote", "add", "origin", url])
+    fetched = run(["git", "fetch", "--depth", "1", "origin", sha], cwd=dest)
+    if fetched.returncode != 0:
+        bench_e2e.git(dest, ["fetch", "origin", sha])
+    bench_e2e.git(dest, ["checkout", "-q", "FETCH_HEAD"])
+    got = run(["git", "rev-parse", "HEAD"], cwd=dest).stdout.strip()
+    if got != sha:
+        raise RuntimeError(f"fetched {got}, expected {sha}")
+
+
+def copy_tree(src: str, dst: str) -> None:
+    os.makedirs(dst, exist_ok=True)
+    for root, dirs, files in os.walk(src):
+        rel = os.path.relpath(root, src)
+        target = dst if rel == "." else os.path.join(dst, rel)
+        os.makedirs(target, exist_ok=True)
+        dirs[:] = [d for d in dirs if d not in (".git", ".venv", "node_modules", "target")]
+        for name in files:
+            shutil.copy2(os.path.join(root, name), os.path.join(target, name))
+
+
+def layout_repo(
+    dest: str,
+    spec: dict[str, Any],
+    shape: str,
+    vendor_src: str,
+    realistic_dir: str,
+    system: str = "github",
+) -> None:
+    os.makedirs(dest, exist_ok=True)
+    vendor_dst = os.path.join(dest, "vendor")
+    if os.path.isdir(vendor_dst):
+        shutil.rmtree(vendor_dst)
+    copy_tree(vendor_src, vendor_dst)
+    copy_tree(os.path.join(realistic_dir, "sidecar"), os.path.join(dest, "sidecar"))
+    os.makedirs(os.path.join(dest, ".cache"), exist_ok=True)
+    bench = os.path.join(dest, ".bench")
+    os.makedirs(bench, exist_ok=True)
+    shutil.copy2(
+        os.path.join(realistic_dir, "ci", "run-job.sh"),
+        os.path.join(bench, "run-job.sh"),
+    )
+    os.chmod(os.path.join(bench, "run-job.sh"), 0o755)
+    with open(os.path.join(bench, "language"), "w", encoding="utf-8") as f:
+        f.write(spec["language"] + "\n")
+    with open(os.path.join(bench, "workload"), "w", encoding="utf-8") as f:
+        f.write(spec["id"] + "\n")
+    # Workflows: write every platform's file so one checkout can be pushed anywhere.
+    lorx_dir = os.path.join(dest, ".lorx", "actions")
+    os.makedirs(lorx_dir, exist_ok=True)
+    with open(os.path.join(lorx_dir, f"{shape}.yml"), "w", encoding="utf-8") as f:
+        f.write(core.translate(spec, shape, "lorx"))
+    gh = os.path.join(dest, ".github", "workflows")
+    os.makedirs(gh, exist_ok=True)
+    with open(os.path.join(gh, f"{shape}.yml"), "w", encoding="utf-8") as f:
+        # act, Forgejo and GitHub share this path. Forgejo needs its own cache action URL.
+        platform = "forgejo" if system == "forgejo" else "github"
+        f.write(core.translate(spec, shape, platform))
+    with open(os.path.join(dest, ".gitlab-ci.yml"), "w", encoding="utf-8") as f:
+        f.write(core.translate(spec, shape, "gitlab"))
+    wp = os.path.join(dest, ".woodpecker")
+    os.makedirs(wp, exist_ok=True)
+    with open(os.path.join(wp, f"{shape}.yml"), "w", encoding="utf-8") as f:
+        f.write(core.translate(spec, shape, "woodpecker"))
+    with open(os.path.join(dest, "README.md"), "w", encoding="utf-8") as f:
+        f.write(f"Lorx realistic benchmark checkout of {spec['id']} @ {spec['sha']}\n")
+
+
+def git_commit_all(repo: str, message: str) -> str:
+    bench_e2e.git(repo, ["add", "-A"])
+    # Allow an empty commit when the tree did not change.
+    status = run(["git", "status", "--porcelain"], cwd=repo)
+    args = [*bench_e2e.GIT_IDENT, "commit", "-qm", message]
+    if not (status.stdout or "").strip():
+        args.append("--allow-empty")
+    bench_e2e.git(repo, args)
+    return run(["git", "rev-parse", "HEAD"], cwd=repo).stdout.strip()
+
+
+def touch_cold_paths(repo: str, nonce: str | int) -> None:
+    """Change the paths monorepo jobs watch so a later shape still starts them."""
+    vendor = os.path.join(repo, "vendor", ".bench-cell")
+    os.makedirs(os.path.dirname(vendor), exist_ok=True)
+    with open(vendor, "w", encoding="utf-8") as f:
+        f.write(f"{nonce}\n")
+    sidecar = os.path.join(repo, "sidecar", "VERSION")
+    os.makedirs(os.path.dirname(sidecar), exist_ok=True)
+    with open(sidecar, "w", encoding="utf-8") as f:
+        f.write(f"sidecar cold {nonce}\n")
+
+
+def small_commit(repo: str, shape: str, nonce: int) -> str:
+    if shape == "monorepo":
+        path = os.path.join(repo, "sidecar", "VERSION")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(f"sidecar {nonce}\n")
+    else:
+        path = os.path.join(repo, "vendor", ".bench-touch")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(f"{nonce}\n")
+    return git_commit_all(repo, f"bench warm {nonce}")
+
+
+class Driver:
+    name = "driver"
+
+    def setup(self) -> None:
+        return None
+
+    def wipe_caches(self) -> None:
+        return None
+
+    def run_workflow(
+        self, repo_dir: str, shape: str, sha: str, timeout: float
+    ) -> dict[str, Any]:
+        raise NotImplementedError
+
+    def teardown(self) -> None:
+        return None
+
+
+class LorxDriver(Driver):
+    def __init__(self, name: str, work: str, args: Any, remote: bool = False) -> None:
+        self.name = name
+        self.work = work
+        self.args = args
+        self.remote = remote
+        self.children = bench_compare.ChildProcs()
+        self.client: Any = None
+        self.owner = ""
+        self.repo = ""
+        self.url = ""
+        self.token = ""
+        self.state: dict[str, str] = {}
+        self.pushed = False
+
+    def setup(self) -> None:
+        if self.remote:
+            url = self.args.lorx_url
+            core.refuse_production_url(url or "")
+            if not (url and self.args.lorx_token and self.args.lorx_repo):
+                raise RuntimeError("lorx-remote needs --lorx-url, --lorx-token, --lorx-repo")
+            self.url = url.rstrip("/")
+            self.token = self.args.lorx_token
+            self.owner, self.repo = self.args.lorx_repo.split("/", 1)
+            self.state = {
+                "url": self.url,
+                "token": self.token,
+                "owner": self.owner,
+                "repo": self.repo,
+            }
+            self.client = bench_e2e.Client(self.url, token=self.token)
+            bench_e2e.wait_health(self.client)
+            return
+
+        ok, ver = bench_compare.git_version_ok()
+        if not ok:
+            raise RuntimeError(f"git {ver} is older than 2.45, which Lorx needs")
+        profile = "debug" if self.args.debug else "release"
+        bin_dir = os.path.join(bench_compare._ROOT, "target", profile)
+        lorx_bin = os.path.join(bin_dir, "lorx")
+        bit_bin = os.path.join(bin_dir, "bit")
+        if not self.args.skip_build:
+            cmd = [
+                "cargo",
+                "build",
+                "-p",
+                "lorx-server",
+                "--bin",
+                "lorx",
+                "-p",
+                "bit",
+                "--bin",
+                "bit",
+                "--manifest-path",
+                os.path.join(bench_compare._ROOT, "Cargo.toml"),
+            ]
+            if profile == "release":
+                cmd.insert(2, "--release")
+            subprocess.run(cmd, check=True)
+        if not os.path.isfile(lorx_bin) or not os.path.isfile(bit_bin):
+            raise RuntimeError(f"missing {lorx_bin} or {bit_bin}")
+        port = bench_compare.free_port()
+        url = f"http://127.0.0.1:{port}"
+        data = os.path.join(self.work, "data")
+        os.makedirs(data, exist_ok=True)
+        env = os.environ.copy()
+        env.update(
+            {
+                "LORX_AUTH__BREACH_CHECK": "false",
+                "LORX_LOG__FORMAT": "json",
+                "LORX_LOG__FILTER": "info",
+                "LORX_REQUEST_TIMEOUT_MS": "300000",
+            }
+        )
+        log_f = open(os.path.join(self.work, "server.log"), "w", encoding="utf-8")
+        self.children.start(
+            [lorx_bin, "serve", "--data", data, "--listen", f"127.0.0.1:{port}"],
+            stdout=log_f,
+            stderr=subprocess.STDOUT,
+            env=env,
+        )
+        username = f"rb{os.getpid()}"
+        ns = type("NS", (), {})()
+        ns.url = url
+        ns.server_log = os.path.join(self.work, "server.log")
+        ns.state = os.path.join(self.work, "state.json")
+        ns.username = username
+        ns.password = "a sensible passphrase"
+        ns.repo_name = "realistic"
+        state = bench_e2e.setup_local(ns)
+        runner_env = os.environ.copy()
+        real_home = os.environ.get("HOME") or os.path.expanduser("~")
+        runner_env["RUSTUP_HOME"] = os.environ.get("RUSTUP_HOME") or os.path.join(
+            real_home, ".rustup"
+        )
+        cargo_bin = os.path.join(real_home, ".cargo", "bin")
+        runner_env["PATH"] = os.pathsep.join(
+            [cargo_bin, "/usr/local/cargo/bin", "/usr/local/bin", runner_env.get("PATH", "")]
+        )
+        home = os.path.join(self.work, "home")
+        for key, path in (
+            ("HOME", home),
+            ("XDG_CONFIG_HOME", os.path.join(self.work, "config")),
+            ("XDG_DATA_HOME", os.path.join(self.work, "xdg-data")),
+            ("XDG_CACHE_HOME", os.path.join(self.work, "cache")),
+            ("LORX_RUNNER_CONFIG", os.path.join(self.work, "runner.json")),
+            ("LORX_RUNNER_DATA", os.path.join(self.work, "runner-data")),
+        ):
+            os.makedirs(
+                path if key != "LORX_RUNNER_CONFIG" else os.path.dirname(path) or path,
+                exist_ok=True,
+            )
+            runner_env[key] = path
+        os.makedirs(runner_env["LORX_RUNNER_DATA"], exist_ok=True)
+        subprocess.run(
+            [
+                bit_bin,
+                "runner",
+                "register",
+                url,
+                "--token",
+                state["runner_token"],
+                "--name",
+                "realistic-runner",
+            ],
+            check=True,
+            env=runner_env,
+        )
+        slots = str(self.args.lorx_slots or (os.cpu_count() or 1))
+        runner_log = open(os.path.join(self.work, "runner.log"), "w", encoding="utf-8")
+        self.children.start(
+            [bit_bin, "runner", "run", "--slots", slots],
+            stdout=runner_log,
+            stderr=subprocess.STDOUT,
+            env=runner_env,
+        )
+        self.url = url
+        self.token = state["token"]
+        self.owner = state["owner"]
+        self.repo = state["repo"]
+        self.state = state
+        self.client = bench_e2e.Client(url, token=state["token"])
+        self.runner_data = runner_env["LORX_RUNNER_DATA"]
+
+    def wipe_caches(self) -> None:
+        data = getattr(self, "runner_data", None)
+        if data and os.path.isdir(data):
+            shutil.rmtree(data, ignore_errors=True)
+            os.makedirs(data, exist_ok=True)
+
+    def _push(self, repo_dir: str) -> None:
+        remotes = run(["git", "remote"], cwd=repo_dir)
+        if "origin" not in (remotes.stdout or "").split():
+            bench_e2e.git(
+                repo_dir, ["remote", "add", "origin", bench_e2e.remote_url(self.state)]
+            )
+        # Each workload and shape is a new history. The bench repository is
+        # disposable, so replace main instead of requiring a fast-forward.
+        bench_e2e.git(repo_dir, ["push", "-q", "-f", "-u", "origin", "HEAD:main"])
+
+    def _wait_run(self, sha: str, shape: str, timeout: float) -> dict[str, Any]:
+        deadline = time.time() + timeout
+        last = None
+        while time.time() < deadline:
+            listed = self.client.get(
+                f"/api/v1/repos/{self.owner}/{self.repo}/runs?limit=20"
+            )
+            for item in listed.get("items") or []:
+                if item.get("commit") == sha or item.get("sha") == sha:
+                    if (item.get("workflow") or "") in (shape, f"{shape}.yml", ""):
+                        last = item
+                        if item.get("status") in FINISHED_LORX:
+                            return self.client.get(
+                                f"/api/v1/repos/{self.owner}/{self.repo}/runs/{item['number']}"
+                            )
+            time.sleep(POLL_S)
+        raise RuntimeError(f"lorx run for {sha} {shape} did not finish: {last}")
+
+    def _logs(self, detail: dict[str, Any]) -> str:
+        chunks: list[str] = []
+        number = detail["number"]
+        for job in detail.get("jobs") or []:
+            job_id = job.get("id")
+            if not job_id:
+                continue
+            after = 0
+            while True:
+                page = self.client.get(
+                    f"/api/v1/repos/{self.owner}/{self.repo}/runs/{number}/jobs/{job_id}/log?after={after}&limit=500"
+                )
+                lines = page.get("lines") or []
+                if not lines:
+                    break
+                for line in lines:
+                    if isinstance(line, dict):
+                        chunks.append(str(line.get("line") or line.get("text") or ""))
+                    else:
+                        chunks.append(str(line))
+                after = lines[-1].get("seq", after + len(lines)) if isinstance(lines[-1], dict) else after + len(lines)
+                if len(lines) < 500:
+                    break
+        return "\n".join(chunks)
+
+    def run_workflow(
+        self, repo_dir: str, shape: str, sha: str, timeout: float
+    ) -> dict[str, Any]:
+        t0 = time.perf_counter()
+        self._push(repo_dir)
+        detail = self._wait_run(sha, shape, timeout)
+        wall_ms = (time.perf_counter() - t0) * 1000.0
+        logs = self._logs(detail)
+        jobs = {}
+        job_times = {}
+        for job in detail.get("jobs") or []:
+            key = job.get("key") or job.get("name") or job.get("id")
+            jobs[str(key)] = job.get("status")
+            started = job.get("started_at") or job.get("started")
+            finished = job.get("finished_at") or job.get("finished")
+            job_times[str(key)] = {"started": started, "finished": finished, "status": job.get("status")}
+        return {
+            "ok": detail.get("status") == "passed",
+            "status": detail.get("status"),
+            "wall_ms": wall_ms,
+            "logs": logs,
+            "jobs": jobs,
+            "job_times": job_times,
+            "run": detail.get("number"),
+            "sha": sha,
+        }
+
+    def teardown(self) -> None:
+        self.children.stop()
+
+
+class ActDriver(Driver):
+    name = "act"
+
+    def __init__(self, work: str) -> None:
+        self.work = work
+        self.cache_path = os.path.join(work, "act-cache")
+        self.artifact_path = os.path.join(work, "act-artifacts")
+        # Default act host workspaces live under ~/.cache/act. Express sendFile
+        # treats a hidden path segment as missing, so keep the workspace visible.
+        self.action_cache_path = os.path.join(work, "act-host")
+
+    def setup(self) -> None:
+        if not which("act"):
+            raise RuntimeError("act is not on PATH")
+        if not which("docker"):
+            raise RuntimeError("docker is required for act")
+        os.makedirs(self.cache_path, exist_ok=True)
+        os.makedirs(self.artifact_path, exist_ok=True)
+        os.makedirs(self.action_cache_path, exist_ok=True)
+
+    def wipe_caches(self) -> None:
+        for path in (self.cache_path, self.artifact_path):
+            if os.path.isdir(path):
+                shutil.rmtree(path, ignore_errors=True)
+            os.makedirs(path, exist_ok=True)
+
+    def run_workflow(
+        self, repo_dir: str, shape: str, sha: str, timeout: float
+    ) -> dict[str, Any]:
+        workflow = os.path.join(".github", "workflows", f"{shape}.yml")
+        cmd = [
+            "act",
+            "push",
+            "-W",
+            workflow,
+            "--pull=false",
+            "-P",
+            "ubuntu-latest=-self-hosted",
+            "--action-cache-path",
+            self.action_cache_path,
+            "--cache-server-path",
+            self.cache_path,
+            "--artifact-server-path",
+            self.artifact_path,
+            "--cache-server-addr",
+            "127.0.0.1",
+            "--artifact-server-addr",
+            "127.0.0.1",
+        ]
+        t0 = time.perf_counter()
+        proc = subprocess.run(
+            cmd,
+            cwd=repo_dir,
+            text=True,
+            capture_output=True,
+            timeout=timeout,
+        )
+        wall_ms = (time.perf_counter() - t0) * 1000.0
+        logs = (proc.stdout or "") + (proc.stderr or "")
+        return {
+            "ok": proc.returncode == 0,
+            "status": "passed" if proc.returncode == 0 else "failed",
+            "wall_ms": wall_ms,
+            "logs": logs,
+            "jobs": {},
+            "job_times": {},
+            "run": None,
+            "sha": sha,
+            "exit": proc.returncode,
+        }
+
+
+class GitHubDriver(Driver):
+    name = "github"
+
+    def __init__(self, repo: str, token: str) -> None:
+        self.repo = repo
+        self.token = token
+        self.api = "https://api.github.com"
+
+    def _headers(self) -> dict[str, str]:
+        return {
+            "Accept": "application/vnd.github+json",
+            "Authorization": f"Bearer {self.token}",
+            "X-GitHub-Api-Version": "2022-11-28",
+            "User-Agent": "lorx-bench-realistic",
+        }
+
+    def setup(self) -> None:
+        http_json("GET", f"{self.api}/repos/{self.repo}", headers=self._headers())
+
+    def run_workflow(
+        self, repo_dir: str, shape: str, sha: str, timeout: float
+    ) -> dict[str, Any]:
+        remote = f"https://x-access-token:{self.token}@github.com/{self.repo}.git"
+        remotes = run(["git", "remote"], cwd=repo_dir)
+        if "github" not in (remotes.stdout or "").split():
+            bench_e2e.git(repo_dir, ["remote", "add", "github", remote])
+        t0 = time.perf_counter()
+        bench_e2e.git(repo_dir, ["push", "-q", "-f", "github", "HEAD:main"])
+        http_json(
+            "POST",
+            f"{self.api}/repos/{self.repo}/actions/workflows/{shape}.yml/dispatches",
+            {"ref": "main"},
+            headers=self._headers(),
+        )
         run_id = None
         deadline = time.time() + 60
         while time.time() < deadline and run_id is None:
