@@ -38,6 +38,20 @@ async function authState(page, path) {
       keep: document.body.innerText.includes("Keep me signed in") || !document.body.innerText.includes("Keep me login"),
       github: [...document.querySelectorAll(".auth-card .alt button")].some((b) => b.textContent.includes("GitHub") && !b.hidden && getComputedStyle(b).display !== "none"),
       passkey: [...document.querySelectorAll(".auth-card .alt button")].some((b) => b.textContent.includes("Passkey") && !b.hidden && getComputedStyle(b).display !== "none"),
+      dividerHidden: document.querySelector("[data-alt-divider]") ? document.querySelector("[data-alt-divider]").hidden || getComputedStyle(document.querySelector("[data-alt-divider]")).display === "none" : true,
+      overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      checkMark: (() => {
+        const box = document.querySelector(".auth-card .check input:checked");
+        return box ? getComputedStyle(box, "::after").borderRightWidth : "";
+      })(),
+      forgotDelta: (() => {
+        const label = document.querySelector("#signin .check");
+        const forgot = document.querySelector("[data-forgot]");
+        if (!label || !forgot || label.closest("[hidden]")) return 0;
+        const a = label.getBoundingClientRect();
+        const b = forgot.getBoundingClientRect();
+        return Math.abs((a.top + a.height / 2) - (b.top + b.height / 2));
+      })(),
       claim: document.body.innerText.includes("end-to-end encryption"),
       checkBorder: document.querySelector(".auth-card .check") ? getComputedStyle(document.querySelector(".auth-card .check")).borderTopWidth : "0",
       railRight: document.querySelector(".rail-r")?.getBoundingClientRect().left ?? 0,
@@ -64,9 +78,12 @@ for (const width of [1440, 390]) {
     check(!state.claim, `${path} ${width} still claims end-to-end encryption`);
     check(parseFloat(state.checkBorder) === 0, `${path} ${width} checkbox row border ${state.checkBorder}`);
     if (path === "/sign-in") {
-      check(state.github, `${path} ${width} GitHub button is hidden`);
-      check(state.passkey, `${path} ${width} Passkey button is hidden`);
+      check(!state.passkey, `${path} ${width} Passkey button is visible`);
+      if (!state.github) check(state.dividerHidden, `${path} ${width} divider shows with no provider buttons`);
+      check(state.forgotDelta <= 1, `${path} ${width} Forgot Password is off by ${state.forgotDelta}px`);
     }
+    check(state.overflow <= 0, `${path} ${width} horizontal overflow ${state.overflow}`);
+    check(parseFloat(state.checkMark) >= 1, `${path} ${width} checked box has no checkmark`);
     if (width === 390) {
       check(state.cardRight < state.railRight - 4, `${path} card right ${state.cardRight} crosses rail ${state.railRight}`);
     }

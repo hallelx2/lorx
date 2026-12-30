@@ -523,30 +523,43 @@ export default function init({
     });
   }
 
-  // Production shows GitHub and Passkey. GitHub starts a real sign-in when the server offers it.
-  // Passkey sign-in is not available yet.
+  // Show GitHub only when the server offers it. Passkey sign-in stays hidden until it ships.
   const github = $<HTMLButtonElement>("[data-github]");
   const passkey = $<HTMLButtonElement>("[data-passkey]");
   const divider = $<HTMLElement>("[data-alt-divider]");
+  const alt = $<HTMLElement>(".alt");
   const syncAlt = () => {
     const any = [github, passkey].some((button) => button && !button.hidden);
     if (divider) divider.hidden = !any;
+    if (alt) alt.hidden = !any;
   };
+  if (passkey) passkey.hidden = true;
+  if (github) github.hidden = true;
   syncAlt();
-  passkey?.addEventListener("click", () => {
-    toast("Passkey sign-in is coming soon. Use your password for now.");
-  });
-  github?.addEventListener("click", async (e) => {
-    e.preventDefault();
-    try {
-      const providers = unwrap(await api().GET("/api/v1/auth/providers", {}));
-      if (!providers.github) {
-        toast("GitHub sign-in is not available on this server. Use your password.");
-        return;
+  if (github) {
+    api()
+      .GET("/api/v1/auth/providers", {})
+      .then((r) => {
+        github.hidden = !unwrap(r).github;
+        syncAlt();
+      })
+      .catch(() => {
+        github.hidden = true;
+        syncAlt();
+      });
+    github.addEventListener("click", async (e) => {
+      e.preventDefault();
+      try {
+        const providers = unwrap(await api().GET("/api/v1/auth/providers", {}));
+        if (!providers.github) {
+          github.hidden = true;
+          syncAlt();
+          return;
+        }
+        location.href = `/api/v1/auth/github/start?return_to=${encodeURIComponent(goBack)}`;
+      } catch (err) {
+        toast(message(err));
       }
-      location.href = `/api/v1/auth/github/start?return_to=${encodeURIComponent(goBack)}`;
-    } catch (err) {
-      toast(message(err));
-    }
-  });
+    });
+  }
 }

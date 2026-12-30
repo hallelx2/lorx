@@ -375,13 +375,13 @@ export function RegisterView({ initial }: { initial?: "signin" | "signup" }) {
                 </div>
                 {"\n          "}
                 <div className="alt">
-                  <button type="button" className="btn btn-ghost" data-github="">
+                  <button type="button" className="btn btn-ghost" data-github="" hidden>
                     <svg>
                       <use href="#i-github"></use>
                     </svg>
                     {"GitHub"}
                   </button>
-                  <button type="button" className="btn btn-ghost" data-passkey="">
+                  <button type="button" className="btn btn-ghost" data-passkey="" hidden>
                     <svg>
                       <use href="#i-key"></use>
                     </svg>
