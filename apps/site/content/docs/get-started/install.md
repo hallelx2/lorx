@@ -10,13 +10,13 @@ Lorx is plain git hosting, so any git client works with it. `bit` is Lorx's own 
 On Linux or macOS:
 
 ```sh
-curl -fsSL https://lorx.space/install.sh | sh
+curl -fsSL https://bit.lorx.space/install.sh | sh
 ```
 
 On Windows, in PowerShell:
 
 ```powershell
-irm https://lorx.space/install.ps1 | iex
+irm https://bit.lorx.space/install.ps1 | iex
 ```
 
 The installer puts `bit` in `~/.local/bin` (on Windows, `%LOCALAPPDATA%\Programs\bit`, added to your path) and checks it against the release's `SHA256SUMS`. It also looks for git, and if git is missing it prints the command that installs it on your system.

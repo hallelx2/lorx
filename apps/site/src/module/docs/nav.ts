@@ -16,7 +16,8 @@ export const SECTIONS: Section[] = [
 /** Every page as [section, page], in reading order. */
 export const ALL: [string, string][] = SECTIONS.flatMap((s) => s.pages.map((p) => [s.id, p] as [string, string]));
 
-export const docPath = (section: string, page: string) => `/docs/${section}/${page}`;
+export const docPath = (section: string, page: string, base = "/docs") => (base ? `${base}/${section}/${page}` : `/${section}/${page}`);
+export const docsHomePath = (base = "/docs") => base || "/";
 
 /** Short sidebar labels, matching the approved docs design. Page titles stay on the article. */
 export const NAV_LABEL: Record<string, string> = {

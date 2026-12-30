@@ -1,8 +1,10 @@
 import type { CSSProperties } from "react";
+import { BenchMark } from "@/module/public/components/BenchMark";
+import { docsUrl } from "@/module/public/hosts.server";
 /* Generated from the approved mockup benchmarks.html. Shared chrome lives in PublicChrome. */
 export const bodyClass = "v7 v8b";
 
-export function BenchmarksMain() {
+export async function BenchmarksMain() {
   return (
     <main id="main">
     <section className="bx-hero">
@@ -55,7 +57,7 @@ export function BenchmarksMain() {
           </div>
         </div>
         <div className="bx-actions">
-          <a className="btn" href="/docs/get-started/install">
+          <a className="btn" href={await docsUrl("get-started/install")}>
             <span className="btn-face">
               {"Run it yourself"}
             </span>
@@ -92,6 +94,7 @@ export function BenchmarksMain() {
           <div className="dk-tabs" role="tablist" aria-label="Project">
             <label htmlFor="dk-ripgrep" className="dk-tab t-ripgrep">
               <b>
+                <BenchMark name="ripgrep" />
                 {"ripgrep"}
               </b>
               <span>
@@ -100,6 +103,7 @@ export function BenchmarksMain() {
             </label>
             <label htmlFor="dk-express" className="dk-tab t-express">
               <b>
+                <BenchMark name="express" />
                 {"express"}
               </b>
               <span>
@@ -108,6 +112,7 @@ export function BenchmarksMain() {
             </label>
             <label htmlFor="dk-flask" className="dk-tab t-flask">
               <b>
+                <BenchMark name="flask" />
                 {"flask"}
               </b>
               <span>
@@ -116,6 +121,7 @@ export function BenchmarksMain() {
             </label>
             <label htmlFor="dk-cobra" className="dk-tab t-cobra">
               <b>
+                <BenchMark name="cobra" />
                 {"cobra"}
               </b>
               <span>
@@ -130,15 +136,19 @@ export function BenchmarksMain() {
                   {"Test"}
                 </span>
                 <span className="bt-lx">
+                  <BenchMark name="Lorx" />
                   {"Lorx"}
                 </span>
                 <span className="">
+                  <BenchMark name="act" />
                   {"act"}
                 </span>
                 <span className="">
+                  <BenchMark name="Forgejo Actions" />
                   {"Forgejo Actions"}
                 </span>
                 <span className="">
+                  <BenchMark name="GitLab Runner" />
                   {"GitLab Runner"}
                 </span>
                 <span>
@@ -157,6 +167,7 @@ export function BenchmarksMain() {
                   </div>
                   <div className="dt bt-lx bt-win" role="cell" style={{"--d":"25.2px"} as CSSProperties}>
                     <span className="dt-s">
+                      <BenchMark name="Lorx" />
                       {"Lorx"}
                     </span>
                     <b>
@@ -171,6 +182,7 @@ export function BenchmarksMain() {
                   </div>
                   <div className="dt ot" role="cell" style={{"--d":"25.6px"} as CSSProperties}>
                     <span className="dt-s">
+                      <BenchMark name="act" />
                       {"act"}
                     </span>
                     <b>
@@ -182,6 +194,7 @@ export function BenchmarksMain() {
                   </div>
                   <div className="dt ot" role="cell" style={{"--d":"28.4px"} as CSSProperties}>
                     <span className="dt-s">
+                      <BenchMark name="Forgejo" />
                       {"Forgejo"}
                     </span>
                     <b>
@@ -193,6 +206,7 @@ export function BenchmarksMain() {
                   </div>
                   <div className="dt ot" role="cell" style={{"--d":"34.0px"} as CSSProperties}>
                     <span className="dt-s">
+                      <BenchMark name="GitLab" />
                       {"GitLab"}
                     </span>
                     <b>
@@ -222,6 +236,7 @@ export function BenchmarksMain() {
                   </div>
                   <div className="dt bt-lx bt-win" role="cell" style={{"--d":"13.0px"} as CSSProperties}>
                     <span className="dt-s">
+                      <BenchMark name="Lorx" />
                       {"Lorx"}
                     </span>
                     <b>
@@ -236,6 +251,7 @@ export function BenchmarksMain() {
                   </div>
                   <div className="dt ot" role="cell" style={{"--d":"29.9px"} as CSSProperties}>
                     <span className="dt-s">
+                      <BenchMark name="act" />
                       {"act"}
                     </span>
                     <b>
@@ -247,6 +263,7 @@ export function BenchmarksMain() {
                   </div>
                   <div className="dt ot" role="cell" style={{"--d":"34.0px"} as CSSProperties}>
                     <span className="dt-s">
+                      <BenchMark name="Forgejo" />
                       {"Forgejo"}
                     </span>
                     <b>
@@ -258,6 +275,7 @@ export function BenchmarksMain() {
                   </div>
                   <div className="dt ot" role="cell" style={{"--d":"24.8px"} as CSSProperties}>
                     <span className="dt-s">
+                      <BenchMark name="GitLab" />
                       {"GitLab"}
                     </span>
                     <b>
@@ -287,6 +305,7 @@ export function BenchmarksMain() {
                   </div>
                   <div className="dt bt-lx bt-win" role="cell" style={{"--d":"26.3px"} as CSSProperties}>
                     <span className="dt-s">
+                      <BenchMark name="Lorx" />
                       {"Lorx"}
                     </span>
                     <b>
@@ -301,6 +320,7 @@ export function BenchmarksMain() {
                   </div>
                   <div className="dt ot" role="cell" style={{"--d":"28.3px"} as CSSProperties}>
                     <span className="dt-s">
+                      <BenchMark name="act" />
                       {"act"}
                     </span>
                     <b>
@@ -312,6 +332,7 @@ export function BenchmarksMain() {
                   </div>
                   <div className="dt ot" role="cell" style={{"--d":"33.3px"} as CSSProperties}>
                     <span className="dt-s">
+                      <BenchMark name="Forgejo" />
                       {"Forgejo"}
                     </span>
                     <b>
@@ -323,6 +344,7 @@ export function BenchmarksMain() {
                   </div>
                   <div className="dt ot" role="cell" style={{"--d":"34.0px"} as CSSProperties}>
                     <span className="dt-s">
+                      <BenchMark name="GitLab" />
                       {"GitLab"}
                     </span>
                     <b>
@@ -352,6 +374,7 @@ export function BenchmarksMain() {
                   </div>
                   <div className="dt bt-lx bt-win" role="cell" style={{"--d":"25.6px"} as CSSProperties}>
                     <span className="dt-s">
+                      <BenchMark name="Lorx" />
                       {"Lorx"}
                     </span>
                     <b>
@@ -366,6 +389,7 @@ export function BenchmarksMain() {
                   </div>
                   <div className="dt ot" role="cell" style={{"--d":"25.8px"} as CSSProperties}>
                     <span className="dt-s">
+                      <BenchMark name="act" />
                       {"act"}
                     </span>
                     <b>
@@ -377,6 +401,7 @@ export function BenchmarksMain() {
                   </div>
                   <div className="dt ot" role="cell" style={{"--d":"29.5px"} as CSSProperties}>
                     <span className="dt-s">
+                      <BenchMark name="Forgejo" />
                       {"Forgejo"}
                     </span>
                     <b>
@@ -388,6 +413,7 @@ export function BenchmarksMain() {
                   </div>
                   <div className="dt ot" role="cell" style={{"--d":"34.0px"} as CSSProperties}>
                     <span className="dt-s">
+                      <BenchMark name="GitLab" />
                       {"GitLab"}
                     </span>
                     <b>
@@ -417,6 +443,7 @@ export function BenchmarksMain() {
                   </div>
                   <div className="dt bt-lx bt-win" role="cell" style={{"--d":"25.5px"} as CSSProperties}>
                     <span className="dt-s">
+                      <BenchMark name="Lorx" />
                       {"Lorx"}
                     </span>
                     <b>
@@ -431,6 +458,7 @@ export function BenchmarksMain() {
                   </div>
                   <div className="dt ot" role="cell" style={{"--d":"27.7px"} as CSSProperties}>
                     <span className="dt-s">
+                      <BenchMark name="act" />
                       {"act"}
                     </span>
                     <b>
@@ -442,6 +470,7 @@ export function BenchmarksMain() {
                   </div>
                   <div className="dt ot" role="cell" style={{"--d":"31.3px"} as CSSProperties}>
                     <span className="dt-s">
+                      <BenchMark name="Forgejo" />
                       {"Forgejo"}
                     </span>
                     <b>
@@ -453,6 +482,7 @@ export function BenchmarksMain() {
                   </div>
                   <div className="dt ot" role="cell" style={{"--d":"34.0px"} as CSSProperties}>
                     <span className="dt-s">
+                      <BenchMark name="GitLab" />
                       {"GitLab"}
                     </span>
                     <b>
@@ -482,6 +512,7 @@ export function BenchmarksMain() {
                   </div>
                   <div className="dt bt-lx bt-win" role="cell" style={{"--d":"6.3px"} as CSSProperties}>
                     <span className="dt-s">
+                      <BenchMark name="Lorx" />
                       {"Lorx"}
                     </span>
                     <b>
@@ -496,6 +527,7 @@ export function BenchmarksMain() {
                   </div>
                   <div className="dt ot" role="cell" style={{"--d":"29.7px"} as CSSProperties}>
                     <span className="dt-s">
+                      <BenchMark name="act" />
                       {"act"}
                     </span>
                     <b>
@@ -507,6 +539,7 @@ export function BenchmarksMain() {
                   </div>
                   <div className="dt ot" role="cell" style={{"--d":"34.0px"} as CSSProperties}>
                     <span className="dt-s">
+                      <BenchMark name="Forgejo" />
                       {"Forgejo"}
                     </span>
                     <b>
@@ -518,6 +551,7 @@ export function BenchmarksMain() {
                   </div>
                   <div className="dt ot" role="cell" style={{"--d":"7.9px"} as CSSProperties}>
                     <span className="dt-s">
+                      <BenchMark name="GitLab" />
                       {"GitLab"}
                     </span>
                     <b>
@@ -544,15 +578,19 @@ export function BenchmarksMain() {
                   {"Test"}
                 </span>
                 <span className="bt-lx">
+                  <BenchMark name="Lorx" />
                   {"Lorx"}
                 </span>
                 <span className="">
+                  <BenchMark name="act" />
                   {"act"}
                 </span>
                 <span className="">
+                  <BenchMark name="Forgejo Actions" />
                   {"Forgejo Actions"}
                 </span>
                 <span className="">
+                  <BenchMark name="GitLab Runner" />
                   {"GitLab Runner"}
                 </span>
                 <span>
@@ -571,6 +609,7 @@ export function BenchmarksMain() {
                   </div>
                   <div className="dt bt-lx" role="cell" style={{"--d":"30.5px"} as CSSProperties}>
                     <span className="dt-s">
+                      <BenchMark name="Lorx" />
                       {"Lorx"}
                     </span>
                     <b>
@@ -582,6 +621,7 @@ export function BenchmarksMain() {
                   </div>
                   <div className="dt ot bt-win" role="cell" style={{"--d":"28.4px"} as CSSProperties}>
                     <span className="dt-s">
+                      <BenchMark name="act" />
                       {"act"}
                     </span>
                     <b>
@@ -596,6 +636,7 @@ export function BenchmarksMain() {
                   </div>
                   <div className="dt ot" role="cell" style={{"--d":"33.6px"} as CSSProperties}>
                     <span className="dt-s">
+                      <BenchMark name="Forgejo" />
                       {"Forgejo"}
                     </span>
                     <b>
@@ -607,6 +648,7 @@ export function BenchmarksMain() {
                   </div>
                   <div className="dt ot" role="cell" style={{"--d":"34.0px"} as CSSProperties}>
                     <span className="dt-s">
+                      <BenchMark name="GitLab" />
                       {"GitLab"}
                     </span>
                     <b>
@@ -636,6 +678,7 @@ export function BenchmarksMain() {
                   </div>
                   <div className="dt bt-lx bt-win" role="cell" style={{"--d":"23.9px"} as CSSProperties}>
                     <span className="dt-s">
+                      <BenchMark name="Lorx" />
                       {"Lorx"}
                     </span>
                     <b>
@@ -650,6 +693,7 @@ export function BenchmarksMain() {
                   </div>
                   <div className="dt ot" role="cell" style={{"--d":"26.8px"} as CSSProperties}>
                     <span className="dt-s">
+                      <BenchMark name="act" />
                       {"act"}
                     </span>
                     <b>
@@ -661,6 +705,7 @@ export function BenchmarksMain() {
                   </div>
                   <div className="dt ot" role="cell" style={{"--d":"33.6px"} as CSSProperties}>
                     <span className="dt-s">
+                      <BenchMark name="Forgejo" />
                       {"Forgejo"}
                     </span>
                     <b>
@@ -672,6 +717,7 @@ export function BenchmarksMain() {
                   </div>
                   <div className="dt ot" role="cell" style={{"--d":"34.0px"} as CSSProperties}>
                     <span className="dt-s">
+                      <BenchMark name="GitLab" />
                       {"GitLab"}
                     </span>
                     <b>
@@ -701,6 +747,7 @@ export function BenchmarksMain() {
                   </div>
                   <div className="dt bt-lx bt-win" role="cell" style={{"--d":"20.3px"} as CSSProperties}>
                     <span className="dt-s">
+                      <BenchMark name="Lorx" />
                       {"Lorx"}
                     </span>
                     <b>
@@ -715,6 +762,7 @@ export function BenchmarksMain() {
                   </div>
                   <div className="dt ot" role="cell" style={{"--d":"20.6px"} as CSSProperties}>
                     <span className="dt-s">
+                      <BenchMark name="act" />
                       {"act"}
                     </span>
                     <b>
@@ -726,6 +774,7 @@ export function BenchmarksMain() {
                   </div>
                   <div className="dt ot" role="cell" style={{"--d":"34.0px"} as CSSProperties}>
                     <span className="dt-s">
+                      <BenchMark name="Forgejo" />
                       {"Forgejo"}
                     </span>
                     <b>
@@ -737,6 +786,7 @@ export function BenchmarksMain() {
                   </div>
                   <div className="dt ot" role="cell" style={{"--d":"33.1px"} as CSSProperties}>
                     <span className="dt-s">
+                      <BenchMark name="GitLab" />
                       {"GitLab"}
                     </span>
                     <b>
@@ -766,6 +816,7 @@ export function BenchmarksMain() {
                   </div>
                   <div className="dt bt-lx" role="cell" style={{"--d":"22.5px"} as CSSProperties}>
                     <span className="dt-s">
+                      <BenchMark name="Lorx" />
                       {"Lorx"}
                     </span>
                     <b>
@@ -777,6 +828,7 @@ export function BenchmarksMain() {
                   </div>
                   <div className="dt ot bt-win" role="cell" style={{"--d":"20.5px"} as CSSProperties}>
                     <span className="dt-s">
+                      <BenchMark name="act" />
                       {"act"}
                     </span>
                     <b>
@@ -791,6 +843,7 @@ export function BenchmarksMain() {
                   </div>
                   <div className="dt ot" role="cell" style={{"--d":"33.5px"} as CSSProperties}>
                     <span className="dt-s">
+                      <BenchMark name="Forgejo" />
                       {"Forgejo"}
                     </span>
                     <b>
@@ -802,6 +855,7 @@ export function BenchmarksMain() {
                   </div>
                   <div className="dt ot" role="cell" style={{"--d":"34.0px"} as CSSProperties}>
                     <span className="dt-s">
+                      <BenchMark name="GitLab" />
                       {"GitLab"}
                     </span>
                     <b>
@@ -831,6 +885,7 @@ export function BenchmarksMain() {
                   </div>
                   <div className="dt bt-lx bt-win" role="cell" style={{"--d":"25.1px"} as CSSProperties}>
                     <span className="dt-s">
+                      <BenchMark name="Lorx" />
                       {"Lorx"}
                     </span>
                     <b>
@@ -845,6 +900,7 @@ export function BenchmarksMain() {
                   </div>
                   <div className="dt ot" role="cell" style={{"--d":"26.3px"} as CSSProperties}>
                     <span className="dt-s">
+                      <BenchMark name="act" />
                       {"act"}
                     </span>
                     <b>
@@ -856,6 +912,7 @@ export function BenchmarksMain() {
                   </div>
                   <div className="dt ot" role="cell" style={{"--d":"33.3px"} as CSSProperties}>
                     <span className="dt-s">
+                      <BenchMark name="Forgejo" />
                       {"Forgejo"}
                     </span>
                     <b>
@@ -867,6 +924,7 @@ export function BenchmarksMain() {
                   </div>
                   <div className="dt ot" role="cell" style={{"--d":"34.0px"} as CSSProperties}>
                     <span className="dt-s">
+                      <BenchMark name="GitLab" />
                       {"GitLab"}
                     </span>
                     <b>
@@ -896,6 +954,7 @@ export function BenchmarksMain() {
                   </div>
                   <div className="dt bt-lx bt-win" role="cell" style={{"--d":"6.9px"} as CSSProperties}>
                     <span className="dt-s">
+                      <BenchMark name="Lorx" />
                       {"Lorx"}
                     </span>
                     <b>
@@ -910,6 +969,7 @@ export function BenchmarksMain() {
                   </div>
                   <div className="dt ot" role="cell" style={{"--d":"25.6px"} as CSSProperties}>
                     <span className="dt-s">
+                      <BenchMark name="act" />
                       {"act"}
                     </span>
                     <b>
@@ -921,6 +981,7 @@ export function BenchmarksMain() {
                   </div>
                   <div className="dt ot" role="cell" style={{"--d":"34.0px"} as CSSProperties}>
                     <span className="dt-s">
+                      <BenchMark name="Forgejo" />
                       {"Forgejo"}
                     </span>
                     <b>
@@ -932,6 +993,7 @@ export function BenchmarksMain() {
                   </div>
                   <div className="dt ot" role="cell" style={{"--d":"10.4px"} as CSSProperties}>
                     <span className="dt-s">
+                      <BenchMark name="GitLab" />
                       {"GitLab"}
                     </span>
                     <b>
@@ -958,15 +1020,19 @@ export function BenchmarksMain() {
                   {"Test"}
                 </span>
                 <span className="bt-lx">
+                  <BenchMark name="Lorx" />
                   {"Lorx"}
                 </span>
                 <span className="">
+                  <BenchMark name="act" />
                   {"act"}
                 </span>
                 <span className="">
+                  <BenchMark name="Forgejo Actions" />
                   {"Forgejo Actions"}
                 </span>
                 <span className="">
+                  <BenchMark name="GitLab Runner" />
                   {"GitLab Runner"}
                 </span>
                 <span>
@@ -985,6 +1051,7 @@ export function BenchmarksMain() {
                   </div>
                   <div className="dt bt-lx bt-win" role="cell" style={{"--d":"24.2px"} as CSSProperties}>
                     <span className="dt-s">
+                      <BenchMark name="Lorx" />
                       {"Lorx"}
                     </span>
                     <b>
@@ -999,6 +1066,7 @@ export function BenchmarksMain() {
                   </div>
                   <div className="dt ot" role="cell" style={{"--d":"26.6px"} as CSSProperties}>
                     <span className="dt-s">
+                      <BenchMark name="act" />
                       {"act"}
                     </span>
                     <b>
@@ -1010,6 +1078,7 @@ export function BenchmarksMain() {
                   </div>
                   <div className="dt ot" role="cell" style={{"--d":"34.0px"} as CSSProperties}>
                     <span className="dt-s">
+                      <BenchMark name="Forgejo" />
                       {"Forgejo"}
                     </span>
                     <b>
@@ -1021,6 +1090,7 @@ export function BenchmarksMain() {
                   </div>
                   <div className="dt ot" role="cell" style={{"--d":"33.2px"} as CSSProperties}>
                     <span className="dt-s">
+                      <BenchMark name="GitLab" />
                       {"GitLab"}
                     </span>
                     <b>
@@ -1050,6 +1120,7 @@ export function BenchmarksMain() {
                   </div>
                   <div className="dt bt-lx bt-win" role="cell" style={{"--d":"24.2px"} as CSSProperties}>
                     <span className="dt-s">
+                      <BenchMark name="Lorx" />
                       {"Lorx"}
                     </span>
                     <b>
@@ -1064,6 +1135,7 @@ export function BenchmarksMain() {
                   </div>
                   <div className="dt ot" role="cell" style={{"--d":"27.1px"} as CSSProperties}>
                     <span className="dt-s">
+                      <BenchMark name="act" />
                       {"act"}
                     </span>
                     <b>
@@ -1075,6 +1147,7 @@ export function BenchmarksMain() {
                   </div>
                   <div className="dt ot" role="cell" style={{"--d":"34.0px"} as CSSProperties}>
                     <span className="dt-s">
+                      <BenchMark name="Forgejo" />
                       {"Forgejo"}
                     </span>
                     <b>
@@ -1086,6 +1159,7 @@ export function BenchmarksMain() {
                   </div>
                   <div className="dt ot" role="cell" style={{"--d":"33.4px"} as CSSProperties}>
                     <span className="dt-s">
+                      <BenchMark name="GitLab" />
                       {"GitLab"}
                     </span>
                     <b>
@@ -1115,6 +1189,7 @@ export function BenchmarksMain() {
                   </div>
                   <div className="dt bt-lx bt-win" role="cell" style={{"--d":"16.9px"} as CSSProperties}>
                     <span className="dt-s">
+                      <BenchMark name="Lorx" />
                       {"Lorx"}
                     </span>
                     <b>
@@ -1129,6 +1204,7 @@ export function BenchmarksMain() {
                   </div>
                   <div className="dt ot" role="cell" style={{"--d":"18.6px"} as CSSProperties}>
                     <span className="dt-s">
+                      <BenchMark name="act" />
                       {"act"}
                     </span>
                     <b>
@@ -1140,6 +1216,7 @@ export function BenchmarksMain() {
                   </div>
                   <div className="dt ot" role="cell" style={{"--d":"34.0px"} as CSSProperties}>
                     <span className="dt-s">
+                      <BenchMark name="Forgejo" />
                       {"Forgejo"}
                     </span>
                     <b>
@@ -1151,6 +1228,7 @@ export function BenchmarksMain() {
                   </div>
                   <div className="dt ot" role="cell" style={{"--d":"32.3px"} as CSSProperties}>
                     <span className="dt-s">
+                      <BenchMark name="GitLab" />
                       {"GitLab"}
                     </span>
                     <b>
@@ -1180,6 +1258,7 @@ export function BenchmarksMain() {
                   </div>
                   <div className="dt bt-lx bt-win" role="cell" style={{"--d":"16.6px"} as CSSProperties}>
                     <span className="dt-s">
+                      <BenchMark name="Lorx" />
                       {"Lorx"}
                     </span>
                     <b>
@@ -1194,6 +1273,7 @@ export function BenchmarksMain() {
                   </div>
                   <div className="dt ot" role="cell" style={{"--d":"18.1px"} as CSSProperties}>
                     <span className="dt-s">
+                      <BenchMark name="act" />
                       {"act"}
                     </span>
                     <b>
@@ -1205,6 +1285,7 @@ export function BenchmarksMain() {
                   </div>
                   <div className="dt ot" role="cell" style={{"--d":"34.0px"} as CSSProperties}>
                     <span className="dt-s">
+                      <BenchMark name="Forgejo" />
                       {"Forgejo"}
                     </span>
                     <b>
@@ -1216,6 +1297,7 @@ export function BenchmarksMain() {
                   </div>
                   <div className="dt ot" role="cell" style={{"--d":"32.3px"} as CSSProperties}>
                     <span className="dt-s">
+                      <BenchMark name="GitLab" />
                       {"GitLab"}
                     </span>
                     <b>
@@ -1245,6 +1327,7 @@ export function BenchmarksMain() {
                   </div>
                   <div className="dt bt-lx bt-win" role="cell" style={{"--d":"22.6px"} as CSSProperties}>
                     <span className="dt-s">
+                      <BenchMark name="Lorx" />
                       {"Lorx"}
                     </span>
                     <b>
@@ -1259,6 +1342,7 @@ export function BenchmarksMain() {
                   </div>
                   <div className="dt ot" role="cell" style={{"--d":"23.5px"} as CSSProperties}>
                     <span className="dt-s">
+                      <BenchMark name="act" />
                       {"act"}
                     </span>
                     <b>
@@ -1270,6 +1354,7 @@ export function BenchmarksMain() {
                   </div>
                   <div className="dt ot" role="cell" style={{"--d":"34.0px"} as CSSProperties}>
                     <span className="dt-s">
+                      <BenchMark name="Forgejo" />
                       {"Forgejo"}
                     </span>
                     <b>
@@ -1281,6 +1366,7 @@ export function BenchmarksMain() {
                   </div>
                   <div className="dt ot" role="cell" style={{"--d":"33.8px"} as CSSProperties}>
                     <span className="dt-s">
+                      <BenchMark name="GitLab" />
                       {"GitLab"}
                     </span>
                     <b>
@@ -1310,6 +1396,7 @@ export function BenchmarksMain() {
                   </div>
                   <div className="dt bt-lx bt-win" role="cell" style={{"--d":"7.0px"} as CSSProperties}>
                     <span className="dt-s">
+                      <BenchMark name="Lorx" />
                       {"Lorx"}
                     </span>
                     <b>
@@ -1324,6 +1411,7 @@ export function BenchmarksMain() {
                   </div>
                   <div className="dt ot" role="cell" style={{"--d":"23.4px"} as CSSProperties}>
                     <span className="dt-s">
+                      <BenchMark name="act" />
                       {"act"}
                     </span>
                     <b>
@@ -1335,6 +1423,7 @@ export function BenchmarksMain() {
                   </div>
                   <div className="dt ot" role="cell" style={{"--d":"34.0px"} as CSSProperties}>
                     <span className="dt-s">
+                      <BenchMark name="Forgejo" />
                       {"Forgejo"}
                     </span>
                     <b>
@@ -1346,6 +1435,7 @@ export function BenchmarksMain() {
                   </div>
                   <div className="dt ot" role="cell" style={{"--d":"12.1px"} as CSSProperties}>
                     <span className="dt-s">
+                      <BenchMark name="GitLab" />
                       {"GitLab"}
                     </span>
                     <b>
@@ -1372,15 +1462,19 @@ export function BenchmarksMain() {
                   {"Test"}
                 </span>
                 <span className="bt-lx">
+                  <BenchMark name="Lorx" />
                   {"Lorx"}
                 </span>
                 <span className="">
+                  <BenchMark name="act" />
                   {"act"}
                 </span>
                 <span className="">
+                  <BenchMark name="Forgejo Actions" />
                   {"Forgejo Actions"}
                 </span>
                 <span className="">
+                  <BenchMark name="GitLab Runner" />
                   {"GitLab Runner"}
                 </span>
                 <span>
@@ -1399,6 +1493,7 @@ export function BenchmarksMain() {
                   </div>
                   <div className="dt bt-lx" role="cell" style={{"--d":"29.9px"} as CSSProperties}>
                     <span className="dt-s">
+                      <BenchMark name="Lorx" />
                       {"Lorx"}
                     </span>
                     <b>
@@ -1410,6 +1505,7 @@ export function BenchmarksMain() {
                   </div>
                   <div className="dt ot bt-win" role="cell" style={{"--d":"27.3px"} as CSSProperties}>
                     <span className="dt-s">
+                      <BenchMark name="act" />
                       {"act"}
                     </span>
                     <b>
@@ -1424,6 +1520,7 @@ export function BenchmarksMain() {
                   </div>
                   <div className="dt ot" role="cell" style={{"--d":"34.0px"} as CSSProperties}>
                     <span className="dt-s">
+                      <BenchMark name="Forgejo" />
                       {"Forgejo"}
                     </span>
                     <b>
@@ -1435,6 +1532,7 @@ export function BenchmarksMain() {
                   </div>
                   <div className="dt ot" role="cell" style={{"--d":"33.6px"} as CSSProperties}>
                     <span className="dt-s">
+                      <BenchMark name="GitLab" />
                       {"GitLab"}
                     </span>
                     <b>
@@ -1464,6 +1562,7 @@ export function BenchmarksMain() {
                   </div>
                   <div className="dt bt-lx bt-win" role="cell" style={{"--d":"7.9px"} as CSSProperties}>
                     <span className="dt-s">
+                      <BenchMark name="Lorx" />
                       {"Lorx"}
                     </span>
                     <b>
@@ -1478,6 +1577,7 @@ export function BenchmarksMain() {
                   </div>
                   <div className="dt ot" role="cell" style={{"--d":"26.2px"} as CSSProperties}>
                     <span className="dt-s">
+                      <BenchMark name="act" />
                       {"act"}
                     </span>
                     <b>
@@ -1489,6 +1589,7 @@ export function BenchmarksMain() {
                   </div>
                   <div className="dt ot" role="cell" style={{"--d":"34.0px"} as CSSProperties}>
                     <span className="dt-s">
+                      <BenchMark name="Forgejo" />
                       {"Forgejo"}
                     </span>
                     <b>
@@ -1500,6 +1601,7 @@ export function BenchmarksMain() {
                   </div>
                   <div className="dt ot" role="cell" style={{"--d":"19.8px"} as CSSProperties}>
                     <span className="dt-s">
+                      <BenchMark name="GitLab" />
                       {"GitLab"}
                     </span>
                     <b>
@@ -1529,6 +1631,7 @@ export function BenchmarksMain() {
                   </div>
                   <div className="dt bt-lx bt-win" role="cell" style={{"--d":"24.9px"} as CSSProperties}>
                     <span className="dt-s">
+                      <BenchMark name="Lorx" />
                       {"Lorx"}
                     </span>
                     <b>
@@ -1543,6 +1646,7 @@ export function BenchmarksMain() {
                   </div>
                   <div className="dt ot" role="cell" style={{"--d":"25.8px"} as CSSProperties}>
                     <span className="dt-s">
+                      <BenchMark name="act" />
                       {"act"}
                     </span>
                     <b>
@@ -1554,6 +1658,7 @@ export function BenchmarksMain() {
                   </div>
                   <div className="dt ot" role="cell" style={{"--d":"34.0px"} as CSSProperties}>
                     <span className="dt-s">
+                      <BenchMark name="Forgejo" />
                       {"Forgejo"}
                     </span>
                     <b>
@@ -1565,6 +1670,7 @@ export function BenchmarksMain() {
                   </div>
                   <div className="dt ot" role="cell" style={{"--d":"33.7px"} as CSSProperties}>
                     <span className="dt-s">
+                      <BenchMark name="GitLab" />
                       {"GitLab"}
                     </span>
                     <b>
@@ -1594,6 +1700,7 @@ export function BenchmarksMain() {
                   </div>
                   <div className="dt bt-lx" role="cell" style={{"--d":"33.9px"} as CSSProperties}>
                     <span className="dt-s">
+                      <BenchMark name="Lorx" />
                       {"Lorx"}
                     </span>
                     <b>
@@ -1605,6 +1712,7 @@ export function BenchmarksMain() {
                   </div>
                   <div className="dt ot bt-win" role="cell" style={{"--d":"20.5px"} as CSSProperties}>
                     <span className="dt-s">
+                      <BenchMark name="act" />
                       {"act"}
                     </span>
                     <b>
@@ -1619,6 +1727,7 @@ export function BenchmarksMain() {
                   </div>
                   <div className="dt ot" role="cell" style={{"--d":"33.7px"} as CSSProperties}>
                     <span className="dt-s">
+                      <BenchMark name="Forgejo" />
                       {"Forgejo"}
                     </span>
                     <b>
@@ -1630,6 +1739,7 @@ export function BenchmarksMain() {
                   </div>
                   <div className="dt ot" role="cell" style={{"--d":"34.0px"} as CSSProperties}>
                     <span className="dt-s">
+                      <BenchMark name="GitLab" />
                       {"GitLab"}
                     </span>
                     <b>
@@ -1659,6 +1769,7 @@ export function BenchmarksMain() {
                   </div>
                   <div className="dt bt-lx bt-win" role="cell" style={{"--d":"23.2px"} as CSSProperties}>
                     <span className="dt-s">
+                      <BenchMark name="Lorx" />
                       {"Lorx"}
                     </span>
                     <b>
@@ -1673,6 +1784,7 @@ export function BenchmarksMain() {
                   </div>
                   <div className="dt ot" role="cell" style={{"--d":"24.9px"} as CSSProperties}>
                     <span className="dt-s">
+                      <BenchMark name="act" />
                       {"act"}
                     </span>
                     <b>
@@ -1684,6 +1796,7 @@ export function BenchmarksMain() {
                   </div>
                   <div className="dt ot" role="cell" style={{"--d":"33.2px"} as CSSProperties}>
                     <span className="dt-s">
+                      <BenchMark name="Forgejo" />
                       {"Forgejo"}
                     </span>
                     <b>
@@ -1695,6 +1808,7 @@ export function BenchmarksMain() {
                   </div>
                   <div className="dt ot" role="cell" style={{"--d":"34.0px"} as CSSProperties}>
                     <span className="dt-s">
+                      <BenchMark name="GitLab" />
                       {"GitLab"}
                     </span>
                     <b>
@@ -1724,6 +1838,7 @@ export function BenchmarksMain() {
                   </div>
                   <div className="dt bt-lx bt-win" role="cell" style={{"--d":"7.5px"} as CSSProperties}>
                     <span className="dt-s">
+                      <BenchMark name="Lorx" />
                       {"Lorx"}
                     </span>
                     <b>
@@ -1738,6 +1853,7 @@ export function BenchmarksMain() {
                   </div>
                   <div className="dt ot" role="cell" style={{"--d":"19.5px"} as CSSProperties}>
                     <span className="dt-s">
+                      <BenchMark name="act" />
                       {"act"}
                     </span>
                     <b>
@@ -1749,6 +1865,7 @@ export function BenchmarksMain() {
                   </div>
                   <div className="dt ot" role="cell" style={{"--d":"34.0px"} as CSSProperties}>
                     <span className="dt-s">
+                      <BenchMark name="Forgejo" />
                       {"Forgejo"}
                     </span>
                     <b>
@@ -1760,6 +1877,7 @@ export function BenchmarksMain() {
                   </div>
                   <div className="dt ot" role="cell" style={{"--d":"15.2px"} as CSSProperties}>
                     <span className="dt-s">
+                      <BenchMark name="GitLab" />
                       {"GitLab"}
                     </span>
                     <b>
@@ -1874,15 +1992,19 @@ export function BenchmarksMain() {
                   {"Test"}
                 </span>
                 <span className="bt-lx">
+                  <BenchMark name="Lorx" />
                   {"Lorx"}
                 </span>
                 <span className="">
+                  <BenchMark name="act" />
                   {"act"}
                 </span>
                 <span className="">
+                  <BenchMark name="Forgejo Actions" />
                   {"Forgejo Actions"}
                 </span>
                 <span className="">
+                  <BenchMark name="GitLab Runner" />
                   {"GitLab Runner"}
                 </span>
                 <span>
@@ -1892,6 +2014,7 @@ export function BenchmarksMain() {
               <div className="sl-grp" role="rowgroup" style={{"--g":"0"} as CSSProperties}>
                 <div className="sl-cap">
                   <b>
+                    <BenchMark name="ripgrep" />
                     {"ripgrep"}
                   </b>
                   <span>
@@ -2199,6 +2322,7 @@ export function BenchmarksMain() {
               <div className="sl-grp" role="rowgroup" style={{"--g":"1"} as CSSProperties}>
                 <div className="sl-cap">
                   <b>
+                    <BenchMark name="express" />
                     {"express"}
                   </b>
                   <span>
@@ -2506,6 +2630,7 @@ export function BenchmarksMain() {
               <div className="sl-grp" role="rowgroup" style={{"--g":"2"} as CSSProperties}>
                 <div className="sl-cap">
                   <b>
+                    <BenchMark name="flask" />
                     {"flask"}
                   </b>
                   <span>
@@ -2813,6 +2938,7 @@ export function BenchmarksMain() {
               <div className="sl-grp" role="rowgroup" style={{"--g":"3"} as CSSProperties}>
                 <div className="sl-cap">
                   <b>
+                    <BenchMark name="cobra" />
                     {"cobra"}
                   </b>
                   <span>

@@ -1,7 +1,8 @@
+import { docsUrl } from "@/module/public/hosts.server";
 /* Generated from the approved mockup product.html. Shared chrome lives in PublicChrome. */
 export const bodyClass = "v7";
 
-export function ProductMain() {
+export async function ProductMain() {
   return (
     <main id="main">
     <section className="stage">
@@ -29,7 +30,7 @@ export function ProductMain() {
               </a>
               <div className="cmd">
                 <code id="prod-cmd">
-                  {"curl -fsSL https://lorx.space/install.sh | sh"}
+                  {"curl -fsSL https://bit.lorx.space/install.sh | sh"}
                 </code>
                 <button type="button" className="copy" data-copy="#prod-cmd">
                   {"Copy"}
@@ -1050,7 +1051,7 @@ export function ProductMain() {
                   {"See benchmarks"}
                 </span>
               </a>
-              <a className="btn btn-ghost" href="/docs">
+              <a className="btn btn-ghost" href={await docsUrl()}>
                 <span className="btn-face">
                   {"Read the docs"}
                 </span>

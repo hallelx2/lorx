@@ -1,15 +1,16 @@
 import Link from "next/link";
+import { docsUrl } from "../hosts.server";
 import { Brand } from "./Brand";
 
-const COLS: [string, [string, string][]][] = [
-  ["Product", [["How it works", "/product"], ["Benchmarks", "/benchmarks"], ["bit CLI", "/bit"], ["Runners and self-hosting", "/runners"], ["Pricing", "/pricing"]]],
-  ["Developers", [["Documentation", "/docs"], ["Getting started", "/docs/get-started/install"], ["Workflow reference", "/docs/ci/workflows"], ["bit reference", "/docs/bit/reference"], ["MCP endpoint", "/integrations#mcp"]]],
-  ["Integrations", [["GitHub CI bridge", "/integrations#github"], ["Hosted MCP", "/integrations#mcp"], ["Move from GitHub", "/docs/get-started/move-from-github"], ["Agents", "/docs/agents/overview"]]],
-  ["Company", [["About and open source", "/about"], ["Changelog", "/changelog"], ["Contact", "/about#contact"], ["Security", "/about#security"]]],
-  ["Legal", [["Licence (AGPL-3.0)", "https://github.com/hallelx2/lorx/blob/main/LICENSE"], ["Privacy", "/privacy"], ["Terms", "/terms"], ["Commercial licence", "/about#licence"]]],
-];
-
-export function PublicFooter() {
+export async function PublicFooter() {
+  const docs = await docsUrl();
+  const COLS: [string, [string, string][]][] = [
+    ["Product", [["How it works", "/product"], ["Benchmarks", "/benchmarks"], ["bit CLI", "/bit"], ["Runners and self-hosting", "/runners"], ["Pricing", "/pricing"]]],
+    ["Developers", [["Documentation", docs], ["Getting started", await docsUrl("get-started/install")], ["Workflow reference", await docsUrl("ci/workflows")], ["bit reference", await docsUrl("bit/reference")], ["MCP endpoint", "/integrations#mcp"]]],
+    ["Integrations", [["GitHub CI bridge", "/integrations#github"], ["Hosted MCP", "/integrations#mcp"], ["Move from GitHub", await docsUrl("get-started/move-from-github")], ["Agents", await docsUrl("agents/overview")]]],
+    ["Company", [["About and open source", "/about"], ["Changelog", "/changelog"], ["Contact", "/about#contact"], ["Security", "/about#security"]]],
+    ["Legal", [["Licence (AGPL-3.0)", "https://github.com/hallelx2/lorx/blob/main/LICENSE"], ["Privacy", "/privacy"], ["Terms", "/terms"], ["Commercial licence", "/about#licence"]]],
+  ];
   return (
     <footer className="site-foot">
       <svg className="foot-cut" viewBox="0 0 1440 64" preserveAspectRatio="none" aria-hidden="true">
@@ -25,7 +26,7 @@ export function PublicFooter() {
           </div>
           <div className="foot-cta">
             <div className="cmd">
-              <code id="foot-cmd">curl -fsSL https://lorx.space/install.sh | sh</code>
+              <code id="foot-cmd">curl -fsSL https://bit.lorx.space/install.sh | sh</code>
               <button type="button" className="copy" data-copy="#foot-cmd">
                 Copy
               </button>

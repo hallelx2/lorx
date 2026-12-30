@@ -736,7 +736,7 @@ export function HomeView() {
               {"\n        "}
               <p className="disclaim">
                 <code>
-                  {"curl -fsSL https://lorx.space/install.sh | sh"}
+                  {"curl -fsSL https://bit.lorx.space/install.sh | sh"}
                 </code>
               </p>
               {"\n      "}

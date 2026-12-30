@@ -1,6 +1,6 @@
 # Installs bit, the Lorx command line, on Windows.
 #
-#   irm https://lorx.space/install.ps1 | iex
+#   irm https://bit.lorx.space/install.ps1 | iex
 #
 # Settings (environment variables):
 #   BIT_VERSION       a version to install, such as 0.1.0 (default: the latest)

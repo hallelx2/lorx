@@ -31,9 +31,9 @@ const OS: [Os, string][] = [
   ["windows", "Windows"],
 ];
 const INSTALL: Record<Os, string> = {
-  linux: "curl -fsSL https://lorx.space/install.sh | sh",
-  macos: "curl -fsSL https://lorx.space/install.sh | sh",
-  windows: "irm https://lorx.space/install.ps1 | iex",
+  linux: "curl -fsSL https://bit.lorx.space/install.sh | sh",
+  macos: "curl -fsSL https://bit.lorx.space/install.sh | sh",
+  windows: "irm https://bit.lorx.space/install.ps1 | iex",
 };
 /** The labels every runner gets from its machine, which say nothing about routing. */
 const IMPLIED = new Set(["linux", "macos", "windows", "x64", "arm64"]);

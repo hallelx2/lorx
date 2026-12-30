@@ -40,7 +40,7 @@ export default function init({ setTimeout, setInterval, clearTimeout, clearInter
     onView(document.getElementById('panel-term'), () => panelT.queue([2, 1, 3]));
   }
   document.querySelectorAll('[data-copy-install]').forEach(b => b.addEventListener('click', async () => {
-    try { await navigator.clipboard.writeText('curl -fsSL https://lorx.space/install.sh | sh'); } catch (e) {}
+    try { await navigator.clipboard.writeText('curl -fsSL https://bit.lorx.space/install.sh | sh'); } catch (e) {}
     lorxToast('Install command copied. Paste it into your terminal.');
   }));
 

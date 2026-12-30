@@ -26,7 +26,7 @@ For one project only, put it in that repository's `.claude/skills/lorx/SKILL.md`
 ## Docs as plain text
 
 - [`/llms.txt`](/llms.txt) lists every page of these docs, one line each, with a link to its Markdown.
-- Every page is also served as Markdown: add `.md` to its address, such as [`/docs/ci/workflows.md`](/docs/ci/workflows.md).
+- Every page is also served as Markdown: add `.md` to its address, such as [`/docs/ci/workflows.md`](/docs/ci/workflows.md). On the public docs host that address is `https://docs.lorx.space/ci/workflows.md`.
 
 ## Feedback in the loop
 

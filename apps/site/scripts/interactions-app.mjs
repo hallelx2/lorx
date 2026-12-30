@@ -424,7 +424,7 @@ await wired("runners (wired): register asks for the password, shows the command,
   is((await page.locator('[data-c="2"]').innerText()).includes("bit runner register") && (await page.locator('[data-c="2"]').innerText()).includes("lorx_rr_stubtoken"), true, "the register command carries the token");
   is(await page.locator('[data-c="3"]').innerText(), "bit runner run", "start command");
   await page.locator('[data-o="windows"]').click();
-  is(await page.locator('[data-c="1"]').innerText(), "irm https://lorx.space/install.ps1 | iex", "Windows installs with PowerShell");
+  is(await page.locator('[data-c="1"]').innerText(), "irm https://bit.lorx.space/install.ps1 | iex", "Windows installs with PowerShell");
   is(await page.locator("[data-wait-t]").innerText(), "Waiting for the runner to connect…", "waiting");
   stubApi.addRunner({ name: "new-box", labels: ["linux", "x64"] });
   await page.locator("[data-wait].ok").waitFor({ timeout: 10000 });
