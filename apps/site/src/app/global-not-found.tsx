@@ -10,8 +10,8 @@ export const metadata: Metadata = { title: "Page not found · Lorx", icons: { ic
 export default function GlobalNotFound() {
   return (
     <html lang="en">
-      <DesignHead sheets={["public"]} theme={false} />
-      <body>
+      <DesignHead sheets={["site", "v5", "fixes"]} theme={false} />
+      <body id="top">
         <PublicNav />
         <NotFoundMain />
         <PublicFooter />

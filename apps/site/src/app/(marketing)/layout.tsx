@@ -1,6 +1,8 @@
 import type { Metadata, Viewport } from "next";
+import { headers } from "next/headers";
 import { DesignHead } from "@/components/DesignHead";
 import { IconSprite } from "@/module/site/components/IconSprite";
+import { bodyClassFor, sheetsFor } from "@/module/public/sheets";
 
 export const metadata: Metadata = {
   metadataBase: new URL("https://lorx.space"),
@@ -11,11 +13,12 @@ export const metadata: Metadata = {
 
 export const viewport: Viewport = { colorScheme: "light" };
 
-export default function MarketingLayout({ children }: { children: React.ReactNode }) {
+export default async function MarketingLayout({ children }: { children: React.ReactNode }) {
+  const pathname = (await headers()).get("x-lorx-path") ?? "/";
   return (
     <html lang="en">
-      <DesignHead sheets={["public"]} theme={false} />
-      <body>
+      <DesignHead sheets={sheetsFor(pathname)} theme={false} />
+      <body id="top" className={bodyClassFor(pathname) || undefined}>
         <IconSprite />
         {children}
         <div className="toast" role="status" aria-live="polite"></div>

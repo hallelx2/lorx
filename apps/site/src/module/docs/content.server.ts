@@ -70,12 +70,13 @@ function render(markdown: string): { html: string; headings: Heading[] } {
         seen.set(id, n + 1);
         if (n) id = `${id}-${n}`;
         if (depth === 2 || depth === 3) headings.push({ depth, id, text: plain(inner) });
-        return `<h${depth} id="${id}"><a class="anchor" href="#${id}" aria-hidden="true" tabindex="-1">#</a>${inner}</h${depth}>\n`;
+        return `<h${depth} id="${id}">${inner}</h${depth}>\n`;
       },
       code({ text, lang }: Tokens.Code) {
         const language = lang ? (LANG[lang] ?? lang) : undefined;
         const lines = highlightLines(text, language === "text" ? undefined : language);
-        return `<div class="doc-code"><pre><code>${lines.join("\n")}</code></pre></div>\n`;
+        const label = lang === "powershell" || lang === "ps1" ? "Windows (PowerShell)" : lang === "toml" ? "lorx.toml" : lang === "text" || !lang ? "Output" : "terminal";
+        return `<div class="code"><div class="code-top"><span>${label}</span><button type="button" class="copy">Copy</button></div><pre><code>${lines.join("\n")}</code></pre></div>\n`;
       },
       link({ href, title, tokens }: Tokens.Link) {
         const inner = this.parser.parseInline(tokens);
@@ -86,7 +87,7 @@ function render(markdown: string): { html: string; headings: Heading[] } {
     },
   });
   const html = sanitizeHtml(md.parse(markdown) as string, {
-    allowedTags: sanitizeHtml.defaults.allowedTags.concat(["h1", "h2", "h3", "h4", "span", "div", "pre", "code", "table", "thead", "tbody", "tr", "th", "td"]),
+    allowedTags: sanitizeHtml.defaults.allowedTags.concat(["h1", "h2", "h3", "h4", "span", "div", "pre", "code", "table", "thead", "tbody", "tr", "th", "td", "button"]),
     allowedAttributes: {
       a: ["href", "title", "rel", "target", "class", "aria-hidden", "tabindex"],
       h2: ["id"],
@@ -95,6 +96,7 @@ function render(markdown: string): { html: string; headings: Heading[] } {
       span: ["class"],
       div: ["class"],
       code: ["class"],
+      button: ["type", "class"],
       th: ["align"],
       td: ["align"],
     },

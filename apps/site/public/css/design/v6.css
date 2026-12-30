@@ -1,0 +1,174 @@
+/* Lorx v6: hero only */
+/* 1. contained hero frame */
+.hero5 { padding-top: 36px; }
+.hero5 .hero-frame {
+  position: relative;
+  width: min(1180px, calc(100% - 2 * (var(--rail) + 28px)));
+  margin: 0 auto;
+  padding: 46px 56px 34px;
+  background-color: #fbfbf9;
+  background-image:
+    linear-gradient(rgba(28,28,28,.055) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(28,28,28,.055) 1px, transparent 1px),
+    radial-gradient(rgba(28,28,28,.10) 1px, transparent 1.2px);
+  background-size: 32px 32px, 32px 32px, 8px 8px;
+  background-position: center top;
+  border: 1.5px solid var(--ink);
+  clip-path: polygon(0 26px, 26px 0, calc(100% - 64px) 0, calc(100% - 38px) 26px, 100% 26px, 100% calc(100% - 26px), calc(100% - 26px) 100%, 48px 100%, 26px calc(100% - 22px), 0 calc(100% - 22px));
+}
+/* clip-path cuts the border; draw the frame edge as an inset outline instead */
+.hero5 .hero-frame { border: 0; box-shadow: inset 0 0 0 1.5px var(--ink); }
+.hero5 .hero-frame::before {
+  content: ""; position: absolute; inset: 7px; pointer-events: none;
+  border: 1px solid rgba(28,28,28,.16);
+  clip-path: polygon(0 20px, 20px 0, calc(100% - 58px) 0, calc(100% - 34px) 22px, 100% 22px, 100% calc(100% - 20px), calc(100% - 20px) 100%, 44px 100%, 24px calc(100% - 18px), 0 calc(100% - 18px));
+}
+.hf-corner { position: absolute; width: 14px; height: 14px; pointer-events: none; }
+.hf-corner::before, .hf-corner::after { content: ""; position: absolute; background: var(--ink); }
+.hf-corner::before { left: 6px; top: 0; width: 1.5px; height: 14px; }
+.hf-corner::after { top: 6px; left: 0; width: 14px; height: 1.5px; }
+.hf-corner.tl { left: 16px; top: 16px; }
+.hf-corner.tr { right: 16px; top: 34px; }
+.hf-corner.bl { left: 16px; bottom: 16px; }
+.hf-corner.br { right: 16px; bottom: 16px; }
+.hf-tag { position: absolute; top: 0; right: 92px; margin: 0; padding: 5px 14px 6px; background: var(--ink); color: #f6f6f4; font-family: var(--mono); font-size: 11px; letter-spacing: .12em; text-transform: uppercase; clip-path: polygon(0 0, 100% 0, calc(100% - 8px) 100%, 8px 100%); }
+.hero5 .hero-frame .hero-proof { margin-bottom: 0; }
+
+/* 4. "changed." as an extruded brick */
+.hero5 h1 .brick {
+  position: relative; display: inline-block;
+  padding: .02em .14em .07em; margin: 0 -.02em;
+  background: #1f8a5b; color: #f4fbf7;
+  transform: perspective(900px) rotateX(9deg) rotateY(-16deg) translateZ(0);
+  transform-style: preserve-3d;
+  box-shadow:
+    1px 1px 0 #17714a, 2px 2px 0 #166c47, 3px 3px 0 #14643f, 4px 4px 0 #125c3a,
+    5px 5px 0 #115535, 6px 6px 0 #0f4d30, 7px 8px 0 #0d452b, 8px 9px 0 #0c3e27,
+    9px 10px 0 #0a3722, 10px 11px 0 #09301e, 14px 20px 26px -6px rgba(12,62,39,.45);
+  line-height: .92;
+}
+.hero5 h1 .brick em { color: #f4fbf7; font-weight: 700; position: relative; }
+.hero5 h1 .brick::after { /* top face */
+  content: ""; position: absolute; left: 0; right: 0; bottom: 100%; height: .11em;
+  background: #3fb27f; transform-origin: bottom; transform: skewX(-42deg) translateX(.05em);
+}
+.hero5 h1 .brick::before { /* right face */
+  content: ""; position: absolute; top: 0; bottom: 0; left: 100%; width: .1em;
+  background: #0f4d30; transform-origin: left; transform: skewY(-42deg) translateY(.05em);
+}
+
+/* 2. 3D dashboard + hook in one perspective scene */
+.hook-stage { margin-top: 28px; padding-top: 150px; padding-bottom: 120px; }
+.scene { position: relative; perspective: 2100px; perspective-origin: 50% 0%; transform-style: preserve-3d; }
+.tilt {
+  position: relative; transform-style: preserve-3d;
+  transform: rotateX(calc(20deg + var(--px, 0) * 1deg)) rotateY(calc(-6deg + var(--py, 0) * 1deg));
+  transition: transform .5s cubic-bezier(.2,.7,.2,1);
+}
+.tilt .hook-back, .tilt .hook-front { top: calc(-6.6% + 40px); }
+.hook-stage .tilt .dash { width: 80%; margin: 0 auto; transform-style: preserve-3d; }
+.tilt .dash-body { position: relative; }
+.tilt .dash::after { /* slab thickness under the dashboard */
+  content: ""; position: absolute; left: 0; right: 0; top: 22px; bottom: 0; z-index: -1;
+  transform: translateZ(-26px);
+  background: #141414;
+  background-image: radial-gradient(rgba(255,255,255,.10) 1px, transparent 1.2px);
+  background-size: 6px 6px;
+  box-shadow: 0 40px 60px -20px rgba(0,0,0,.35);
+}
+.tilt .hook-back { transform: translateZ(-60px); filter: drop-shadow(0 26px 22px rgba(0,0,0,.14)); }
+.tilt .hook-front { display: block; transform: translateZ(30px); clip-path: polygon(0 70%, 14% 70%, 14% 100%, 0 100%); filter: none; }
+
+/* 3. hover lift */
+.lift { transition: transform .28s cubic-bezier(.2,.8,.2,1); transform: translateZ(0); position: relative; outline-offset: 2px; }
+.lift::after { content: ""; position: absolute; inset: 0; pointer-events: none; opacity: 0; transition: opacity .28s; box-shadow: 0 18px 28px -10px rgba(0,0,0,.38), 0 0 0 1px rgba(31,138,91,.55); }
+.lift:hover, .lift.hov, .lift:focus-visible, .lift.is-lift { transform: translateZ(46px) scale(1.015); z-index: 5; }
+.lift:hover::after, .lift:focus-visible::after, .lift.is-lift::after { opacity: 1; }
+.run.lift, .step.lift { background: #fff; }
+.dash-col.lift:hover, .dash-col.lift.hov, .dash-col.lift:focus-visible, .dash-col.lift.is-lift { transform: translateZ(18px); }
+.graph-pane.lift:hover, .graph-pane.lift.is-lift { transform: translateZ(14px); }
+.dash-chrome.lift:hover, .dash-chrome.lift.hov, .dash-chrome.lift.is-lift { transform: translateZ(22px); }
+.gnode { transition: transform .28s cubic-bezier(.2,.8,.2,1); transform-box: fill-box; transform-origin: center; cursor: pointer; }
+.gnode:hover, .gnode.hov, .gnode:focus-visible, .gnode.is-lift { transform: translateY(-6px) scale(1.06); }
+.gnode:focus-visible { outline: 2px solid #1f8a5b; }
+.graph-pane svg { overflow: visible; }
+
+@media (prefers-reduced-motion: reduce) {
+  .tilt, .lift, .lift::after, .gnode { transition: none; }
+  .tilt { transform: rotateX(20deg) rotateY(-6deg); }
+  .lift:hover, .lift.hov, .lift:focus-visible, .lift.is-lift { transform: none; }
+  .gnode:hover, .gnode.hov, .gnode:focus-visible, .gnode.is-lift { transform: none; }
+}
+@media (max-width: 720px) {
+  .hero5 .hero-frame { width: calc(100% - 2 * (var(--rail) + 8px)); padding: 36px 18px 24px; }
+  .hf-tag { right: 40px; }
+  .hero5 h1 .brick { box-shadow: 1px 1px 0 #17714a, 2px 2px 0 #166c47, 3px 3px 0 #14643f, 4px 4px 0 #125c3a, 5px 6px 0 #0f4d30, 8px 10px 14px -4px rgba(12,62,39,.45); }
+  .hook-stage { padding-top: 0; }
+  .tilt { transform: none; }
+  .tilt .hook-back, .tilt .hook-front, .tilt .dash::after { display: none; }
+}
+
+/* v6 layout fix: hook bottom band must clear the next section */
+.hook-stage { margin-top: 20px; padding-top: 120px; padding-bottom: 330px; }
+.tilt .hook-back, .tilt .hook-front { top: calc(-6.6% + 10px); }
+.hook-stage .tilt .dash { width: 76%; }
+.tilt .hook-front { clip-path: polygon(0 78%, 15% 78%, 15% 100%, 0 100%); }
+.hook-stage figcaption.caption { bottom: 40px; }
+
+/* dashboard sits lower so the bottom band can cross its bottom edge */
+.hook-stage .tilt .dash { width: 80%; margin-top: 70px; }
+.tilt .hook-front { display: block; transform: translateZ(8px); clip-path: polygon(0 84%, 30% 84%, 30% 100%, 0 100%); }
+.tilt .hook-front { transform: translateZ(2px); }
+.tilt .hook-back { transform: translateZ(-10px); }
+.tilt .hook-front { transform: translateZ(3px); }
+.tilt .dash::after { transform: translateZ(-8px); }
+.hook-stage .tilt .dash { margin-top: 150px; }
+.tilt { padding-top: 120px; }
+.hook-stage .tilt .dash { margin-top: 0; }
+.tilt .hook-back, .tilt .hook-front { top: calc(-6.6% + 10px); }
+.tilt { padding-top: 175px; }
+.tilt .hook-front { clip-path: polygon(0 90.5%, 26% 90.5%, 26% 100%, 0 100%); }
+
+/* dashboard slab: visible side faces */
+.tilt .dash { transform-style: preserve-3d; }
+.tilt .dash-body { transform-style: preserve-3d; }
+.tilt .dash::after { display: none; }
+.tilt .dash-body::before, .tilt .dash-body::after { content: ""; position: absolute; pointer-events: none; background-color: #161616; background-image: radial-gradient(rgba(255,255,255,.13) 1px, transparent 1.2px); background-size: 6px 6px; }
+.tilt .dash-body::after { /* bottom face */ left: 0; right: 0; top: 100%; height: 34px; transform-origin: top center; transform: rotateX(-90deg); background-color: #232323; border-bottom: 1px solid #000; }
+.tilt .dash-body::before { /* left face */ top: 0; bottom: 0; right: 100%; width: 34px; transform-origin: right center; transform: rotateY(90deg); background-color: #0c0c0c; }
+.tilt .dash-body { box-shadow: 0 30px 50px -30px rgba(0,0,0,.5); }
+/* side faces hid the front hook segment; use stacked edge shadows for slab thickness instead */
+.tilt .dash-body::before, .tilt .dash-body::after { display: none; }
+.tilt .dash-body { box-shadow: -1px 1px 0 #3a3a3a, -2px 2px 0 #333, -3px 3px 0 #2c2c2c, -4px 4px 0 #262626, -5px 5px 0 #202020, -6px 6px 0 #1b1b1b, -7px 7px 0 #161616, -8px 8px 0 #121212, -9px 9px 0 #0e0e0e, -10px 10px 0 #0a0a0a, -26px 34px 40px -12px rgba(0,0,0,.45); }
+.dash-chrome.lift { background: #fbfbf9; }
+.lift:focus-visible { outline: 2px solid #1f8a5b; }
+.dash-col.lift { background: #fff; }
+/* keep 3D through the dashboard so lifted parts really move toward the viewer */
+.tilt .dash, .tilt .dash-body, .tilt .dash-cols, .tilt .dash-col, .tilt .runs, .tilt .steps, .tilt .graph-pane, .tilt .dash-chrome, .tilt .dash-chrome > div { transform-style: preserve-3d; }
+.lift:hover, .lift.hov, .lift:focus-visible, .lift.is-lift { transform: translateZ(34px) scale(1.01); }
+.run.lift.hov, .run.lift:focus-visible, .run.lift.is-lift, .step.lift.hov, .step.lift:focus-visible, .step.lift.is-lift { box-shadow: 0 0 0 1px rgba(31,138,91,.6); }
+.scene { perspective-origin: 50% 50%; }
+.run.lift.hov, .run.lift:hover, .run.lift:focus-visible, .run.lift.is-lift { transform: translateZ(26px) translateX(10px); }
+.lift.hov::after { opacity: 1; }
+@media (min-width: 721px) { .hook-stage { margin-top: -70px; } }
+@media (max-width: 720px) {
+  .hero5 .hero-frame { padding-top: 52px; }
+  .hf-tag { right: 28px; }
+}
+@media (max-width: 720px) { .hf-tag { right: auto; left: 50%; transform: translateX(-50%); } }
+
+/* quality pass: brick clearance, snug hook fit, trimmed stage */
+.hero5 h1 { line-height: 1.22; }
+.hero5 h1 .brick { margin-top: .10em; margin-bottom: .06em; vertical-align: baseline; }
+.hero5 .dek { margin-top: 40px; }
+@media (min-width: 721px) {
+  .tilt { padding-top: 120px; }
+  .hook-stage .tilt .dash { width: 82.4%; transform: translateY(-24px); }
+  .tilt .dash-body { padding-bottom: 40px; }
+  .hook-stage { padding-top: 72px; padding-bottom: 150px; margin-top: -36px; }
+}
+@media (max-width: 720px) {
+  .tilt .hook-back, .tilt .hook-front { display: none; }
+  .hook-stage { padding-bottom: 36px; }
+  .tilt { padding-top: 28px; }
+}

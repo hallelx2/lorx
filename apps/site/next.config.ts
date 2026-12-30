@@ -5,13 +5,29 @@ import type { NextConfig } from "next";
 import { ROUTES } from "./src/module/app/routes";
 
 /** The first 10 hex digits of a design stylesheet's SHA-256, for its cache-busting ?v=. */
-const cssVersion = (sheet: string) =>
-  createHash("sha256").update(readFileSync(join(process.cwd(), "public", "css", `${sheet}.css`))).digest("hex").slice(0, 10);
+const cssVersion = (sheet: string, dir = "") =>
+  createHash("sha256")
+    .update(readFileSync(join(process.cwd(), "public", "css", dir, `${sheet}.css`)))
+    .digest("hex")
+    .slice(0, 10);
 
 const nextConfig: NextConfig = {
   // Inlined into the bundle at build time (components/DesignHead.tsx): the Cloudflare Worker that
   // serves the site cannot read public/ at request time.
-  env: { LORX_CSS_VERSION_LORX: cssVersion("lorx"), LORX_CSS_VERSION_APP: cssVersion("app"), LORX_CSS_VERSION_PUBLIC: cssVersion("public") },
+  env: {
+    LORX_CSS_VERSION_LORX: cssVersion("lorx"),
+    LORX_CSS_VERSION_APP: cssVersion("app"),
+    LORX_CSS_VERSION_PUBLIC: cssVersion("public"),
+    LORX_CSS_VERSION_SITE: cssVersion("site", "design"),
+    LORX_CSS_VERSION_V5: cssVersion("v5", "design"),
+    LORX_CSS_VERSION_V6: cssVersion("v6", "design"),
+    LORX_CSS_VERSION_V7ILL: cssVersion("v7-ill", "design"),
+    LORX_CSS_VERSION_V7PAGES: cssVersion("v7-pages", "design"),
+    LORX_CSS_VERSION_V8HERO: cssVersion("v8-hero", "design"),
+    LORX_CSS_VERSION_V8BENCH: cssVersion("v8-bench", "design"),
+    LORX_CSS_VERSION_V8DOCS: cssVersion("v8-docs", "design"),
+    LORX_CSS_VERSION_FIXES: cssVersion("fixes", "design"),
+  },
   // Two root layouts (marketing and app) need the global 404 to render unmatched URLs.
   experimental: { globalNotFound: true },
   // The installers and the agent skill as text, whatever the extension's default type: Windows

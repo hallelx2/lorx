@@ -80,7 +80,7 @@ export function BenchmarksMain() {
           </em>
         </h2>
         <p className="bx-lead">
-          {"p50 seconds over 3 runs. Lower is faster. Block depth shows the time."}
+          {"p50 seconds over 3 runs. Lower is faster. Lorx bars are lifted forward."}
         </p>
       </div>
       <div className="bx-wide">

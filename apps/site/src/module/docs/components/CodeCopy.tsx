@@ -4,16 +4,20 @@ import { useEffect } from "react";
 
 export function CodeCopy() {
   useEffect(() => {
-    const blocks = Array.from(document.querySelectorAll<HTMLElement>(".prose .doc-code"));
+    const blocks = Array.from(document.querySelectorAll<HTMLElement>(".dx-article .code, .prose .doc-code"));
     const made: HTMLButtonElement[] = [];
     for (const block of blocks) {
-      if (block.querySelector(".copy")) continue;
-      const b = document.createElement("button");
-      b.type = "button";
-      b.className = "copy";
-      b.textContent = "Copy";
-      b.setAttribute("aria-label", "Copy this code");
-      b.addEventListener("click", async () => {
+      const existing = block.querySelector<HTMLButtonElement>(".copy");
+      const b = existing ?? document.createElement("button");
+      if (!existing) {
+        b.type = "button";
+        b.className = "copy";
+        b.textContent = "Copy";
+        b.setAttribute("aria-label", "Copy this code");
+        (block.querySelector(".code-top") ?? block).appendChild(b);
+        made.push(b);
+      }
+      b.onclick = async () => {
         const text = block.querySelector("pre")?.innerText ?? "";
         try {
           await navigator.clipboard.writeText(text);
@@ -24,9 +28,7 @@ export function CodeCopy() {
         } catch {
           b.textContent = "Copy";
         }
-      });
-      block.appendChild(b);
-      made.push(b);
+      };
     }
     return () => made.forEach((b) => b.remove());
   }, []);

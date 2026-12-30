@@ -349,6 +349,7 @@ export function BitMain() {
                 <span className="c">
                   {"# the plan, and what would be skipped"}
                 </span>
+                {"\n"}
                 <span className="g">
                   {"$"}
                 </span>
@@ -356,6 +357,7 @@ export function BitMain() {
                 <span className="c">
                   {"# jobs whose paths changed"}
                 </span>
+                {"\n"}
                 <span className="g">
                   {"$"}
                 </span>
@@ -363,6 +365,7 @@ export function BitMain() {
                 <span className="c">
                   {"# every push job"}
                 </span>
+                {"\n"}
                 <span className="g">
                   {"$"}
                 </span>

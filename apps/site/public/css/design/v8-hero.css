@@ -1,0 +1,57 @@
+/* Lorx v8b hero: architectural signage in one oblique projection.
+   Depth recedes up-right along D = (0.6, -0.8), the same direction as the v6 "changed" brick.
+   Each word is a solid extruded letterform (text-shadow stack along D); machined steel standoffs sit behind
+   the letters (lower z-index, so they can never cross a letter face) and land on round wall mounts.
+   Positions of the standoffs are measured per glyph by src8/hero8.py. Pure CSS, no images. */
+.hero5 .hero-frame { padding-bottom: 64px; }
+.hero5 .kick-row { margin-top: 40px; text-align: center; }
+.hero5 h1.h8 { font-size: clamp(46px, 7.6vw, 110px); font-weight: 650; line-height: 1.36; letter-spacing: -0.015em; word-spacing: .04em;
+  margin: 46px auto 0; position: relative; z-index: 1; }
+.h8 .w8, .h8 .b8 { position: relative; display: inline-block; line-height: 1; isolation: isolate; }
+.h8 .w8 .f { position: relative; z-index: 3; color: #121211; text-shadow: 0.0033em -0.0044em 0 #e6e6e0, 0.0066em -0.0088em 0 rgb(117,117,110), 0.0099em -0.0132em 0 rgb(116,116,109), 0.0132em -0.0176em 0 rgb(114,114,108), 0.0165em -0.0220em 0 rgb(113,113,106), 0.0198em -0.0264em 0 rgb(112,112,105), 0.0231em -0.0308em 0 rgb(110,110,104), 0.0264em -0.0352em 0 rgb(109,109,102), 0.0297em -0.0396em 0 rgb(107,107,101), 0.0330em -0.0440em 0 rgb(106,106,100), 0.0363em -0.0484em 0 rgb(105,105,98), 0.0396em -0.0528em 0 rgb(103,103,97), 0.0429em -0.0572em 0 rgb(102,102,95), 0.0462em -0.0616em 0 rgb(100,100,94), 0.0495em -0.0660em 0 rgb(99,99,93), 0.0528em -0.0704em 0 rgb(98,98,91), 0.0561em -0.0748em 0 rgb(96,96,90), 0.0594em -0.0792em 0 rgb(95,95,89), 0.0627em -0.0836em 0 rgb(93,93,87), 0.0660em -0.0880em 0 #2b2b28; }
+.h8 .sh { position: absolute; left: 0; top: 0; z-index: 0; color: rgba(24,24,22,.075); filter: blur(.05em);
+  transform: translate(.3em, -.02em); user-select: none; pointer-events: none; }
+/* standoff: a turned steel cylinder from the letter's back face to the wall */
+.h8 .rd { position: absolute; z-index: 2; height: .092em; transform-origin: 0 50%; transform: translateY(-50%) rotate(-53.13deg);
+  border-radius: 0 .046em .046em 0; pointer-events: none; box-shadow: inset 0 0 0 .006em rgba(30,30,28,.55);
+  background: linear-gradient(180deg, #4d4d48 0, #9e9e97 16%, #f4f4f0 34%, #d6d6cf 52%, #94948e 76%, #44443f 100%); }
+.h8 .rd::after { /* turned groove near the wall */
+  content: ""; position: absolute; right: .06em; top: 0; bottom: 0; width: .012em; background: rgba(40,40,36,.45); }
+.h8 .mt { position: absolute; z-index: 1; width: .155em; height: .155em; margin: -.0775em 0 0 -.0775em; border-radius: 50%;
+  background: radial-gradient(circle, #8d8d87 0 .018em, #e2e2dc .022em, #f3f3ef 60%, #cfcfc9 100%);
+  box-shadow: 0 0 0 .007em #3a3a36, .03em .035em .045em rgba(24,24,22,.22); }
+/* "changed.": the green block, same projection and standoffs */
+.h8 .b8 { margin-left: .06em; }
+.h8 .bf { position: relative; z-index: 3; display: inline-block; font-style: normal; color: #f4fbf7; background: #1f8a5b;
+  padding: .03em .13em .11em; box-shadow: inset 0 0 0 .012em #126a43, 0.0037em -0.0049em 0 rgb(43,158,106), 0.0073em -0.0098em 0 rgb(42,155,105), 0.0110em -0.0147em 0 rgb(41,153,103), 0.0147em -0.0196em 0 rgb(40,151,101), 0.0183em -0.0244em 0 rgb(38,148,99), 0.0220em -0.0293em 0 rgb(37,146,98), 0.0257em -0.0342em 0 rgb(36,144,96), 0.0293em -0.0391em 0 rgb(35,141,94), 0.0330em -0.0440em 0 rgb(34,139,93), 0.0367em -0.0489em 0 rgb(33,137,91), 0.0403em -0.0538em 0 rgb(32,134,89), 0.0440em -0.0587em 0 rgb(31,132,87), 0.0477em -0.0636em 0 rgb(30,130,86), 0.0513em -0.0684em 0 rgb(28,127,84), 0.0550em -0.0733em 0 rgb(27,125,82), 0.0587em -0.0782em 0 rgb(26,123,80), 0.0623em -0.0831em 0 rgb(25,120,79), 0.0660em -0.0880em 0 #0f5234; }
+.h8 .bsh { position: absolute; inset: 0; z-index: 0; background: rgba(12,62,39,.16); filter: blur(.06em); transform: translate(.34em, -.07em); }
+.h8 .rd.g { background: linear-gradient(180deg, #0c3e27 0, #2f9a6a 18%, #c4f0da 36%, #5fc195 55%, #1f8a5b 78%, #0c3e27 100%); }
+/* plates (eyebrow, subheading, stats): same D, shallower, on two standoffs */
+.hero5 .pl8 { --e: 9px; --z: 30px; position: relative; display: inline-block; background: #fff; box-shadow: inset 0 0 0 1px #1c1c1c, 0.6000px -0.8000px 0 rgb(211,211,204), 1.2000px -1.6000px 0 rgb(209,209,202), 1.8000px -2.4000px 0 rgb(206,206,199), 2.4000px -3.2000px 0 rgb(203,203,196), 3.0000px -4.0000px 0 rgb(201,201,194), 3.6000px -4.8000px 0 rgb(198,198,191), 4.2000px -5.6000px 0 rgb(195,195,188), 4.8000px -6.4000px 0 rgb(193,193,186), 5.4000px -7.2000px 0 #1c1c1c; }
+.hero5 .pl8 > span, .hero5 .pl8 > b { position: relative; z-index: 3; }
+.hero5 .pl8::after { /* soft wall shadow */
+  content: ""; position: absolute; inset: 0; z-index: -2; background: rgba(24,24,22,.10); filter: blur(10px); transform: translate(24px, 2px); }
+.hero5 .pl8 .pr { position: absolute; z-index: -1; top: calc(7px - var(--e) * .8); height: 9px; border-radius: 0 4.5px 4.5px 0; box-shadow: inset 0 0 0 .6px rgba(30,30,28,.55); width: calc(var(--z) - var(--e));
+  transform-origin: 0 50%; transform: translateY(-50%) rotate(-53.13deg);
+  background: linear-gradient(180deg, #55554f 0, #a9a9a2 18%, #f7f7f3 36%, #cfcfc8 55%, #8b8b85 78%, #3f3f3b 100%); }
+.hero5 .pl8 .pr.l { left: calc(16px + var(--e) * .6); }
+.hero5 .pl8 .pr.r { left: calc(100% - 16px + var(--e) * .6); }
+.hero5 .pl8 .pm { position: absolute; z-index: -1; top: calc(7px - var(--z) * .8); width: 17px; height: 17px; margin: -8.5px 0 0 -8.5px; border-radius: 50%;
+  background: radial-gradient(circle, #8d8d87 0 2px, #e2e2dc 2.5px, #f3f3ef 60%, #cfcfc9 100%);
+  box-shadow: 0 0 0 1px #34342f, 3px 3px 4px rgba(24,24,22,.25); }
+.hero5 .pl8 .pm.l { left: calc(16px + var(--z) * .6); }
+.hero5 .pl8 .pm.r { left: calc(100% - 16px + var(--z) * .6); }
+.hero5 .kicker.pl8 { --e: 6px; --z: 22px; padding: 9px 26px 10px; margin: 0 auto; box-shadow: inset 0 0 0 1px #1c1c1c, 0.6000px -0.8000px 0 rgb(210,210,203), 1.2000px -1.6000px 0 rgb(206,206,199), 1.8000px -2.4000px 0 rgb(202,202,195), 2.4000px -3.2000px 0 rgb(198,198,191), 3.0000px -4.0000px 0 rgb(194,194,187), 3.6000px -4.8000px 0 #1c1c1c; }
+.hero5 .dek.pl8 { display: block; max-width: 640px; padding: 20px 34px 22px; margin: 54px auto 0; color: #2c2c29; }
+.hero5 .hero-proof.plates { border: 0; gap: 26px; max-width: 900px; margin: 56px auto 0; padding: 0 12px 0 0; }
+.hero5 .hero-proof.plates > div { flex: 1; display: block; padding: 16px 18px 14px; text-align: center; border: 0; }
+.hero5 .hero-proof.plates > div > b, .hero5 .hero-proof.plates > div > span { display: block; }
+.hero5 .hero-actions { margin-top: 38px; }
+@media (max-width: 700px) {
+  .hero5 .kick-row { margin-top: 30px; }
+  .hero5 h1.h8 { font-size: clamp(42px, 12.6vw, 64px); line-height: 1.4; margin-top: 34px; }
+  .hero5 .kicker.pl8 { padding: 8px 16px; font-size: 10px; letter-spacing: .06em; --z: 18px; --e: 5px; }
+  .hero5 .dek.pl8 { padding: 16px 18px 18px; margin-top: 40px; --z: 24px; --e: 7px; }
+  .hero5 .hero-proof.plates { gap: 22px 18px; flex-wrap: wrap; margin-top: 44px; }
+  .hero5 .hero-proof.plates > div { flex: 1 1 40%; padding: 12px 10px; --z: 22px; --e: 7px; }
+}

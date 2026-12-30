@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect } from "react";
-import { SECTIONS, docPath } from "../nav";
+import { NAV_LABEL, SECTIONS, docPath } from "../nav";
 
 const ICONS: Record<string, string> = {
   "get-started": "M6.6 5.6v4.8L10.4 8Z",
@@ -146,7 +146,7 @@ export function DocsSidebar({ titles, current }: { titles: Record<string, string
                   return (
                     <li key={p} className={href === here ? "on" : undefined}>
                       <Link href={href} aria-current={href === here ? "page" : undefined}>
-                        {titles[`${s.id}/${p}`] ?? p}
+                        {NAV_LABEL[`${s.id}/${p}`] ?? titles[`${s.id}/${p}`] ?? p}
                       </Link>
                     </li>
                   );

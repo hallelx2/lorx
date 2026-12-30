@@ -7,37 +7,30 @@ export const metadata: Metadata = {
   description: "Releases of Lorx and the bit command line.",
 };
 
+// Dates and notes come from the bit-v* tags on github.com/hallelx2/lorx.
 const ENTRIES: { when: string; title: string; items: string[] }[] = [
-  {
-    when: "Current tree",
-    title: "bit 0.1.7",
-    items: [
-      "Current bit version in crates/bit/Cargo.toml. The command reference is generated from bit --help.",
-      "No bit-v0.1.7 tag is in this repository yet.",
-    ],
-  },
   {
     when: "6 Oct 2026",
     title: "bit 0.1.6",
     items: [
-      "Tagged bit-v0.1.6. Runner slots, and review as a CI job against the run's base commit.",
+      "Runner slots, and review as a CI job against the run's base commit.",
       "Jobs of the same level can run concurrently. The step cache is kept across commits.",
     ],
   },
   {
     when: "28 Sep 2026",
     title: "bit 0.1.5",
-    items: ["Tagged bit-v0.1.5. Cloud runners."],
+    items: ["Cloud runners."],
   },
   {
     when: "27 Sep 2026",
     title: "bit 0.1.4",
-    items: ["Tagged bit-v0.1.4. OpenAPI operation IDs."],
+    items: ["OpenAPI operation IDs."],
   },
   {
     when: "27 Sep 2026",
     title: "bit 0.1.3",
-    items: ["Tagged bit-v0.1.3."],
+    items: ["First tagged bit release in this history."],
   },
   {
     when: "After bit 0.1.6",
@@ -61,7 +54,7 @@ export default function Page() {
             <h1>
               What&apos;s <em>new</em> in Lorx.
             </h1>
-            <p className="dek">Releases of Lorx and the bit command line, taken from git tags and the commits after them.</p>
+            <p className="dek">Releases of Lorx and the bit command line, from the published tags.</p>
           </div>
         </section>
         <section className="sec tight">
