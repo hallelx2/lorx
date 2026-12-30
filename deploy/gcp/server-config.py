@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Writes the VM's lorx.toml (HAL-1544) to stdout: the mailbox from ~/.config/lorx/mail.env,
-anything else carried over from the laptop's lorx.toml (GitHub sign-in), and what the VM needs
+anything else carried over from the laptop's lorx.toml (GitHub and Google sign-in), and what the VM needs
 for the rest. deploy.sh pipes it straight onto the VM, so the mail password never lands in a
 file of its own, a log or a terminal.
 
@@ -87,6 +87,8 @@ config["mail"] = {
 }
 if "github" in laptop:
     config["github"] = laptop["github"]
+if "google" in laptop:
+    config["google"] = laptop["google"]
 config["runner_pools"] = RUNNER_POOLS
 
 def value(v):

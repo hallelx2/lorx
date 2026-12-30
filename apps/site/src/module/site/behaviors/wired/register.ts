@@ -5,8 +5,9 @@
 //
 // Deep links: #signin, ?plan=, ?type= (as the design), plus
 // - ?return=/path: where to go after signing in (a path on this site);
-// - ?error=<code>: an outcome of "Continue with GitHub";
+// - ?error=<code>: an outcome of "Continue with GitHub" or Google;
 // - ?github_token=…&username=…&name=…: finish signing up with GitHub (choose a username);
+// - ?google_token=…&username=…&name=…: finish signing up with Google (choose a username);
 // - #reset=<token>: choose a new password (the link in a reset email, via /reset-password).
 
 import { api, LorxApiError, unwrap } from "@/lib/api";
@@ -37,6 +38,14 @@ const GITHUB_ERRORS: Record<string, string> = {
     "Verify your email address on GitHub first, then try again.",
   github_failed: "GitHub sign-in failed. Try again.",
   github_unreachable: "Couldn't reach GitHub. Try again in a moment.",
+  google_state: "That Google sign-in expired or was already used. Try again.",
+  google_denied: "Google sign-in was cancelled.",
+  google_email_exists:
+    "Your Google email already has a Lorx account. Sign in with your password, then link Google in account settings.",
+  google_no_verified_email:
+    "Verify your email address on Google first, then try again.",
+  google_failed: "Google sign-in failed. Try again.",
+  google_unreachable: "Couldn't reach Google. Try again in a moment.",
   account_disabled: "That account is disabled.",
   signup_closed: "This server creates accounts by invitation only.",
   reset_expired:
@@ -230,12 +239,15 @@ export default function init({
       .forEach((b) => (b.disabled = on));
   };
 
-  // GitHub sign-up: choose a username, then finish (no email or password: GitHub vouched).
+  // Provider sign-up: choose a username, then finish (no email or password: the provider vouched).
   const githubToken = params.get("github_token");
-  if (githubToken) {
+  const googleToken = params.get("google_token");
+  const providerToken = githubToken ?? googleToken;
+  if (providerToken) {
     // Keep the one-time token out of the address bar and history once it is read.
     const clean = new URL(location.href);
     clean.searchParams.delete("github_token");
+    clean.searchParams.delete("google_token");
     history.replaceState(history.state, "", clean);
     $("#tab-create")?.click();
     for (const hide of [inputs.email, inputs.password]) {
@@ -252,8 +264,9 @@ export default function init({
     if (inputs.name) inputs.name.value = params.get("name") ?? "";
     if (inputs.username) inputs.username.value = params.get("username") ?? "";
     $("[data-step-title]")!.textContent = "Choose your username";
-    $("[data-step-sub]")!.textContent =
-      "GitHub verified your email. Pick how you'll appear on Lorx.";
+    $("[data-step-sub]")!.textContent = googleToken
+      ? "Google verified your email. Pick how you'll appear on Lorx."
+      : "GitHub verified your email. Pick how you'll appear on Lorx.";
   }
 
   const signup = async (form: HTMLFormElement) => {
@@ -295,13 +308,21 @@ export default function init({
     busy(form, true);
     try {
       unwrap(
-        await api().POST("/api/v1/auth/github/complete", {
-          body: {
-            token: githubToken!,
-            username: inputs.username!.value.trim(),
-            name: inputs.name!.value.trim() || null,
-          },
-        }),
+        googleToken
+          ? await api().POST("/api/v1/auth/google/complete", {
+              body: {
+                token: googleToken,
+                username: inputs.username!.value.trim(),
+                name: inputs.name!.value.trim() || null,
+              },
+            })
+          : await api().POST("/api/v1/auth/github/complete", {
+              body: {
+                token: githubToken!,
+                username: inputs.username!.value.trim(),
+                name: inputs.name!.value.trim() || null,
+              },
+            }),
       );
       location.href = goBack;
     } catch (e) {
@@ -358,7 +379,7 @@ export default function init({
     f.addEventListener("submit", (e) => {
       e.preventDefault();
       if (!validate(f)) return;
-      if (githubToken) return void finishGithub(f);
+      if (providerToken) return void finishGithub(f);
       if (cur === 1) return go(2);
       if (cur === 2) return void signup(f);
       void verify(f);

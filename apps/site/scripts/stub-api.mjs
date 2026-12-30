@@ -124,7 +124,7 @@ export function startStubApi(port) {
       return res.end(JSON.stringify(ME));
     }
     if (route === "GET /auth/csrf") return res.end(JSON.stringify({ token: csrfToken }));
-    if (route === "GET /auth/providers") return res.end(JSON.stringify({ github: false }));
+    if (route === "GET /auth/providers") return res.end(JSON.stringify({ github: false, google: false }));
 
     if (route === "POST /auth/signin") {
       const { username_or_email: who = "", password } = payload;

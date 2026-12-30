@@ -78,6 +78,8 @@ The same settings as environment variables:
 
 GitHub sign-in is off until `[github]` is set (`client_id`, `client_secret`). The OAuth callback URL is `<public_url>/api/v1/auth/github/callback`.
 
+Google sign-in is off until `[google]` is set (`client_id`, `client_secret`). The OAuth callback URL is `<public_url>/api/v1/auth/google/callback`. Create a Web application client in Google Cloud and add that URL as an authorized redirect URI.
+
 Put TLS in front of the server. `bit` sends tokens over plain HTTP only to localhost, unless `LORX_INSECURE_HTTP=1`.
 
 ## Docker Compose
@@ -164,6 +166,7 @@ See [mcp.md](mcp.md). On lorx.space the URL is `https://git.lorx.space/mcp`.
 | Web app | `apps/site` you run | `https://lorx.space` |
 | Runners | Machines you register | Your runners, plus managed pools the server starts when jobs wait |
 | GitHub sign-in | Your OAuth app in `[github]` | Configured on the hosted instance |
+| Google sign-in | Your OAuth client in `[google]` | Configured on the hosted instance |
 | Mail | Log, SMTP, or Resend | Hosted mail |
 
 If you modify Lorx and run it as a network service, AGPL-3.0 requires you to offer users the source of that version. Teams that need different terms can write to [hello@lorx.space](mailto:hello@lorx.space).

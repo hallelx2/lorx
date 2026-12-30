@@ -13,6 +13,7 @@ pub struct Model {
     pub session_id: Option<String>,
     pub return_to: String,
     pub code_verifier: String,
+    pub oidc_nonce: Option<String>,
     pub created_at: DateTimeUtc,
     pub expires_at: DateTimeUtc,
     pub used_at: Option<DateTimeUtc>,

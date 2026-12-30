@@ -20,7 +20,7 @@ use crate::{
 pub struct Identity {
     pub id: String,
     pub user_id: String,
-    /// `github`
+    /// `github` or `google`
     pub provider: String,
     pub provider_user_id: String,
     /// The provider's username, when the link was made or last used.
@@ -91,6 +91,8 @@ pub struct OAuthFlow {
     pub session_id: Option<String>,
     pub return_to: String,
     pub code_verifier: String,
+    /// OpenID Connect nonce, when the provider uses one (Google).
+    pub oidc_nonce: Option<String>,
     pub profile: Option<ProviderProfile>,
 }
 
@@ -103,6 +105,7 @@ fn flow(m: oauth_flows::Model) -> OAuthFlow {
         session_id: m.session_id,
         return_to: m.return_to,
         code_verifier: m.code_verifier,
+        oidc_nonce: m.oidc_nonce,
         profile: m.profile.and_then(|p| serde_json::from_str(&p).ok()),
     }
 }
@@ -116,6 +119,7 @@ pub struct NewOAuthFlow<'a> {
     pub session_id: Option<&'a str>,
     pub return_to: &'a str,
     pub code_verifier: &'a str,
+    pub oidc_nonce: Option<&'a str>,
     pub ttl: Duration,
 }
 
@@ -138,6 +142,7 @@ impl Store {
             session_id: Set(f.session_id.map(str::to_owned)),
             return_to: Set(f.return_to.chars().take(512).collect()),
             code_verifier: Set(f.code_verifier.to_owned()),
+            oidc_nonce: Set(f.oidc_nonce.map(str::to_owned)),
             created_at: Set(now),
             expires_at: Set(now + f.ttl),
             used_at: Set(None),
@@ -154,12 +159,14 @@ impl Store {
     /// from the browser that started it. `None` otherwise (a replayed, forged or stale state).
     pub async fn claim_oauth_flow(
         &self,
+        provider: &str,
         state_hash: &str,
         browser_hash: &str,
     ) -> Result<Option<OAuthFlow>, Error> {
         let now = Utc::now();
         let claimed = oauth_flows::Entity::update_many()
             .col_expr(oauth_flows::Column::UsedAt, Expr::value(now))
+            .filter(oauth_flows::Column::Provider.eq(provider))
             .filter(oauth_flows::Column::StateHash.eq(state_hash))
             .filter(oauth_flows::Column::BrowserHash.eq(browser_hash))
             .filter(oauth_flows::Column::UsedAt.is_null())
@@ -208,10 +215,12 @@ impl Store {
     /// started the flow.
     pub async fn held_profile(
         &self,
+        provider: &str,
         completion_hash: &str,
         browser_hash: &str,
     ) -> Result<Option<OAuthFlow>, Error> {
         Ok(oauth_flows::Entity::find()
+            .filter(oauth_flows::Column::Provider.eq(provider))
             .filter(oauth_flows::Column::CompletionHash.eq(completion_hash))
             .filter(oauth_flows::Column::BrowserHash.eq(browser_hash))
             .filter(oauth_flows::Column::CompletedAt.is_null())

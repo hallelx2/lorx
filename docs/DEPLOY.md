@@ -77,7 +77,7 @@ Between steps 2 and 3, web requests carry a key Caddy does not know yet, so they
    It also sets each runner pool machine's startup script (`deploy/gcp/runner/startup.sh`) to this checkout's, since a machine otherwise keeps the one it was created with.
 5. `deploy/gcp/deploy.sh --release-22`, once, moves the admin sshd off port 22.
 
-Secrets come from `~/.config/lorx` (`mail.env`, `relay.env`) and go straight onto the VM over SSH, never as an argument or a log line.
+Secrets come from `~/.config/lorx` (`mail.env`, `relay.env`) and go straight onto the VM over SSH, never as an argument or a log line. GitHub and Google sign-in secrets live in `~/.config/lorx/lorx.toml` as `[github]` and `[google]` (`client_id`, `client_secret`); `deploy/gcp/server-config.py` copies those sections into the VM's `/etc/lorx/lorx.toml`.
 
 Every step can safely run twice and retries, since the connection it was first run over dropped often:
 - the config is generated and checked on the laptop, then installed next to the running one and swapped in, so a failing generator installs nothing;
@@ -155,6 +155,7 @@ git, bit ──> lorx-relay.halleluyaholudele.workers.dev (Worker, deploy/relay)
   - At startup the server signs in and logs `SMTP sign-in works`, or says why not.
   - With `provider = "log"`, codes go to `~/.local/state/lorx/lorx.log` instead.
 - GitHub sign-in is off until an OAuth app exists (`[github]` in `lorx.toml`).
+- Google sign-in is off until an OAuth client exists (`[google]` in `lorx.toml`). The callback URL is `<public_url>/api/v1/auth/google/callback`.
 - GitHub App CI is off until `[github_app]` is set. See [docs/GITHUB_CI.md](GITHUB_CI.md).
 - The quick tunnel's address is random and is kept only in KV. Someone who learned it could reach the server without the relay and choose the address it sees. Acceptable for temporary hosting; a real server with Cloudflare in front closes this.
 

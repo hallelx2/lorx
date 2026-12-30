@@ -103,7 +103,7 @@ These replace the mocks' `tags: ["review", "mine"]` and `mine: 1`.
 | Notification | id | kind (`review`, `assigned`, `mention`, `ci`, `agent`, `release`, `watching`), reason, subject (a typed reference), actor, repo, title, summary, time, read, saved, done | inbox, app bar, mobile inbox, Needs you |
 | Release | tag | name, notes by section, author, commit, since, prerelease, latest, assets, built_by run, deployed issues | releases |
 | Webhook | id | url, events, active, last delivery; deliveries (14 days) | settings-webhooks |
-| Session and device | id | name, method (`password`, `passkey`, `github`, `device_code`, `sso`), location, created, last used, current; push registration | settings-account, mobile profile |
+| Session and device | id | name, method (`password`, `passkey`, `github`, `google`, `device_code`, `sso`), location, created, last used, current; push registration | settings-account, mobile profile |
 | Token | id | kind (`pat` in Step 1a; `agent` and `scim` in Step 1c; `runner_registration` in Step 5, each added by that step's migration), name, scopes, repo scope, branch pattern, expiry, last used, prefix | settings-account, settings-access |
 | Audit event | id | actor, action, kind, target, org, ip, request id, time | settings-org |
 
@@ -145,6 +145,7 @@ Tables: `instance`.
 - `/auth/step-up` (`{ password }` → `{ step_up_id, expires_at }`; the Step 1a form of step-up, replaced by the passkey ceremony in Step 1b);
 - `/me` (sessions and tokens), `/user/security-events`;
 - sign in with GitHub (HAL-1479): `/auth/providers`, `/auth/github/start` (`?intent=signin|link|step_up&return_to=`), `/auth/github/callback`, `/auth/github/complete`, `/user/identities` and `DELETE /user/identities/{id}`;
+- sign in with Google: `/auth/google/start`, `/auth/google/callback`, `/auth/google/complete`; `GET /auth/providers` reports `google`;
 - the device flow (HAL-1480): `/oauth/device/code`, `/oauth/token` (device-code and refresh-token grants), `/oauth/revoke`, `/device/{user_code}` with `/approve` and `/deny`. The OAuth endpoints answer errors in RFC 6749's shape, not Lorx's; see docs/ARCHITECTURE.md, "Device sign-in";
 - `/user/tokens` (list, create), `/user/tokens/{id}/renew`, `DELETE /user/tokens/{id}` (HAL-1481). A repo scope names `{ "repo": "owner/name" }`; `{ "org": handle }` validates against organisations once Step 1c creates them. Tokens get 403 `session_required` on account management.
 
@@ -161,6 +162,8 @@ The OpenAPI document is the authority for their exact shapes. One addition to th
 | POST | `/auth/password/reset` | `{ token, password }` → 204. Revokes every session and refresh-token family. Personal access tokens stay, and the email lists them so a compromised one can be revoked | reset page |
 | GET | `/auth/github/start` | → 302 to GitHub | register, sign in |
 | GET | `/auth/github/callback` | → 302 into the app | |
+| GET | `/auth/google/start` | → 302 to Google | register, sign in |
+| GET | `/auth/google/callback` | → 302 into the app | |
 | POST | `/oauth/device/code` | `{ client_id, scopes, client: { name, version, host, os, arch } }` → `{ device_code, user_code: "WDJB-MJHT", verification_uri, interval, expires_in: 900 }` | `bit auth login`, mobile |
 | POST | `/oauth/token` | device-code grant or refresh-token grant → `{ access_token, refresh_token, expires_in, scope }` | bit, mobile |
 | GET | `/device/{user_code}` | → `{ client, requested_capabilities, cannot, asked_at, location }` | /device |
@@ -182,7 +185,7 @@ The OpenAPI document is the authority for their exact shapes. One addition to th
 Tables:
 - `user`, `email` (verified_at, primary), `password` (argon2id);
 - `email_code`, `password_reset`;
-- `identity` (github; SSO in Step 1c);
+- `identity` (github, google; SSO in Step 1c);
 - `session` (method, name, ip, location, user_agent, last_used_at, remember, revoked_at);
 - `refresh_token` (family, rotated_from, used_at);
 - `device_authorization`;
