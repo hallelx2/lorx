@@ -113,11 +113,19 @@ def mount_fs_type(path: str, mounts_path: str = "/proc/mounts") -> str | None:
     return best[1] if best else None
 
 
+def has_hidden_segment(path: str) -> bool:
+    """True when any component of `path` starts with a dot (".cache", ".bench")."""
+    return any(
+        part.startswith(".") and part not in (".", "..")
+        for part in path.split(os.sep)
+    )
+
+
 def default_job_temp_base(
     *,
     env: dict[str, str] | None = None,
     tmp: str = "/tmp",
-    disk_base: str | None = None,
+    disk_bases: list[str] | None = None,
     mounts_path: str = "/proc/mounts",
 ) -> str:
     """Where run-job.sh puts per-job temp dirs (TMPDIR_BASE).
@@ -125,17 +133,31 @@ def default_job_temp_base(
     An explicit TMPDIR_BASE wins. Otherwise, when /tmp is a RAM disk (the
     Debian default), use a directory on the root disk so leaked job temp dirs
     cannot fill memory-backed /tmp and fail later cells.
+
+    The fallback must not contain a hidden path segment. Matrix jobs run the
+    vendored project from ${TMPDIR_BASE}/lorx-bench-job-*, and Express
+    res.sendFile answers 404 for any path with a dot-segment. Under
+    ~/.cache the Express suite fails its download/sendFile tests, leaves
+    supertest servers open, and mocha (no --exit) never exits, so the CI
+    run hangs until the harness timeout.
     """
     environ = os.environ if env is None else env
     explicit = environ.get("TMPDIR_BASE")
     if explicit:
         return explicit
-    if mount_fs_type(tmp, mounts_path) in MEMORY_FS_TYPES:
-        if disk_base is None:
-            disk_base = os.path.join(
-                os.path.expanduser("~"), ".cache", "lorx-bench-tmp"
-            )
-        return disk_base
+    if mount_fs_type(tmp, mounts_path) not in MEMORY_FS_TYPES:
+        return tmp
+    if disk_bases is None:
+        disk_bases = [
+            "/var/tmp/lorx-bench-tmp",
+            os.path.join(os.path.expanduser("~"), "lorx-bench-tmp"),
+        ]
+    for base in disk_bases:
+        if has_hidden_segment(os.path.abspath(base)):
+            continue
+        if mount_fs_type(base, mounts_path) in MEMORY_FS_TYPES:
+            continue
+        return base
     return tmp
 
 

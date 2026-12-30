@@ -288,6 +288,12 @@ def configure_job_temp_dirs() -> str:
     os.environ["TMPDIR_BASE"] = base
     if base != "/tmp":
         print(f"job temp dirs: TMPDIR_BASE={base}", file=sys.stderr)
+    if core.has_hidden_segment(os.path.abspath(base)):
+        print(
+            f"warning: TMPDIR_BASE={base} has a hidden path segment; "
+            "Express sendFile tests return 404 and the node matrix can hang",
+            file=sys.stderr,
+        )
     removed = core.sweep_job_temps(["/tmp", base])
     if removed:
         print(f"job temp dirs: removed {len(removed)} stale dir(s)", file=sys.stderr)

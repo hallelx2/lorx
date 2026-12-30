@@ -579,10 +579,10 @@ class ProvisionWorkaroundTests(unittest.TestCase):
     def test_job_temp_base_moves_off_ram_backed_tmp(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             mounts = self._mounts(tmp)
-            disk = os.path.join(tmp, "disk-tmp")
+            disk = "/srv/disk-tmp"
             self.assertEqual(
                 core.default_job_temp_base(
-                    env={}, tmp="/tmp", disk_base=disk, mounts_path=mounts
+                    env={}, tmp="/tmp", disk_bases=[disk], mounts_path=mounts
                 ),
                 disk,
             )
@@ -590,7 +590,7 @@ class ProvisionWorkaroundTests(unittest.TestCase):
                 core.default_job_temp_base(
                     env={"TMPDIR_BASE": "/custom"},
                     tmp="/tmp",
-                    disk_base=disk,
+                    disk_bases=[disk],
                     mounts_path=mounts,
                 ),
                 "/custom",
@@ -598,10 +598,48 @@ class ProvisionWorkaroundTests(unittest.TestCase):
             on_disk = self._mounts(tmp, "/dev/sda1 / ext4 rw 0 0\n")
             self.assertEqual(
                 core.default_job_temp_base(
-                    env={}, tmp="/tmp", disk_base=disk, mounts_path=on_disk
+                    env={}, tmp="/tmp", disk_bases=[disk], mounts_path=on_disk
                 ),
                 "/tmp",
             )
+
+    def test_job_temp_base_default_has_no_hidden_segment(self) -> None:
+        # Regression: ~/.cache/lorx-bench-tmp made Express sendFile return 404
+        # in matrix jobs; mocha then never exited and the Lorx run hung.
+        with tempfile.TemporaryDirectory() as tmp:
+            mounts = self._mounts(tmp)
+            base = core.default_job_temp_base(env={}, tmp="/tmp", mounts_path=mounts)
+            self.assertNotEqual(base, "/tmp")
+            self.assertFalse(core.has_hidden_segment(base), base)
+            self.assertNotIn("/.cache/", base + "/")
+            hidden = "/home/u/.cache/lorx-bench-tmp"
+            visible = "/home/u/lorx-bench-tmp"
+            self.assertEqual(
+                core.default_job_temp_base(
+                    env={},
+                    tmp="/tmp",
+                    disk_bases=[hidden, visible],
+                    mounts_path=mounts,
+                ),
+                visible,
+            )
+            # A candidate on a RAM disk (here /dev/shm) is skipped too.
+            self.assertEqual(
+                core.default_job_temp_base(
+                    env={},
+                    tmp="/tmp",
+                    disk_bases=["/dev/shm/lorx-bench-tmp", visible],
+                    mounts_path=mounts,
+                ),
+                visible,
+            )
+
+    def test_has_hidden_segment(self) -> None:
+        self.assertTrue(core.has_hidden_segment("/home/box/.cache/lorx-bench-tmp"))
+        self.assertTrue(core.has_hidden_segment("/repo/.bench/job"))
+        self.assertFalse(core.has_hidden_segment("/var/tmp/lorx-bench-tmp"))
+        self.assertFalse(core.has_hidden_segment("/home/box/lorx-bench-tmp"))
+        self.assertFalse(core.has_hidden_segment("./rel/../path"))
 
     def test_sweep_removes_only_stale_job_temp_dirs(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
