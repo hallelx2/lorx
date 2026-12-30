@@ -1,24 +1,25 @@
 import type { Metadata, Viewport } from "next";
+import { headers } from "next/headers";
 import { DesignHead } from "@/components/DesignHead";
 import { IconSprite } from "@/module/site/components/IconSprite";
-import { Nav } from "@/module/site/components/Nav";
+import { bodyClassFor, sheetsFor } from "@/module/public/sheets";
 
 export const metadata: Metadata = {
   metadataBase: new URL("https://lorx.space"),
-  title: "Lorx · Fast CI that only runs what changed",
-  description: "Fast CI that runs only the jobs your change touches and skips every step that already passed, with your code and reviews alongside. Free to start.",
+  title: "Lorx · CI that only runs what changed",
+  description: "Lorx is an open-source code forge. Workflows plan into one graph, shared steps run once, and a step that already passed is skipped.",
   icons: { icon: "/press/lorx-mark.svg" },
 };
 
-export const viewport: Viewport = { colorScheme: "light dark" };
+export const viewport: Viewport = { colorScheme: "light" };
 
-export default function MarketingLayout({ children }: { children: React.ReactNode }) {
+export default async function MarketingLayout({ children }: { children: React.ReactNode }) {
+  const pathname = (await headers()).get("x-lorx-path") ?? "/";
   return (
-    <html lang="en" suppressHydrationWarning>
-      <DesignHead sheets={["lorx"]} />
-      <body>
+    <html lang="en">
+      <DesignHead sheets={sheetsFor(pathname)} theme={false} />
+      <body id="top" className={bodyClassFor(pathname) || undefined}>
         <IconSprite />
-        <Nav />
         {children}
         <div className="toast" role="status" aria-live="polite"></div>
       </body>

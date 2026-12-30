@@ -1,4 +1,10 @@
-// Register and sign-in have no footer in the design.
+import { PublicNav } from "@/module/public/components/PublicNav";
+
 export default function AuthLayout({ children }: { children: React.ReactNode }) {
-  return children;
+  return (
+    <>
+      <PublicNav />
+      {children}
+    </>
+  );
 }

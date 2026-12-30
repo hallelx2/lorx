@@ -18,18 +18,19 @@ const APP_PREFIXES = [...Object.keys(NAV_BY_ROUTE), "/new"];
 export function proxy(request: NextRequest) {
   const { pathname, search } = request.nextUrl;
   const inApp = APP_PREFIXES.some((p) => pathname === p || pathname.startsWith(`${p}/`));
-  if (!inApp) return NextResponse.next();
+  const forwardedPath = new Headers(request.headers);
+  forwardedPath.set("x-lorx-path", pathname);
+  if (!inApp) return NextResponse.next({ request: { headers: forwardedPath } });
   if (SESSION_COOKIES.some((name) => request.cookies.get(name)?.value)) {
     // The page confirms the session; if it has ended, it sends the visitor to sign in and back
     // here, query and all. Always set, so a client cannot supply its own.
-    const forwarded = new Headers(request.headers);
-    forwarded.set(RETURN_HEADER, pathname + search);
-    return NextResponse.next({ request: { headers: forwarded } });
+    forwardedPath.set(RETURN_HEADER, pathname + search);
+    return NextResponse.next({ request: { headers: forwardedPath } });
   }
   const url = request.nextUrl.clone();
-  url.pathname = "/register";
+  url.pathname = "/sign-in";
   url.search = `?return=${encodeURIComponent(pathname + search)}`;
-  url.hash = "signin";
+  url.hash = "";
   return NextResponse.redirect(url);
 }
 

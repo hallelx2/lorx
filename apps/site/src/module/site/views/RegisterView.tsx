@@ -5,19 +5,11 @@ import { PageBehaviors } from "../behaviors/PageBehaviors";
 
 export const registerMeta = { title: "Get started · Lorx", description: "Create a Lorx account or sign in." };
 
-export function RegisterView() {
+export function RegisterView({ initial }: { initial?: "signin" | "signup" }) {
   return (
     <>
       <style dangerouslySetInnerHTML={{ __html: css }} />
-      <div className="glow soft" aria-hidden="true">
-        <i className="g-base"></i>
-        <i className="g-lilac"></i>
-        <i className="g-violet"></i>
-        <i className="g-peri"></i>
-        <i className="g-peach"></i>
-        <i className="g-mint"></i>
-      </div>
-      <main id="main" className="container auth">
+      <main id="main" className="container auth" data-auth-initial={initial ?? ""}>
         {"\n  "}
         <div className="panel" data-od-id="auth-panel">
           {"\n    "}
@@ -167,11 +159,11 @@ export function RegisterView() {
                   {" "}
                   <span>
                     {"I agree to the "}
-                    <a href="#">
+                    <a href="/terms">
                       {"Terms"}
                     </a>
                     {" and "}
-                    <a href="#">
+                    <a href="/privacy">
                       {"Privacy Policy"}
                     </a>
                     {"."}
@@ -382,7 +374,7 @@ export function RegisterView() {
                     </svg>
                     {"GitHub"}
                   </button>
-                  <button type="button" className="btn btn-ghost" data-onclick-toast="Passkey sign-in is not connected in this prototype.">
+                  <button type="button" className="btn btn-ghost" data-passkey="" hidden>
                     <svg>
                       <use href="#i-key"></use>
                     </svg>

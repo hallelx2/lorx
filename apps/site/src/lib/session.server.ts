@@ -24,7 +24,7 @@ export const currentUser = cache(async (): Promise<Me | null> => {
 
 /** Where a signed-out visitor is sent, coming back to `returnTo` afterwards. */
 export function signInUrl(returnTo: string): string {
-  return `/register?return=${encodeURIComponent(returnTo)}#signin`;
+  return `/sign-in?return=${encodeURIComponent(returnTo)}`;
 }
 
 /** Set by src/proxy.ts on every app request: the path and query that were asked for. */
