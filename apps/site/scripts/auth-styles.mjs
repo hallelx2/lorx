@@ -36,6 +36,12 @@ async function authState(page, path) {
       wrapLeft: wrapBox?.left ?? 0,
       wrapWidth: wrapBox?.width ?? 0,
       keep: document.body.innerText.includes("Keep me signed in") || !document.body.innerText.includes("Keep me login"),
+      github: [...document.querySelectorAll(".auth-card .alt button")].some((b) => b.textContent.includes("GitHub") && !b.hidden && getComputedStyle(b).display !== "none"),
+      passkey: [...document.querySelectorAll(".auth-card .alt button")].some((b) => b.textContent.includes("Passkey") && !b.hidden && getComputedStyle(b).display !== "none"),
+      claim: document.body.innerText.includes("end-to-end encryption"),
+      checkBorder: document.querySelector(".auth-card .check") ? getComputedStyle(document.querySelector(".auth-card .check")).borderTopWidth : "0",
+      railRight: document.querySelector(".rail-r")?.getBoundingClientRect().left ?? 0,
+      cardRight: cardBox?.right ?? 0,
     };
   });
 }
@@ -55,6 +61,15 @@ for (const width of [1440, 390]) {
     check(parseFloat(state.iconWidth) > 0 && parseFloat(state.iconWidth) <= 24, `${path} ${width} icon width ${state.iconWidth}`);
     check(state.visibleErrors === 0, `${path} ${width} shows ${state.visibleErrors} errors on load`);
     check(state.keep, `${path} ${width} still says Keep me login`);
+    check(!state.claim, `${path} ${width} still claims end-to-end encryption`);
+    check(parseFloat(state.checkBorder) === 0, `${path} ${width} checkbox row border ${state.checkBorder}`);
+    if (path === "/sign-in") {
+      check(state.github, `${path} ${width} GitHub button is hidden`);
+      check(state.passkey, `${path} ${width} Passkey button is hidden`);
+    }
+    if (width === 390) {
+      check(state.cardRight < state.railRight - 4, `${path} card right ${state.cardRight} crosses rail ${state.railRight}`);
+    }
     if (width === 1440) {
       const mid = state.wrapLeft + state.wrapWidth / 2;
       check(state.cardLeft > mid - 40, `${path} card is not in the form column`);

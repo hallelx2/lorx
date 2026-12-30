@@ -523,43 +523,30 @@ export default function init({
     });
   }
 
-  // Continue with GitHub: a real sign-in when the server offers it. Passkeys arrive in Step 1b.
-  const githubButton = $<HTMLElement>('[data-onclick-toast^="GitHub sign-in"]');
-  const passkeyButton = $<HTMLElement>(
-    '[data-onclick-toast^="Passkey sign-in"]',
-  );
-  passkeyButton?.setAttribute(
-    "data-onclick-toast",
-    "Passkey sign-in is coming soon. Use your password for now.",
-  );
-  if (githubButton) {
-    // The design's script has already bound its "coming soon" toast to this button; a clone
-    // drops that listener along with the attribute.
-    const github = githubButton.cloneNode(true) as HTMLElement;
-    github.removeAttribute("data-onclick-toast");
-    githubButton.replaceWith(github);
-    github.hidden = true;
-    api()
-      .GET("/api/v1/auth/providers", {})
-      .then((r) => {
-        const providers = unwrap(r);
-        github.hidden = !providers.github;
-      })
-      .catch(() => {
-        github.hidden = true;
-      });
-    github.addEventListener("click", async (e) => {
-      e.preventDefault();
-      try {
-        const providers = unwrap(await api().GET("/api/v1/auth/providers", {}));
-        if (!providers.github) {
-          github.hidden = true;
-          return;
-        }
-        location.href = `/api/v1/auth/github/start?return_to=${encodeURIComponent(goBack)}`;
-      } catch (err) {
-        toast(message(err));
+  // Production shows GitHub and Passkey. GitHub starts a real sign-in when the server offers it.
+  // Passkey sign-in is not available yet.
+  const github = $<HTMLButtonElement>("[data-github]");
+  const passkey = $<HTMLButtonElement>("[data-passkey]");
+  const divider = $<HTMLElement>("[data-alt-divider]");
+  const syncAlt = () => {
+    const any = [github, passkey].some((button) => button && !button.hidden);
+    if (divider) divider.hidden = !any;
+  };
+  syncAlt();
+  passkey?.addEventListener("click", () => {
+    toast("Passkey sign-in is coming soon. Use your password for now.");
+  });
+  github?.addEventListener("click", async (e) => {
+    e.preventDefault();
+    try {
+      const providers = unwrap(await api().GET("/api/v1/auth/providers", {}));
+      if (!providers.github) {
+        toast("GitHub sign-in is not available on this server. Use your password.");
+        return;
       }
-    });
-  }
+      location.href = `/api/v1/auth/github/start?return_to=${encodeURIComponent(goBack)}`;
+    } catch (err) {
+      toast(message(err));
+    }
+  });
 }

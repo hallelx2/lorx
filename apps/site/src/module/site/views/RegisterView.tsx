@@ -20,7 +20,7 @@ export function RegisterView({ initial }: { initial?: "signin" | "signup" }) {
               <li>Bring your GitHub work with you</li>
             </ul>
           </div>
-          <img src="/site/3d/mark-light.png" alt="" />
+          <img src="/press/lorx-mark-reversed.svg" alt="" />
         </aside>
         <div className="auth-form">
         <div className="auth-card" data-od-id="auth-panel">
@@ -56,7 +56,7 @@ export function RegisterView({ initial }: { initial?: "signin" | "signup" }) {
                 </div>
                 <div data-p="2">
                   <i></i>
-                  {"Hosting"}
+                  {"Plan"}
                 </div>
                 <div data-p="3">
                   <i></i>
@@ -269,10 +269,6 @@ export function RegisterView({ initial }: { initial?: "signin" | "signup" }) {
                   <span data-timer=""></span>
                 </p>
                 {"\n          "}
-                <p className="small">
-                  {"Prototype: any 6 digits will verify."}
-                </p>
-                {"\n          "}
                 <div className="form-actions">
                   <button type="button" className="btn btn-ghost btn-lg" data-back="">
                     {"Back"}
@@ -374,18 +370,18 @@ export function RegisterView({ initial }: { initial?: "signin" | "signup" }) {
                   {"Sign In"}
                 </button>
                 {"\n          "}
-                <div className="divider">
+                <div className="divider" data-alt-divider="">
                   {"or continue with"}
                 </div>
                 {"\n          "}
                 <div className="alt">
-                  <button type="button" className="btn btn-ghost" data-onclick-toast="GitHub sign-in is not connected in this prototype.">
+                  <button type="button" className="btn btn-ghost" data-github="">
                     <svg>
                       <use href="#i-github"></use>
                     </svg>
                     {"GitHub"}
                   </button>
-                  <button type="button" className="btn btn-ghost" data-passkey="" hidden>
+                  <button type="button" className="btn btn-ghost" data-passkey="">
                     <svg>
                       <use href="#i-key"></use>
                     </svg>
@@ -434,12 +430,6 @@ export function RegisterView({ initial }: { initial?: "signin" | "signup" }) {
             {"\n    "}
           </div>
           {"\n    "}
-          <p className="fine">
-            {"Protected by end-to-end encryption and two-factor authentication. "}
-            <Link href="/about#security">
-              {"Learn more"}
-            </Link>
-          </p>
           {"\n  "}
         </div>
         </div>
