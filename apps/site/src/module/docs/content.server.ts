@@ -1,10 +1,9 @@
-// The docs' Markdown (content/docs), read and rendered on the server at build time (HAL-1715).
-// Headings get anchors for the page's contents, fenced code is highlighted like README code,
-// and the result is sanitised as READMEs are: the content is ours, but the rule is the same.
+// The docs' Markdown, bundled from content/docs so a Worker can render a page without a disk
+// (HAL-1715). Headings get anchors for the page's contents, fenced code is highlighted like
+// README code, and the result is sanitised as READMEs are: the content is ours, but the rule is the same.
 import "server-only";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { Marked, type Tokens } from "marked";
+import { MARKDOWN } from "./markdown.generated";
 import sanitizeHtml from "sanitize-html";
 import { highlightLines } from "@/module/code/highlight.server";
 import { ALL, SECTIONS, docPath } from "./nav";
@@ -20,8 +19,6 @@ export type Doc = {
   html: string;
   headings: Heading[];
 };
-
-const ROOT = join(process.cwd(), "content", "docs");
 
 function slug(text: string): string {
   return text
@@ -111,7 +108,8 @@ export function getDoc(section: string, page: string): Doc | null {
   const key = `${section}/${page}`;
   const hit = cache.get(key);
   if (hit) return hit;
-  const raw = readFileSync(join(ROOT, section, `${page}.md`), "utf8");
+  const raw = MARKDOWN[key];
+  if (!raw) return null;
   const { meta, body } = frontmatter(raw);
   const { html, headings } = render(body);
   const doc = { section, page, title: meta.title ?? page, description: meta.description ?? "", markdown: body, html, headings };
