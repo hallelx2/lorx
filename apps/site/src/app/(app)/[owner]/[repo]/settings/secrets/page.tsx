@@ -18,6 +18,6 @@ export default async function Page({ params }: { params: Promise<Params> }) {
   await requireSession(`/${owner}/${repo}/settings/secrets`);
   const r = await getRepo(owner, repo);
   const admin = r.viewer.can.includes("admin");
-  const [secrets, reaching] = admin ? await Promise.all([loadSecrets(owner, repo), loadReachingSecrets(r.full_name)]) : [null, []];
+  const [secrets, reaching] = admin ? await Promise.all([loadSecrets(owner, repo), loadReachingSecrets(r.full_name)]) : [null, null];
   return <SecretsView repo={r} secrets={secrets} reaching={reaching} now={Date.now()} />;
 }

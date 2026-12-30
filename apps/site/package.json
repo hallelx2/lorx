@@ -21,7 +21,7 @@
     "cf:build": "node scripts/bundle-docs.mjs && opennextjs-cloudflare build",
     "cf:preview": "node scripts/bundle-docs.mjs && opennextjs-cloudflare build && opennextjs-cloudflare preview -- --infer-origin-from-routes=false",
     "cf:deploy": "node scripts/bundle-docs.mjs && opennextjs-cloudflare build && opennextjs-cloudflare deploy",
-    "test:unit": "bun test scripts/client-address.test.ts scripts/markdown.test.ts scripts/app-static.test.ts",
+    "test:unit": "bun test scripts/client-address.test.ts scripts/markdown.test.ts scripts/app-static.test.ts scripts/secrets-view.test.tsx",
     "test:design": "node scripts/public-design.mjs",
     "test:docs-bundle": "node scripts/check-docs-bundle.mjs",
     "test:hosts": "node scripts/host-routing.mjs",

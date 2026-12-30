@@ -14,10 +14,9 @@ export async function loadSecrets(owner: string, repo: string): Promise<Loaded<S
 }
 
 /** The account's own secrets that reach this repository: they arrive in its jobs too. */
-export async function loadReachingSecrets(fullName: string): Promise<S["SecretOut"][]> {
+export async function loadReachingSecrets(fullName: string): Promise<Loaded<S["SecretOut"][]>> {
   const client = await createServerLorxClient();
-  const res = await client.GET("/api/v1/user/secrets").catch(() => null);
-  return res?.data?.items.filter((s) => s.repositories?.includes(fullName)) ?? [];
+  return client.GET("/api/v1/user/secrets").then((r) => settle(r, (d) => d.items.filter((s) => s.repositories?.includes(fullName))), unreachable<S["SecretOut"][]>);
 }
 
 /** The linked GitHub repository, or null when there is none (the API's 404). */
