@@ -188,6 +188,8 @@ pub struct RefsQuery {
     pub kind: Option<String>,
     /// Only names containing this, ignoring case.
     pub q: Option<String>,
+    /// Count how far each branch is ahead of and behind the default branch (the first 50).
+    pub divergence: Option<bool>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -217,10 +219,15 @@ pub async fn refs(
     };
     let rules = state.store.branch_rules(&repo.id).await?;
     let default = repo.default_branch.clone();
+    let divergence = kind == "branch" && q.divergence == Some(true);
     let items = with_repo(&state, &repo, move |r| {
-        code::refs(r, kind, q.q.as_deref(), &default, |b| {
+        let mut refs = code::refs(r, kind, q.q.as_deref(), &default, |b| {
             rules.iter().any(|rule| rule.matches(b))
-        })
+        })?;
+        if divergence {
+            code::count_divergence(r, &mut refs, &default);
+        }
+        Ok(refs)
     })
     .await?;
     let mut items = items;

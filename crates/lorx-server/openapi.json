@@ -4101,6 +4101,18 @@
                 "null"
               ]
             }
+          },
+          {
+            "name": "divergence",
+            "in": "query",
+            "description": "Count how far each branch is ahead of and behind the default branch (the first 50).",
+            "required": false,
+            "schema": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            }
           }
         ],
         "responses": {
@@ -11296,6 +11308,31 @@
           "protected"
         ],
         "properties": {
+          "ahead": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Commits it has that the default branch does not, when `divergence` was asked for. Counted\nfor the first 50 branches, so absent means not counted, never zero.",
+            "minimum": 0
+          },
+          "author": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Who wrote the commit it points at."
+          },
+          "behind": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Commits the default branch has that it does not (see `ahead`).",
+            "minimum": 0
+          },
           "committed_at": {
             "type": [
               "string",

@@ -3120,6 +3120,19 @@ export interface components {
             items: components["schemas"]["RefOut"][];
         };
         RefOut: {
+            /**
+             * Format: int64
+             * @description Commits it has that the default branch does not, when `divergence` was asked for. Counted
+             *     for the first 50 branches, so absent means not counted, never zero.
+             */
+            ahead?: number | null;
+            /** @description Who wrote the commit it points at. */
+            author?: string | null;
+            /**
+             * Format: int64
+             * @description Commits the default branch has that it does not (see `ahead`).
+             */
+            behind?: number | null;
             /** Format: date-time */
             committed_at?: string | null;
             default: boolean;
@@ -6435,6 +6448,8 @@ export interface operations {
     refs: {
         parameters: {
             query?: {
+                /** @description Count how far each branch is ahead of and behind the default branch (the first 50). */
+                divergence?: boolean | null;
                 /** @description `branch` (default) or `tag`. */
                 kind?: string | null;
                 /** @description Only names containing this, ignoring case. */

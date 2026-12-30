@@ -145,6 +145,16 @@ pub struct RefOut {
     pub committed_at: Option<chrono::DateTime<chrono::Utc>>,
     /// An annotated tag's own signature (`null` for branches, lightweight and unsigned tags).
     pub signature: Option<crate::signatures::SignatureOut>,
+    /// Who wrote the commit it points at.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub author: Option<String>,
+    /// Commits it has that the default branch does not, when `divergence` was asked for. Counted
+    /// for the first 50 branches, so absent means not counted, never zero.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ahead: Option<u64>,
+    /// Commits the default branch has that it does not (see `ahead`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub behind: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema, PartialEq, Eq)]
@@ -405,6 +415,12 @@ pub fn refs(
             name,
             committed_at,
             signature: tag_signature,
+            author: commit
+                .author()
+                .ok()
+                .map(|a| a.name.to_str_lossy().into_owned()),
+            ahead: None,
+            behind: None,
         });
     }
     // The default branch first, then the most recently committed.
@@ -1228,6 +1244,31 @@ fn count_range(repo: &Repository, tip: ObjectId, hidden: ObjectId) -> Result<u64
         n += 1;
     }
     Ok(n)
+}
+
+/// How many branches one listing counts ahead and behind for.
+pub const DIVERGENCE_LIMIT: usize = 50;
+
+/// Fills in how far each of the first [`DIVERGENCE_LIMIT`] branches is from the default one. A
+/// branch whose count fails, or that the request's time budget does not reach, is left uncounted.
+pub fn count_divergence(repo: &Repository, refs: &mut [RefOut], default_branch: &str) {
+    let Ok(Some(base)) = branch_tip(repo, default_branch) else {
+        return;
+    };
+    for r in refs.iter_mut().take(DIVERGENCE_LIMIT) {
+        let Ok(tip) = ObjectId::from_hex(r.sha.as_bytes()) else {
+            continue;
+        };
+        let counted = if tip == base {
+            Ok((0, 0))
+        } else {
+            count_range(repo, tip, base).and_then(|a| Ok((a, count_range(repo, base, tip)?)))
+        };
+        let Ok((ahead, behind)) = counted else {
+            return;
+        };
+        (r.ahead, r.behind) = (Some(ahead), Some(behind));
+    }
 }
 
 /// `base...head`: what `head` would bring to `base`.
