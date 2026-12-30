@@ -1,7 +1,7 @@
 //! Sign in with Google, against a stand-in Google that checks client credentials, single-use
 //! codes, PKCE and the ID token nonce. Runs on SQLite, and on Postgres when LORX_TEST_PG_URL is set.
 
-use lorx_testkit::{GoogleUser, MockGoogle, TEST_PASSWORD, TestServer, google};
+use lorx_testkit::{GoogleUser, MockGitHub, MockGoogle, TEST_PASSWORD, TestServer, github, google};
 use reqwest::{Method, StatusCode, header};
 use serde_json::{Value, json};
 
@@ -476,7 +476,17 @@ async fn linking_needs_step_up() {
 #[tokio::test]
 async fn a_github_token_cannot_finish_a_google_sign_up() {
     let g = MockGoogle::start().await;
-    let server = server_with(&g, |_| {}).await;
+    let gh = MockGitHub::start().await;
+    let github_base = gh.base_url();
+    let server = server_with(&g, move |c| {
+        c.github = Some(lorx_server::config::GitHubConfig {
+            client_id: github::CLIENT_ID.into(),
+            client_secret: github::CLIENT_SECRET.into(),
+            oauth_base: github_base.clone(),
+            api_base: github_base,
+        });
+    })
+    .await;
     g.sign_in_as(person("sub-x", "cross@example.com"));
     let b = browser();
     let (landing, _) = through_google(&server, &b, "").await;
@@ -489,8 +499,9 @@ async fn a_github_token_cannot_finish_a_google_sign_up() {
         .send()
         .await
         .unwrap();
-    // GitHub is not configured on this server.
-    assert_eq!(res.status(), 404);
+    assert_eq!(res.status(), 400);
+    let body: Value = res.json().await.unwrap();
+    assert_eq!(body["error"]["code"], "invalid_token");
 }
 
 #[tokio::test]

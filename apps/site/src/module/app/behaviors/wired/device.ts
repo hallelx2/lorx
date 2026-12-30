@@ -155,7 +155,11 @@ export default function init({ setTimeout }: PageTimers) {
         if (err instanceof LorxApiError && err.code === "no_password") {
           stepUpId = undefined;
           stepUpBox.hidden = true;
-          stepUpProvider = identities.includes("google") && !identities.includes("github") ? "google" : "github";
+          await meReady;
+          const providers = (await fetch("/api/v1/auth/providers", { credentials: "include" }).then((r) => (r.ok ? r.json() : {})).catch(() => ({}))) as { github?: boolean; google?: boolean };
+          const canGoogle = Boolean(providers.google) && identities.includes("google");
+          const canGithub = Boolean(providers.github) && identities.includes("github");
+          stepUpProvider = canGoogle && !canGithub ? "google" : "github";
           allow.textContent = stepUpProvider === "google" ? "Confirm with Google" : "Confirm with GitHub";
           viaGithub = true;
           toast(

@@ -40,14 +40,8 @@ impl MigrationTrait for Migration {
     }
 
     async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
-        if manager.get_database_backend() == DatabaseBackend::Postgres {
-            manager
-                .get_connection()
-                .execute_unprepared(
-                    "ALTER TABLE identities ALTER COLUMN provider_user_id TYPE varchar(64)",
-                )
-                .await?;
-        }
+        // Leave provider_user_id at varchar(255). Narrowing it fails once a Google `sub`
+        // longer than 64 characters has been stored, and a wider column is harmless.
         manager
             .alter_table(
                 Table::alter()

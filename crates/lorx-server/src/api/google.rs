@@ -306,8 +306,8 @@ fn jwks_cache() -> &'static JwksCache {
     CACHE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-async fn jwks(state: &AppState, g: &GoogleConfig) -> Result<Vec<Jwk>, &'static str> {
-    {
+async fn jwks(state: &AppState, g: &GoogleConfig, refresh: bool) -> Result<Vec<Jwk>, &'static str> {
+    if !refresh {
         let cache = jwks_cache().lock().expect("jwks cache");
         if let Some((at, keys)) = cache.get(&g.jwks_url)
             && at.elapsed() < JWKS_TTL
@@ -379,20 +379,26 @@ async fn fetch_profile(
     if header.alg != Algorithm::RS256 {
         return Err("google_failed");
     }
-    let keys = jwks(state, g).await?;
-    let jwk = keys
-        .iter()
-        .find(|k| {
-            k.kty == "RSA"
-                && k.n.is_some()
-                && k.e.is_some()
-                && header
-                    .kid
-                    .as_ref()
-                    .is_none_or(|kid| k.kid.as_ref() == Some(kid))
-                && k.alg.as_deref().is_none_or(|a| a == "RS256")
-        })
-        .ok_or("google_failed")?;
+    let find_key = |keys: &[Jwk]| {
+        keys.iter()
+            .find(|k| {
+                k.kty == "RSA"
+                    && k.n.is_some()
+                    && k.e.is_some()
+                    && header
+                        .kid
+                        .as_ref()
+                        .is_none_or(|kid| k.kid.as_ref() == Some(kid))
+                    && k.alg.as_deref().is_none_or(|a| a == "RS256")
+            })
+            .cloned()
+    };
+    let keys = jwks(state, g, false).await?;
+    let jwk = match find_key(&keys) {
+        Some(jwk) => jwk,
+        // Google may have rotated to a key that is not in a still-fresh cache.
+        None => find_key(&jwks(state, g, true).await?).ok_or("google_failed")?,
+    };
     let key =
         DecodingKey::from_rsa_components(jwk.n.as_deref().unwrap(), jwk.e.as_deref().unwrap())
             .map_err(|_| "google_failed")?;
@@ -543,6 +549,20 @@ pub async fn callback(
         FlowIntent::SignIn => sign_in(&state, &ctx, jar, &flow, profile, linked).await,
         FlowIntent::Link => {
             let user_id = flow.user_id.clone().unwrap_or_default();
+            let live = match &flow.session_id {
+                Some(sid) => state
+                    .store
+                    .live_session(sid)
+                    .await?
+                    .is_some_and(|s| s.user_id == user_id),
+                None => false,
+            };
+            if !live {
+                return Ok((
+                    jar,
+                    fail(page, Some(user_id), "google_session_changed").await,
+                ));
+            }
             match &linked {
                 Some(i) if i.user_id == user_id => {}
                 Some(_) => {
@@ -604,8 +624,12 @@ pub async fn callback(
         }
         FlowIntent::StepUp => {
             let user_id = flow.user_id.clone().unwrap_or_default();
+            let still_linked = state
+                .store
+                .identity_by_provider_user(PROVIDER, &profile.provider_user_id)
+                .await?;
             let (Some(identity), Some(session_id)) = (
-                linked.filter(|i| i.user_id == user_id),
+                still_linked.filter(|i| i.user_id == user_id),
                 flow.session_id.clone(),
             ) else {
                 return Ok((jar, fail(page, Some(user_id), "google_mismatch").await));
@@ -656,6 +680,15 @@ async fn sign_in(
         to_web(state, SIGN_IN_PAGE, &[("error", reason)])
     };
     if let Some(identity) = linked {
+        // Unlink may have committed after the first lookup. Sign in only if the row is still there.
+        let Some(identity) = state
+            .store
+            .identity_by_provider_user(PROVIDER, &profile.provider_user_id)
+            .await?
+            .filter(|i| i.id == identity.id)
+        else {
+            return Ok((jar, failed("google_failed").await));
+        };
         let user = state
             .store
             .user_by_id(&identity.user_id)
@@ -704,6 +737,11 @@ async fn sign_in(
             chrono::Duration::seconds(CONFIRM_TTL_SECS),
         )
         .await?;
+    // The completion token lasts 30 minutes from now. Refresh the browser nonce so it does too.
+    let jar = match browser_nonce(state, &jar) {
+        Some(nonce) => jar.add(browser_cookie(state, nonce)),
+        None => jar,
+    };
     let suggested = suggest_username(state, &profile.login).await?;
     audit::record_after(
         state,
