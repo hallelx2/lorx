@@ -27,9 +27,9 @@ export function proxy(request: NextRequest) {
     return NextResponse.next({ request: { headers: forwarded } });
   }
   const url = request.nextUrl.clone();
-  url.pathname = "/register";
+  url.pathname = "/sign-in";
   url.search = `?return=${encodeURIComponent(pathname + search)}`;
-  url.hash = "signin";
+  url.hash = "";
   return NextResponse.redirect(url);
 }
 

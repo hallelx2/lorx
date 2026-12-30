@@ -11,7 +11,7 @@ const cssVersion = (sheet: string) =>
 const nextConfig: NextConfig = {
   // Inlined into the bundle at build time (components/DesignHead.tsx): the Cloudflare Worker that
   // serves the site cannot read public/ at request time.
-  env: { LORX_CSS_VERSION_LORX: cssVersion("lorx"), LORX_CSS_VERSION_APP: cssVersion("app") },
+  env: { LORX_CSS_VERSION_LORX: cssVersion("lorx"), LORX_CSS_VERSION_APP: cssVersion("app"), LORX_CSS_VERSION_PUBLIC: cssVersion("public") },
   // Two root layouts (marketing and app) need the global 404 to render unmatched URLs.
   experimental: { globalNotFound: true },
   // The installers and the agent skill as text, whatever the extension's default type: Windows

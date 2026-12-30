@@ -10,6 +10,7 @@ export const SECTIONS: Section[] = [
   { id: "account", title: "Account & security", icon: "i-shield", blurb: "Tokens, keys, your log", pages: ["tokens", "ssh-keys", "security"] },
   { id: "api", title: "API", icon: "i-code", blurb: "Authenticate, errors, the OpenAPI document", pages: ["overview"] },
   { id: "agents", title: "Agents", icon: "i-sandbox", blurb: "A skill, plain-text docs, JSON output", pages: ["overview"] },
+  { id: "more", title: "More", icon: "i-code", blurb: "Self-host the same binary", pages: ["self-hosting"] },
 ];
 
 /** Every page as [section, page], in reading order. */

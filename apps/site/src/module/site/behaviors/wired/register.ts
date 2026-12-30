@@ -84,7 +84,9 @@ export default function init({
   const goBack = returnPath(params);
 
   // deep links, as the design
-  if (location.hash === "#signin") $("#tab-signin")?.click();
+  const initial = document.querySelector<HTMLElement>("[data-auth-initial]")?.dataset.authInitial;
+  if (location.hash === "#signin" || initial === "signin") $("#tab-signin")?.click();
+  if (initial === "signup" && location.hash !== "#signin" && !location.hash.startsWith("#reset")) $("#tab-create")?.click();
   addEventListener("hashchange", () => {
     if (location.hash === "#signin") $("#tab-signin")?.click();
   });
@@ -520,12 +522,22 @@ export default function init({
     const github = githubButton.cloneNode(true) as HTMLElement;
     github.removeAttribute("data-onclick-toast");
     githubButton.replaceWith(github);
+    github.hidden = true;
+    api()
+      .GET("/api/v1/auth/providers", {})
+      .then((r) => {
+        const providers = unwrap(r);
+        github.hidden = !providers.github;
+      })
+      .catch(() => {
+        github.hidden = true;
+      });
     github.addEventListener("click", async (e) => {
       e.preventDefault();
       try {
         const providers = unwrap(await api().GET("/api/v1/auth/providers", {}));
         if (!providers.github) {
-          toast("GitHub sign-in isn't set up on this server.");
+          github.hidden = true;
           return;
         }
         location.href = `/api/v1/auth/github/start?return_to=${encodeURIComponent(goBack)}`;

@@ -5,17 +5,18 @@ const themeScript = `(function(){try{var q=new URLSearchParams(location.search).
 // lets Next's CSS compiler rewrite oklch() colours, which changes color-mix() results. Each URL
 // carries a hash of its file so a new deploy is never served a stale sheet. next.config.ts
 // computes the hashes at build time: the Worker this runs in has no filesystem to read them from.
-const VERSIONS: Record<"lorx" | "app", string | undefined> = {
+const VERSIONS: Record<"lorx" | "app" | "public", string | undefined> = {
   lorx: process.env.LORX_CSS_VERSION_LORX,
   app: process.env.LORX_CSS_VERSION_APP,
+  public: process.env.LORX_CSS_VERSION_PUBLIC,
 };
-const version = (sheet: "lorx" | "app") => VERSIONS[sheet] ?? "dev";
+const version = (sheet: "lorx" | "app" | "public") => VERSIONS[sheet] ?? "dev";
 
-/** The handoff's <head>: theme bootstrap, then its stylesheets in order. */
-export function DesignHead({ sheets }: { sheets: ("lorx" | "app")[] }) {
+/** The handoff's <head>: theme bootstrap, then its stylesheets in order. Public pages use `public`. */
+export function DesignHead({ sheets, theme = true }: { sheets: ("lorx" | "app" | "public")[]; theme?: boolean }) {
   return (
     <head>
-      <script dangerouslySetInnerHTML={{ __html: themeScript }} />
+      {theme ? <script dangerouslySetInnerHTML={{ __html: themeScript }} /> : null}
       {sheets.map((s) => (
         <link key={s} rel="stylesheet" href={`/css/${s}.css?v=${version(s)}`} />
       ))}
