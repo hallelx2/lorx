@@ -63,6 +63,17 @@ async fn through_google(server: &TestServer, b: &reqwest::Client, query: &str) -
     let to_google = location(&res);
     assert!(to_google.contains("code_challenge="), "{to_google}");
     assert!(to_google.contains("nonce="), "{to_google}");
+    let redirect = reqwest::Url::parse(&to_google)
+        .unwrap()
+        .query_pairs()
+        .find(|(k, _)| k == "redirect_uri")
+        .map(|(_, v)| v.into_owned())
+        .unwrap_or_default();
+    assert_eq!(
+        redirect,
+        format!("{}/api/v1/auth/google/callback", server.base_url()),
+        "{to_google}"
+    );
     let res = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .build()
@@ -495,4 +506,26 @@ async fn providers_reports_google_when_configured() {
         .unwrap();
     assert_eq!(providers["google"], true);
     assert_eq!(providers["github"], false);
+}
+
+#[tokio::test]
+async fn the_callback_returns_to_the_web_origin() {
+    let g = MockGoogle::start().await;
+    let server = server_with(&g, |c| {
+        c.web_url = Some("https://lorx.example".into());
+    })
+    .await;
+    let res = browser()
+        .get(server.url("/api/v1/auth/google/start"))
+        .send()
+        .await
+        .unwrap();
+    assert!(res.status().is_redirection(), "start: {}", res.status());
+    let redirect = reqwest::Url::parse(&location(&res))
+        .unwrap()
+        .query_pairs()
+        .find(|(k, _)| k == "redirect_uri")
+        .map(|(_, v)| v.into_owned())
+        .unwrap_or_default();
+    assert_eq!(redirect, "https://lorx.example/api/v1/auth/google/callback");
 }

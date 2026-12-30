@@ -155,7 +155,7 @@ git, bit ──> lorx-relay.halleluyaholudele.workers.dev (Worker, deploy/relay)
   - At startup the server signs in and logs `SMTP sign-in works`, or says why not.
   - With `provider = "log"`, codes go to `~/.local/state/lorx/lorx.log` instead.
 - GitHub sign-in is off until an OAuth app exists (`[github]` in `lorx.toml`).
-- Google sign-in is off until an OAuth client exists (`[google]` in `lorx.toml`). The callback URL is `<public_url>/api/v1/auth/google/callback`.
+- Google sign-in is off until an OAuth client exists (`[google]` in `lorx.toml`). The callback URL is `<web_url>/api/v1/auth/google/callback`. On lorx.space that is `https://lorx.space/api/v1/auth/google/callback`: the site proxies `/api/v1/*` to the API, including `/api/v1/auth/google/start`, `/callback` and `/complete`.
 - GitHub App CI is off until `[github_app]` is set. See [docs/GITHUB_CI.md](GITHUB_CI.md).
 - The quick tunnel's address is random and is kept only in KV. Someone who learned it could reach the server without the relay and choose the address it sees. Acceptable for temporary hosting; a real server with Cloudflare in front closes this.
 

@@ -78,7 +78,7 @@ The same settings as environment variables:
 
 GitHub sign-in is off until `[github]` is set (`client_id`, `client_secret`). The OAuth callback URL is `<public_url>/api/v1/auth/github/callback`.
 
-Google sign-in is off until `[google]` is set (`client_id`, `client_secret`). The OAuth callback URL is `<public_url>/api/v1/auth/google/callback`. Create a Web application client in Google Cloud and add that URL as an authorized redirect URI.
+Google sign-in is off until `[google]` is set (`client_id`, `client_secret`). The OAuth callback URL is `<web_url>/api/v1/auth/google/callback` (the same origin the browser used to start, so the `__Host-` cookie is sent). Create a Web application client in Google Cloud and add that URL as an authorized redirect URI. On lorx.space that URL is `https://lorx.space/api/v1/auth/google/callback`.
 
 Put TLS in front of the server. `bit` sends tokens over plain HTTP only to localhost, unless `LORX_INSECURE_HTTP=1`.
 

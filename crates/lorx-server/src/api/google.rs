@@ -210,7 +210,10 @@ pub async fn start(
             ttl: chrono::Duration::seconds(FLOW_TTL_SECS),
         })
         .await?;
-    let redirect_uri = format!("{}/api/v1/auth/google/callback", state.config.public_base());
+    // The browser starts on the web origin (lorx.space proxies /api/v1). `__Host-` cookies
+    // set there are not sent to public_url when that is a different host, so the callback
+    // must land on the same origin as the start.
+    let redirect_uri = format!("{}/api/v1/auth/google/callback", state.config.web_base());
     let mut url = reqwest::Url::parse(&format!(
         "{}/o/oauth2/v2/auth",
         g.oauth_base.trim_end_matches('/')
@@ -353,7 +356,7 @@ async fn fetch_profile(
     verifier: &str,
     expected_nonce: &str,
 ) -> Result<ProviderProfile, &'static str> {
-    let redirect_uri = format!("{}/api/v1/auth/google/callback", state.config.public_base());
+    let redirect_uri = format!("{}/api/v1/auth/google/callback", state.config.web_base());
     let token: Value = state
         .http
         .post(&g.token_url)

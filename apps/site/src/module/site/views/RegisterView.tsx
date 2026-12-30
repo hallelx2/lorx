@@ -305,7 +305,10 @@ export function RegisterView({ initial }: { initial?: "signin" | "signup" }) {
               </div>
 
               <div data-oauth-view="" hidden>
-                <div className="badge provider" aria-hidden="true" data-oauth-badge="">{GITHUB}</div>
+                <div className="badge provider" aria-hidden="true" data-oauth-badge="">
+                  <span data-oauth-github="">{GITHUB}</span>
+                  <span data-oauth-google="" hidden>{GOOGLE}</span>
+                </div>
                 <h2>Choose your username</h2>
                 <p className="sub" data-oauth-sub="">Your email is verified. Pick how you’ll appear on Lorx.</p>
                 <p className="banner" data-banner="oauth" hidden></p>

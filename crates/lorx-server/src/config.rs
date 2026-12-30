@@ -273,7 +273,7 @@ fn github_api_base() -> String {
 
 /// A Google OAuth client this server signs people in with. Create one at
 /// <https://console.cloud.google.com/apis/credentials> with the callback URL
-/// `<public_url>/api/v1/auth/google/callback`.
+/// `<web_url>/api/v1/auth/google/callback` (the web origin; on lorx.space the site proxies `/api/v1`).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GoogleConfig {
     pub client_id: String,

@@ -310,6 +310,10 @@ export default function init({ setTimeout, setInterval, clearInterval }: PageTim
     clean.searchParams.delete("google_token");
     history.replaceState(history.state, "", clean);
     const label = oauthProvider === "google" ? "Google" : "GitHub";
+    const githubBadge = $("[data-oauth-github]");
+    const googleBadge = $("[data-oauth-google]");
+    if (githubBadge) githubBadge.hidden = oauthProvider === "google";
+    if (googleBadge) googleBadge.hidden = oauthProvider !== "google";
     $("[data-oauth-sub]")!.textContent = `${label} verified your email. Pick how you’ll appear on Lorx.`;
     $("[data-oauth-hint]")!.textContent = `Suggested from your ${label} account. You can change it.`;
     const user = $<HTMLInputElement>("#oauth-username")!;

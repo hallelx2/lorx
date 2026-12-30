@@ -976,7 +976,7 @@ Built in Step 1a (HAL-1479). Offered when the server has a `[github]` OAuth app 
 
 ## Sign in with Google
 
-Offered when the server has a `[google]` OAuth client configured (`client_id`, `client_secret`; the callback URL is `<public_url>/api/v1/auth/google/callback`). `GET /auth/providers` reports `google` beside `github`.
+Offered when the server has a `[google]` OAuth client configured (`client_id`, `client_secret`; the callback URL is `<web_url>/api/v1/auth/google/callback`, so the browser returns to the same origin that started the flow and holds the `__Host-` cookie). `GET /auth/providers` reports `google` beside `github`.
 
 The flow matches GitHub: authorization code with PKCE (S256), a random `state` bound to the browser by a cookie nonce, 30 starts per address per 10 minutes, and a callback that claims the flow once. Google is OpenID Connect, so the start URL also sends a `nonce`, stored on the flow. The callback exchanges the code and validates the ID token against Google's JWKS: RS256 signature, issuer, audience (the client id), expiry, `azp` when present, and the nonce. The email must be present and `email_verified`. The Google `sub` is the identity's provider user id.
 
