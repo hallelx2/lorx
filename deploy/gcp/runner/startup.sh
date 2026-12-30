@@ -50,7 +50,7 @@ if [ -n "$git_version" ] && [ "$(/usr/local/bin/git --version 2>/dev/null)" != "
 fi
 
 if [ ! -x "$RUNNER_HOME/.local/bin/bit" ]; then
-  as_runner 'curl -fsSL https://bit.lorx.space/install.sh | sh'
+  as_runner 'curl -fsSL https://lorx.space/install.sh | sh'
 else
   as_runner "$RUNNER_HOME/.local/bin/bit upgrade" || true
 fi

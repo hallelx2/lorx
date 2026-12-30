@@ -3,7 +3,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { NAV_BY_ROUTE } from "./module/app/routes";
 import { ALL } from "./module/docs/nav";
-import { SITE_ORIGIN, docsBaseForHost, isBitHost, isDocsHost, isLocalHost } from "./module/public/hosts";
+import { SITE_ORIGIN, docsBaseForHost, isBitHost, isDocsHost, isLocalHost, resolveRequestHost } from "./module/public/hosts";
 
 /** Mirrors RETURN_HEADER in lib/session.server.ts (which is server-only, so not imported here). */
 const RETURN_HEADER = "x-lorx-return";
@@ -18,10 +18,11 @@ const APP_PREFIXES = [...Object.keys(NAV_BY_ROUTE), "/new"];
 
 const DOC_PAGES = new Set(ALL.map(([section, page]) => `${section}/${page}`));
 
-function withPath(request: NextRequest, pathname: string, docsBase: string) {
+function withPath(request: NextRequest, pathname: string, docsBase: string, host: string) {
   const headers = new Headers(request.headers);
   headers.set("x-lorx-path", pathname);
   headers.set("x-lorx-docs-base", docsBase);
+  headers.set("x-lorx-host", host);
   return headers;
 }
 
@@ -49,13 +50,13 @@ function publicDocsPath(pathname: string): string {
 }
 
 export function proxy(request: NextRequest) {
-  const host = request.headers.get("x-forwarded-host") ?? request.headers.get("host") ?? request.nextUrl.host;
+  const host = resolveRequestHost((name) => request.headers.get(name)) || request.nextUrl.host;
   const { pathname, search } = request.nextUrl;
   const docsBase = docsBaseForHost(host);
 
   if (isBitHost(host)) {
     if (pathname === "/" || pathname === "") return redirect(`${SITE_ORIGIN}/bit`);
-    return NextResponse.next({ request: { headers: withPath(request, pathname, docsBase) } });
+    return NextResponse.next({ request: { headers: withPath(request, pathname, docsBase, host) } });
   }
 
   if (isDocsHost(host)) {
@@ -66,7 +67,7 @@ export function proxy(request: NextRequest) {
     if (internal) {
       const url = request.nextUrl.clone();
       url.pathname = internal;
-      return NextResponse.rewrite(url, { request: { headers: withPath(request, internal.startsWith("/docs") ? internal : pathname, "") } });
+      return NextResponse.rewrite(url, { request: { headers: withPath(request, internal.startsWith("/docs") ? internal : pathname, "", host) } });
     }
     // Marketing, sign-in, and the app live on lorx.space.
     return redirect(`${SITE_ORIGIN}${pathname}${search}`, 302);
@@ -77,7 +78,7 @@ export function proxy(request: NextRequest) {
   }
 
   const inApp = APP_PREFIXES.some((p) => pathname === p || pathname.startsWith(`${p}/`));
-  const forwardedPath = withPath(request, pathname, docsBase);
+  const forwardedPath = withPath(request, pathname, docsBase, host);
   if (!inApp) return NextResponse.next({ request: { headers: forwardedPath } });
   if (SESSION_COOKIES.some((name) => request.cookies.get(name)?.value)) {
     forwardedPath.set(RETURN_HEADER, pathname + search);
@@ -91,6 +92,7 @@ export function proxy(request: NextRequest) {
 }
 
 export const config = {
-  // Pages only: never the API proxy, static files or images.
-  matcher: ["/((?!api/|_next/|press/|fonts/|favicon|.*\\.(?:svg|png|jpg|jpeg|webp|ico|woff2?|css|js|webmanifest)$).*)"],
+  // Pages only: never the API proxy (/api/v1), static files or images.
+  // /api/overview is a docs page, so it must still reach the host router.
+  matcher: ["/((?!api/v1(?:/|$)|_next/|press/|fonts/|favicon|.*\\.(?:svg|png|jpg|jpeg|webp|ico|woff2?|css|js|webmanifest)$).*)"],
 };

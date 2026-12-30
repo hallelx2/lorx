@@ -1,9 +1,10 @@
 import "server-only";
 import { headers } from "next/headers";
-import { docsBaseForHost, docsHref, siteHref } from "./hosts";
+import { docsBaseForHost, docsHref, resolveRequestHost, siteHref } from "./hosts";
 
 export async function requestHost(): Promise<string> {
-  return (await headers()).get("host") ?? "";
+  const incoming = await headers();
+  return resolveRequestHost((name) => incoming.get(name));
 }
 
 export async function docsBase(): Promise<string> {

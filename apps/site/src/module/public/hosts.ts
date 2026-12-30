@@ -9,7 +9,24 @@ export const INSTALL_CMD = `curl -fsSL ${INSTALL_SH} | sh`;
 export const INSTALL_PS_CMD = `irm ${INSTALL_PS1} | iex`;
 
 export function hostnameOf(hostHeader: string | null | undefined): string {
-  return (hostHeader ?? "").split(":")[0].replace(/^\[|\]$/g, "").toLowerCase();
+  const raw = (hostHeader ?? "").trim().toLowerCase();
+  if (raw.startsWith("[")) {
+    const end = raw.indexOf("]");
+    return end === -1 ? raw.slice(1) : raw.slice(1, end);
+  }
+  return raw.split(":")[0] ?? "";
+}
+
+/**
+ * Host used for both routing and links. The proxy pins the choice on `x-lorx-host`.
+ * Otherwise a forwarded host wins when the local runtime ignores `Host`, then `Host`.
+ */
+export function resolveRequestHost(get: (name: string) => string | null | undefined): string {
+  const pinned = get("x-lorx-host");
+  if (pinned) return pinned;
+  const forwarded = (get("x-forwarded-host") ?? "").split(",")[0]?.trim() ?? "";
+  const host = get("host") ?? "";
+  return forwarded || host;
 }
 
 export function isDocsHost(hostHeader: string | null | undefined): boolean {
