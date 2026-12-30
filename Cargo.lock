@@ -1573,6 +1573,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e7c1832837b905bbfb5101e07cc24c8deddf52f93225eee6ead5f4d63d53ddcb"
 dependencies = [
  "const-oid 0.9.6",
+ "pem-rfc7468 0.7.0",
  "zeroize",
 ]
 
@@ -4163,6 +4164,7 @@ dependencies = [
  "lorx-db",
  "lorx-server",
  "reqwest",
+ "rsa 0.9.10",
  "serde",
  "serde_json",
  "sha2 0.11.0",

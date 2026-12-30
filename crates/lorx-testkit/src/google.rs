@@ -17,6 +17,7 @@ use axum::{
 };
 use base64::Engine as _;
 use jsonwebtoken::{Algorithm, EncodingKey, Header};
+use rsa::{RsaPrivateKey, pkcs8::EncodePrivateKey, rand_core::OsRng, traits::PublicKeyParts};
 use serde::Deserialize;
 use serde_json::json;
 use sha2::Digest;
@@ -47,6 +48,9 @@ struct Inner {
     next: u64,
     issuer: String,
     wrong_nonce: bool,
+    signing_pem: String,
+    jwk_n: String,
+    jwk_e: String,
 }
 
 #[derive(Clone)]
@@ -55,39 +59,24 @@ pub struct MockGoogle {
     inner: Arc<Mutex<Inner>>,
 }
 
-/// RSA key used only by this mock. The matching public numbers are served as JWKS.
-const PRIVATE_PEM: &str = "-----BEGIN PRIVATE KEY-----
-MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQCaG7adMhU9Fc1q
-XrEmQ1wELqkB2l8fWSz58lvPNYlUvNU4ec3K62vudND5BiwtiFWzthelbtvhJebP
-UJROYECfv3DzEQezvOodzm6NjGuKQtO23Id3mUgxHiXOqZYdfqI0xhZZR2u7TSDT
-Ocep2qEx/z8pShIcZCWbs45PgPWwJDxCufCnUUj3+msTMxlsqDVuf3F3tRifFlrg
-mxsxeUo7pxFAri6QDoXO8soZnAdanU/4XhJ5YvQHA+v8hw8BmBp7JjvVHhWqEUIO
-YB7n0aOW7aHlQ3NoDSQhcHCIrUXXwcKkPODBAbuWla59vaCZm2M9PkBFKP8XTJnf
-pJjwxQRXAgMBAAECggEAKvecIFME8e2gws4ZBUqVnsLls1MP330tGZlVuL28BwjJ
-SEBJvRCLnMYsN6pdaeqPvpYAHMt+edVn95iHaRzUF9Y4J0UxyQ7clafnUgb7Oubs
-AZmWGaX+p1c5AlhtNtcGYcFzHLxZkLTt+IatITIIbJi2owv4ZbsUc0eKX6dcmRnq
-DjTzANp00VSh8gyriOdYLIaSddaFUKQa5Wa2Dy/gqGEc7Gl6cft2GmBWlva1GMT+
-DFs5yhFVi1GinTwdnTzRhAeI/2sZMRDqsbDWYcr16YdEmhJtGOgk/U7CbY9xBV17
-3OhmdwYXk0M8kex8jW6YYRJWiB/4CWDr96vQv6WxyQKBgQDZeo+9vl4Y3MorSvKd
-jwXiQV0DNou1DeAUj4ZyQR28imfULC7iUHOPojV3pMBvIXWkMs/bS5broYzx3IY0
-5O1HmNrcF+TXLF6Jl4wQlO3VVPUHWEkmYVo/Gc+fW2gywWnuhTGd0qOL7ow72WfL
-2gqG6wL8OC0wEi82L9brGPQc+QKBgQC1Z6fxnI2lqwuNggKw5mnCCIIydB3kOE4M
-oUQiPzp/r4bo/3n4D+qJte1wumZe/gKNwAgdl6C0daTY3eZ8sAF1dab2/HFlKBoM
-cHlsZmMc4fbWLEshQsjrhi9m3ttjVwjmPOVYRtAi2J6hRbsqpwvLjHuJK5FWIsD5
-SRknGecPzwKBgAtpegd76NYnJ9izux13dtiTk3zqrNQYYUzS5zwxnIzbOm2Qz/kC
-Pb4oxeN8Wri6KcEvBWc9hTLiLFI4vzYhWS4roDhybIi6BE/2CtyH5B8QsTbsdBI2
-g5TSFuoG0uXu7k8c4Cim9/wMzYEKfH7e9zRzOpnfnMdr/Nw8EGwPyCeJAoGAYBF0
-BGVHMmwh4x/t8ucjLOm6oaOSzPDwjIm+/nADt+kqBix92Fv9dk6NXzynyDi2+4Cu
-C5XoOolu8paZYIEJVL4o3PYVy19wZBQQidKzPHGCeivc4dFvfCOE6PKutq45/UxU
-nOprgXi8kWXPWCg8+9/68ErNXhNrpNkMZAO4tUsCgYEAyqAFqO6gzF4hXbZgR1fH
-L/DwM/v+eSAg+I5yVfeoMDUyKRACyepEbxsLabeGa9p/mAOxrbKusBue9otEv4xc
-b37ps5j6Lfu+R+6b5YMR8LoGPfYzPcHNUWaRuXxiSJ9FqGYGcAEQTWFCNv6Z5dBl
-no0bHpCLfJNDtN/9nY1XBhg=
------END PRIVATE KEY-----
-";
+fn b64url(bytes: &[u8]) -> String {
+    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes)
+}
 
-const JWK_N: &str = "mhu2nTIVPRXNal6xJkNcBC6pAdpfH1ks-fJbzzWJVLzVOHnNyutr7nTQ-QYsLYhVs7YXpW7b4SXmz1CUTmBAn79w8xEHs7zqHc5ujYxrikLTttyHd5lIMR4lzqmWHX6iNMYWWUdru00g0znHqdqhMf8_KUoSHGQlm7OOT4D1sCQ8Qrnwp1FI9_prEzMZbKg1bn9xd7UYnxZa4JsbMXlKO6cRQK4ukA6FzvLKGZwHWp1P-F4SeWL0BwPr_IcPAZgaeyY71R4VqhFCDmAe59Gjlu2h5UNzaA0kIXBwiK1F18HCpDzgwQG7lpWufb2gmZtjPT5ARSj_F0yZ36SY8MUEVw";
-const JWK_E: &str = "AQAB";
+/// A fresh RSA key for this mock only. Nothing is committed: the matching public
+/// numbers are served as JWKS for the life of the process.
+fn mock_key() -> (String, String, String) {
+    let key = RsaPrivateKey::new(&mut OsRng, 2048).expect("test rsa key");
+    let pem = key
+        .to_pkcs8_pem(Default::default())
+        .expect("test rsa pem")
+        .to_string();
+    (
+        pem,
+        b64url(&key.n().to_bytes_be()),
+        b64url(&key.e().to_bytes_be()),
+    )
+}
 
 impl MockGoogle {
     pub async fn start() -> Self {
@@ -104,6 +93,10 @@ impl MockGoogle {
         {
             let mut inner = inner.lock().unwrap();
             inner.issuer = format!("http://{addr}");
+            let (pem, n, e) = mock_key();
+            inner.signing_pem = pem;
+            inner.jwk_n = n;
+            inner.jwk_e = e;
         }
         tokio::spawn(async move {
             let _ = axum::serve(listener, app).await;
@@ -222,7 +215,7 @@ async fn token(State(inner): State<Arc<Mutex<Inner>>>, Form(f): Form<TokenForm>)
         "iat": now,
         "exp": now + 3600,
     });
-    let key = EncodingKey::from_rsa_pem(PRIVATE_PEM.as_bytes()).expect("test rsa key");
+    let key = EncodingKey::from_rsa_pem(inner.signing_pem.as_bytes()).expect("test rsa key");
     inner.wrong_nonce = false;
     let id_token = jsonwebtoken::encode(&header, &claims, &key).expect("sign id token");
     Json(json!({
@@ -234,15 +227,16 @@ async fn token(State(inner): State<Arc<Mutex<Inner>>>, Form(f): Form<TokenForm>)
     .into_response()
 }
 
-async fn certs() -> Json<serde_json::Value> {
+async fn certs(State(inner): State<Arc<Mutex<Inner>>>) -> Json<serde_json::Value> {
+    let inner = inner.lock().unwrap();
     Json(json!({
         "keys": [{
             "kty": "RSA",
             "alg": "RS256",
             "use": "sig",
             "kid": KID,
-            "n": JWK_N,
-            "e": JWK_E,
+            "n": inner.jwk_n,
+            "e": inner.jwk_e,
         }]
     }))
 }
