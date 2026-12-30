@@ -1,22 +1,4 @@
-[... earlier output omitted: 571 lines, 21032 characters dropped from the start ...]
-    def setup(self) -> None:
-        http_json("GET", f"{self.api}/repos/{self.repo}", headers=self._headers())
-
-    def run_workflow(
-        self, repo_dir: str, shape: str, sha: str, timeout: float
-    ) -> dict[str, Any]:
-        remote = f"https://x-access-token:{self.token}@github.com/{self.repo}.git"
-        remotes = run(["git", "remote"], cwd=repo_dir)
-        if "github" not in (remotes.stdout or "").split():
-            bench_e2e.git(repo_dir, ["remote", "add", "github", remote])
-        t0 = time.perf_counter()
-        bench_e2e.git(repo_dir, ["push", "-q", "-f", "github", "HEAD:main"])
-        http_json(
-            "POST",
-            f"{self.api}/repos/{self.repo}/actions/workflows/{shape}.yml/dispatches",
-            {"ref": "main"},
-            headers=self._headers(),
-        )
+[... earlier output omitted: 589 lines, 21839 characters dropped from the start ...]
         run_id = None
         deadline = time.time() + 60
         while time.time() < deadline and run_id is None:
@@ -265,6 +247,21 @@ class ForgejoDriver(ComposeDriver):
             stderr=subprocess.STDOUT,
         )
         self.ready = True
+
+    def quiesce_for_woodpecker(self) -> None:
+        """Stop Forgejo from running CI itself while it is Woodpecker's forge.
+
+        The checkout carries .github/workflows with on: push, so pushes for
+        Woodpecker cells would also start jobs on the Forgejo runner and
+        overlap with the Woodpecker jobs being measured.
+        """
+        http_json(
+            "PATCH",
+            f"{self.url}/api/v1/repos/{self.user}/{self.repo}",
+            {"has_actions": False},
+            headers=self._auth(),
+        )
+        self.children.stop()
 
     def wipe_caches(self) -> None:
         cache_dir = getattr(self, "cache_dir", None)
@@ -752,7 +749,9 @@ class WoodpeckerDriver(Driver):
 
         os.makedirs(self.work, exist_ok=True)
         os.makedirs(self.cache_dir, exist_ok=True)
+        os.makedirs(core.WOODPECKER_JOB_CACHES, exist_ok=True)
         self.forgejo.setup()
+        self.forgejo.quiesce_for_woodpecker()
         client_id, client_secret = oauth.create_oauth_app(
             self.forgejo.url, self.forgejo.user, self.forgejo.password, self.url
         )
@@ -987,9 +986,10 @@ class WoodpeckerDriver(Driver):
         }
 
     def wipe_caches(self) -> None:
-        if os.path.isdir(self.cache_dir):
-            shutil.rmtree(self.cache_dir, ignore_errors=True)
-        os.makedirs(self.cache_dir, exist_ok=True)
+        for path in (self.cache_dir, core.WOODPECKER_JOB_CACHES):
+            if os.path.isdir(path):
+                shutil.rmtree(path, ignore_errors=True)
+            os.makedirs(path, exist_ok=True)
 
     def teardown(self) -> None:
         self.children.stop()

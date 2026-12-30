@@ -663,5 +663,93 @@ class ProvisionWorkaroundTests(unittest.TestCase):
         )
 
 
+class WoodpeckerCacheIsolationTests(unittest.TestCase):
+    def setUp(self) -> None:
+        lock_path = os.path.join(
+            os.path.dirname(_SCRIPTS), "benches", "compare", "realistic", "lock.json"
+        )
+        by_id = {w["id"]: w for w in core.load_lock(lock_path)}
+        self.spec = core.workload_spec(by_id["ripgrep"])
+
+    def test_jobs_never_link_the_shared_host_cache(self) -> None:
+        for shape in ("pipeline", "matrix", "monorepo"):
+            text = core.translate(self.spec, shape, "woodpecker")
+            for line in text.splitlines():
+                if " ln -s " in line or line.strip().startswith("- ln -s"):
+                    self.assertNotIn(core.WOODPECKER_HOST_CACHE + "/", line, shape)
+                    self.assertIn("$LORX_JOB_CACHE_", line, shape)
+            self.assertIn("mktemp -d " + core.WOODPECKER_JOB_CACHES, text)
+
+    def test_cache_saved_after_job_command_under_lock(self) -> None:
+        text = core.translate(self.spec, "pipeline", "woodpecker")
+        lines = text.splitlines()
+        cmd_idx = [i for i, l in enumerate(lines) if "run-job.sh" in l]
+        self.assertTrue(cmd_idx)
+        for i in cmd_idx:
+            after = []
+            for l in lines[i + 1 :]:
+                if l.startswith("  - name:"):
+                    break
+                after.append(l)
+            if after:
+                self.assertTrue(all("flock " in l and 'mv "$0" "$1"' in l for l in after))
+
+    def test_concurrent_jobs_get_private_copies(self) -> None:
+        import shutil
+        import subprocess
+
+        if not shutil.which("flock"):
+            self.skipTest("flock not installed")
+        with tempfile.TemporaryDirectory() as tmp:
+            host = os.path.join(tmp, "host")
+            orig_host, orig_jobs = core.WOODPECKER_HOST_CACHE, core.WOODPECKER_JOB_CACHES
+            core.WOODPECKER_HOST_CACHE, core.WOODPECKER_JOB_CACHES = host, host + ".jobs"
+            try:
+                os.makedirs(os.path.join(host, "vendor/target"))
+                with open(os.path.join(host, "vendor/target/seed"), "w") as f:
+                    f.write("seed")
+                os.makedirs(host + ".jobs")
+                scripts = []
+                for name in ("a", "b"):
+                    ws = os.path.join(tmp, name)
+                    os.makedirs(ws)
+                    cmds = core.woodpecker_cache_restore(0, host + "/vendor/target", "vendor/target")
+                    cmds.append("test -f vendor/target/seed")
+                    cmds.append(f"echo {name} > vendor/target/{name}")
+                    cmds.append("sleep 0.2")
+                    cmds.append(f"test ! -e vendor/target/{'b' if name == 'a' else 'a'}")
+                    cmds.extend(core.woodpecker_cache_save(0, host + "/vendor/target"))
+                    scripts.append((ws, "set -e\n" + "\n".join(cmds) + "\n"))
+                procs = [
+                    subprocess.Popen(["bash", "-c", s], cwd=ws) for ws, s in scripts
+                ]
+                self.assertEqual([p.wait(timeout=30) for p in procs], [0, 0])
+                saved = sorted(os.listdir(os.path.join(host, "vendor/target")))
+                self.assertIn("seed", saved)
+                self.assertEqual(len(set(saved) & {"a", "b"}), 1)
+                self.assertEqual(os.listdir(host + ".jobs"), [])
+            finally:
+                core.WOODPECKER_HOST_CACHE, core.WOODPECKER_JOB_CACHES = orig_host, orig_jobs
+
+
+class ForgejoQuiesceTests(unittest.TestCase):
+    def test_disables_actions_and_stops_runner(self) -> None:
+        from unittest import mock
+
+        d = drivers.ForgejoDriver(tempfile.mkdtemp(), "/nonexistent")
+        d.token = "t"
+        calls = []
+        stopped = []
+        d.children.stop = lambda: stopped.append(True)  # type: ignore[method-assign]
+        with mock.patch.object(
+            drivers, "http_json", side_effect=lambda *a, **k: calls.append((a, k)) or {}
+        ):
+            d.quiesce_for_woodpecker()
+        self.assertEqual(calls[0][0][0], "PATCH")
+        self.assertTrue(calls[0][0][1].endswith("/api/v1/repos/bench/realistic"))
+        self.assertEqual(calls[0][0][2], {"has_actions": False})
+        self.assertEqual(stopped, [True])
+
+
 if __name__ == "__main__":
     unittest.main()
