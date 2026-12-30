@@ -13,6 +13,21 @@ import { api, LorxApiError, unwrap } from "@/lib/api";
 import type { PageTimers } from "@/lib/wire-page";
 import { toast, validate } from "../site";
 
+/** Show a field error only after the person leaves the field or submits. */
+function watchAuthFields() {
+  document.querySelectorAll<HTMLInputElement>(".auth-card input").forEach((input) => {
+    input.addEventListener("blur", () => {
+      if (!input.value && !input.required) return;
+      const wrap = input.closest(".field-wrap");
+      if (!wrap) return;
+      const empty = input.required && !input.value.trim();
+      const badEmail = input.type === "email" && input.value && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(input.value.trim());
+      const short = input.minLength > 0 && input.value && input.value.length < input.minLength;
+      wrap.classList.toggle("invalid", Boolean(empty || badEmail || short));
+    });
+  });
+}
+
 const GITHUB_ERRORS: Record<string, string> = {
   github_state: "That GitHub sign-in expired or was already used. Try again.",
   github_denied: "GitHub sign-in was cancelled.",
@@ -82,6 +97,7 @@ export default function init({
   ];
   const params = new URLSearchParams(location.search);
   const goBack = returnPath(params);
+  watchAuthFields();
 
   // deep links, as the design
   const initial = document.querySelector<HTMLElement>("[data-auth-initial]")?.dataset.authInitial;
@@ -507,30 +523,29 @@ export default function init({
     });
   }
 
-  // Continue with GitHub: a real sign-in when the server offers it. Passkeys arrive in Step 1b.
-  const githubButton = $<HTMLElement>('[data-onclick-toast^="GitHub sign-in"]');
-  const passkeyButton = $<HTMLElement>(
-    '[data-onclick-toast^="Passkey sign-in"]',
-  );
-  passkeyButton?.setAttribute(
-    "data-onclick-toast",
-    "Passkey sign-in is coming soon. Use your password for now.",
-  );
-  if (githubButton) {
-    // The design's script has already bound its "coming soon" toast to this button; a clone
-    // drops that listener along with the attribute.
-    const github = githubButton.cloneNode(true) as HTMLElement;
-    github.removeAttribute("data-onclick-toast");
-    githubButton.replaceWith(github);
-    github.hidden = true;
+  // Show GitHub only when the server offers it. Passkey sign-in stays hidden until it ships.
+  const github = $<HTMLButtonElement>("[data-github]");
+  const passkey = $<HTMLButtonElement>("[data-passkey]");
+  const divider = $<HTMLElement>("[data-alt-divider]");
+  const alt = $<HTMLElement>(".alt");
+  const syncAlt = () => {
+    const any = [github, passkey].some((button) => button && !button.hidden);
+    if (divider) divider.hidden = !any;
+    if (alt) alt.hidden = !any;
+  };
+  if (passkey) passkey.hidden = true;
+  if (github) github.hidden = true;
+  syncAlt();
+  if (github) {
     api()
       .GET("/api/v1/auth/providers", {})
       .then((r) => {
-        const providers = unwrap(r);
-        github.hidden = !providers.github;
+        github.hidden = !unwrap(r).github;
+        syncAlt();
       })
       .catch(() => {
         github.hidden = true;
+        syncAlt();
       });
     github.addEventListener("click", async (e) => {
       e.preventDefault();
@@ -538,6 +553,7 @@ export default function init({
         const providers = unwrap(await api().GET("/api/v1/auth/providers", {}));
         if (!providers.github) {
           github.hidden = true;
+          syncAlt();
           return;
         }
         location.href = `/api/v1/auth/github/start?return_to=${encodeURIComponent(goBack)}`;

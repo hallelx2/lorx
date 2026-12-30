@@ -18,10 +18,11 @@ const VERSIONS: Record<string, string | undefined> = {
   "v8-bench": process.env.LORX_CSS_VERSION_V8BENCH,
   "v8-docs": process.env.LORX_CSS_VERSION_V8DOCS,
   fixes: process.env.LORX_CSS_VERSION_FIXES,
+  auth: process.env.LORX_CSS_VERSION_AUTH,
 };
 const version = (sheet: string) => VERSIONS[sheet] ?? "dev";
 
-const DESIGN = new Set(["site", "v5", "v6", "v7-ill", "v7-pages", "v8-hero", "v8-bench", "v8-docs", "fixes"]);
+const DESIGN = new Set(["site", "v5", "v6", "v7-ill", "v7-pages", "v8-hero", "v8-bench", "v8-docs", "auth", "fixes"]);
 
 /** The handoff's <head>: theme bootstrap, then its stylesheets in order. Public pages use the mockup sheets. */
 export function DesignHead({ sheets, theme = true }: { sheets: string[]; theme?: boolean }) {

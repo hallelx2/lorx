@@ -27,6 +27,7 @@ const nextConfig: NextConfig = {
     LORX_CSS_VERSION_V8BENCH: cssVersion("v8-bench", "design"),
     LORX_CSS_VERSION_V8DOCS: cssVersion("v8-docs", "design"),
     LORX_CSS_VERSION_FIXES: cssVersion("fixes", "design"),
+    LORX_CSS_VERSION_AUTH: cssVersion("auth", "design"),
   },
   // Two root layouts (marketing and app) need the global 404 to render unmatched URLs.
   experimental: { globalNotFound: true },

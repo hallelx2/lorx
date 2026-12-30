@@ -50,6 +50,7 @@ function publicDocsPath(pathname: string): string {
 }
 
 export function proxy(request: NextRequest) {
+  // Do not trust a client-supplied x-lorx-host. The proxy writes that pin itself.
   const host = resolveRequestHost((name) => request.headers.get(name)) || request.nextUrl.host;
   const { pathname, search } = request.nextUrl;
   const docsBase = docsBaseForHost(host);
