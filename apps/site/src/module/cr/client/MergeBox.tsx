@@ -9,7 +9,8 @@ import { useState } from "react";
 import type { components } from "@lorx/api";
 import { Icon } from "@/module/app/components/Icon";
 import { commitPath, crPath } from "@/lib/paths";
-import { ago, crConflictsPath, exact, METHOD_DONE, METHOD_LABEL, sha7 } from "../format";
+import { When } from "../components/When";
+import { crConflictsPath, METHOD_DONE, METHOD_LABEL, sha7 } from "../format";
 import type { AutoMerge, Mergeable, MergeMethod } from "../types";
 import { crParams, useCr } from "./CrContext";
 import { api, LorxApiError, messageOf, send } from "./mutate";
@@ -278,7 +279,7 @@ export function MergeBox(p: Props) {
           <b>Merged into {cr.baseRef}</b>
           <span className="why">
             {p.mergedBy ? `by ${p.mergedBy} ` : ""}
-            {p.mergedAt ? <span title={exact(p.mergedAt)}>{ago(p.mergedAt)}</span> : null}
+            {p.mergedAt ? <When at={p.mergedAt} /> : null}
             {p.mergeSha ? (
               <>
                 {" · "}
@@ -322,7 +323,7 @@ export function MergeBox(p: Props) {
         <div className="merge-acts merge-done">
           <Icon id="d-x" />
           <b>Closed without merging</b>
-          <span className="why">{p.closedAt ? <span title={exact(p.closedAt)}>{ago(p.closedAt)}</span> : null}</span>
+          <span className="why">{p.closedAt ? <When at={p.closedAt} /> : null}</span>
           {cr.canEdit ? (
             <div className="r">
               <button type="button" className="btn btn-dark btn-xs" disabled={busy === "reopen"} onClick={() => void reopen()}>
@@ -430,7 +431,7 @@ export function MergeBox(p: Props) {
                 ? m.conflicts.join(", ")
                 : m.state === "unrelated"
                   ? "The branches started separately, so they can’t be merged."
-                  : `Checked ${ago(m.checked_at)}.`}
+                  : m.checked_at ? <>Checked <When at={m.checked_at} />.</> : null}
           </span>
         </div>
         {m?.state === "conflicts" ? (
@@ -473,7 +474,7 @@ export function MergeBox(p: Props) {
             <b>Auto-merge is on</b>
             <span className="d">
               It will {METHOD_LABEL[(p.autoMerge.method as MergeMethod) ?? "merge"]?.toLowerCase() ?? p.autoMerge.method} as soon as nothing stands in the way
-              {p.autoMerge.delete_branch ? `, then delete ${cr.headRef}` : ""}. Armed by {p.autoMerge.enabled_by ?? "someone"} {ago(p.autoMerge.enabled_at)}.
+              {p.autoMerge.delete_branch ? `, then delete ${cr.headRef}` : ""}. Armed by {p.autoMerge.enabled_by ?? "someone"} <When at={p.autoMerge.enabled_at} />.
             </span>
           </div>
           {cr.canEdit ? (

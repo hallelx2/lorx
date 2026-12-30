@@ -34,6 +34,11 @@ async function worker() {
     const { name, width } = job;
     const ctx = await browser.newContext({ viewport: { width, height: width === 1440 ? 1100 : 900 }, deviceScaleFactor: width === 1440 ? 2 : 1, reducedMotion: "reduce" });
     await ctx.addCookies(cookies);
+    // A visitor's clock is never the server's: text worked out from it on both sides fails to hydrate.
+    await ctx.addInitScript(() => {
+      const now = Date.now;
+      Date.now = () => now() + 90_000;
+    });
     const page = await ctx.newPage();
     const errors = [];
     page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
