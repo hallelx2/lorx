@@ -17,13 +17,13 @@ The same binary is the open-source server and the managed instance at [lorx.spac
 Linux and macOS:
 
 ```sh
-curl -fsSL https://lorx.space/install.sh | sh
+curl -fsSL https://bit.lorx.space/install.sh | sh
 ```
 
 Windows (PowerShell):
 
 ```powershell
-irm https://lorx.space/install.ps1 | iex
+irm https://bit.lorx.space/install.ps1 | iex
 ```
 
 From source, in a checkout of this repository (Rust stable):
@@ -63,7 +63,7 @@ Register a machine as a runner (Linux and macOS). Mint a one-time token in **Set
 curl -fsSL https://lorx.space/install-runner.sh | sh -s -- --token lorx_rr_… --service
 ```
 
-`--service` keeps the runner running in the background. Without it, start the runner with `bit runner run`. Details: [lorx.space/docs](https://lorx.space/docs/ci/runners).
+`--service` keeps the runner running in the background. Without it, start the runner with `bit runner run`. Details: [docs.lorx.space](https://docs.lorx.space/ci/runners).
 
 ### MCP
 

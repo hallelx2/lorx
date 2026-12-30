@@ -22,10 +22,10 @@ git over SSH ──> git.lorx.space:22 ─────────────�
 - The budget alert (`Lorx VM: credits running down`, at $30, $48 and $60 of spend before credits) belongs to the old billing account and does not cover `01313E-FECB8D-0EF60D`. A budget for the new account is HAL-5680.
 
 **Addresses.**
-- The web app is `https://lorx.space` (and `www.`).
+- The web app is `https://lorx.space` (and `www.`). Docs are `https://docs.lorx.space`, served at the root of that host. The bit installers are `https://bit.lorx.space/install.sh` and `https://bit.lorx.space/install.ps1`; `https://lorx.space/install.sh` and `install.ps1` still serve the same files. `https://bit.lorx.space/` redirects to `https://lorx.space/bit`. Old `https://lorx.space/docs` URLs, including `.md` pages, redirect permanently to `docs.lorx.space`.
 - The API, clone URLs and `bit` use `https://git.lorx.space` (`public_url`). The web app calls `https://api.lorx.space` (`LORX_API_ORIGIN` in `apps/site/wrangler.jsonc`). Both reach the same server.
 - git over SSH is `git@git.lorx.space:<owner>/<repo>.git`, on port 22.
-- DNS for lorx.space is at Cloudflare (account `Halleluyah@mbprep.app's Account`); Spaceship is the registrar. `git.` and `api.` are plain records (not proxied, TTL 300). `lorx.space` and `www.` are the Worker's custom domains, which Cloudflare manages.
+- DNS for lorx.space is at Cloudflare (account `Halleluyah@mbprep.app's Account`); Spaceship is the registrar. `git.` and `api.` are plain records (not proxied, TTL 300). `lorx.space`, `www.`, `docs.` and `bit.` are the Worker's custom domains, which Cloudflare manages.
 - DNSSEC is on: the zone signs, and its DS record (key tag 2371) is at Spaceship. Spaceship's API has no DNSSEC endpoint (read 2026-11-14), so changing the DS record is a dashboard step. Before moving the zone to other nameservers, remove the DS record first and wait out its 15-minute TTL. The hallelx2.com names (`lorx.`, `git.lorx.`, `api.lorx.`, at Hostinger) still work. When the address changes, move `git.` and `api.` in both zones.
 
 **The client's address.**
@@ -55,7 +55,7 @@ git over SSH ──> git.lorx.space:22 ─────────────�
 Between steps 2 and 3, web requests carry a key Caddy does not know yet, so they count as coming from Cloudflare's address and share its rate limits for a minute.
 
 **The web app.** `apps/site` is a Next.js app built for Cloudflare Workers with OpenNext, as the Worker `lorx-site` in `Halleluyah@mbprep.app's Account` (HAL-5745; until 2026-11-15 it was a Vercel project in a personal team).
-- Deploy it from `apps/site` with `bun run cf:deploy`, signed in to that account with wrangler. `wrangler.jsonc` pins the account id, so a login for another account fails instead of deploying elsewhere. `bun run cf:preview` runs the same build locally.
+- Deploy it from `apps/site` with `bun run cf:deploy`, signed in to that account with wrangler. `wrangler.jsonc` pins the account id, so a login for another account fails instead of deploying elsewhere. `bun run cf:preview` runs the same build locally, and passes `--infer-origin-from-routes=false` so a request's Host header reaches the Worker. Without that, local preview rewrites every Host to `lorx.space`.
 - Pages rendered at build time (marketing, docs, `llms.txt`) are served from the Worker's static assets. The docs read their Markdown from disk only at build time; a Worker has no disk.
 - `public/` is served by Cloudflare before the Worker runs, so headers for files in it go in `public/_headers`, not only in `next.config.ts`.
 - `LORX_API_ORIGIN` and `LORX_CLIENT_ADDRESS_HEADER` are in `wrangler.jsonc`. `LORX_RELAY_KEY` is the Worker's one secret.
@@ -164,7 +164,7 @@ When the credits run out, or the load needs it: one small VPS (Hetzner CX22-clas
 
 ## Releasing bit (HAL-1585)
 
-The one-line installers (`https://lorx.space/install.sh` and `install.ps1`, served by Cloudflare from `apps/site/public`) download from `https://git.lorx.space/dl/bit`. Caddy serves that path from `/var/lib/lorx-dl` on the VM (see the `handle_path /dl/*` block in `deploy/gcp/Caddyfile`), so the files are public even while the GitHub repository is private.
+The one-line installers (`https://bit.lorx.space/install.sh` and `install.ps1`, served by Cloudflare from `apps/site/public`) download from `https://git.lorx.space/dl/bit`. Caddy serves that path from `/var/lib/lorx-dl` on the VM (see the `handle_path /dl/*` block in `deploy/gcp/Caddyfile`), so the files are public even while the GitHub repository is private.
 
 1. Bump `version` in `crates/bit/Cargo.toml`, merge the change, then tag the merge commit `bit-v<version>` and push the tag.
 2. `.github/workflows/release-bit.yml` builds Linux (static musl) and macOS on x86_64 and arm64, and Windows on x64 and arm64. It runs both installers against those archives on Linux, macOS and Windows, then attaches the archives and `SHA256SUMS` to a GitHub release.

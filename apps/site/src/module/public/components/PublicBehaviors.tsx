@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect } from "react";
+import { benchMarkSrc } from "./BenchMark";
 
 const BENCH: Record<string, { lang: string; cold: [string, number][]; warm: [string, number][] }> = {
   ripgrep: {
@@ -67,7 +68,9 @@ export function PublicBehaviors({ bodyClass = "" }: { bodyClass?: string }) {
           .map(([name, value]) => {
             const width = ((value / max) * 100).toFixed(1);
             const lorx = name === "Lorx" ? " is-lorx" : "";
-            return `<li class="bar-row"><span class="bar-name">${name}</span><span class="bar-track"><span class="bar-fill${lorx}" style="width:${width}%"></span></span><span class="bar-val">${value.toFixed(1)}s</span></li>`;
+            const src = benchMarkSrc(name);
+            const mark = src ? `<img class="bm-logo" src="${src}" alt="" width="16" height="16">` : "";
+            return `<li class="bar-row"><span class="bar-name">${mark}${name}</span><span class="bar-track"><span class="bar-fill${lorx}" style="width:${width}%"></span></span><span class="bar-val">${value.toFixed(1)}s</span></li>`;
           })
           .join("");
       }

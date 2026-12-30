@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect } from "react";
-import { NAV_LABEL, SECTIONS, docPath } from "../nav";
+import { NAV_LABEL, SECTIONS, docPath, docsHomePath } from "../nav";
 
 const ICONS: Record<string, string> = {
   "get-started": "M6.6 5.6v4.8L10.4 8Z",
@@ -71,8 +71,9 @@ function Icon({ id }: { id: string }) {
   );
 }
 
-export function DocsSidebar({ titles, current }: { titles: Record<string, string>; current?: string }) {
+export function DocsSidebar({ titles, current, base = "/docs" }: { titles: Record<string, string>; current?: string; base?: string }) {
   const pathname = usePathname();
+  const home = docsHomePath(base);
   const here = current ?? pathname;
 
   useEffect(() => {
@@ -114,7 +115,7 @@ export function DocsSidebar({ titles, current }: { titles: Record<string, string
   const tree = (
     <div className="sb">
       <div className="sb-top">
-        <Link className={`sb-home${here === "/docs" ? " on" : ""}`} href="/docs" aria-current={here === "/docs" ? "page" : undefined} title="Overview" data-tip="Overview">
+        <Link className={`sb-home${here === home ? " on" : ""}`} href={home} aria-current={here === home ? "page" : undefined} title="Overview" data-tip="Overview">
           <svg className="sb-ico" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round">
             <path d="M2.5 7.2 8 2.8l5.5 4.4V13a.5.5 0 0 1-.5.5H10V9.8H6v3.7H3a.5.5 0 0 1-.5-.5Z" />
           </svg>
@@ -130,8 +131,8 @@ export function DocsSidebar({ titles, current }: { titles: Record<string, string
       </div>
       <nav className="sb-nav" aria-label="Docs">
         {SECTIONS.map((s) => {
-          const first = docPath(s.id, s.pages[0]);
-          const on = s.pages.some((p) => docPath(s.id, p) === here);
+          const first = docPath(s.id, s.pages[0], base);
+          const on = s.pages.some((p) => docPath(s.id, p, base) === here);
           return (
             <div className={`sb-sec${on ? " has-on" : ""}`} key={s.id}>
               <p className="sb-h">
@@ -142,7 +143,7 @@ export function DocsSidebar({ titles, current }: { titles: Record<string, string
               </p>
               <ul className="sb-tree">
                 {s.pages.map((p) => {
-                  const href = docPath(s.id, p);
+                  const href = docPath(s.id, p, base);
                   return (
                     <li key={p} className={href === here ? "on" : undefined}>
                       <Link href={href} aria-current={href === here ? "page" : undefined}>
@@ -172,7 +173,7 @@ export function DocsSidebar({ titles, current }: { titles: Record<string, string
             </svg>
           </span>
           <span>Docs</span>
-          <b>{here === "/docs" ? "Docs home" : "In the docs"}</b>
+          <b>{here === home ? "Docs home" : "In the docs"}</b>
           <i aria-hidden="true" />
         </summary>
         {tree}

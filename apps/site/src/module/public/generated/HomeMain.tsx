@@ -1,4 +1,5 @@
 import type { CSSProperties } from "react";
+import { BenchMark } from "@/module/public/components/BenchMark";
 /* Generated from the approved mockup index.html. Shared chrome lives in PublicChrome. */
 export const bodyClass = "";
 
@@ -119,7 +120,7 @@ export function HomeMain() {
           </a>
           <div className="cmd">
             <code id="hero-cmd">
-              {"curl -fsSL https://lorx.space/install.sh | sh"}
+              {"curl -fsSL https://bit.lorx.space/install.sh | sh"}
             </code>
             <button type="button" className="copy" data-copy="#hero-cmd">
               {"Copy"}
@@ -747,15 +748,19 @@ export function HomeMain() {
         <div className="folder">
           <div className="folder-tabs" role="tablist" aria-label="Repository">
             <button type="button" className="folder-tab" role="tab" id="tab-ripgrep" data-repo="ripgrep" aria-selected="true" aria-controls="bench-panel" tabIndex={0}>
+              <BenchMark name="ripgrep" />
               {"ripgrep"}
             </button>
             <button type="button" className="folder-tab" role="tab" id="tab-express" data-repo="express" aria-selected="false" aria-controls="bench-panel" tabIndex={-1}>
+              <BenchMark name="express" />
               {"express"}
             </button>
             <button type="button" className="folder-tab" role="tab" id="tab-flask" data-repo="flask" aria-selected="false" aria-controls="bench-panel" tabIndex={-1}>
+              <BenchMark name="flask" />
               {"flask"}
             </button>
             <button type="button" className="folder-tab" role="tab" id="tab-cobra" data-repo="cobra" aria-selected="false" aria-controls="bench-panel" tabIndex={-1}>
+              <BenchMark name="cobra" />
               {"cobra"}
             </button>
           </div>
@@ -776,6 +781,7 @@ export function HomeMain() {
             <ul className="bars" id="bench-rows">
               <li className="bar-row">
                 <span className="bar-name">
+                  <BenchMark name="Lorx" />
                   {"Lorx"}
                 </span>
                 <span className="bar-track">
@@ -787,6 +793,7 @@ export function HomeMain() {
               </li>
               <li className="bar-row">
                 <span className="bar-name">
+                  <BenchMark name="act" />
                   {"act"}
                 </span>
                 <span className="bar-track">
@@ -798,6 +805,7 @@ export function HomeMain() {
               </li>
               <li className="bar-row">
                 <span className="bar-name">
+                  <BenchMark name="Forgejo Actions" />
                   {"Forgejo Actions"}
                 </span>
                 <span className="bar-track">
@@ -809,6 +817,7 @@ export function HomeMain() {
               </li>
               <li className="bar-row">
                 <span className="bar-name">
+                  <BenchMark name="GitLab Runner" />
                   {"GitLab Runner"}
                 </span>
                 <span className="bar-track">
@@ -865,7 +874,7 @@ export function HomeMain() {
           <div className="cta-row">
             <div className="cmd">
               <code id="install-cmd">
-                {"curl -fsSL https://lorx.space/install.sh | sh"}
+                {"curl -fsSL https://bit.lorx.space/install.sh | sh"}
               </code>
               <button type="button" className="copy" data-copy="#install-cmd">
                 {"Copy"}

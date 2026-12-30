@@ -1,9 +1,11 @@
 import { DocsSearchDialog } from "@/module/docs/components/DocsSearchDialog";
 import { DocsTop } from "@/module/docs/components/DocsTop";
 import { searchIndex } from "@/module/docs/content.server";
-import { PublicFooter } from "@/module/public/components/PublicFooter";
+import { docsBase, marketingUrl } from "@/module/public/hosts.server";
+import { docsHomePath } from "@/module/docs/nav";
 
-export default function DocsLayout({ children }: { children: React.ReactNode }) {
+export default async function DocsLayout({ children }: { children: React.ReactNode }) {
+  const base = await docsBase();
   return (
     <>
       <script dangerouslySetInnerHTML={{ __html: `try{if(localStorage.getItem('lorx-docs-sidebar')==='1')document.documentElement.classList.add('sb-c')}catch(e){}` }} />
@@ -12,10 +14,16 @@ export default function DocsLayout({ children }: { children: React.ReactNode }) 
       </a>
       <div className="rail rail-l" aria-hidden="true" />
       <div className="rail rail-r" aria-hidden="true" />
-      <DocsTop />
+      <DocsTop
+        homeHref={docsHomePath(base)}
+        brandHref={await marketingUrl("/")}
+        productHref={await marketingUrl("/product")}
+        benchmarksHref={await marketingUrl("/benchmarks")}
+        changelogHref={await marketingUrl("/changelog")}
+        signUpHref={await marketingUrl("/sign-up")}
+      />
       {children}
-      <PublicFooter />
-      <DocsSearchDialog index={searchIndex()} />
+      <DocsSearchDialog index={searchIndex(base)} />
     </>
   );
 }

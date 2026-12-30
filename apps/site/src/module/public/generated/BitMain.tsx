@@ -1,8 +1,9 @@
 import type { CSSProperties } from "react";
+import { docsUrl } from "@/module/public/hosts.server";
 /* Generated from the approved mockup bit.html. Shared chrome lives in PublicChrome. */
 export const bodyClass = "v7";
 
-export function BitMain() {
+export async function BitMain() {
   return (
     <main id="main">
     <section className="stage">
@@ -29,7 +30,7 @@ export function BitMain() {
                   {"Install"}
                 </span>
               </a>
-              <a className="btn btn-ghost" href="/docs/bit/reference">
+              <a className="btn btn-ghost" href={await docsUrl("bit/reference")}>
                 <span className="btn-face">
                   {"Command reference"}
                 </span>
@@ -202,7 +203,7 @@ export function BitMain() {
                   </button>
                 </div>
                 <pre id="bit-inst">
-                  {"curl -fsSL https://lorx.space/install.sh | sh"}
+                  {"curl -fsSL https://bit.lorx.space/install.sh | sh"}
                 </pre>
               </div>
               <div className="code">
@@ -215,7 +216,7 @@ export function BitMain() {
                   </button>
                 </div>
                 <pre id="bit-ps">
-                  {"irm https://lorx.space/install.ps1 | iex"}
+                  {"irm https://bit.lorx.space/install.ps1 | iex"}
                 </pre>
               </div>
             </div>
@@ -677,7 +678,7 @@ export function BitMain() {
               {"Every command, every flag."}
             </h3>
             <div className="hero-actions">
-              <a className="btn " href="/docs/bit/reference">
+              <a className="btn " href={await docsUrl("bit/reference")}>
                 <span className="btn-face">
                   {"Full bit reference"}
                 </span>

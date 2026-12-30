@@ -1,9 +1,10 @@
 import { PublicNav } from "@/module/public/components/PublicNav";
+import { docsUrl } from "@/module/public/hosts.server";
 
-export default function AuthLayout({ children }: { children: React.ReactNode }) {
+export default async function AuthLayout({ children }: { children: React.ReactNode }) {
   return (
     <>
-      <PublicNav />
+      <PublicNav docsHref={await docsUrl()} />
       {children}
     </>
   );

@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { NAV_LABEL, SECTIONS, docPath } from "../nav";
+import { NAV_LABEL, SECTIONS, docPath, docsHomePath } from "../nav";
 import type { Doc } from "../content.server";
 import { DocsSidebar } from "../components/DocsSidebar";
 import { CodeCopy } from "../components/CodeCopy";
@@ -13,22 +13,23 @@ const CHIPS: Record<string, string[]> = {
   "bit/reference": ["12 commands", "bit 0.1.7", "--help on every command"],
 };
 
-export function DocsPageView({ doc, titles, prev, next }: { doc: Doc; titles: Record<string, string>; prev: Doc | null; next: Doc | null }) {
+export function DocsPageView({ doc, titles, prev, next, base = "/docs" }: { doc: Doc; titles: Record<string, string>; prev: Doc | null; next: Doc | null; base?: string }) {
   const section = SECTIONS.find((s) => s.id === doc.section);
-  const here = docPath(doc.section, doc.page);
+  const home = docsHomePath(base);
+  const here = docPath(doc.section, doc.page, base);
   const key = `${doc.section}/${doc.page}`;
-  const html = decorateDoc(doc.section, doc.page, doc.html);
+  const html = decorateDoc(doc.section, doc.page, base ? doc.html : doc.html.replaceAll('href="/docs/', 'href="/').replaceAll('href="/docs"', 'href="/"'));
   const fig = key === "get-started/install" ? INSTALL_FIG : key === "ci/workflows" ? WORKFLOW_FIG : null;
   const chips = CHIPS[key] ?? [];
   return (
     <>
       <main id="main">
         <div className="dx-layout">
-          <DocsSidebar titles={titles} current={here} />
+          <DocsSidebar titles={titles} current={here} base={base} />
           <article className="dx-article">
             <header className="dx-head">
               <p className="dx-crumbs">
-                <Link href="/docs">Docs</Link>
+                <Link href={home}>Docs</Link>
                 <i>/</i>
                 <span>{section?.title}</span>
               </p>
@@ -46,7 +47,7 @@ export function DocsPageView({ doc, titles, prev, next }: { doc: Doc; titles: Re
             <div dangerouslySetInnerHTML={{ __html: html }} />
             <nav className="dx-pager" aria-label="Pages">
               {prev ? (
-                <Link className="pg pg-prev" href={docPath(prev.section, prev.page)}>
+                <Link className="pg pg-prev" href={docPath(prev.section, prev.page, base)}>
                   <small>← Previous</small>
                   <b>{NAV_LABEL[`${prev.section}/${prev.page}`] ?? prev.title}</b>
                 </Link>
@@ -54,7 +55,7 @@ export function DocsPageView({ doc, titles, prev, next }: { doc: Doc; titles: Re
                 <span />
               )}
               {next ? (
-                <Link className="pg pg-next" href={docPath(next.section, next.page)}>
+                <Link className="pg pg-next" href={docPath(next.section, next.page, base)}>
                   <small>Next →</small>
                   <b>{NAV_LABEL[`${next.section}/${next.page}`] ?? next.title}</b>
                 </Link>

@@ -5,17 +5,16 @@ import { usePathname } from "next/navigation";
 import { useState } from "react";
 import { Brand } from "./Brand";
 
-const LINKS = [
-  ["/product", "Product"],
-  ["/benchmarks", "Benchmarks"],
-  ["/bit", "bit"],
-  ["/docs", "Docs"],
-  ["/pricing", "Pricing"],
-] as const;
-
-export function PublicNav() {
+export function PublicNav({ docsHref = "/docs" }: { docsHref?: string }) {
   const pathname = usePathname();
   const [open, setOpen] = useState(false);
+  const links = [
+    ["/product", "Product"],
+    ["/benchmarks", "Benchmarks"],
+    ["/bit", "bit"],
+    [docsHref, "Docs"],
+    ["/pricing", "Pricing"],
+  ] as const;
   return (
     <>
       <a className="skip" href="#main">
@@ -30,7 +29,7 @@ export function PublicNav() {
       <header className="nav">
         <Brand />
         <nav className="nav-links" aria-label="Primary">
-          {LINKS.map(([href, label]) => (
+          {links.map(([href, label]) => (
             <Link key={href} href={href} aria-current={pathname === href || pathname.startsWith(`${href}/`) ? "page" : undefined}>
               {label}
             </Link>
@@ -49,7 +48,7 @@ export function PublicNav() {
         </div>
       </header>
       <div id="nav-menu" className="nav-menu" hidden={!open}>
-        {LINKS.map(([href, label]) => (
+        {links.map(([href, label]) => (
           <Link key={href} href={href} onClick={() => setOpen(false)}>
             {label}
           </Link>

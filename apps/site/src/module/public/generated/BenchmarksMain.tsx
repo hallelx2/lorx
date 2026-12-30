@@ -1,8 +1,10 @@
 import type { CSSProperties } from "react";
+import { BenchMark } from "@/module/public/components/BenchMark";
+import { docsUrl } from "@/module/public/hosts.server";
 /* Generated from the approved mockup benchmarks.html. Shared chrome lives in PublicChrome. */
 export const bodyClass = "v7 v8b";
 
-export function BenchmarksMain() {
+export async function BenchmarksMain() {
   return (
     <main id="main">
     <section className="bx-hero">
@@ -55,7 +57,7 @@ export function BenchmarksMain() {
           </div>
         </div>
         <div className="bx-actions">
-          <a className="btn" href="/docs/get-started/install">
+          <a className="btn" href={await docsUrl("get-started/install")}>
             <span className="btn-face">
               {"Run it yourself"}
             </span>
@@ -92,6 +94,7 @@ export function BenchmarksMain() {
           <div className="dk-tabs" role="tablist" aria-label="Project">
             <label htmlFor="dk-ripgrep" className="dk-tab t-ripgrep">
               <b>
+                <BenchMark name="ripgrep" />
                 {"ripgrep"}
               </b>
               <span>
@@ -100,6 +103,7 @@ export function BenchmarksMain() {
             </label>
             <label htmlFor="dk-express" className="dk-tab t-express">
               <b>
+                <BenchMark name="express" />
                 {"express"}
               </b>
               <span>
@@ -108,6 +112,7 @@ export function BenchmarksMain() {
             </label>
             <label htmlFor="dk-flask" className="dk-tab t-flask">
               <b>
+                <BenchMark name="flask" />
                 {"flask"}
               </b>
               <span>
@@ -116,6 +121,7 @@ export function BenchmarksMain() {
             </label>
             <label htmlFor="dk-cobra" className="dk-tab t-cobra">
               <b>
+                <BenchMark name="cobra" />
                 {"cobra"}
               </b>
               <span>
@@ -130,15 +136,19 @@ export function BenchmarksMain() {
                   {"Test"}
                 </span>
                 <span className="bt-lx">
+                  <BenchMark name="Lorx" />
                   {"Lorx"}
                 </span>
                 <span className="">
+                  <BenchMark name="act" />
                   {"act"}
                 </span>
                 <span className="">
+                  <BenchMark name="Forgejo Actions" />
                   {"Forgejo Actions"}
                 </span>
                 <span className="">
+                  <BenchMark name="GitLab Runner" />
                   {"GitLab Runner"}
                 </span>
                 <span>
@@ -544,15 +554,19 @@ export function BenchmarksMain() {
                   {"Test"}
                 </span>
                 <span className="bt-lx">
+                  <BenchMark name="Lorx" />
                   {"Lorx"}
                 </span>
                 <span className="">
+                  <BenchMark name="act" />
                   {"act"}
                 </span>
                 <span className="">
+                  <BenchMark name="Forgejo Actions" />
                   {"Forgejo Actions"}
                 </span>
                 <span className="">
+                  <BenchMark name="GitLab Runner" />
                   {"GitLab Runner"}
                 </span>
                 <span>
@@ -958,15 +972,19 @@ export function BenchmarksMain() {
                   {"Test"}
                 </span>
                 <span className="bt-lx">
+                  <BenchMark name="Lorx" />
                   {"Lorx"}
                 </span>
                 <span className="">
+                  <BenchMark name="act" />
                   {"act"}
                 </span>
                 <span className="">
+                  <BenchMark name="Forgejo Actions" />
                   {"Forgejo Actions"}
                 </span>
                 <span className="">
+                  <BenchMark name="GitLab Runner" />
                   {"GitLab Runner"}
                 </span>
                 <span>
@@ -1372,15 +1390,19 @@ export function BenchmarksMain() {
                   {"Test"}
                 </span>
                 <span className="bt-lx">
+                  <BenchMark name="Lorx" />
                   {"Lorx"}
                 </span>
                 <span className="">
+                  <BenchMark name="act" />
                   {"act"}
                 </span>
                 <span className="">
+                  <BenchMark name="Forgejo Actions" />
                   {"Forgejo Actions"}
                 </span>
                 <span className="">
+                  <BenchMark name="GitLab Runner" />
                   {"GitLab Runner"}
                 </span>
                 <span>
@@ -1874,15 +1896,19 @@ export function BenchmarksMain() {
                   {"Test"}
                 </span>
                 <span className="bt-lx">
+                  <BenchMark name="Lorx" />
                   {"Lorx"}
                 </span>
                 <span className="">
+                  <BenchMark name="act" />
                   {"act"}
                 </span>
                 <span className="">
+                  <BenchMark name="Forgejo Actions" />
                   {"Forgejo Actions"}
                 </span>
                 <span className="">
+                  <BenchMark name="GitLab Runner" />
                   {"GitLab Runner"}
                 </span>
                 <span>
@@ -1892,6 +1918,7 @@ export function BenchmarksMain() {
               <div className="sl-grp" role="rowgroup" style={{"--g":"0"} as CSSProperties}>
                 <div className="sl-cap">
                   <b>
+                    <BenchMark name="ripgrep" />
                     {"ripgrep"}
                   </b>
                   <span>
@@ -2199,6 +2226,7 @@ export function BenchmarksMain() {
               <div className="sl-grp" role="rowgroup" style={{"--g":"1"} as CSSProperties}>
                 <div className="sl-cap">
                   <b>
+                    <BenchMark name="express" />
                     {"express"}
                   </b>
                   <span>
@@ -2506,6 +2534,7 @@ export function BenchmarksMain() {
               <div className="sl-grp" role="rowgroup" style={{"--g":"2"} as CSSProperties}>
                 <div className="sl-cap">
                   <b>
+                    <BenchMark name="flask" />
                     {"flask"}
                   </b>
                   <span>
@@ -2813,6 +2842,7 @@ export function BenchmarksMain() {
               <div className="sl-grp" role="rowgroup" style={{"--g":"3"} as CSSProperties}>
                 <div className="sl-cap">
                   <b>
+                    <BenchMark name="cobra" />
                     {"cobra"}
                   </b>
                   <span>

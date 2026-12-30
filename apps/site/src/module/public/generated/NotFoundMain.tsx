@@ -1,8 +1,9 @@
 import type { CSSProperties } from "react";
+import { docsUrl } from "@/module/public/hosts.server";
 /* Generated from the approved mockup 404.html. Shared chrome lives in PublicChrome. */
 export const bodyClass = "";
 
-export function NotFoundMain() {
+export async function NotFoundMain() {
   return (
     <main id="main">
     <section className="nf">
@@ -26,7 +27,7 @@ export function NotFoundMain() {
             {"Back home"}
           </span>
         </a>
-        <a className="btn btn-ghost" href="/docs">
+        <a className="btn btn-ghost" href={await docsUrl()}>
           <span className="btn-face">
             {"Read the docs"}
           </span>

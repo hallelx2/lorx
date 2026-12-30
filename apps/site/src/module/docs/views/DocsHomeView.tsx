@@ -2,6 +2,7 @@ import Link from "next/link";
 import { DocsSidebar } from "../components/DocsSidebar";
 import type { Entry } from "../components/DocsSearch";
 import { HOME_ART } from "../figures";
+import { docPath, docsHomePath } from "../nav";
 import { PublicBehaviors } from "@/module/public/components/PublicBehaviors";
 
 export const docsHomeMeta = {
@@ -10,27 +11,28 @@ export const docsHomeMeta = {
 };
 
 const GUIDES = [
-  { href: "/docs/get-started/install", kicker: "Get started", title: "Install bit", blurb: "Install the command line, sign in, and push your first repository.", art: 0 },
-  { href: "/docs/ci/workflows", kicker: "CI", title: "Workflow files", blurb: "workflow", art: 1 },
-  { href: "/docs/bit/reference", kicker: "bit", title: "Command reference", blurb: "Every bit command and option, from bit 0.1.7.", art: 2 },
-  { href: "/docs/ci/runners", kicker: "Self-host", title: "Runners and self-hosting", blurb: "runners", art: 3 },
+  { rest: "get-started/install", kicker: "Get started", title: "Install bit", blurb: "Install the command line, sign in, and push your first repository.", art: 0 },
+  { rest: "ci/workflows", kicker: "CI", title: "Workflow files", blurb: "workflow", art: 1 },
+  { rest: "bit/reference", kicker: "bit", title: "Command reference", blurb: "Every bit command and option, from bit 0.1.7.", art: 2 },
+  { rest: "ci/runners", kicker: "Self-host", title: "Runners and self-hosting", blurb: "runners", art: 3 },
 ];
 
 const BROWSE = [
-  { href: "/docs/get-started/move-from-github", title: "Move from GitHub", blurb: "Bring history, branches and tags, and pull requests with comments and reviews.", art: 4 },
-  { href: "/docs/agents/overview", title: "Lorx for agents", blurb: "A skill, plain-text docs, commands with JSON output, and the MCP endpoint.", art: 5 },
+  { rest: "get-started/move-from-github", title: "Move from GitHub", blurb: "Bring history, branches and tags, and pull requests with comments and reviews.", art: 4 },
+  { rest: "agents/overview", title: "Lorx for agents", blurb: "A skill, plain-text docs, commands with JSON output, and the MCP endpoint.", art: 5 },
 ];
 
 function Art({ index }: { index: number }) {
   return <span className="dh-art" dangerouslySetInnerHTML={{ __html: HOME_ART[index] }} />;
 }
 
-export function DocsHomeView({ index, titles }: { index: Entry[]; titles: Record<string, string> }) {
+export function DocsHomeView({ index, titles, base = "/docs" }: { index: Entry[]; titles: Record<string, string>; base?: string }) {
+  const href = (rest: string) => docPath(rest.split("/")[0], rest.split("/")[1], base);
   return (
     <>
       <main id="main">
         <div className="dx-layout dx-homegrid">
-          <DocsSidebar titles={titles} current="/docs" />
+          <DocsSidebar titles={titles} current={docsHomePath(base)} base={base} />
           <article className="dx-article dx-home">
             <header className="dh-hero">
               <p className="dx-crumbs">
@@ -60,21 +62,21 @@ export function DocsHomeView({ index, titles }: { index: Entry[]; titles: Record
             <section className="dh-sec">
               <p className="dh-k">Start here</p>
               <div className="dp-path">
-                <Link className="dp-step" href="/docs/get-started/install">
+                <Link className="dp-step" href={href("get-started/install")}>
                   <em>01</em>
                   <b>Install bit</b>
                   <span>
                     curl or irm, then <code>bit auth login</code>.
                   </span>
                 </Link>
-                <Link className="dp-step" href="/docs/ci/workflows">
+                <Link className="dp-step" href={href("ci/workflows")}>
                   <em>02</em>
                   <b>Write a workflow</b>
                   <span>
                     A YAML file in <code>.lorx/actions/</code>.
                   </span>
                 </Link>
-                <Link className="dp-step" href="/docs/ci/run-locally">
+                <Link className="dp-step" href={href("ci/run-locally")}>
                   <em>03</em>
                   <b>Run it locally</b>
                   <span>
@@ -87,7 +89,7 @@ export function DocsHomeView({ index, titles }: { index: Entry[]; titles: Record
               <p className="dh-k">Guides and reference</p>
               <div className="dh-grid">
                 {GUIDES.map((g) => (
-                  <Link key={g.href} className="dh-card dh-big" href={g.href}>
+                  <Link key={g.rest} className="dh-card dh-big" href={href(g.rest)}>
                     <Art index={g.art} />
                     <span className="dh-txt">
                       <small>{g.kicker}</small>
@@ -117,7 +119,7 @@ export function DocsHomeView({ index, titles }: { index: Entry[]; titles: Record
               <p className="dh-k">Browse</p>
               <div className="dh-grid dh-two">
                 {BROWSE.map((g) => (
-                  <Link key={g.href} className="dh-card" href={g.href}>
+                  <Link key={g.rest} className="dh-card" href={href(g.rest)}>
                     <Art index={g.art} />
                     <span className="dh-txt">
                       <b>{g.title}</b>
@@ -132,7 +134,7 @@ export function DocsHomeView({ index, titles }: { index: Entry[]; titles: Record
             </section>
             <nav className="dx-pager" aria-label="Pages">
               <span />
-              <Link className="pg pg-next" href="/docs/get-started/install">
+              <Link className="pg pg-next" href={href("get-started/install")}>
                 <small>Next →</small>
                 <b>Install bit</b>
               </Link>

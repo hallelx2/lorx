@@ -5,7 +5,14 @@ import { currentUser } from "@/lib/session.server";
 export const metadata: Metadata = {
   metadataBase: new URL("https://lorx.space"),
   title: "Lorx",
-  icons: { icon: "/press/lorx-mark.svg" },
+  icons: {
+    icon: [
+      { url: "/favicon.svg", type: "image/svg+xml" },
+      { url: "/favicon.ico", sizes: "32x32" },
+    ],
+    apple: "/apple-touch-icon.png",
+  },
+  manifest: "/site.webmanifest",
   robots: { index: false },
 };
 

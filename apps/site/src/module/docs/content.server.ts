@@ -124,9 +124,9 @@ export function allDocs(): Doc[] {
 /** What the docs search looks through: each page's title, description, section and headings. */
 export type SearchEntry = { href: string; title: string; description: string; section: string; words: string };
 
-export function searchIndex(): SearchEntry[] {
+export function searchIndex(base = "/docs"): SearchEntry[] {
   return allDocs().map((d) => ({
-    href: docPath(d.section, d.page),
+    href: docPath(d.section, d.page, base),
     title: d.title,
     description: d.description,
     section: SECTIONS.find((s) => s.id === d.section)?.title ?? d.section,

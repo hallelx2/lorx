@@ -1,5 +1,69 @@
 /* Agreed fixes only. The mockup sheets stay unchanged. */
 
+/* Footer wordmark: keep Lorx letters from colliding, including the green x. */
+.foot-word .wm {
+  letter-spacing: -0.012em;
+}
+.foot-word .wm span {
+  margin-left: 0.02em;
+}
+
+/* Docs pages end at the pager. Keep a short close, without a leftover footer gap. */
+.v8d .dx-layout {
+  padding-bottom: 56px;
+}
+
+/* Benchmark names sit beside a small local mark. */
+.bm-logo {
+  width: 16px;
+  height: 16px;
+  max-width: 16px;
+  object-fit: contain;
+  display: inline-block;
+  vertical-align: -3px;
+  margin-right: 6px;
+  flex: none;
+}
+.folder-tab,
+.bar-name,
+.dk-tab b,
+.dk-head > span,
+.sl-head > span,
+.sl-cap b {
+  display: inline-flex;
+  align-items: center;
+}
+.folder-tab {
+  gap: 0;
+}
+.dk-head > span,
+.sl-head > span {
+  gap: 0;
+}
+.dk-tab b .bm-logo {
+  width: 18px;
+  height: 18px;
+  max-width: 18px;
+  margin-right: 8px;
+  vertical-align: 0;
+}
+@media (max-width: 760px) {
+  .dk-tab b .bm-logo {
+    width: 16px;
+    height: 16px;
+    max-width: 16px;
+    margin-right: 6px;
+  }
+}
+@media (max-width: 430px) {
+  .bar-row {
+    grid-template-columns: minmax(124px, 148px) minmax(0, 1fr) auto;
+  }
+  .bar-name {
+    font-size: 12.5px;
+  }
+}
+
 /* The mockup underlines "Docs" unless the page sets an inline style. */
 .docs-bar .docs-label { text-decoration: none; }
 

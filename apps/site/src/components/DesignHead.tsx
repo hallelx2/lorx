@@ -28,6 +28,11 @@ export function DesignHead({ sheets, theme = true }: { sheets: string[]; theme?:
   return (
     <head>
       {theme ? <script dangerouslySetInnerHTML={{ __html: themeScript }} /> : null}
+      <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+      <link rel="icon" href="/favicon.ico" sizes="32x32" />
+      <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+      <link rel="manifest" href="/site.webmanifest" />
+      <meta name="theme-color" content="#1c1c1c" />
       {sheets.includes("site") ? <link rel="preload" href="/fonts/host-grotesk-var.ttf" as="font" type="font/ttf" crossOrigin="anonymous" /> : null}
       {sheets.map((s) => (
         <link key={s} rel="stylesheet" href={DESIGN.has(s) ? `/css/design/${s}.css?v=${version(s)}` : `/css/${s}.css?v=${version(s)}`} />

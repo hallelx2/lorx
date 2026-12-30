@@ -3,12 +3,21 @@ import { headers } from "next/headers";
 import { DesignHead } from "@/components/DesignHead";
 import { IconSprite } from "@/module/site/components/IconSprite";
 import { bodyClassFor, sheetsFor } from "@/module/public/sheets";
+import { siteSocial } from "@/module/public/social";
 
 export const metadata: Metadata = {
   metadataBase: new URL("https://lorx.space"),
   title: "Lorx · CI that only runs what changed",
   description: "Lorx is an open-source code forge. Workflows plan into one graph, shared steps run once, and a step that already passed is skipped.",
-  icons: { icon: "/press/lorx-mark.svg" },
+  ...siteSocial,
+  icons: {
+    icon: [
+      { url: "/favicon.svg", type: "image/svg+xml" },
+      { url: "/favicon.ico", sizes: "32x32" },
+    ],
+    apple: "/apple-touch-icon.png",
+  },
+  manifest: "/site.webmanifest",
 };
 
 export const viewport: Viewport = { colorScheme: "light" };
