@@ -565,14 +565,20 @@ def woodpecker_cache_restore(n: int, host_path: str, checkout_path: str) -> list
 
 
 def woodpecker_cache_save(n: int, host_path: str) -> list[str]:
-    """Shell command that swaps a finished job dir in as the host cache path."""
+    """Shell command that swaps a copy of a finished job dir in as the host cache path.
+
+    The job dir itself stays in place, so the checkout link stays valid for
+    other steps sharing the Woodpecker workspace. The driver removes job dirs
+    once the pipeline has finished.
+    """
     var = f"LORX_JOB_CACHE_{n}"
     lock = f"{host_path}.lock"
     return [
         (
-            f"flock {lock} sh -c 'rm -rf \"$1.old\" && "
+            f"flock {lock} sh -c 'rm -rf \"$1.new\" \"$1.old\" && "
+            f"cp -a --reflink=auto \"$0\" \"$1.new\" && "
             f"if [ -e \"$1\" ]; then mv \"$1\" \"$1.old\"; fi && "
-            f"mv \"$0\" \"$1\" && rm -rf \"$1.old\"' \"${var}\" {host_path}"
+            f"mv \"$1.new\" \"$1\" && rm -rf \"$1.old\"' \"${var}\" {host_path}"
         ),
     ]
 

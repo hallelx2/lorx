@@ -1525,6 +1525,7 @@ class WoodpeckerDriver(Driver):
                 break
             time.sleep(0.5)
         wall_ms = (time.perf_counter() - t0) * 1000.0
+        self.clear_job_caches()
         logs: list[str] = []
         jobs: dict[str, str] = {}
         job_times: dict[str, Any] = {}
@@ -1572,6 +1573,13 @@ class WoodpeckerDriver(Driver):
             "run": number,
             "sha": sha,
         }
+
+    def clear_job_caches(self) -> None:
+        """Drop per-job cache copies; their contents were saved back already."""
+        jobs_dir = core.WOODPECKER_JOB_CACHES
+        if os.path.isdir(jobs_dir):
+            for name in os.listdir(jobs_dir):
+                shutil.rmtree(os.path.join(jobs_dir, name), ignore_errors=True)
 
     def wipe_caches(self) -> None:
         for path in (self.cache_dir, core.WOODPECKER_JOB_CACHES):

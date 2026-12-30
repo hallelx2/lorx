@@ -692,7 +692,9 @@ class WoodpeckerCacheIsolationTests(unittest.TestCase):
                     break
                 after.append(l)
             if after:
-                self.assertTrue(all("flock " in l and 'mv "$0" "$1"' in l for l in after))
+                self.assertTrue(
+                    all("flock " in l and 'cp -a' in l and 'mv "$1.new" "$1"' in l for l in after)
+                )
 
     def test_concurrent_jobs_get_private_copies(self) -> None:
         import shutil
@@ -727,7 +729,10 @@ class WoodpeckerCacheIsolationTests(unittest.TestCase):
                 saved = sorted(os.listdir(os.path.join(host, "vendor/target")))
                 self.assertIn("seed", saved)
                 self.assertEqual(len(set(saved) & {"a", "b"}), 1)
-                self.assertEqual(os.listdir(host + ".jobs"), [])
+                # Job dirs stay valid for other steps sharing the workspace.
+                for ws, _ in scripts:
+                    self.assertTrue(os.path.isdir(os.path.join(ws, "vendor/target")))
+                self.assertEqual(len(os.listdir(host + ".jobs")), 2)
             finally:
                 core.WOODPECKER_HOST_CACHE, core.WOODPECKER_JOB_CACHES = orig_host, orig_jobs
 
