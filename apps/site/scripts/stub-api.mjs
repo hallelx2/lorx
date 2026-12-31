@@ -88,6 +88,20 @@ async function body(req) {
  * lists "METHOD /path" for every request and `bodies` the last body per route, so a check can
  * assert what the page sent.
  */
+// The GitHub App on two accounts, and one repository in each state the connect page shows.
+const INSTALLATIONS = [
+  { installation_id: 7, account: "hallelx2", account_type: "User", suspended: false },
+  { installation_id: 8, account: "an-organisation-with-a-long-name", account_type: "Organization", suspended: false },
+];
+const githubRepo = (name, over = {}) => ({ owner: "hallelx2", name, full_name: `hallelx2/${name}`, private: true, archived: false, lorx_repo: null, taken: false, deleted_repo: null, paused: false, access_lost: false, ...over });
+const GITHUB_REPOS = [
+  githubRepo("storefront"),
+  githubRepo("a-repository-whose-name-is-much-longer-than-a-phone-is-wide-1234567890"),
+  githubRepo("billing", { lorx_repo: "hallelx2/billing" }),
+  githubRepo("docs", { lorx_repo: "hallelx2/docs", access_lost: true }),
+  githubRepo("shared", { private: false, taken: true }),
+];
+
 export function startStubApi(port) {
   const calls = [];
   const bodies = {};
@@ -124,7 +138,10 @@ export function startStubApi(port) {
       return res.end(JSON.stringify({ ...ME, has_password: !mode.passwordless, identities: (mode.identities ?? []).map((i) => i.provider) }));
     }
     if (route === "GET /auth/csrf") return res.end(JSON.stringify({ token: csrfToken }));
-    if (route === "GET /auth/providers") return res.end(JSON.stringify({ github: false, google: false, ...mode.providers }));
+    if (route === "GET /auth/providers") return res.end(JSON.stringify({ github: false, google: false, github_app: true, ...mode.providers }));
+
+    if (route === "GET /github/installations") return res.end(JSON.stringify({ github_login: ME.username, items: INSTALLATIONS }));
+    if (/^GET \/github\/installations\/\d+\/repos$/.test(route)) return res.end(JSON.stringify(url.searchParams.get("page") === "2" ? { items: [githubRepo("last")], next_page: null } : { items: GITHUB_REPOS, next_page: 2 }));
 
     if (route === "POST /auth/signin") {
       const { username_or_email: who = "", password } = payload;

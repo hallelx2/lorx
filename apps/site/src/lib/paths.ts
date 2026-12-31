@@ -20,6 +20,11 @@ export const crsPath = (owner: string, repo: string) => `${repoPath(owner, repo)
 export const repoRulesPath = (owner: string, repo: string) => `${repoPath(owner, repo)}/settings/rules`;
 export const repoRunnersPath = (owner: string, repo: string) => `${repoPath(owner, repo)}/settings/runners`;
 export const repoSecretsPath = (owner: string, repo: string) => `${repoPath(owner, repo)}/settings/secrets`;
+/** Where GitHub repositories are connected, and the server route that sends the browser to GitHub. */
+const withInto = (path: string, into?: string) => (into ? `${path}?into=${encodeURIComponent(into)}` : path);
+/** `into` is a Lorx repository of yours to connect, instead of making a new one. */
+export const connectGithubPath = (into?: string) => withInto("/settings/integrations/github", into);
+export const githubInstallPath = (into?: string) => withInto("/api/v1/github/connect/start", into);
 export const repoGithubPath = (owner: string, repo: string) => `${repoPath(owner, repo)}/settings/github`;
 export const repoAccessPath = (owner: string, repo: string) => `${repoPath(owner, repo)}/settings/access`;
 export const crPath = (owner: string, repo: string, n: number | string) => `${repoPath(owner, repo)}/cr/${seg(String(n))}`;

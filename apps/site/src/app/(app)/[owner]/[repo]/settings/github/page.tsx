@@ -15,7 +15,7 @@ export async function generateMetadata({ params }: { params: Promise<Params> }):
 
 export default async function Page({ params }: { params: Promise<Params> }) {
   const { owner, repo } = await gate(params);
-  await requireSession(`/${owner}/${repo}/settings/github`);
+  const me = await requireSession(`/${owner}/${repo}/settings/github`);
   const r = await getRepo(owner, repo);
-  return <GithubLinkView repo={r} link={r.viewer.can.includes("admin") ? await loadGithubLink(owner, repo) : null} />;
+  return <GithubLinkView repo={r} link={r.viewer.can.includes("admin") ? await loadGithubLink(owner, repo) : null} mine={r.owner.username === me.username} />;
 }

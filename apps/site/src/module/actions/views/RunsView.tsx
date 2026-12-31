@@ -186,7 +186,7 @@ function NoRuns({ repo, canPush, admin }: { repo: Repo; canPush: boolean; admin:
               </Link>
               {admin ? (
                 <Link className="btn ghost sm" href={repoGithubPath(owner, repo.name)}>
-                  Link a GitHub repo
+                  Connect GitHub
                 </Link>
               ) : null}
             </div>

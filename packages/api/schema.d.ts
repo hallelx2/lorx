@@ -397,6 +397,94 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/github/connect/callback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Where GitHub sends the browser after the App is installed (its Setup URL). */
+        get: operations["github_connect_callback"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/github/connect/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Sends the browser to GitHub to install the App, or to change what it can read. */
+        get: operations["github_connect_start"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/github/installations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Where the GitHub App is installed, among the accounts you showed you can reach. */
+        get: operations["github_installations"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/github/installations/{installation_id}/repos": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The repositories in an installation that you administer on GitHub. */
+        get: operations["github_installation_repos"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/github/repos": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Runs a GitHub repository's CI on Lorx: creates or uses a Lorx repository and links the two.
+         *     Doing it again gives the same answer.
+         */
+        post: operations["github_run_on_lorx"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/health": {
         parameters: {
             query?: never;
@@ -2651,7 +2739,27 @@ export interface components {
             /** @description The steps' outcomes and any error (lorx-actions' `JobResult`), stored as it is. */
             result: Record<string, never>;
         };
+        GithubInstallationOut: {
+            /** @description The GitHub user or organisation it is installed on. */
+            account: string;
+            /** @description `User` or `Organization`. */
+            account_type: string;
+            /** Format: int64 */
+            installation_id: number;
+            suspended: boolean;
+        };
+        GithubInstallations: {
+            /** @description The login of the GitHub account linked to yours. Connecting needs one. */
+            github_login?: string | null;
+            items: components["schemas"]["GithubInstallationOut"][];
+        };
         GithubLinkOut: {
+            /**
+             * Format: date-time
+             * @description Since when the GitHub App cannot reach the repository: it was removed or suspended
+             *     there. Pushes and pull requests start no runs until access returns.
+             */
+            access_lost_at?: string | null;
             /** Format: date-time */
             created_at: string;
             enabled: boolean;
@@ -2676,6 +2784,34 @@ export interface components {
             name: string;
             /** @description GitHub owner (user or organisation). */
             owner: string;
+        };
+        GithubRepoList: {
+            items: components["schemas"]["GithubRepoOut"][];
+            /**
+             * Format: int32
+             * @description The page to ask for next. A page can be empty and still have a next one, because
+             *     repositories you do not administer are left out.
+             */
+            next_page?: number | null;
+        };
+        GithubRepoOut: {
+            access_lost: boolean;
+            archived: boolean;
+            /**
+             * @description `owner/name` of a repository of yours that you deleted and that still holds the link,
+             *     until it is restored and unlinked, or gone for good.
+             */
+            deleted_repo?: string | null;
+            full_name: string;
+            /** @description `owner/name` of your Lorx repository that runs it, if one does. */
+            lorx_repo?: string | null;
+            name: string;
+            owner: string;
+            /** @description The link is paused in your Lorx repository's settings, so nothing runs. */
+            paused: boolean;
+            private: boolean;
+            /** @description Another Lorx repository already runs it: someone else's, or `deleted_repo`. */
+            taken: boolean;
         };
         GoogleCompleteRequest: {
             /** @description Your name; Google's by default. */
@@ -3146,6 +3282,8 @@ export interface components {
         Providers: {
             /** @description Whether "Continue with GitHub" should be shown. */
             github: boolean;
+            /** @description Whether GitHub repositories can be connected to run here. */
+            github_app: boolean;
             /** @description Whether "Continue with Google" should be shown. */
             google: boolean;
         };
@@ -3476,6 +3614,26 @@ export interface components {
             /** @description `busy`, `idle`, `draining` or `offline`. */
             state: string;
             version: string;
+        };
+        RunOnLorxOut: {
+            /** @description Whether it was created now. */
+            created: boolean;
+            link: components["schemas"]["GithubLinkOut"];
+            /** @description The Lorx repository, as `owner/name`. */
+            repo: string;
+        };
+        RunOnLorxRequest: {
+            /** Format: int64 */
+            installation_id: number;
+            /**
+             * @description The name of a Lorx repository of yours to use. Without it a private one is created
+             *     under the GitHub repository's name.
+             */
+            into?: string | null;
+            /** @description GitHub repository name. */
+            name: string;
+            /** @description GitHub owner. */
+            owner: string;
         };
         RunOut: {
             /** @description Who set it off, when anyone did. */
@@ -4676,6 +4834,242 @@ export interface operations {
                 };
             };
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    github_connect_callback: {
+        parameters: {
+            query?: {
+                installation_id?: string | null;
+                /** @description `install`, `update`, or `request` when an organisation owner must approve it. */
+                setup_action?: string | null;
+                state?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Into the web app, with `?error=` on failure */
+            303: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    github_connect_start: {
+        parameters: {
+            query?: {
+                /** @description The name of a Lorx repository of yours to connect. It is handed back to the page. */
+                into?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description To GitHub, or back to the app with `?error=` */
+            303: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Not set up */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    github_installations: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GithubInstallations"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Not set up */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    github_installation_repos: {
+        parameters: {
+            query?: {
+                /** @description From 1. */
+                page?: number | null;
+            };
+            header?: never;
+            path: {
+                installation_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GithubRepoList"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description `github_not_linked` or `github_suspended` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description `github_unreachable` */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    github_run_on_lorx: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RunOnLorxRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunOnLorxOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description `github_not_linked`, `github_repo_taken`, `name_taken` or `already_linked` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description `github_unreachable` */
+            502: {
                 headers: {
                     [name: string]: unknown;
                 };

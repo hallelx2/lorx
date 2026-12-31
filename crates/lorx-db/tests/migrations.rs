@@ -98,3 +98,45 @@ async fn concurrent_first_starts_share_one_instance() {
         assert_eq!(x.unwrap(), y.unwrap());
     }
 }
+
+/// `migrate-down` stopped halfway leaves everything as it was, so it can be run again.
+#[tokio::test]
+async fn a_failed_undo_changes_nothing() {
+    use sea_orm::ConnectionTrait;
+    let dir = tempfile::tempdir().unwrap();
+    let url = format!("sqlite://{}?mode=rwc", dir.path().join("t.db").display());
+    let store = Store::connect(&url).await.unwrap();
+    store.migrate().await.unwrap();
+    let db = sea_orm::Database::connect(&url).await.unwrap();
+    let rename = |a: &str, b: &str| format!("ALTER TABLE {a} RENAME TO {b}");
+    let table = "github_installation_members";
+    db.execute_unprepared(&rename(table, "away")).await.unwrap();
+    let keep = "m20261230_000027_google_signin";
+    assert!(store.migrate_down_to(keep).await.is_err());
+    db.execute_unprepared(&rename("away", table)).await.unwrap();
+    assert_eq!(store.migrate_down_to(keep).await.unwrap().len(), 1);
+}
+
+/// An older server refuses a database with migrations it does not know, so going back to one
+/// starts by undoing them. Rows from before must survive that.
+#[tokio::test]
+async fn undoing_newer_migrations_keeps_older_rows() {
+    let dir = tempfile::tempdir().unwrap();
+    let url = format!("sqlite://{}?mode=rwc", dir.path().join("t.db").display());
+    let store = Store::connect(&url).await.unwrap();
+    store.migrate().await.unwrap();
+    let keep = "m20261230_000027_google_signin";
+    let instance = store.instance().await.unwrap();
+    assert!(store.migrate_down_to("m0_not_one_of_ours").await.is_err());
+
+    let undone = store.migrate_down_to(keep).await.unwrap();
+    assert_eq!(
+        undone.last().unwrap(),
+        "m20261231_000028_github_installations"
+    );
+    let left = store.applied_migrations().await.unwrap();
+    assert_eq!(left.last().unwrap(), keep);
+    assert_eq!(store.instance().await.unwrap(), instance);
+    assert!(store.migrate_down_to(keep).await.unwrap().is_empty());
+    store.migrate().await.unwrap();
+}

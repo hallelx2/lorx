@@ -4,7 +4,7 @@ import { AdminsOnly, SettingsPage } from "../components/SettingsPage";
 import type { Repo } from "../data.server";
 import type { GithubLink } from "../settings.server";
 
-export function GithubLinkView({ repo, link }: { repo: Repo; link: Loaded<GithubLink | null> | null }) {
+export function GithubLinkView({ repo, link, mine }: { repo: Repo; link: Loaded<GithubLink | null> | null; mine: boolean }) {
   return (
     <SettingsPage repo={repo} tab="github">
       {!link ? (
@@ -12,7 +12,7 @@ export function GithubLinkView({ repo, link }: { repo: Repo; link: Loaded<Github
           to link a repository.
         </AdminsOnly>
       ) : link.ok ? (
-        <GithubLinkPanel key={link.data?.updated_at ?? "none"} owner={repo.owner.username} repo={repo.name} link={link.data} />
+        <GithubLinkPanel key={link.data?.updated_at ?? "none"} owner={repo.owner.username} repo={repo.name} link={link.data} mine={mine} />
       ) : (
         <section className="panel">
           <div className="none" data-load-error="">

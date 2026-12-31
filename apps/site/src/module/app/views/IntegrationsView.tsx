@@ -1,7 +1,7 @@
 // /settings/integrations: the GitHub repositories whose CI runs here, and how agents connect
-// over MCP. Agent sessions, and which account a GitHub App is installed on, have no API yet.
+// over MCP. Agent sessions have no API yet.
 import Link from "next/link";
-import { repoGithubPath, repoPath, runPath } from "@/lib/paths";
+import { connectGithubPath, repoGithubPath, repoPath, runPath } from "@/lib/paths";
 import { AppPage, PageHead } from "../components/AppPage";
 import { GithubFlowArt } from "../components/Art";
 import { Ico } from "../components/Ico";
@@ -77,7 +77,11 @@ export function IntegrationsView({ data, mcpUrl, now }: { data: IntegrationsData
                           <Link href={repoPath(owner, name)}>{name}</Link>
                         </td>
                         <td>
-                          {!link.enabled ? (
+                          {link.access_lost_at ? (
+                            <Link className="pill fail" href={connectGithubPath()}>
+                              no access
+                            </Link>
+                          ) : !link.enabled ? (
                             <span className="pill out">paused</span>
                           ) : run ? (
                             <Link className={cls} href={runPath(owner, name, run.number)}>
@@ -97,16 +101,20 @@ export function IntegrationsView({ data, mcpUrl, now }: { data: IntegrationsData
           ) : (
             <div className="none">
               <b>No GitHub repository linked</b>
-              Link one and its pushes and pull requests run here, reporting back as checks.
+              Connect one and its pushes and pull requests run here, reporting back as checks.
             </div>
           )}
           {unread.length ? <p className="need-more">Couldn&apos;t read the links of {unread.join(", ")} just now.</p> : null}
           <div className="panel-f">
+            <Link className="btn pri sm" href={connectGithubPath()}>
+              <Ico n="github" />
+              Connect GitHub
+            </Link>
             {free.length ? (
               <div className="dd">
                 <button type="button" className="btn sm" data-dd="m-link" aria-expanded="false">
                   <Ico n="link" />
-                  Link a repository
+                  Link by hand
                 </button>
                 <div className="menu left" id="m-link" hidden>
                   <div className="menu-h">Which Lorx repository should run it?</div>

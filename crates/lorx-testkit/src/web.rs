@@ -24,6 +24,15 @@ impl WebClient {
     pub fn with_user_agent(base: String, ua: &str) -> Self {
         let http = reqwest::Client::builder()
             .cookie_store(true)
+            // Follows redirects as a browser does, but never leaves for the made-up GitHub:
+            // tests read where it was sent from the Location header.
+            .redirect(reqwest::redirect::Policy::custom(|a| {
+                if a.url().host_str() == Some("github.example") || a.previous().len() > 10 {
+                    a.stop()
+                } else {
+                    a.follow()
+                }
+            }))
             .user_agent(ua)
             .build()
             .expect("http client");

@@ -23,7 +23,7 @@ const PUBLIC = ["/", "/pricing", "/product", "/about", "/company", "/docs", "/do
 // inside one, on a real server with real content.
 const APP = [
   "/dashboard", "/dashboard/repositories", "/actions", "/change-requests", "/new", "/device",
-  "/settings/account", "/settings/runners", "/settings/integrations", "/hallelx2",
+  "/settings/account", "/settings/runners", "/settings/integrations", "/settings/integrations/github", "/hallelx2",
 ];
 const pick = process.env.ROUTES?.split(",");
 const routes = (list) => (pick ? list.filter((r) => pick.includes(r)) : list);

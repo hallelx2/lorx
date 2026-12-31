@@ -2,7 +2,7 @@
 // repository, so this merges each one's latest 100 and says where that was not everything.
 import Link from "next/link";
 import { LiveRefresh } from "@/components/LiveRefresh";
-import { actionsPath, newRepoPath } from "@/lib/paths";
+import { actionsPath, connectGithubPath, newRepoPath } from "@/lib/paths";
 import { AppPage, PageHead } from "@/module/app/components/AppPage";
 import { RunsEmptyArt } from "@/module/app/components/Art";
 import { Ico } from "@/module/app/components/Ico";
@@ -83,11 +83,16 @@ export function ActionsHomeView({ repos, query, now }: { repos: RepoRuns[]; quer
                 Copy
               </button>
             </div>
-            {repos.length ? null : (
-              <Link className="btn sm" href={newRepoPath()}>
-                Create a repository
+            <div className="acts">
+              <Link className="btn sm" href={connectGithubPath()}>
+                Connect GitHub
               </Link>
-            )}
+              {repos.length ? null : (
+                <Link className="btn ghost sm" href={newRepoPath()}>
+                  Create a repository
+                </Link>
+              )}
+            </div>
           </div>
         </section>
       ) : (

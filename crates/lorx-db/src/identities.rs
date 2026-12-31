@@ -62,6 +62,8 @@ pub enum FlowIntent {
     Link,
     /// Prove it's you, for a step-up (accounts without a password).
     StepUp,
+    /// Install the GitHub App and come back.
+    Install,
 }
 
 impl FlowIntent {
@@ -70,6 +72,7 @@ impl FlowIntent {
             FlowIntent::SignIn => "signin",
             FlowIntent::Link => "link",
             FlowIntent::StepUp => "step_up",
+            FlowIntent::Install => "install",
         }
     }
 
@@ -77,6 +80,7 @@ impl FlowIntent {
         match s {
             "link" => FlowIntent::Link,
             "step_up" => FlowIntent::StepUp,
+            "install" => FlowIntent::Install,
             _ => FlowIntent::SignIn,
         }
     }

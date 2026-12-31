@@ -11,7 +11,7 @@ use axum::{
 };
 use chrono::{DateTime, Utc};
 use lorx_core::Actor;
-use lorx_db::{DeliveryClaim, GithubRepoLink, NewGithubRepoLink};
+use lorx_db::{DeliveryClaim, GithubRepoLink, Identity, NewGithubRepoLink};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use utoipa::{IntoParams, ToSchema};
@@ -22,7 +22,7 @@ use crate::{
     auth::context::RequestContext,
     authz::{Action, Principal},
     error::{ApiError, ApiResult, ErrorBody},
-    github_app::{self, verify_signature},
+    github_app::{self, GithubApp, verify_signature},
     state::AppState,
 };
 
@@ -36,7 +36,70 @@ fn app_configured(state: &AppState) -> ApiResult<()> {
     }
 }
 
-fn link_out(link: GithubRepoLink) -> GithubLinkOut {
+/// The GitHub account linked to a Lorx account.
+pub(crate) async fn github_identity(
+    state: &AppState,
+    user_id: &str,
+) -> ApiResult<Option<Identity>> {
+    Ok(state
+        .store
+        .identities_of(user_id)
+        .await?
+        .into_iter()
+        .find(|i| i.provider == "github"))
+}
+
+pub(crate) fn github_unreachable(e: anyhow::Error) -> ApiError {
+    tracing::warn!(error = %e, "asking GitHub failed");
+    ApiError::new(
+        StatusCode::BAD_GATEWAY,
+        "github_unreachable",
+        "GitHub did not answer. Try again in a moment.",
+    )
+}
+
+/// Refuses unless this installation covers `owner/name` and the person administers it there.
+pub(crate) async fn prove_admin(
+    state: &AppState,
+    app: &GithubApp,
+    identity: &Identity,
+    installation_id: i64,
+    owner: &str,
+    name: &str,
+) -> ApiResult<()> {
+    match app
+        .installation_for_repo(&state.http, owner, name)
+        .await
+        .map_err(github_unreachable)?
+    {
+        Some(id) if id == installation_id => {}
+        Some(_) => {
+            return Err(ApiError::field(
+                "installation_id",
+                "That installation id is not the GitHub App installation for this repository.",
+            ));
+        }
+        None => {
+            return Err(ApiError::field(
+                "owner",
+                "This GitHub App is not installed on that repository.",
+            ));
+        }
+    }
+    if app
+        .is_admin(&state.http, installation_id, owner, name, identity)
+        .await
+        .map_err(github_unreachable)?
+    {
+        return Ok(());
+    }
+    Err(ApiError::field(
+        "owner",
+        "The linked GitHub account must be an admin of that repository. If you renamed your GitHub account, sign in with GitHub again first.",
+    ))
+}
+
+pub(crate) fn link_out(link: GithubRepoLink) -> GithubLinkOut {
     GithubLinkOut {
         full_name: format!("{}/{}", link.github_owner, link.github_name),
         owner: link.github_owner,
@@ -45,10 +108,11 @@ fn link_out(link: GithubRepoLink) -> GithubLinkOut {
         enabled: link.enabled,
         created_at: link.created_at,
         updated_at: link.updated_at,
+        access_lost_at: link.access_lost_at,
     }
 }
 
-fn valid_github_name(s: &str) -> bool {
+pub(crate) fn valid_github_name(s: &str) -> bool {
     !s.is_empty()
         && s.len() <= 100
         && s.bytes()
@@ -65,6 +129,9 @@ pub struct GithubLinkOut {
     pub enabled: bool,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
+    /// Since when the GitHub App cannot reach the repository: it was removed or suspended
+    /// there. Pushes and pull requests start no runs until access returns.
+    pub access_lost_at: Option<DateTime<Utc>>,
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -153,58 +220,21 @@ pub async fn put_link(
             "Link a GitHub account before linking a repository.",
         ));
     };
-    let github_login = state
-        .store
-        .identities_of(&user.id)
-        .await?
-        .into_iter()
-        .find(|identity| identity.provider == "github")
-        .map(|identity| identity.login);
-    let Some(github_login) = github_login else {
+    let Some(identity) = github_identity(&state, &user.id).await? else {
         return Err(ApiError::field(
             "owner",
             "Link a GitHub account before linking a repository.",
         ));
     };
-    match app
-        .installation_for_repo(&state.http, gh_owner, gh_name)
-        .await
-    {
-        Ok(id) if id == req.installation_id => {}
-        Ok(_) => {
-            return Err(ApiError::field(
-                "installation_id",
-                "That installation id is not the GitHub App installation for this repository.",
-            ));
-        }
-        Err(_) => {
-            return Err(ApiError::field(
-                "owner",
-                "This GitHub App is not installed on that repository.",
-            ));
-        }
-    }
-    let token = app
-        .installation_token(&state.http, req.installation_id)
-        .await
-        .map_err(|_| {
-            ApiError::field(
-                "installation_id",
-                "This GitHub App is not installed on that repository.",
-            )
-        })?;
-    match app
-        .collaborator_permission(&state.http, &token, gh_owner, gh_name, &github_login)
-        .await
-    {
-        Ok(permission) if permission == "admin" => {}
-        Ok(_) | Err(_) => {
-            return Err(ApiError::field(
-                "owner",
-                "The linked GitHub account must be an admin of that repository.",
-            ));
-        }
-    }
+    prove_admin(
+        &state,
+        app,
+        &identity,
+        req.installation_id,
+        gh_owner,
+        gh_name,
+    )
+    .await?;
     let enabled = req.enabled.unwrap_or(true);
     let link = match state
         .store
@@ -224,6 +254,9 @@ pub async fn put_link(
                 "github_repo_taken",
                 "That GitHub repository is already linked to another Lorx repository.",
             ));
+        }
+        Err(lorx_db::Error::RepoGone) => {
+            return Err(ApiError::not_found("Repository not found."));
         }
         Err(e) => return Err(e.into()),
     };

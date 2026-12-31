@@ -45,6 +45,12 @@ pub enum Error {
     RunNumbering,
     #[error("that GitHub repository is already linked")]
     GithubRepoTaken,
+    #[error("the repository already runs another GitHub repository")]
+    RepoAlreadyLinked,
+    #[error("the repository no longer exists")]
+    RepoGone,
+    #[error("this database has no migration named {0}")]
+    UnknownMigration(String),
 }
 
 /// Which database this server runs on.
@@ -194,6 +200,22 @@ impl Store {
     pub async fn migrate_down(&self, steps: u32) -> Result<(), Error> {
         Migrator::down(&self.db, Some(steps)).await?;
         Ok(())
+    }
+
+    /// Rolls back every migration applied after `name`, so an older server can open the
+    /// database again: it refuses one with migrations it does not know. Returns those rolled
+    /// back, newest first.
+    pub async fn migrate_down_to(&self, name: &str) -> Result<Vec<String>, Error> {
+        let applied = self.applied_migrations().await?;
+        let Some(at) = applied.iter().position(|m| m == name) else {
+            return Err(Error::UnknownMigration(name.to_owned()));
+        };
+        let mut undone = applied[at + 1..].to_vec();
+        undone.reverse();
+        if !undone.is_empty() {
+            Migrator::down(&self.db, Some(undone.len() as u32)).await?;
+        }
+        Ok(undone)
     }
 
     /// Names of the migrations applied so far.
