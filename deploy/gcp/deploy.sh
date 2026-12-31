@@ -10,6 +10,9 @@
 # The binary is built in a Debian 13 container (the laptop's glibc is newer than the VM's).
 # Secrets go from ~/.config/lorx (the mailbox in mail.env, the relay key in relay.env) straight
 # onto the VM over SSH: never an argument, a log line or a file in the repository.
+# GitHub App CI, and GitHub and Google sign-in when this laptop has none, are kept from the VM's own
+# lorx.toml, merged there so those secrets never leave it. A deploy that would drop any other
+# setting the VM runs with stops before it installs anything.
 set -euo pipefail
 
 PROJECT="${LORX_GCP_PROJECT:-mbprep-selfhosted}"
@@ -65,6 +68,31 @@ vm() {
 # put <local file> <remote path>: through stdin, so nothing lands on the VM world-readable.
 put() { VM_STDIN=1 vm "sudo install -m ${3:-0644} /dev/stdin $2 && sudo test -s $2" < "$1"; }
 
+# Stages /etc/lorx/lorx.toml.new from this checkout, keeping what the running config has that this
+# laptop doesn't (server-config.py --keep-running). The merge runs on the VM with --in-place, so
+# the VM's secrets are never copied here or printed. With no running config, the generated file
+# stays as it is.
+install_lorx_config() {
+  local ssh_flag="${1:-}"
+  # Not local: the exit trap removes it however the deploy ends, since it holds the secrets.
+  cfg=$(mktemp)
+  trap 'rm -f "$cfg"' EXIT
+  chmod 600 "$cfg"
+  python3 "$HERE/server-config.py" $ssh_flag "$CONF/lorx.toml" > "$cfg" \
+    || fail "server-config.py failed; nothing was installed"
+  grep -q '^public_url = ' "$cfg" || fail "the generated config is incomplete; nothing was installed"
+  put "$cfg" /etc/lorx/lorx.toml.new 0640
+  rm -f "$cfg"
+  vm "command -v python3 >/dev/null" \
+    || fail "python3 is required on $VM to keep the running config's settings"
+  put "$HERE/server-config.py" /tmp/lorx-server-config.py 0700
+  vm "sudo python3 /tmp/lorx-server-config.py --in-place --keep-running /etc/lorx/lorx.toml /etc/lorx/lorx.toml.new \
+    && sudo chown root:lorx /etc/lorx/lorx.toml.new && sudo chmod 0640 /etc/lorx/lorx.toml.new" \
+    || fail "could not keep the running config's settings; nothing was installed"
+  # On its own: vm retries a dropped connection, and the merge needs the script still there.
+  vm "sudo rm -f /tmp/lorx-server-config.py /etc/lorx/lorx.toml.new.merge"
+}
+
 case "${1:-}" in
   --setup)
     put "$HERE/host-setup.sh" /tmp/host-setup.sh 0700
@@ -85,9 +113,11 @@ case "${1:-}" in
     put "$HERE/build-git.sh" /tmp/build-git.sh 0700
     PORT=2222
     vm "sudo GIT_VERSION=$GIT_VERSION bash /tmp/host-setup.sh --release-22 && sudo touch /etc/lorx/ssh-on-22"
-    python3 "$HERE/server-config.py" --ssh "$CONF/lorx.toml" \
-      | VM_STDIN=1 vm "sudo install -o root -g lorx -m 0640 /dev/stdin /etc/lorx/lorx.toml"
-    vm "sudo systemctl restart lorx && sleep 3 && sudo ss -ltnp 'sport = :22'"
+    [ -f "$CONF/lorx.toml" ] || fail "no $CONF/lorx.toml to carry settings over from"
+    [ -f "$CONF/mail.env" ] || fail "no $CONF/mail.env with the mailbox to send from"
+    install_lorx_config --ssh
+    vm "if sudo test -f /etc/lorx/lorx.toml.new; then sudo mv /etc/lorx/lorx.toml.new /etc/lorx/lorx.toml; fi \
+      && sudo systemctl restart lorx && sleep 3 && sudo ss -ltnp 'sport = :22'"
     exit 0
     ;;
   --migrate-data)
@@ -145,13 +175,7 @@ done
 SSH_FLAG=$(vm "sudo test -f /etc/lorx/ssh-on-22 && echo --ssh || true")
 [ -n "$SSH_FLAG" ] || [ "${LORX_NO_SSH_YET:-}" = 1 ] || vm "! sudo test -d /etc/lorx || ! sudo ss -ltnp 'sport = :22' | grep -q lorx" \
   || fail "lorx serves git over SSH on 22 but no marker says so; refusing to drop it"
-CFG=$(mktemp)
-trap 'rm -f "$CFG"' EXIT
-chmod 600 "$CFG"
-python3 "$HERE/server-config.py" $SSH_FLAG "$CONF/lorx.toml" > "$CFG" \
-  || fail "server-config.py failed; nothing was installed"
-grep -q '^public_url = ' "$CFG" || fail "the generated config is incomplete; nothing was installed"
-put "$CFG" /etc/lorx/lorx.toml.new 0640
+install_lorx_config $SSH_FLAG
 put "$CONF/relay.env" /etc/caddy/lorx.env 0600
 # The Caddyfile is checked as it will run (with the key) before it replaces the running one.
 put "$HERE/Caddyfile" /etc/caddy/Caddyfile.new 0644
