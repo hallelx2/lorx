@@ -79,11 +79,17 @@ Between steps 2 and 3, web requests carry a key Caddy does not know yet, so they
 
 Secrets come from `~/.config/lorx` (`mail.env`, `relay.env`) and go straight onto the VM over SSH, never as an argument or a log line. GitHub and Google sign-in secrets live in `~/.config/lorx/lorx.toml` as `[github]` and `[google]` (`client_id`, `client_secret`); `deploy/gcp/server-config.py` copies those sections into the VM's `/etc/lorx/lorx.toml`.
 
-GitHub App CI lives in the VM's `/etc/lorx/lorx.toml`. `server-config.py` rewrites that file from the laptop settings. After the new file is staged, deploy copies an existing `[github_app]` section from the running config on the VM (`server-config.py --in-place --merge-github-app`), so a deploy keeps App CI on. The webhook secret stays on the VM. `/etc/lorx/github-app.pem` is left as it is. A VM with no `[github_app]` section gets the generated file as written, so App CI stays off. See [GITHUB_CI.md](GITHUB_CI.md). `--release-22` rewrites the config the same way.
+A deploy rewrites `/etc/lorx/lorx.toml` and keeps what the server already runs with. The generated file is staged next to the running one, then merged with it on the VM (`server-config.py --in-place --keep-running`), so the VM's secrets never leave it:
+
+- `[github_app]` (GitHub App CI) always comes from the running config. See [GITHUB_CI.md](GITHUB_CI.md). `/etc/lorx/github-app.pem` is left as it is.
+- `[github]` and `[google]` come from the laptop's `lorx.toml`, or from the running config when the laptop has none, so deploying from any machine leaves sign-in on.
+- Any other setting the running config has and the new one lacks stops the deploy, which names it. Add it to `server-config.py`, or remove it from the running config first.
+
+`--release-22` rewrites the config the same way.
 
 Every step can safely run twice and retries, since the connection it was first run over dropped often:
 - the config is generated and checked on the laptop, then installed next to the running one and swapped in, so a failing generator installs nothing;
-- a `[github_app]` table already on the VM is merged into that staged file on the VM; a failed merge installs nothing;
+- the running config's settings are merged into that staged file on the VM; a failed merge installs nothing;
 - a new Caddyfile is validated with the key before it replaces the running one;
 - the health wait is one minute on the VM itself.
 

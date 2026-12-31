@@ -39,7 +39,7 @@ Keep the PEM readable only by the server user.
 
 ### Production VM (`deploy/gcp/deploy.sh`)
 
-`deploy.sh` rewrites `/etc/lorx/lorx.toml` from `server-config.py` on every deploy. The generator writes the VM settings and carries GitHub sign-in from the laptop. GitHub App CI stays in the VM's own config.
+`deploy.sh` rewrites `/etc/lorx/lorx.toml` from `server-config.py` on every deploy. The generator writes the VM settings and carries GitHub and Google sign-in from the laptop. GitHub App CI stays in the VM's own config.
 
 To turn App CI on:
 
@@ -47,7 +47,7 @@ To turn App CI on:
 2. Append the `[github_app]` table to `/etc/lorx/lorx.toml` (`app_id`, `private_key_file = "/etc/lorx/github-app.pem"`, `webhook_secret`). Keep the webhook secret on the VM: out of the repository, out of `~/.config/lorx`, and out of deploy logs.
 3. Restart `lorx serve`. Confirm the journal has `GitHub App CI is on`.
 
-The next `deploy/gcp/deploy.sh` (and `deploy.sh --release-22`) copies that table from the running config into the rewritten file on the VM, with `server-config.py --in-place --merge-github-app`. The webhook secret stays on the VM. A VM whose config has no `[github_app]` gets the generated file as written, so App CI stays off. If the running table is incomplete, or the merge cannot run, the deploy stops and leaves the running config in place.
+The next `deploy/gcp/deploy.sh` (and `deploy.sh --release-22`) copies that table from the running config into the rewritten file on the VM, with `server-config.py --in-place --keep-running`. The webhook secret stays on the VM. A VM whose config has no `[github_app]` gets the generated file as written, so App CI stays off. If the running table is incomplete, or the merge cannot run, the deploy stops and leaves the running config in place.
 
 ## 3. Link a repository
 

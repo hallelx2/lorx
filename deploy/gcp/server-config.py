@@ -6,16 +6,17 @@ file of its own, a log or a terminal.
 
     deploy/gcp/server-config.py [--ssh] [laptop lorx.toml]
     deploy/gcp/server-config.py --runner-machines
-    deploy/gcp/server-config.py --merge-github-app EXISTING GENERATED
-    deploy/gcp/server-config.py --in-place --merge-github-app EXISTING GENERATED
+    deploy/gcp/server-config.py --keep-running EXISTING GENERATED
+    deploy/gcp/server-config.py --in-place --keep-running EXISTING GENERATED
 
 `--ssh` serves git over SSH on port 22, once the admin sshd has moved off it. `--runner-machines`
 lists the runner pools' machines instead.
 
-`--merge-github-app` copies a `[github_app]` table from EXISTING into GENERATED. Deploy runs that
-on the VM with `--in-place`, so a hand-written GitHub App section (and its webhook secret) stays
-on the server and never appears in a deploy log. A missing EXISTING, or one with no
-`[github_app]`, leaves GENERATED unchanged. An incomplete `[github_app]` fails rather than
+`--keep-running` carries over from EXISTING, the running config, what GENERATED lacks:
+`[github_app]` always, and `[github]` and `[google]` when the laptop has none. Deploy runs that on
+the VM with `--in-place`, so those secrets stay on the server and never appear in a deploy log. Any
+other setting EXISTING has and GENERATED would drop stops the deploy, named by its key only. A
+missing EXISTING leaves GENERATED unchanged. An incomplete `[github_app]` fails rather than
 dropping GitHub App CI.
 """
 
@@ -130,18 +131,47 @@ def github_app_from(existing, path):
     return kept
 
 
+# Sign-in comes from the laptop, or from the running config when the laptop deploying has none.
+SIGN_IN = ("github", "google")
+
+
+def dropped(existing, new, prefix=""):
+    """The settings EXISTING has and NEW doesn't, as dotted names: never their values."""
+    names = []
+    for k, v in existing.items():
+        name = f"{prefix}{k}"
+        if k not in new:
+            names.append(name)
+        elif isinstance(v, dict) and isinstance(new[k], dict):
+            names += dropped(v, new[k], f"{name}.")
+        elif tables(v) and tables(new[k]):
+            # Runner pools, matched by name.
+            by_name = [{t.get("name", str(i)): t for i, t in enumerate(x)} for x in (v, new[k])]
+            names += dropped(*by_name, f"{name}.")
+    return names
+
+
 def merged_config(generated_text, existing_path):
-    """GENERATED, plus `[github_app]` from EXISTING when that file has one."""
+    """GENERATED, plus what the running config has that a deploy must not switch off."""
     generated = generated_text if generated_text.endswith("\n") else generated_text + "\n"
     existing_file = Path(existing_path)
     if not existing_file.is_file():
         return generated
     existing = load_toml(existing_file)
-    section = github_app_from(existing, existing_path)
-    if section is None:
-        return generated
     new = load_toml_text(generated, "generated config")
-    new["github_app"] = section
+    kept = {k: existing[k] for k in SIGN_IN if k in existing and k not in new}
+    section = github_app_from(existing, existing_path)
+    if section is not None:
+        kept["github_app"] = section
+    new |= kept
+    lost = dropped(existing, new)
+    if lost:
+        sys.exit(
+            f"this deploy would drop {', '.join(lost)} from {existing_path}. Add it to "
+            "server-config.py, or remove it from the running config first if it is no longer wanted"
+        )
+    if not kept:
+        return generated
     header = ""
     first = generated.splitlines()[0] if generated.splitlines() else ""
     if first.startswith("#"):
@@ -164,11 +194,11 @@ def write_in_place(path, text):
     os.replace(tmp, dest)
 
 
-def merge_github_app(argv):
+def keep_running(argv):
     in_place = "--in-place" in argv
-    args = [a for a in argv if a not in ("--in-place", "--merge-github-app")]
+    args = [a for a in argv if a not in ("--in-place", "--keep-running")]
     if len(args) != 2:
-        sys.exit("usage: server-config.py [--in-place] --merge-github-app EXISTING GENERATED")
+        sys.exit("usage: server-config.py [--in-place] --keep-running EXISTING GENERATED")
     existing_path, generated_path = args
     generated_file = Path(generated_path)
     if not generated_file.is_file():
@@ -189,8 +219,8 @@ if "--runner-machines" in sys.argv[1:]:
             print(gce["project"], gce["zone"], instance)
     sys.exit(0)
 
-if "--merge-github-app" in sys.argv[1:]:
-    merge_github_app(sys.argv[1:])
+if "--keep-running" in sys.argv[1:]:
+    keep_running(sys.argv[1:])
     sys.exit(0)
 
 args = [a for a in sys.argv[1:] if a != "--ssh"]

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Config generation and [github_app] preservation for deploy/gcp/server-config.py."""
+"""Config generation, and what a deploy keeps from the running config, for deploy/gcp/server-config.py."""
 
 from __future__ import annotations
 
@@ -20,7 +20,14 @@ WEBHOOK_SECRET = "webhook-secret-not-for-logs"
 PRIVATE_KEY = "-----BEGIN TEST KEY-----\nnot-a-real-key\n-----END TEST KEY-----"
 
 
-def write_laptop(home: Path, extra: str = "") -> Path:
+GITHUB_SIGN_IN = (
+    "\n[github]\n"
+    'client_id = "laptop-client"\n'
+    'client_secret = "laptop-github-secret"\n'
+)
+
+
+def write_laptop(home: Path, extra: str = "", sign_in: str = GITHUB_SIGN_IN) -> Path:
     conf = home / ".config" / "lorx"
     conf.mkdir(parents=True)
     (conf / "mail.env").write_text(
@@ -38,11 +45,7 @@ def write_laptop(home: Path, extra: str = "") -> Path:
     laptop.write_text(
         'listen = "127.0.0.1:4040"\n'
         + extra
-        + (
-            "\n[github]\n"
-            'client_id = "laptop-client"\n'
-            'client_secret = "laptop-github-secret"\n'
-        )
+        + sign_in
     )
     return laptop
 
@@ -63,7 +66,7 @@ def merge(
     cmd = [sys.executable, str(SCRIPT)]
     if in_place:
         cmd.append("--in-place")
-    cmd += ["--merge-github-app", str(existing), str(generated)]
+    cmd += ["--keep-running", str(existing), str(generated)]
     return subprocess.run(cmd, check=False, capture_output=True, text=True)
 
 
@@ -231,6 +234,103 @@ class MergeTests(unittest.TestCase):
             self.assertIn("not valid TOML", result.stderr)
             self.assertNotIn(WEBHOOK_SECRET, result.stderr)
             self.assertNotIn(WEBHOOK_SECRET, result.stdout)
+
+    def running(self, directory: Path, generated: Path, extra: str) -> Path:
+        existing = directory / "lorx.toml"
+        existing.write_text(generated.read_text() + extra)
+        return existing
+
+    def generated_without_sign_in(self, directory: Path) -> Path:
+        home = directory / "home"
+        home.mkdir()
+        result = generate(home, write_laptop(home, sign_in=""))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("github", tomllib.loads(result.stdout))
+        generated = directory / "lorx.toml.new"
+        generated.write_text(result.stdout)
+        return generated
+
+    def test_sign_in_the_laptop_does_not_have_is_kept(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            generated = self.generated_without_sign_in(directory)
+            existing = self.running(
+                directory,
+                generated,
+                '\n[github]\nclient_id = "vm-github"\nclient_secret = "vm-github-secret"\n'
+                '\n[google]\nclient_id = "vm-google"\nclient_secret = "vm-google-secret"\n',
+            )
+            result = merge(existing, generated, in_place=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout + result.stderr, "")
+            parsed = tomllib.loads(generated.read_text())
+            self.assertEqual(
+                parsed["github"], {"client_id": "vm-github", "client_secret": "vm-github-secret"}
+            )
+            self.assertEqual(
+                parsed["google"], {"client_id": "vm-google", "client_secret": "vm-google-secret"}
+            )
+
+    def test_sign_in_from_the_laptop_wins_over_the_running_one(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            generated = self.generated_file(directory)
+            existing = directory / "lorx.toml"
+            existing.write_text(generated.read_text().replace("laptop-client", "old-client"))
+            result = merge(existing, generated)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(tomllib.loads(result.stdout)["github"]["client_id"], "laptop-client")
+
+    def test_a_section_the_deploy_would_drop_stops_it(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            generated = self.generated_file(directory)
+            before = generated.read_text()
+            existing = self.running(
+                directory, generated, f'\n[secrets]\nkey = "{WEBHOOK_SECRET}"\n'
+            )
+            result = merge(existing, generated, in_place=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("secrets", result.stderr)
+            self.assertNotIn(WEBHOOK_SECRET, result.stdout + result.stderr)
+            self.assertEqual(generated.read_text(), before)
+
+    def test_a_nested_setting_the_deploy_would_drop_stops_it(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            generated = self.generated_file(directory)
+            existing = directory / "lorx.toml"
+            existing.write_text(
+                generated.read_text().replace("proxy_hops = 1", "proxy_hops = 1\nhand_added = true")
+            )
+            result = merge(existing, generated)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("auth.hand_added", result.stderr)
+
+    def test_dropping_git_over_ssh_stops_it(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            generated = self.generated_file(directory)
+            existing = directory / "lorx.toml"
+            existing.write_text(
+                generate(
+                    directory / "home", directory / "home/.config/lorx/lorx.toml", ssh=True
+                ).stdout
+            )
+            result = merge(existing, generated)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("ssh", result.stderr)
+
+    def test_a_runner_pool_the_deploy_would_drop_stops_it(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            generated = self.generated_file(directory)
+            existing = self.running(
+                directory, generated, '\n[[runner_pools]]\nname = "added-by-hand"\nowner = "someone"\n'
+            )
+            result = merge(existing, generated)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("runner_pools.added-by-hand", result.stderr)
 
 
 if __name__ == "__main__":

@@ -10,8 +10,9 @@
 # The binary is built in a Debian 13 container (the laptop's glibc is newer than the VM's).
 # Secrets go from ~/.config/lorx (the mailbox in mail.env, the relay key in relay.env) straight
 # onto the VM over SSH: never an argument, a log line or a file in the repository.
-# A [github_app] section already on the VM is merged back into the rewritten lorx.toml there,
-# so GitHub App CI stays on and its webhook secret never leaves the machine.
+# GitHub App CI, and GitHub and Google sign-in when this laptop has none, are kept from the VM's own
+# lorx.toml, merged there so those secrets never leave it. A deploy that would drop any other
+# setting the VM runs with stops before it installs anything.
 set -euo pipefail
 
 PROJECT="${LORX_GCP_PROJECT:-mbprep-selfhosted}"
@@ -67,10 +68,10 @@ vm() {
 # put <local file> <remote path>: through stdin, so nothing lands on the VM world-readable.
 put() { VM_STDIN=1 vm "sudo install -m ${3:-0644} /dev/stdin $2 && sudo test -s $2" < "$1"; }
 
-# Rewrite /etc/lorx/lorx.toml from this checkout, keeping a [github_app] section already on the
-# VM. The generated file is staged as lorx.toml.new; the merge runs on the VM with --in-place so
-# the webhook secret is never copied here or printed. A missing running config, or one with no
-# [github_app], leaves the generated file as it is.
+# Stages /etc/lorx/lorx.toml.new from this checkout, keeping what the running config has that this
+# laptop doesn't (server-config.py --keep-running). The merge runs on the VM with --in-place, so
+# the VM's secrets are never copied here or printed. With no running config, the generated file
+# stays as it is.
 install_lorx_config() {
   local ssh_flag="${1:-}"
   local cfg
@@ -82,12 +83,12 @@ install_lorx_config() {
   put "$cfg" /etc/lorx/lorx.toml.new 0640
   rm -f "$cfg"
   vm "command -v python3 >/dev/null" \
-    || fail "python3 is required on $VM to keep a [github_app] section across deploys"
+    || fail "python3 is required on $VM to keep the running config's settings"
   put "$HERE/server-config.py" /tmp/lorx-server-config.py 0700
-  vm "sudo python3 /tmp/lorx-server-config.py --in-place --merge-github-app /etc/lorx/lorx.toml /etc/lorx/lorx.toml.new \
+  vm "sudo python3 /tmp/lorx-server-config.py --in-place --keep-running /etc/lorx/lorx.toml /etc/lorx/lorx.toml.new \
     && sudo chown root:lorx /etc/lorx/lorx.toml.new && sudo chmod 0640 /etc/lorx/lorx.toml.new \
     && sudo rm -f /tmp/lorx-server-config.py /etc/lorx/lorx.toml.new.merge" \
-    || fail "could not keep [github_app] from the running config; nothing was installed"
+    || fail "could not keep the running config's settings; nothing was installed"
 }
 
 case "${1:-}" in
