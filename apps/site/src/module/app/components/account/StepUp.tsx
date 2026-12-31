@@ -46,7 +46,7 @@ const BROUGHT_BACK_MS = 4 * 60_000;
 
 type Pending = { resolve: () => void; reject: (e: unknown) => void; promise: Promise<void> };
 
-export function StepUpProvider({ children, githubSignIn, hasPassword }: { children: React.ReactNode; githubSignIn: boolean; hasPassword: boolean }) {
+export function StepUpProvider({ children, githubSignIn, googleSignIn, identities, hasPassword }: { children: React.ReactNode; githubSignIn: boolean; googleSignIn: boolean; identities: string[]; hasPassword: boolean }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const current = useRef<{ id: string; until: number } | null>(null);
@@ -65,7 +65,7 @@ export function StepUpProvider({ children, githubSignIn, hasPassword }: { childr
     current.current = { id: brought, until: Date.now() + BROUGHT_BACK_MS };
     url.searchParams.delete("step_up");
     history.replaceState(history.state, "", url);
-    toast("Confirmed with GitHub. Go ahead.");
+    toast("Confirmed. Go ahead.");
   }, []);
 
   // One dialog at a time: a second risky action refused while it is open waits on the same
@@ -152,10 +152,12 @@ export function StepUpProvider({ children, githubSignIn, hasPassword }: { childr
     p?.reject(new StepUpCancelled());
   };
 
-  const viaGithub = () => {
+  const viaProvider = (provider: "github" | "google") => {
     const back = `${location.pathname}${location.hash}`;
-    location.href = `/api/v1/auth/github/start?intent=step_up&return_to=${encodeURIComponent(back)}`;
+    location.href = `/api/v1/auth/${provider}/start?intent=step_up&return_to=${encodeURIComponent(back)}`;
   };
+  const canGithub = githubSignIn && identities.includes("github");
+  const canGoogle = googleSignIn && identities.includes("google");
 
   return (
     <StepUpContext.Provider value={{ run, confirmed }}>
@@ -171,9 +173,9 @@ export function StepUpProvider({ children, githubSignIn, hasPassword }: { childr
           <div className="modal-b">
             {noPassword ? (
               <p style={{ fontSize: 14, color: "var(--ink-2)" }}>
-                {githubSignIn
-                  ? "Your account signs in with GitHub and has no password. Confirm it's you on GitHub; you'll come back here to finish."
-                  : "Your account has no password to confirm with, and this server does not offer GitHub sign-in."}
+                {canGithub || canGoogle
+                  ? "Your account has no password. Confirm it's you with a linked sign-in; you'll come back here to finish."
+                  : "Your account has no password to confirm with, and this server does not offer a linked sign-in you can use."}
               </p>
             ) : (
               <>
@@ -203,11 +205,18 @@ export function StepUpProvider({ children, githubSignIn, hasPassword }: { childr
               Cancel
             </button>
             {noPassword ? (
-              githubSignIn ? (
-                <button type="button" className="btn btn-dark btn-s" onClick={viaGithub}>
-                  Confirm with GitHub
-                </button>
-              ) : null
+              <>
+                {canGithub ? (
+                  <button type="button" className="btn btn-dark btn-s" onClick={() => viaProvider("github")}>
+                    Confirm with GitHub
+                  </button>
+                ) : null}
+                {canGoogle ? (
+                  <button type="button" className="btn btn-dark btn-s" onClick={() => viaProvider("google")}>
+                    Confirm with Google
+                  </button>
+                ) : null}
+              </>
             ) : (
               <button className="btn btn-dark btn-s" disabled={busy}>
                 {busy ? "Checking…" : "Confirm"}

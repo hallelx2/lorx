@@ -31,7 +31,7 @@ export function AccountSettingsView({ me, data, gitHttps }: { me: Me; data: Acco
           </Link>
         }
       />
-      <StepUpProvider githubSignIn={data.githubSignIn} hasPassword={me.has_password ?? false}>
+      <StepUpProvider githubSignIn={data.githubSignIn} googleSignIn={data.googleSignIn} identities={me.identities} hasPassword={me.has_password ?? false}>
         <AccountSections
           sections={{
             account: (
@@ -74,7 +74,7 @@ export function AccountSettingsView({ me, data, gitHttps }: { me: Me; data: Acco
                     <Ico n="shield" />
                     <h2>How you sign in</h2>
                   </div>
-                  <SignInMethods hasPassword={me.has_password ?? false} identities={data.identities} githubSignIn={data.githubSignIn} now={now} />
+                  <SignInMethods hasPassword={me.has_password ?? false} identities={data.identities} githubSignIn={data.githubSignIn} googleSignIn={data.googleSignIn} now={now} />
                 </section>
                 <section className="panel" data-security-log="">
                   <div className="panel-h">

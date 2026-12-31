@@ -11,7 +11,7 @@
 //   CSRF:        unsafe calls need x-csrf-token matching GET /auth/csrf, as the server
 //   account:     tokens, SSH keys, identities and the security log (Settings → Account) start
 //                from the design's examples; risky calls need a step-up, as on the server
-// A check can switch modes with `set({ passwordless, signoutFails, csrf })`.
+// A check can switch modes with `set({ passwordless, signoutFails, csrf, providers, identities })`.
 import { createServer } from "node:http";
 
 export const STUB_PASSWORD = "correct horse battery";
@@ -121,10 +121,10 @@ export function startStubApi(port) {
     }
     if (route === "GET /me") {
       if (!session || session === REVOKED_SESSION) return error(res, 401, "unauthenticated", "Sign in first.");
-      return res.end(JSON.stringify(ME));
+      return res.end(JSON.stringify({ ...ME, has_password: !mode.passwordless, identities: (mode.identities ?? []).map((i) => i.provider) }));
     }
     if (route === "GET /auth/csrf") return res.end(JSON.stringify({ token: csrfToken }));
-    if (route === "GET /auth/providers") return res.end(JSON.stringify({ github: false }));
+    if (route === "GET /auth/providers") return res.end(JSON.stringify({ github: false, google: false, ...mode.providers }));
 
     if (route === "POST /auth/signin") {
       const { username_or_email: who = "", password } = payload;
@@ -321,7 +321,13 @@ export function startStubApi(port) {
         return send(204);
       }
     }
-    if (route === "GET /user/identities") return send(200, { items: [] });
+    if (route === "GET /user/identities") return send(200, { items: mode.identities ?? [] });
+    const identity = path.match(/^\/user\/identities\/([^/]+)$/);
+    if (identity && req.method === "DELETE") {
+      if (!stepped) return stepUpRequired(res);
+      mode.identities = (mode.identities ?? []).filter((i) => i.id !== identity[1]);
+      return send(204);
+    }
     if (route === "GET /user/security-events") return send(200, { items: events, next_cursor: null });
 
     const device = path.match(/^\/device\/([^/]+)(\/approve|\/deny)?$/);

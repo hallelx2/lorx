@@ -3,6 +3,7 @@
 // #tokens, #security). Sections are rendered on the server and handed in; which one shows is
 // state here, so a server refresh after a change keeps the section the person is on.
 import { useEffect, useState } from "react";
+import { ScrollNav } from "@/module/app/components/ScrollNav";
 
 const NAV = [
   ["account", "Account"],
@@ -35,13 +36,13 @@ export function AccountSections({ sections }: { sections: Record<SectionId, Reac
   };
   return (
     <div className="setgrid">
-      <nav className="snav" aria-label="Account settings" data-nav-acct="">
+      <ScrollNav current={current} className="snav" aria-label="Account settings" data-nav-acct="">
         {NAV.map(([id, label]) => (
           <a key={id} href={`#${id}`} data-p={id} className={current === id ? "on" : undefined} aria-current={current === id ? "page" : undefined} onClick={(e) => go(e, id)}>
             {label}
           </a>
         ))}
-      </nav>
+      </ScrollNav>
       <div>
         {NAV.map(([id]) => (
           <section className="stack" id={id} key={id} hidden={current !== id} data-od-id={`settings-${id}`}>

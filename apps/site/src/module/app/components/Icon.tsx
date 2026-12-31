@@ -45,6 +45,7 @@ const GLYPH = {
   "i-runner": "runner",
   "i-review": "shield",
   "i-github": "github",
+  "i-google": "google",
   "i-chat": "chat",
   "i-terminal": "term",
   "i-right": "chevR",

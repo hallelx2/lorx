@@ -131,6 +131,8 @@ const SIGN_IN_PAGE: &str = "/register#signin";
 pub struct Providers {
     /// Whether "Continue with GitHub" should be shown.
     pub github: bool,
+    /// Whether "Continue with Google" should be shown.
+    pub google: bool,
 }
 
 /// Which sign-in providers this server offers.
@@ -138,6 +140,7 @@ pub struct Providers {
 pub async fn providers(State(state): State<AppState>) -> Json<Providers> {
     Json(Providers {
         github: state.config.github.is_some(),
+        google: state.config.google.is_some(),
     })
 }
 
@@ -224,10 +227,14 @@ pub async fn start(
             session_id: current.as_ref().map(|c| c.session.id.as_str()),
             return_to: &safe_return(q.return_to.as_deref()),
             code_verifier: &verifier,
+            oidc_nonce: None,
             ttl: chrono::Duration::seconds(FLOW_TTL_SECS),
         })
         .await?;
-    let redirect_uri = format!("{}/api/v1/auth/github/callback", state.config.public_base());
+    // The browser starts on the web origin (lorx.space proxies /api/v1). `__Host-` cookies
+    // set there are not sent to public_url when that is a different host, so the callback
+    // must land on the same origin as the start.
+    let redirect_uri = format!("{}/api/v1/auth/github/callback", state.config.web_base());
     let mut url = reqwest::Url::parse(&format!("{}/login/oauth/authorize", gh.oauth_base))
         .map_err(ApiError::internal)?;
     url.query_pairs_mut()
@@ -272,7 +279,7 @@ async fn fetch_profile(
     code: &str,
     verifier: &str,
 ) -> Result<ProviderProfile, &'static str> {
-    let redirect_uri = format!("{}/api/v1/auth/github/callback", state.config.public_base());
+    let redirect_uri = format!("{}/api/v1/auth/github/callback", state.config.web_base());
     let token: Value = state
         .http
         .post(format!("{}/login/oauth/access_token", gh.oauth_base))
@@ -375,7 +382,7 @@ pub async fn callback(
     };
     let Some(flow) = state
         .store
-        .claim_oauth_flow(&sha256_hex(state_token), &sha256_hex(&nonce))
+        .claim_oauth_flow(PROVIDER, &sha256_hex(state_token), &sha256_hex(&nonce))
         .await?
     else {
         return Ok((jar, fail(SIGN_IN_PAGE.into(), None, "github_state").await));
@@ -697,10 +704,16 @@ pub async fn complete(
     let nonce = browser_nonce(&state, &jar).ok_or_else(invalid)?;
     let flow = state
         .store
-        .held_profile(&sha256_hex(req.token.trim()), &sha256_hex(&nonce))
+        .held_profile(PROVIDER, &sha256_hex(req.token.trim()), &sha256_hex(&nonce))
         .await?
         .ok_or_else(invalid)?;
     let profile = flow.profile.clone().ok_or_else(invalid)?;
+    if !state.config.auth.signup_open {
+        return Err(ApiError::forbidden(
+            "signup_closed",
+            "This server creates accounts by invitation only.",
+        ));
+    }
     let username = req.username.trim();
     if let Some(m) = username_error(username) {
         return Err(ApiError::field("username", m));
@@ -759,7 +772,7 @@ pub async fn complete(
 #[derive(Serialize, ToSchema)]
 pub struct IdentityOut {
     pub id: String,
-    /// `github`
+    /// `github` or `google`
     pub provider: String,
     pub login: String,
     pub email: Option<String>,
