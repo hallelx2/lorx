@@ -201,6 +201,37 @@ class ArtifactTests(unittest.TestCase):
         self.assertIn("p95", joined)
 
 
+class ActFirstLogTests(unittest.TestCase):
+    def test_banner_lines_are_not_job_logs(self) -> None:
+        self.assertFalse(bench_compare.act_job_line("INFO[0000] Using docker host 'unix:///var/run/docker.sock'\n"))
+        self.assertFalse(bench_compare.act_job_line("time=\"2026-12-29\" level=info msg=\"Using docker host\"\n"))
+        self.assertFalse(bench_compare.act_job_line("\n"))
+
+    def test_job_scoped_lines_are_job_logs(self) -> None:
+        self.assertTrue(bench_compare.act_job_line("[noop/noop] 🚀  Start image=catthehacker/ubuntu:act-latest\n"))
+        self.assertTrue(bench_compare.act_job_line("[noop/noop]   | noop\n"))
+
+
+class RemoteAdapterTests(unittest.TestCase):
+    def test_lorx_remote_busts_the_job_cache(self) -> None:
+        args = bench_compare.parse_args(
+            [
+                "--systems",
+                "lorx-remote",
+                "--lorx-url",
+                "https://git.example.com",
+                "--lorx-token",
+                "t",
+                "--lorx-repo",
+                "owner/name",
+            ]
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            (adapter,) = bench_compare.build_adapters(["lorx-remote"], args, tmp)
+        self.assertTrue(adapter.push)
+        self.assertEqual((adapter.owner, adapter.repo), ("owner", "name"))
+
+
 class DetectAndParseTests(unittest.TestCase):
     def test_parse_csv_rejects_unknown(self) -> None:
         with self.assertRaises(ValueError):

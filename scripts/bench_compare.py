@@ -48,6 +48,16 @@ FINISHED_GITHUB = ("completed",)
 POLL_S = 0.05
 
 
+def act_job_line(line: str) -> bool:
+    """True for act output scoped to a job (`[workflow/job] ...`).
+
+    act prints CLI banners and warnings before any job starts. Those lines are
+    not job logs, so they must not count as the first log line.
+    """
+    text = line.lstrip()
+    return text.startswith("[") and "] " in text
+
+
 def percentile(samples: list[float], p: float) -> float:
     """Nearest-rank percentile. `samples` need not be sorted."""
     if not samples:
@@ -597,6 +607,21 @@ class LorxAdapter(Adapter):
         )
         if "origin" not in (remotes.stdout or "").split():
             bench_e2e.git(repo_dir, ["remote", "add", "origin", bench_e2e.remote_url(self.state)])
+        if self.name == "lorx-remote":
+            # A remote repository may already have history. Build on top of it
+            # so the push is a fast-forward and nothing is overwritten.
+            fetched = subprocess.run(
+                ["git", "fetch", "-q", "origin", "main"],
+                cwd=repo_dir,
+                capture_output=True,
+                text=True,
+            )
+            if fetched.returncode == 0:
+                bench_e2e.git(repo_dir, ["reset", "-q", "--soft", "FETCH_HEAD"])
+                bench_e2e.git(
+                    repo_dir,
+                    [*bench_e2e.GIT_IDENT, "commit", "-qm", "compare workloads", "--allow-empty"],
+                )
         bench_e2e.git(repo_dir, ["push", "-q", "-u", "origin", "HEAD:main"])
 
     def setup(self) -> None:
@@ -848,7 +873,7 @@ class ActAdapter(Adapter):
                 line = proc.stdout.readline()
                 if line:
                     chunks.append(line)
-                    if first is None and line.strip():
+                    if first is None and act_job_line(line):
                         first = time.perf_counter()
                     continue
                 if proc.poll() is not None:
@@ -1145,7 +1170,9 @@ def build_adapters(
                     owner=owner,
                     repo=repo,
                     work=os.path.join(work, "lorx-remote"),
-                    push=False,
+                    # Push a nonce commit before each sample, as lorx-local does,
+                    # so the server cannot answer from its job cache.
+                    push=True,
                 )
             )
         elif name == "act":
