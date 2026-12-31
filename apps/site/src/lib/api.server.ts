@@ -15,11 +15,27 @@ function serverOrigin(): string {
   return origin.replace(/\/+$/, "");
 }
 
+/**
+ * fetch, trying a read once more when the connection drops before an answer. An answer of any
+ * status is final, and a write is never sent twice.
+ */
+export async function fetchRetryingReads(req: Request): Promise<Response> {
+  if (req.method !== "GET") return fetch(req);
+  try {
+    return await fetch(req.clone());
+  } catch (e) {
+    // One line: the Workers log keeps a stack trace but can lose the message above it.
+    console.warn(`GET ${new URL(req.url).pathname} dropped, retrying: ${e instanceof Error ? `${e.name}: ${e.message}` : String(e)}`);
+    return fetch(req);
+  }
+}
+
 /** A client for this request, carrying the visitor's cookie. */
 export async function createServerLorxClient() {
   const cookie = (await headers()).get("cookie");
   return createClient<paths>({
     baseUrl: serverOrigin(),
+    fetch: fetchRetryingReads,
     headers: cookie ? { cookie } : undefined,
   });
 }
