@@ -82,4 +82,4 @@ got="$(curl -fsS "https://git.lorx.space/dl/bit/latest")" || fail "https://git.l
 [ "$got" = "$VERSION" ] || fail "latest says $got, not $VERSION"
 curl -fsS "https://git.lorx.space/dl/bit/v$VERSION/SHA256SUMS" | diff -q - "$SRC/SHA256SUMS" >/dev/null \
   || fail "the published SHA256SUMS differs from the release's"
-echo "bit $VERSION is published: curl -fsSL https://lorx.space/install.sh | sh"
+echo "bit $VERSION is published: curl -fsSL https://bit.lorx.space/install.sh | sh"

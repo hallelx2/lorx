@@ -1,8 +1,8 @@
 #!/bin/sh
 # Installs bit, the Lorx command line, on Linux and macOS.
 #
-#   curl -fsSL https://lorx.space/install.sh | sh
-#   curl -fsSL https://lorx.space/install.sh | sh -s -- --version 0.1.0 --to ~/bin
+#   curl -fsSL https://bit.lorx.space/install.sh | sh
+#   curl -fsSL https://bit.lorx.space/install.sh | sh -s -- --version 0.1.0 --to ~/bin
 #
 # Options: --version <version>, --to <directory>. Or environment variables:
 #   BIT_VERSION       a version to install, such as 0.1.0 (default: the latest)
@@ -135,7 +135,7 @@ detect_target() {
       echo "$arch-apple-darwin"
       ;;
     MINGW* | MSYS* | CYGWIN*)
-      fail "on Windows, run in PowerShell: irm https://lorx.space/install.ps1 | iex"
+      fail "on Windows, run in PowerShell: irm https://bit.lorx.space/install.ps1 | iex"
       ;;
     *) fail "no bit build for $os yet: build it from source with cargo install --locked --path crates/bit in a checkout of Lorx" ;;
   esac

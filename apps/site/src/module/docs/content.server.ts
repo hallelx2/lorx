@@ -1,10 +1,9 @@
-// The docs' Markdown (content/docs), read and rendered on the server at build time (HAL-1715).
-// Headings get anchors for the page's contents, fenced code is highlighted like README code,
-// and the result is sanitised as READMEs are: the content is ours, but the rule is the same.
+// The docs' Markdown, bundled from content/docs so a Worker can render a page without a disk
+// (HAL-1715). Headings get anchors for the page's contents, fenced code is highlighted like
+// README code, and the result is sanitised as READMEs are: the content is ours, but the rule is the same.
 import "server-only";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { Marked, type Tokens } from "marked";
+import { MARKDOWN } from "./markdown.generated";
 import sanitizeHtml from "sanitize-html";
 import { highlightLines } from "@/module/code/highlight.server";
 import { ALL, SECTIONS, docPath } from "./nav";
@@ -20,8 +19,6 @@ export type Doc = {
   html: string;
   headings: Heading[];
 };
-
-const ROOT = join(process.cwd(), "content", "docs");
 
 function slug(text: string): string {
   return text
@@ -70,12 +67,13 @@ function render(markdown: string): { html: string; headings: Heading[] } {
         seen.set(id, n + 1);
         if (n) id = `${id}-${n}`;
         if (depth === 2 || depth === 3) headings.push({ depth, id, text: plain(inner) });
-        return `<h${depth} id="${id}"><a class="anchor" href="#${id}" aria-hidden="true" tabindex="-1">#</a>${inner}</h${depth}>\n`;
+        return `<h${depth} id="${id}">${inner}</h${depth}>\n`;
       },
       code({ text, lang }: Tokens.Code) {
         const language = lang ? (LANG[lang] ?? lang) : undefined;
         const lines = highlightLines(text, language === "text" ? undefined : language);
-        return `<div class="doc-code"><pre><code>${lines.join("\n")}</code></pre></div>\n`;
+        const label = lang === "powershell" || lang === "ps1" ? "Windows (PowerShell)" : lang === "toml" ? "lorx.toml" : lang === "text" || !lang ? "Output" : "terminal";
+        return `<div class="code"><div class="code-top"><span>${label}</span><button type="button" class="copy">Copy</button></div><pre><code>${lines.join("\n")}</code></pre></div>\n`;
       },
       link({ href, title, tokens }: Tokens.Link) {
         const inner = this.parser.parseInline(tokens);
@@ -86,7 +84,7 @@ function render(markdown: string): { html: string; headings: Heading[] } {
     },
   });
   const html = sanitizeHtml(md.parse(markdown) as string, {
-    allowedTags: sanitizeHtml.defaults.allowedTags.concat(["h1", "h2", "h3", "h4", "span", "div", "pre", "code", "table", "thead", "tbody", "tr", "th", "td"]),
+    allowedTags: sanitizeHtml.defaults.allowedTags.concat(["h1", "h2", "h3", "h4", "span", "div", "pre", "code", "table", "thead", "tbody", "tr", "th", "td", "button"]),
     allowedAttributes: {
       a: ["href", "title", "rel", "target", "class", "aria-hidden", "tabindex"],
       h2: ["id"],
@@ -95,6 +93,7 @@ function render(markdown: string): { html: string; headings: Heading[] } {
       span: ["class"],
       div: ["class"],
       code: ["class"],
+      button: ["type", "class"],
       th: ["align"],
       td: ["align"],
     },
@@ -109,7 +108,8 @@ export function getDoc(section: string, page: string): Doc | null {
   const key = `${section}/${page}`;
   const hit = cache.get(key);
   if (hit) return hit;
-  const raw = readFileSync(join(ROOT, section, `${page}.md`), "utf8");
+  const raw = MARKDOWN[key];
+  if (!raw) return null;
   const { meta, body } = frontmatter(raw);
   const { html, headings } = render(body);
   const doc = { section, page, title: meta.title ?? page, description: meta.description ?? "", markdown: body, html, headings };
@@ -124,9 +124,9 @@ export function allDocs(): Doc[] {
 /** What the docs search looks through: each page's title, description, section and headings. */
 export type SearchEntry = { href: string; title: string; description: string; section: string; words: string };
 
-export function searchIndex(): SearchEntry[] {
+export function searchIndex(base = "/docs"): SearchEntry[] {
   return allDocs().map((d) => ({
-    href: docPath(d.section, d.page),
+    href: docPath(d.section, d.page, base),
     title: d.title,
     description: d.description,
     section: SECTIONS.find((s) => s.id === d.section)?.title ?? d.section,

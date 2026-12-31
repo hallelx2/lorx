@@ -18,7 +18,7 @@ function SignInLink() {
   const here = usePathname();
   return (
     <Link
-      href={`/register?return=${encodeURIComponent(here)}#signin`}
+      href={`/sign-in?return=${encodeURIComponent(here)}`}
       className="btn btn-dark btn-s"
       style={{ marginLeft: "8px" }}
     >

@@ -8,6 +8,6 @@ import { ResetRedirect } from "@/module/site/components/ResetRedirect";
 export default async function Page({ searchParams }: { searchParams: Promise<{ token?: string | string[] }> }) {
   const { token } = await searchParams;
   const legacy = Array.isArray(token) ? token[0] : token;
-  if (legacy) redirect(`/register#reset=${encodeURIComponent(legacy)}`);
+  if (legacy) redirect(`/sign-in#reset=${encodeURIComponent(legacy)}`);
   return <ResetRedirect />;
 }

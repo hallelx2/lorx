@@ -11,12 +11,12 @@ Lorx is a git host with CI and change requests. A repository's URLs:
 - SSH: `git@git.lorx.space:<owner>/<repo>.git`
 - Web: `https://lorx.space/<owner>/<repo>`
 
-It is plain git: clone, commit, branch and push with git as usual. **bit** is Lorx's CLI: it runs CI locally, handles change requests, and signs git in to Lorx. Docs: https://lorx.space/docs (plain text: https://lorx.space/llms.txt).
+It is plain git: clone, commit, branch and push with git as usual. **bit** is Lorx's CLI: it runs CI locally, handles change requests, and signs git in to Lorx. Docs: https://docs.lorx.space (plain text: https://docs.lorx.space/llms.txt).
 
 ## Before you start
 
 1. Check for bit: `bit --version`. If it's missing and you may install software:
-   `curl -fsSL https://lorx.space/install.sh | sh`. It installs to `~/.local/bin`.
+   `curl -fsSL https://bit.lorx.space/install.sh | sh`. It installs to `~/.local/bin`.
 2. Check sign-in: `bit auth status`. If you're not signed in:
    - with a person present, `bit auth login` (they approve in a browser);
    - with a token in `$LORX_TOKEN`, `printf %s "$LORX_TOKEN" | bit auth login --with-token`.
@@ -41,7 +41,7 @@ bit run --json        # machine-readable plan and results (logs still go to stde
 
 Steps whose inputs (files, command, settings) passed before are skipped, so rerunning after a small fix is cheap. Fix failures and rerun until it passes, then push. `bit run --no-cache` forces every step.
 
-Writing or changing a workflow? The format is at https://lorx.space/docs/ci/workflows.md. In short:
+Writing or changing a workflow? The format is at https://docs.lorx.space/ci/workflows.md. In short:
 - each top-level key is a job;
 - a job is a command string, or a map of `run`/`steps`, `needs`, `paths`, `branches`, `matrix`, `env`, `image`, `cache`, `runner`, `timeout` and `if`;
 - `secrets`, `artifacts` and `on: schedule` are accepted, but not acted on by Lorx yet.

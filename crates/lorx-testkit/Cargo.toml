@@ -16,6 +16,9 @@ reqwest.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
+jsonwebtoken = "9"
+rsa = { version = "0.9", features = ["pem"] }
+chrono.workspace = true
 tempfile.workspace = true
 tokio.workspace = true
 tracing-subscriber.workspace = true

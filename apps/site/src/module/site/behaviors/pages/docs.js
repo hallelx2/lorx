@@ -152,8 +152,8 @@ export default function init({ setTimeout, setInterval, clearTimeout, clearInter
   "cat": "bit",
   "t": "Install bit",
   "b": [
-   "Linux and macOS: curl -fsSL https://lorx.space/install.sh | sh",
-   "Windows, in PowerShell: irm https://lorx.space/install.ps1 | iex",
+   "Linux and macOS: curl -fsSL https://bit.lorx.space/install.sh | sh",
+   "Windows, in PowerShell: irm https://bit.lorx.space/install.ps1 | iex",
    "Anything bit doesn't know goes straight to git, so you can use it for everything."
   ]
  },

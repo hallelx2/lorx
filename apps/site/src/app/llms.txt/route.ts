@@ -6,6 +6,7 @@ import { SECTIONS } from "@/module/docs/nav";
 export const dynamic = "force-static";
 
 const ORIGIN = "https://lorx.space";
+const DOCS = "https://docs.lorx.space";
 
 export function GET() {
   const docs = allDocs();
@@ -20,7 +21,7 @@ export function GET() {
   for (const s of SECTIONS) {
     lines.push(`## ${s.title}`, "");
     for (const d of docs.filter((d) => d.section === s.id)) {
-      lines.push(`- [${d.title}](${ORIGIN}/docs/${d.section}/${d.page}.md): ${d.description}`);
+      lines.push(`- [${d.title}](${DOCS}/${d.section}/${d.page}.md): ${d.description}`);
     }
     lines.push("");
   }

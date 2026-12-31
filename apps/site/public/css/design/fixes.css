@@ -1,0 +1,168 @@
+/* Agreed fixes only. The mockup sheets stay unchanged. */
+
+/* Footer wordmark: keep Lorx letters from colliding, including the green x. */
+.foot-word .wm {
+  letter-spacing: -0.012em;
+}
+.foot-word .wm span {
+  margin-left: 0.02em;
+}
+
+/* Docs pages end at the pager. Keep a short close, without a leftover footer gap. */
+.v8d .dx-layout {
+  padding-bottom: 56px;
+}
+
+/* The footer link rule would otherwise stack the brand mark above the word. */
+.foot-cols .foot-about .brand {
+  display: inline-flex;
+  align-items: center;
+}
+
+/* Benchmark names sit beside a small local mark. */
+.bm-logo {
+  width: 20px;
+  height: 20px;
+  max-width: 20px;
+  object-fit: contain;
+  display: inline-block;
+  vertical-align: -4px;
+  margin-right: 7px;
+  flex: none;
+}
+.bm-act {
+  color: inherit;
+}
+.folder-tab,
+.bar-name,
+.dk-tab b,
+.dk-head > span,
+.sl-head > span,
+.sl-cap b {
+  display: inline-flex;
+  align-items: center;
+}
+.folder-tab {
+  gap: 0;
+}
+.dk-head > span,
+.sl-head > span {
+  gap: 0;
+}
+.dk-tab b .bm-logo {
+  width: 22px;
+  height: 22px;
+  max-width: 22px;
+  margin-right: 8px;
+  vertical-align: 0;
+  background: #fff;
+  border-radius: 3px;
+}
+@media (max-width: 760px) {
+  .dt-s {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    left: 4px;
+    right: 3px;
+    max-width: calc(100% - 7px);
+    font-size: 10px;
+    letter-spacing: 0;
+  }
+  .dt-s .bm-logo {
+    width: 12px;
+    height: 12px;
+    max-width: 12px;
+    margin-right: 0;
+    vertical-align: 0;
+  }
+  .dk-tab b .bm-logo {
+    width: 20px;
+    height: 20px;
+    max-width: 20px;
+    margin-right: 6px;
+  }
+}
+@media (max-width: 430px) {
+  .bar-row {
+    grid-template-columns: minmax(136px, 158px) minmax(0, 1fr) auto;
+  }
+  .bar-name {
+    font-size: 12.5px;
+  }
+}
+
+/* The mockup underlines "Docs" unless the page sets an inline style. */
+.docs-bar .docs-label { text-decoration: none; }
+
+/* Home hero standoffs use class "r". v7-pages.css treats every .r as a 12-column
+   stage row and draws a ::before from -100vw to 100vw, which widens the page. */
+.hero5 .pl8 .pr.r,
+.hero5 .pl8 .pm.r {
+  display: block;
+  position: absolute;
+}
+.hero5 .pl8 .pr.r::before,
+.hero5 .pl8 .pm.r::before { content: none; }
+.hero5 .pl8 .r + .r { margin-top: 0; }
+
+/* Phone nav: brand, Get started and Menu must fit a 320px screen. */
+@media (max-width: 360px) {
+  .nav {
+    padding-left: 14px;
+    padding-right: 14px;
+    gap: 8px;
+  }
+  .nav-actions { gap: 8px; }
+  .nav-cta { padding: 0 12px; font-size: 14px; }
+  .menu-btn { padding-left: 8px; padding-right: 8px; }
+}
+
+/* Docs tables are wider than a 320px or 360px article. Keep the scroll inside the table. */
+.dx-article .tbl-wrap {
+  overflow-x: auto;
+  max-width: 100%;
+  -webkit-overflow-scrolling: touch;
+}
+.dx-article table {
+  max-width: 100%;
+}
+
+/* Docs markdown sits in the designed article. Keep long code inside the block. */
+.dx-article .code pre,
+.dx-article pre { overflow-x: auto; max-width: 100%; }
+
+/* 360-430px: the install command stays in its own column and never paints under Copy. */
+@media (max-width: 430px) {
+  .cmd {
+    align-items: center;
+  }
+  .cmd code,
+  .hero5 .cmd code,
+  .page-hero .cmd code,
+  .pnl .cmd code,
+  .ink-panel .cmd code,
+  .foot-cta .cmd code,
+  .hero-actions .cmd code {
+    flex: 1 1 auto;
+    min-width: 0;
+    max-width: 100%;
+    overflow-x: auto;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+    white-space: normal;
+  }
+  .cmd .copy {
+    flex: none;
+    position: relative;
+    z-index: 1;
+  }
+}
+
+/* Real command summaries are longer than the mockup blurbs. Keep the grid even. */
+.ci-tile span {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}

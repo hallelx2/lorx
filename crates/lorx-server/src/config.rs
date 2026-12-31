@@ -61,6 +61,8 @@ pub struct Config {
     pub live: LiveConfig,
     /// Sign in with GitHub. Absent: the option is not offered.
     pub github: Option<GitHubConfig>,
+    /// Sign in with Google. Absent: the option is not offered.
+    pub google: Option<GoogleConfig>,
     /// GitHub App CI bridge. Absent: GitHub cannot trigger Lorx CI, and existing
     /// deployments are unchanged.
     pub github_app: Option<GitHubAppConfig>,
@@ -248,7 +250,7 @@ pub struct AuthConfig {
 
 /// A GitHub OAuth app this server signs people in with. Create one at
 /// <https://github.com/settings/developers> with the callback URL
-/// `<public_url>/api/v1/auth/github/callback`.
+/// `<web_url>/api/v1/auth/github/callback` (the web origin; on lorx.space the site proxies `/api/v1`).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GitHubConfig {
     pub client_id: String,
@@ -267,6 +269,43 @@ fn github_oauth_base() -> String {
 
 fn github_api_base() -> String {
     "https://api.github.com".into()
+}
+
+/// A Google OAuth client this server signs people in with. Create one at
+/// <https://console.cloud.google.com/apis/credentials> with the callback URL
+/// `<web_url>/api/v1/auth/google/callback` (the web origin; on lorx.space the site proxies `/api/v1`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GoogleConfig {
+    pub client_id: String,
+    pub client_secret: String,
+    /// Token issuer. Google uses `https://accounts.google.com`.
+    #[serde(default = "google_issuer")]
+    pub issuer: String,
+    /// Where Google's OAuth authorization page is (or a test double).
+    #[serde(default = "google_oauth_base")]
+    pub oauth_base: String,
+    /// Where the authorization code is exchanged.
+    #[serde(default = "google_token_url")]
+    pub token_url: String,
+    /// Where Google publishes the keys that sign ID tokens.
+    #[serde(default = "google_jwks_url")]
+    pub jwks_url: String,
+}
+
+fn google_issuer() -> String {
+    "https://accounts.google.com".into()
+}
+
+fn google_oauth_base() -> String {
+    "https://accounts.google.com".into()
+}
+
+fn google_token_url() -> String {
+    "https://oauth2.googleapis.com/token".into()
+}
+
+fn google_jwks_url() -> String {
+    "https://www.googleapis.com/oauth2/v3/certs".into()
 }
 
 /// A GitHub App that runs Lorx CI for linked repositories and reports Check Runs.
@@ -575,6 +614,7 @@ impl Default for Config {
             ssh: SshConfig::default(),
             live: LiveConfig::default(),
             github: None,
+            google: None,
             github_app: None,
             runner_pools: Vec::new(),
             actions: ActionsConfig::default(),

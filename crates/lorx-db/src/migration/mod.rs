@@ -29,6 +29,7 @@ mod m20261006_000023_lease_index;
 mod m20261007_000024_secrets;
 mod m20261007_000025_secret_reach;
 mod m20261226_000026_github_app;
+mod m20261230_000027_google_signin;
 
 pub struct Migrator;
 
@@ -62,6 +63,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261007_000024_secrets::Migration),
             Box::new(m20261007_000025_secret_reach::Migration),
             Box::new(m20261226_000026_github_app::Migration),
+            Box::new(m20261230_000027_google_signin::Migration),
         ]
     }
 }

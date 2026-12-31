@@ -576,6 +576,7 @@ pub enum SignInMethod {
     EmailCode,
     Passkey,
     Github,
+    Google,
     DeviceCode,
     Sso,
 }
@@ -587,6 +588,7 @@ impl SignInMethod {
             Self::EmailCode => "email_code",
             Self::Passkey => "passkey",
             Self::Github => "github",
+            Self::Google => "google",
             Self::DeviceCode => "device_code",
             Self::Sso => "sso",
         }
@@ -598,6 +600,7 @@ impl SignInMethod {
             "email_code" => Self::EmailCode,
             "passkey" => Self::Passkey,
             "github" => Self::Github,
+            "google" => Self::Google,
             "device_code" => Self::DeviceCode,
             "sso" => Self::Sso,
             _ => return None,

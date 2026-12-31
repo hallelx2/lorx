@@ -4,7 +4,7 @@
   "version": "0.0.1",
   "scripts": {
     "dev": "next dev -p 4042",
-    "build": "next build",
+    "build": "node scripts/bundle-docs.mjs && next build",
     "start": "next start -p 4042",
     "typecheck": "tsc --noEmit",
     "convert": "node scripts/convert.mjs",
@@ -18,10 +18,14 @@
     "test:e2e:actions": "node scripts/e2e-actions.mjs",
     "test:e2e:live-log": "node scripts/e2e-live-log.mjs",
     "test:actions-view": "bun run scripts/actions-view.test.tsx",
-    "cf:build": "opennextjs-cloudflare build",
-    "cf:preview": "opennextjs-cloudflare build && opennextjs-cloudflare preview",
-    "cf:deploy": "opennextjs-cloudflare build && opennextjs-cloudflare deploy",
-    "test:unit": "bun test scripts/client-address.test.ts"
+    "cf:build": "node scripts/bundle-docs.mjs && opennextjs-cloudflare build",
+    "cf:preview": "node scripts/bundle-docs.mjs && opennextjs-cloudflare build && opennextjs-cloudflare preview -- --infer-origin-from-routes=false",
+    "cf:deploy": "node scripts/bundle-docs.mjs && opennextjs-cloudflare build && opennextjs-cloudflare deploy",
+    "test:unit": "bun test scripts/client-address.test.ts",
+    "test:design": "node scripts/public-design.mjs",
+    "test:docs-bundle": "node scripts/check-docs-bundle.mjs",
+    "test:hosts": "node scripts/host-routing.mjs",
+    "test:auth-styles": "node scripts/auth-styles.mjs"
   },
   "dependencies": {
     "@opennextjs/cloudflare": "1.20.7",

@@ -79,6 +79,60 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/auth/google/callback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Where Google sends the browser back. */
+        get: operations["google_callback"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/google/complete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Finishes signing up with Google: creates the account with the chosen username and signs
+         *     in. Works once, from the browser that started it, within 30 minutes.
+         */
+        post: operations["google_complete"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/google/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Starts signing in (or linking, or stepping up) with Google: redirects to Google. */
+        get: operations["google_start"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/auth/password/forgot": {
         parameters: {
             query?: never;
@@ -2623,6 +2677,13 @@ export interface components {
             /** @description GitHub owner (user or organisation). */
             owner: string;
         };
+        GoogleCompleteRequest: {
+            /** @description Your name; Google's by default. */
+            name?: string | null;
+            /** @description The `google_token` from the redirect to `/register`. */
+            token: string;
+            username: string;
+        };
         HeadSide: {
             /** @description The branch was deleted; the request keeps its last state. */
             deleted: boolean;
@@ -2664,7 +2725,7 @@ export interface components {
             /** Format: date-time */
             last_used_at?: string | null;
             login: string;
-            /** @description `github` */
+            /** @description `github` or `google` */
             provider: string;
         };
         ImportComment: {
@@ -2942,7 +3003,7 @@ export interface components {
             /** @description Absent for a personal access token. */
             has_password?: boolean | null;
             id: string;
-            /** @description Connected sign-in identities, e.g. `github`. */
+            /** @description Connected sign-in identities, e.g. `github` or `google`. */
             identities: string[];
             /**
              * @description True when called with a personal access token: only the public profile is shown. A
@@ -3071,6 +3132,8 @@ export interface components {
         Providers: {
             /** @description Whether "Continue with GitHub" should be shown. */
             github: boolean;
+            /** @description Whether "Continue with Google" should be shown. */
+            google: boolean;
         };
         PutFileRequest: {
             /**
@@ -3853,6 +3916,120 @@ export interface operations {
         requestBody?: never;
         responses: {
             /** @description To GitHub */
+            302: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Not set up */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    google_callback: {
+        parameters: {
+            query?: {
+                code?: string | null;
+                /** @description Set by Google when the person declined. */
+                error?: string | null;
+                state?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Into the web app, with `?error=` on failure */
+            303: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    google_complete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GoogleCompleteRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Me"];
+                };
+            };
+            /** @description `invalid_token`: expired, used, or another browser */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description `email_taken` or `google_linked_elsewhere`: something changed meanwhile */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    google_start: {
+        parameters: {
+            query?: {
+                /** @description `signin` (default), `link` (add Google to your account) or `step_up`. */
+                intent?: string | null;
+                /** @description A path in the web app to come back to. */
+                return_to?: string | null;
+                /** @description For `intent=link`: a step-up id from `POST /auth/step-up`. */
+                step_up?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description To Google */
             302: {
                 headers: {
                     [name: string]: unknown;
