@@ -4,8 +4,8 @@
 // repository through /new (after checking that bad input is refused in place), then deletes it
 // again; and signs out through the account menu.
 //
-//   LORX_API_ORIGIN=https://api.lorx.space bun run dev -- -p 4051     # in one terminal
-//   SITE=http://localhost:4051 LORX_E2E_USERNAME=… LORX_E2E_PASSWORD=… node scripts/e2e-repos.mjs
+//   node scripts/app-local.mjs                    # in one terminal: a throwaway Lorx on :4097
+//   SITE=http://localhost:4097 LORX_E2E_USERNAME=ann LORX_E2E_PASSWORD=… node scripts/e2e-repos.mjs
 //
 // Never pass a real person's account: the check creates and deletes a repository. Screenshots
 // go to verify-out/e2e-repos-*.png.
@@ -62,9 +62,9 @@ const call = (method, path, body, headers = {}) =>
 
 // 1. Signed out.
 await page.goto(`${SITE}/dashboard`);
-check(new URL(page.url()).pathname === "/register", `signed out, /dashboard goes to sign in (${page.url()})`);
+check(new URL(page.url()).pathname === "/sign-in", `signed out, /dashboard goes to sign in (${page.url()})`);
 await page.goto(`${SITE}/new`);
-check(new URL(page.url()).pathname === "/register", "signed out, /new goes to sign in");
+check(new URL(page.url()).pathname === "/sign-in", "signed out, /new goes to sign in");
 const nobody = `no-such-account-${Date.now().toString(36)}`;
 const res404 = await page.goto(`${SITE}/${nobody}`);
 check(res404.status() === 404 && (await mainText()).includes("There’s nothing here"), `/${nobody} is a 404 with the design's error page (${res404.status()})`);
@@ -75,7 +75,7 @@ await page.goto(`${SITE}/${USER}`);
   const text = await mainText();
   const leaks = publicRepos.filter((r) => r.visibility !== "public");
   check(leaks.length === 0, "signed out, the API lists only public repositories");
-  check(publicRepos.every((r) => text.includes(r.full_name)), `signed out, /${USER} lists its ${publicRepos.length} public repositories`);
+  check(publicRepos.every((r) => text.includes(r.name)), `signed out, /${USER} lists its ${publicRepos.length} public repositories`);
   if (!publicRepos.length) check(text.includes("has no public repositories"), "and says there are none");
 }
 
@@ -92,33 +92,40 @@ for (let cursor = ""; ; ) {
 }
 console.log(`     ${me.username} has ${mine.length} repositories`);
 
-// 3. Dashboard.
+// 3. Home, and the repositories page.
 await page.goto(`${SITE}/dashboard`);
 await page.waitForSelector('#main[data-behaviors="ready"]');
 {
   const text = await mainText();
   check(new URL(page.url()).pathname === "/dashboard", "signed in, the dashboard renders");
-  check(mine.every((r) => text.includes(r.full_name)), "every repository the API lists is on the dashboard");
-  check(mine.every((r) => !r.description || text.includes(r.description)), "with its description");
-  check((await page.locator("[data-repo-rows] .row").count()) === mine.length, "one row per repository");
-  for (const sample of ["anna", "runner-images", "LX-123", "lorx-hosted-01", "Cycle 14"]) check(!text.includes(sample), `no design sample data ("${sample}")`);
-  check((await page.locator(".na").count()) >= 4, "sections without an API say they are not available yet");
-  const href = await page.locator("[data-repo-rows] .row .t a").first().getAttribute("href");
-  if (mine[0]) check(href === `/${mine[0].owner.username}/${mine[0].name}`, `rows link to /{owner}/{repo} (${href})`);
+  for (const sample of ["halleluyah", "vectorless-engine", "Example data", "ileri", "#412"]) check(!text.includes(sample), `no design sample data ("${sample}")`);
+  check((await page.locator(`aside a[href="/${mine[0]?.owner.username}/${mine[0]?.name}"]`).count()) >= 1, "the sidebar lists your repositories");
   await shot("dashboard");
   await page.setViewportSize({ width: 390, height: 900 });
   check((await page.evaluate(() => document.documentElement.scrollWidth)) <= 390, "no sideways scroll on a phone");
   await shot("dashboard-390");
   await page.setViewportSize({ width: 1440, height: 1000 });
-  if (mine.length) {
-    await page.fill("#rf", mine[0].name.slice(0, 3));
-    const visible = await page.locator("[data-repos] .repo:not([hidden])").count();
-    const want = mine.filter((r) => r.full_name.toLowerCase().includes(mine[0].name.slice(0, 3).toLowerCase())).length;
-    check(visible === want, `finding a repository filters the rail (${visible} of ${mine.length})`);
-    await page.fill("#rf", "zzzz-no-match");
+}
+await page.goto(`${SITE}/dashboard/repositories`);
+await page.waitForSelector('#main[data-behaviors="ready"]');
+const cards = page.locator('[data-od-id="repos"] [data-name]');
+{
+  const text = await mainText();
+  check((await cards.count()) === mine.length, "one card per repository the API lists");
+  check(mine.every((r) => !r.description || text.includes(r.description)), "with its description");
+  const hrefs = await cards.evaluateAll((els) => els.map((e) => e.getAttribute("href")));
+  check(mine.every((r) => hrefs.includes(`/${r.owner.username}/${r.name}`)), "each links to /{owner}/{repo}");
+  const find = page.getByLabel("Find a repository");
+  if (mine.length > 3) {
+    const q = mine[0].name.slice(0, 3).toLowerCase();
+    await find.fill(q);
+    const want = mine.filter((r) => `${r.name} ${r.description ?? ""}`.toLowerCase().includes(q)).length;
+    check((await cards.locator("visible=true").count()) === want, `finding a repository narrows the cards (${want} of ${mine.length})`);
+    await find.fill("zzzz-no-match");
     check(await page.locator("[data-no-repos]").isVisible(), "no match says so");
-    await page.fill("#rf", "");
+    await find.fill("");
   }
+  await shot("repositories");
 }
 
 // 4. Account page, and the design's old routes.
@@ -126,10 +133,9 @@ await page.goto(`${SITE}/profile`);
 check(new URL(page.url()).pathname === `/${me.username}`, `/profile goes to /${me.username}`);
 await page.waitForSelector('#main[data-behaviors="ready"]');
 {
-  await page.click('[aria-controls="p-repos"]');
-  const text = await page.locator("#p-repos").innerText();
-  check(mine.every((r) => text.includes(r.full_name)), "your page lists every repository, private ones too");
-  check((await page.locator(".me-card h1").innerText()) === (me.name || me.username), "with your name");
+  const text = await page.locator('[data-od-id="repos"]').innerText();
+  check(mine.every((r) => text.includes(r.name)), "your page lists every repository, private ones too");
+  check((await page.locator("main h1").innerText()) === (me.name || me.username), "with your name");
   await shot("profile");
 }
 await page.goto(`${SITE}/repo-new`);
@@ -147,19 +153,12 @@ if (mine[0]) {
   const msg = await page.locator('[data-new-repo-page] [data-err-for="name"]').innerText();
   check(/already/i.test(msg), `a taken name shows the server's answer in place ("${msg}")`);
 }
-// The "New repository" dialog (command palette) goes to the same API.
+// The command palette leads to the same page.
 await page.keyboard.press("Control+k");
 await page.fill("#pq", "New repository");
 await page.keyboard.press("Enter");
-await page.waitForSelector("#new-repo[open]");
-check((await page.locator("#nr-o option").allInnerTexts()).join() === me.username, "the dialog offers your account as the owner, and nothing made up");
-if (mine[0]) {
-  await page.fill("#nr-n", mine[0].name);
-  await page.click('#new-repo button[type="submit"]');
-  await page.waitForSelector('#new-repo [data-err-for="name"]:not([hidden])');
-  check(/already/i.test(await page.locator('#new-repo [data-err-for="name"]').innerText()), "the dialog shows the server's answer in place too");
-}
-await page.keyboard.press("Escape");
+await page.waitForFunction(() => !document.querySelector("#pal")?.open);
+check(new URL(page.url()).pathname === "/new", "the command palette's New repository opens /new");
 
 const name = `e2e-${Date.now().toString(36)}`;
 await page.fill("#nr-name", name);
@@ -170,13 +169,12 @@ check(true, `the server's field error shows under its field ("${await page.locat
 await shot("new-errors");
 await page.fill("#nr-branch", "");
 await page.fill("#nr-desc", "Created by scripts/e2e-repos.mjs; deleted at the end of the run.");
-await page.check('input[name="visibility"][value="private"]');
-await page.uncheck('input[name="init_readme"]');
+await page.locator(".opt", { has: page.locator('[name="visibility"][value="private"]') }).click();
 await Promise.all([page.waitForURL((u) => u.pathname === `/${me.username}/${name}`, { timeout: 15000 }).catch(() => fail(`after creating, stayed on ${page.url()}`)), page.click('[data-new-repo-page] button[type="submit"]')]);
 const created = (await call("GET", `/repos/${me.username}/${name}`)).json;
 check(created?.visibility === "private" && created?.empty === true, `created ${me.username}/${name}: private and empty, as asked`);
-await page.goto(`${SITE}/dashboard`);
-check((await mainText()).includes(`${me.username}/${name}`), "the new repository is on the dashboard");
+await page.goto(`${SITE}/dashboard/repositories`);
+check((await cards.filter({ hasText: name }).count()) === 1, "the new repository is among your repositories");
 
 // 6. Clean up: deleting needs a step-up.
 const up = await call("POST", "/auth/step-up", { password: PASSWORD });
@@ -188,10 +186,10 @@ await page.goto(`${SITE}/dashboard`);
 await page.waitForSelector('#main[data-behaviors="ready"]');
 await page.click('[data-dd="m-me"]');
 check((await page.locator("#m-me a", { hasText: "Your profile" }).getAttribute("href")) === `/${me.username}`, "the account menu links to your page");
-await Promise.all([page.waitForURL((u) => u.pathname === "/", { timeout: 10000 }), page.click("#m-me a:has-text('Sign out')")]);
+await Promise.all([page.waitForURL((u) => u.pathname === "/", { timeout: 10000 }), page.locator("#m-me").getByText("Sign out").click()]);
 check((await call("GET", "/me")).status === 401, "Sign out ended the session on the server");
 await page.goto(`${SITE}/dashboard`);
-check(new URL(page.url()).pathname === "/register", "and the dashboard asks to sign in again");
+check(new URL(page.url()).pathname === "/sign-in", "and the dashboard asks to sign in again");
 
 // Expected: the API's refusals above, and React's development-only warning about the theme
 // script in components/DesignHead.tsx (it runs from the server HTML, before hydration, on purpose).

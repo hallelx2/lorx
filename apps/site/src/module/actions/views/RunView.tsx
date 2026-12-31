@@ -1,55 +1,37 @@
-// /{owner}/{repo}/actions/runs/{n}: one run, as the design's run screen draws it, from the API.
-// The job graph is the planner's levels; a job is chosen by `?job=` so the page, its log and its
-// URL agree. While anything is queued or running, the page re-renders every few seconds and the
-// log follows its job.
+// /{owner}/{repo}/actions/runs/{n}: one run. The numbers, the job graph, and the chosen job
+// (`?job=`) with its steps beside what the run changed. `?log=1` is that job's log. While
+// anything can still change, the page follows the run's events and re-renders on the server.
 import Link from "next/link";
-import { actionsPath, commitPath, runPath, workflowsPath } from "@/lib/paths";
-import { CodePage } from "@/module/code/components/CodePage";
-import { StepUpDialog } from "@/module/cr/client/StepUpDialog";
-import type { Repo } from "@/module/code/data.server";
-import {
-  ago,
-  duration,
-  elapsed,
-  waited,
-  finished,
-  iconClass,
-  iconOf,
-  lookOf,
-  shortSha,
-  statusWord,
-  triggerWord,
-  type Job,
-  type Problem,
-  type RunDetail,
-  RUN_KINDS,
-} from "../format";
-import css from "../styles";
 import { LiveRefresh } from "@/components/LiveRefresh";
-import { GraphWires } from "../client/Live";
-import { JobLog } from "../client/JobLog";
-import { RunControls } from "../client/RunActions";
+import { actionsPath, blobPath, commitPath, crPath, profilePath, runPath, workflowsPath } from "@/lib/paths";
+import { AppPage, PageHead } from "@/module/app/components/AppPage";
+import { Ico } from "@/module/app/components/Ico";
+import { jobKind, kindOf, runKind, St } from "@/module/app/components/State";
+import type { Comparison, Repo } from "@/module/code/data.server";
+import { StepUpDialog } from "@/module/cr/client/StepUpDialog";
 import { ReviewPanel } from "@/module/review/components/ReviewPanel";
 import { SevIcons } from "@/module/review/components/SevIcons";
-import { isReviewJob } from "@/module/review/format";
 import type { ReviewResult } from "@/module/review/data.server";
+import { isReviewJob } from "@/module/review/format";
 import reviewCss from "@/module/review/styles";
+import { JobLog } from "../client/JobLog";
+import { RunControls } from "../client/RunActions";
+import { JobGraph, jobTime } from "../components/JobGraph";
+import { clock, runTitle, Src } from "../components/RunsTable";
+import { ago, duration, elapsed, finished, RUN_KINDS, shortSha, statusWord, stepTime, waited, type Job, type Problem, type RunDetail } from "../format";
 
 export type RunViewProps = {
   repo: Repo;
   run: RunDetail;
   job: string | null;
   now: number;
-  /** The raw log asked for (`?log=1`), even for a review job. */
+  /** The job's log asked for (`?log=1`) instead of the run. */
   log?: boolean;
-  /** The review of the run's two commits, loaded when the selected job is a finished review. */
+  /** The review of the run's two commits, when the run has a finished review job. */
   review?: ReviewResult | null;
+  /** What the run's commits changed against its base, when it has one. */
+  changes?: Comparison | null;
 };
-
-/** Whether the selected job shows as findings: a finished review job, its log not asked for. */
-export function showsFindings(job: Job | undefined, log: boolean): job is Job {
-  return !!job && !log && isReviewJob(job.steps) && finished(job.status) && job.status !== "not_run";
-}
 
 /**
  * The job to show: the one asked for, else the first failed one, else the first cancelled,
@@ -68,114 +50,163 @@ export function pickJob(jobs: Job[], asked: string | null): Job | undefined {
   );
 }
 
-export function RunView({ repo, run, job: asked, now, log = false, review = null }: RunViewProps) {
+const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
+
+function startedBy(run: RunDetail): string {
+  const who = run.actor;
+  const word = { push: "pushed", change_request: "change request updated", github: "from GitHub", mcp: "started by an agent", manual: "started by hand", schedule: "on schedule" }[run.source.kind] ?? run.source.kind;
+  return who ? `${word} ${run.source.kind === "mcp" ? "for" : "by"} ${who}` : word;
+}
+
+export function RunView({ repo, run, job: asked, now, log = false, review = null, changes = null }: RunViewProps) {
   const owner = repo.owner.username;
   const name = repo.name;
   const canRun = repo.viewer.can.includes("push");
-  const look = lookOf(run.status);
-  const selected = pickJob(run.jobs, asked);
-  const levels = groupLevels(run.jobs);
+  const job = pickJob(run.jobs, asked);
+  const live = !finished(run.status) || run.jobs.some((j) => !finished(j.status));
+  const refresh = <LiveRefresh topics={[`run:${owner}/${name}#${run.number}`]} kinds={RUN_KINDS} active={live} fallbackEvery={30_000} />;
+  if (log && job)
+    return (
+      <AppPage page="run">
+        <LogView repo={repo} run={run} job={job} now={now} />
+        {refresh}
+      </AppPage>
+    );
+
+  const kinds = run.jobs.map(jobKind);
+  const count = (k: string) => kinds.filter((x) => x === k).length;
+  const counts = [
+    [count("passed"), "ran"],
+    [count("cached"), "cached"],
+    [count("failed"), "failed"],
+    [count("running"), "running"],
+    [count("queued"), "waiting"],
+    [count("out"), "not run"],
+    [run.left_out.length, "left out"],
+  ].filter(([n]) => n);
+  const runners = [...new Set(run.jobs.map((j) => j.ran_on ?? j.runner).filter((r): r is string => !!r))];
   const took = elapsed(run.started_at, run.finished_at, now);
   // From when this attempt's jobs were queued: a re-run's wait is not the hours since the run
   // was first created.
   const queued = run.jobs.map((j) => j.queued_at).filter((q): q is string => !!q).sort()[0] ?? run.created_at;
-  const wait = elapsed(queued, run.started_at, now);
-  const reviewJob = run.jobs.find((j) => isReviewJob(j.steps));
-  const cached = run.jobs.filter((j) => j.status === "cached").length;
-  const hasFailed = run.jobs.some((j) => ["failed", "cancelled", "not_run"].includes(j.status));
   const problems = (run.problems as Problem[]) ?? [];
-  const annotations = run.jobs.filter((j) => j.error);
   const file = `.lorx/actions/${run.workflow}.yml`;
+  const reviewJob = run.jobs.find((j) => isReviewJob(j.steps));
+  const hasFailed = run.jobs.some((j) => ["failed", "cancelled", "not_run"].includes(j.status));
+  const levels = new Set(run.jobs.map((j) => j.level)).size;
+  const kind = runKind(run);
 
   return (
-    <CodePage repo={repo} tab="actions" extraCss={css + reviewCss}>
+    <AppPage page="run" css={reviewCss}>
       <SevIcons />
-      <Link href={actionsPath(owner, name)} className="back">
-        <svg>
-          <use href="#i-right" />
-        </svg>
-        All runs
-      </Link>
-      <div className="rtitle" data-od-id="run-header">
-        <svg className={iconClass(look)} aria-label={statusWord(run.status)}>
-          <use href={`#${iconOf(look)}`} />
-        </svg>
-        <h1>
-          {run.workflow} <span>#{run.number}</span>
-          {run.attempt > 1 ? <span> · attempt {run.attempt}</span> : null}
-        </h1>
-        {canRun ? <RunControls owner={owner} repo={name} run={run.number} status={run.status} hasFailed={hasFailed} /> : null}
-      </div>
-
-      <section className={`box summary${reviewJob ? " six" : ""}`} data-od-id="run-summary">
-        <div>
-          Status
-          <b className={look === "ok" ? "ok" : look === "bad" ? "bad" : undefined}>{statusWord(run.status)}</b>
-        </div>
-        <div>
-          Trigger
-          <b>
-            {triggerWord(run)}
-            {run.actor ? <span className="muted" style={{ fontWeight: 400 }}> · {run.actor}</span> : null}
-          </b>
-        </div>
-        <div>
-          Commit
-          <b>
-            <Link href={commitPath(owner, name, run.commit)}>
-              <code style={{ fontSize: "13.5px" }}>{shortSha(run.commit)}</code>
-            </Link>{" "}
+      <PageHead
+        eyebrow={
+          <>
+            Run · <Link href={workflowsPath(owner, name)}>{file}</Link>
+          </>
+        }
+        title={
+          <>
+            {run.workflow} #{run.number}{" "}
+            <span className={`pill ${{ passed: "ran", cached: "cached", failed: "fail", running: "run", queued: "run", out: "out" }[kind]}`} style={{ verticalAlign: "middle", marginLeft: 6 }}>
+              <St kind={kind} label={statusWord(run.status)} /> {statusWord(run.status)}
+            </span>
+          </>
+        }
+        sub={
+          <>
+            {runTitle(run)}
             {run.branch ? (
-              <span className="muted" style={{ fontWeight: 400 }}>
-                {run.branch}
-              </span>
+              <>
+                {" · "}
+                <Link className="mono" href={`${actionsPath(owner, name)}?branch=${encodeURIComponent(run.branch)}`}>
+                  {run.branch}
+                </Link>
+              </>
             ) : null}
-          </b>
+            {" · "}
+            <Link className="mono" href={commitPath(owner, name, run.commit)}>
+              {shortSha(run.commit)}
+            </Link>
+            {run.source.change_request ? (
+              <>
+                {" · "}
+                <Link href={crPath(owner, name, run.source.change_request)}>CR #{run.source.change_request}</Link>
+              </>
+            ) : null}
+            {` · ${startedBy(run)} · `}
+            <time dateTime={run.created_at} title={new Date(run.created_at).toUTCString()}>
+              {ago(run.created_at, now)}
+            </time>
+            {run.attempt > 1 ? ` · attempt ${run.attempt}` : ""}
+          </>
+        }
+        acts={
+          <>
+            <button type="button" className="btn ghost sm" data-copy="bit run --list" data-copy-msg="Command copied. It prints this plan on your machine.">
+              <Ico n="term" />
+              bit run --list
+            </button>
+            {canRun ? <RunControls owner={owner} repo={name} run={run.number} status={run.status} hasFailed={hasFailed} /> : null}
+          </>
+        }
+      />
+
+      <div className={`sumrow ${reviewJob ? "n5" : "n4"}`} data-od-id="run-summary">
+        <div>
+          <p className="k">Wall time</p>
+          <p className="v">
+            {run.started_at ? clock(took) : "—"}
+            <small>{run.started_at ? `after ${duration(elapsed(queued, run.started_at, now))} in the queue` : `queued ${ago(queued, now)}`}</small>
+          </p>
         </div>
         <div>
-          Duration
-          <b>{run.started_at ? duration(took) : "—"}</b>
+          <p className="k">Jobs</p>
+          <p className="v">
+            {run.jobs.length + run.left_out.length} <small>{counts.map(([n, w]) => `${n} ${w}`).join(" · ")}</small>
+          </p>
         </div>
         <div>
-          {run.started_at ? "Started in" : "Queued"}
-          <b>
-            {run.started_at ? duration(wait) : ago(queued, now)}
-            {cached ? <span className="muted" style={{ fontWeight: 400 }}> · {cached} cached</span> : null}
-          </b>
+          <p className="k">Steps</p>
+          <p className="v">
+            {run.steps} <small>{run.steps_cached} from cache</small>
+          </p>
+        </div>
+        <div>
+          <p className="k">{runners.length > 1 ? "Runners" : "Runner"}</p>
+          <p className="v" style={{ fontSize: 16, marginTop: 9 }} title={runners.join(", ")}>
+            {runners.length ? <span className="ell">{runners[0]}</span> : <span className="faint">{live ? "waiting" : "none"}</span>}
+            {runners.length > 1 ? <small>and {runners.length - 1} more</small> : null}
+          </p>
         </div>
         {reviewJob ? (
           <div>
-            Review
-            <b>
-              <Link href={runPath(owner, name, run.number, reviewJob.key)} scroll={false} style={{ textDecoration: "underline", textUnderlineOffset: "3px" }}>
+            <p className="k">Review</p>
+            <p className="v" style={{ fontSize: 16, marginTop: 9 }}>
+              <Link href={runPath(owner, name, run.number, reviewJob.key)} scroll={false}>
                 {reviewWord(reviewJob, run.base, review)}
               </Link>
-            </b>
+            </p>
           </div>
         ) : null}
-      </section>
+      </div>
 
       {problems.length ? (
-        <section className="box problems" data-od-id="run-problems">
-          <div className="box-h">
-            Problems in <code style={{ marginLeft: 6 }}>{file}</code>
-            <span className="count">{problems.length}</span>
+        <section className="panel" style={{ marginBottom: 18 }} data-od-id="run-problems">
+          <div className="panel-h">
+            <h2>Problems in the workflow</h2>
+            <div className="r mono">{file}</div>
           </div>
           {problems.map((p, i) => (
-            <div key={i} className={`prow${p.severity === "warning" ? " warn" : ""}`}>
-              <svg>
-                <use href={p.severity === "warning" ? "#d-clock" : "#d-fail"} />
-              </svg>
+            <div className="need" key={i}>
+              <St kind={p.severity === "warning" ? "queued" : "failed"} label={p.severity ?? "error"} />
               <div>
-                {p.message ?? JSON.stringify(p)}
+                <p className="ti">{p.message ?? JSON.stringify(p)}</p>
                 {p.line ? (
-                  <>
-                    {" "}
-                    <code>
-                      {p.file ?? file}:{p.line}
-                      {p.column ? `:${p.column}` : ""}
-                    </code>
-                  </>
+                  <p className="me">
+                    {p.file ?? file}:{p.line}
+                    {p.column ? `:${p.column}` : ""}
+                  </p>
                 ) : null}
               </div>
             </div>
@@ -183,84 +214,201 @@ export function RunView({ repo, run, job: asked, now, log = false, review = null
         </section>
       ) : null}
 
-      {run.jobs.length ? (
-        <div className="run-grid">
-          <section className="box" data-od-id="job-graph">
-            <div className="box-h">
-              Jobs
-              <span className="count">{run.jobs.length}</span>
-              <span className="more" style={{ fontWeight: 500 }}>
-                From{" "}
-                <Link href={workflowsPath(owner, name)} style={{ textDecoration: "underline", textUnderlineOffset: "3px" }}>
-                  {file}
-                </Link>
-                , planned into {levels.length} level{levels.length === 1 ? "" : "s"}
+      {run.jobs.length || run.left_out.length ? (
+        <section className="panel raised" style={{ marginBottom: 18 }} data-od-id="job-graph">
+          <div className="panel-h">
+            <h2>Job graph</h2>
+            <span className="mono faint" style={{ fontSize: 11.5 }}>
+              planned into {plural(levels, "level")}
+            </span>
+            <div className="r legend">
+              <span>
+                <i />
+                ran
+              </span>
+              <span>
+                <i className="c" />
+                cached
+              </span>
+              <span>
+                <i className="o" />
+                left out
+              </span>
+              <span>
+                <i className="s" />
+                shared step
               </span>
             </div>
-            <div className="graph">
-              <div className="graph-in">
-                {levels.map((lvl, i) => (
-                  <div className="gcol" key={i}>
-                    <h4>Level {i + 1}</h4>
-                    {lvl.map((j) => (
-                      <JobButton key={j.id} job={j} href={runPath(owner, name, run.number, j.key)} current={selected?.key === j.key} now={now} jobs={run.jobs} />
-                    ))}
-                  </div>
-                ))}
-                <GraphWires selected={selected?.key} />
-              </div>
-            </div>
-          </section>
-
-          {showsFindings(selected, log) ? (
-            <ReviewPanel owner={owner} repo={name} run={run.number} job={selected.key} status={selected.status} base={run.base} result={review} />
-          ) : selected ? (
-            <JobLog owner={owner} repo={name} run={run.number} runAttempt={run.attempt} job={selected} />
-          ) : null}
-
-          <section className="box" data-od-id="annotations">
-            <div className="box-h">
-              Annotations
-              <span className="count">{annotations.length}</span>
-            </div>
-            <div className="rows">
-              {annotations.length ? (
-                annotations.map((j) => (
-                  <div className="ann" key={j.id}>
-                    <svg style={{ color: j.status === "not_run" ? "var(--muted)" : "var(--bad)" }}>
-                      <use href={j.status === "not_run" ? "#d-skip" : "#d-fail"} />
-                    </svg>
-                    <div>
-                      <b>
-                        {j.job}: {statusWord(j.status).toLowerCase()}
-                      </b>
-                      <small>{j.error}</small>
-                    </div>
-                  </div>
-                ))
-              ) : (
-                <div className="empty" style={{ padding: "24px" }}>
-                  {finished(run.status) ? "Nothing to note: no job reported an error." : "Errors from jobs show here as they happen."}
-                </div>
-              )}
-            </div>
-          </section>
-        </div>
+          </div>
+          <JobGraph owner={owner} repo={name} run={run} selected={job?.key} now={now} />
+        </section>
       ) : !problems.length ? (
-        <div className="empty box" style={{ padding: "28px" }}>
+        <div className="panel none">
           <b>No jobs</b>
-          No job in {file} matched this {run.trigger === "push" ? "push (its branches or paths)" : "run"}.
+          No job in <code>{file}</code> matched this {run.trigger === "push" ? "push: its branches or paths filter it out" : "run"}.
+        </div>
+      ) : null}
+
+      {job ? (
+        <div className={changes || run.left_out.length ? "cols" : undefined}>
+          <div className="stack">
+            <JobPanel owner={owner} repo={name} run={run} job={job} now={now} />
+            {isReviewJob(job.steps) && finished(job.status) && job.status !== "not_run" ? (
+              <ReviewPanel owner={owner} repo={name} run={run.number} job={job.key} status={job.status} base={run.base} result={review} />
+            ) : null}
+          </div>
+          {changes || run.left_out.length ? <Changed repo={repo} run={run} changes={changes} /> : null}
         </div>
       ) : null}
 
       {canRun ? <StepUpDialog /> : null}
-      <LiveRefresh
-        topics={[`run:${owner}/${name}#${run.number}`]}
-        kinds={RUN_KINDS}
-        active={!finished(run.status) || run.jobs.some((j) => !finished(j.status))}
-        fallbackEvery={30_000}
-      />
-    </CodePage>
+      {refresh}
+    </AppPage>
+  );
+}
+
+const shortKey = (key: string) => {
+  const k = key.replace(/^.*:/, "");
+  return k.length > 9 ? `${k.slice(0, 4)}…${k.slice(-2)}` : k;
+};
+
+function JobPanel({ owner, repo, run, job, now }: { owner: string; repo: string; run: RunDetail; job: Job; now: number }) {
+  const wait = job.started_at ? waited(job, now) : null;
+  return (
+    <section className="panel" data-od-id="job">
+      <div className="panel-h">
+        <St kind={jobKind(job)} label={statusWord(job.status)} />
+        <h2>{job.key}</h2>
+        <span className="mono faint" style={{ fontSize: 11.5 }}>
+          {[plural(job.steps.length, "step"), jobTime(job, now), wait != null && wait >= 2 ? `waited ${duration(wait)} for a runner` : null, job.ran_on ?? job.runner].filter(Boolean).join(" · ")}
+        </span>
+        <div className="r">
+          <Link className="btn ghost sm" href={`${runPath(owner, repo, run.number, job.key)}&log=1`}>
+            Logs
+          </Link>
+        </div>
+      </div>
+      {job.error ? (
+        <p className="note bad" style={{ margin: 14 }} data-od-id="job-error">
+          <Ico n="warn" />
+          <span>{job.error}</span>
+        </p>
+      ) : null}
+      <ul className="steps">
+        {job.steps.map((s, i) => {
+          const kind = s.outcome ? kindOf(s.outcome === "timed" ? "timed_out" : s.outcome) : job.status === "running" ? "queued" : "out";
+          return (
+            <li key={i} className={kind === "cached" ? "cached" : undefined}>
+              <St kind={kind} label={s.outcome ? statusWord(s.outcome) : job.status === "running" ? "Not finished yet" : "Not run"} />
+              <span title={s.run}>{s.name}</span>
+              <span className="c" title={s.key ?? undefined}>
+                {s.key && kind === "cached" ? `key ${shortKey(s.key)}` : ""}
+              </span>
+              <span className="t">{stepTime(s)}</span>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}
+
+/** At most this many files are listed; the commit has the rest. */
+const FILES = 8;
+
+function Changed({ repo, run, changes }: { repo: Repo; run: RunDetail; changes: Comparison | null }) {
+  const files = changes?.files ?? [];
+  const owner = repo.owner.username;
+  return (
+    <section className="panel" data-od-id="what-changed">
+      <div className="panel-h">
+        <h2>What changed</h2>
+        {changes ? (
+          <div className="r mono" style={{ fontSize: 11.5 }}>
+            {`${plural(files.length, "file")}${changes.files_truncated ? " or more" : ""}`}
+          </div>
+        ) : null}
+      </div>
+      <div className="why">
+        {files.slice(0, FILES).map((f) => (
+          <div className="f" key={f.path}>
+            <Ico n="file" />
+            <Link className="ell" href={f.status === "deleted" ? commitPath(owner, repo.name, run.commit) : blobPath(owner, repo.name, run.commit, f.path)} title={f.path}>
+              {f.path}
+            </Link>
+            <span className="d">+{f.additions}</span>
+            <span className="d m">−{f.deletions}</span>
+          </div>
+        ))}
+        {files.length > FILES ? (
+          <p className="faint" style={{ fontSize: 12.5, paddingTop: 8 }}>
+            and <Link href={commitPath(owner, repo.name, run.commit)}>{files.length - FILES} more</Link>
+          </p>
+        ) : null}
+        {run.jobs.length || run.left_out.length ? (
+          <>
+            <p className="arrow">so these ran</p>
+            <div className="jobs">
+              {run.jobs.map((j) => {
+                const k = jobKind(j);
+                return (
+                  <span className={`pill ${{ passed: "ran", cached: "cached", failed: "fail", running: "run", queued: "run", out: "out" }[k]}`} key={j.id}>
+                    {j.key}
+                    {k === "cached" ? " · cached" : ""}
+                  </span>
+                );
+              })}
+              {run.left_out.map((j) => (
+                <span className="pill out" key={j.job} title={j.reason}>
+                  {j.job} · left out
+                </span>
+              ))}
+            </div>
+          </>
+        ) : null}
+      </div>
+    </section>
+  );
+}
+
+function LogView({ repo, run, job, now }: { repo: Repo; run: RunDetail; job: Job; now: number }) {
+  const owner = repo.owner.username;
+  const cached = job.steps.filter((s) => s.outcome === "cached").length;
+  const sub = [plural(job.steps.length, "step"), jobTime(job, now), job.ran_on ?? job.runner, cached ? `${plural(cached, "step")} from cache` : null].filter(Boolean).join(" · ");
+  return (
+    <JobLog
+      owner={owner}
+      repo={repo.name}
+      run={run.number}
+      runAttempt={run.attempt}
+      job={job}
+      head={
+        <div>
+          <p className="eyebrow">
+            <Link href={runPath(owner, repo.name, run.number, job.key)}>
+              {run.workflow} #{run.number}
+            </Link>{" "}
+            · job
+          </p>
+          <h1>{job.key}</h1>
+          <p className="sub">{sub}</p>
+        </div>
+      }
+      nav={
+        <nav className="panel ljobs" aria-label="Jobs">
+          <p className="eyebrow" style={{ padding: "12px 14px 6px" }}>
+            Jobs
+          </p>
+          {run.jobs.map((j) => (
+            <Link key={j.id} className={j.key === job.key ? "lj on" : "lj"} href={`${runPath(owner, repo.name, run.number, j.key)}&log=1`} aria-current={j.key === job.key ? "page" : undefined}>
+              <St kind={jobKind(j)} label={statusWord(j.status)} />
+              <span className="ell">{j.key}</span>
+              <span>{jobTime(j, now)}</span>
+            </Link>
+          ))}
+        </nav>
+      }
+    />
   );
 }
 
@@ -273,36 +421,5 @@ function reviewWord(job: Job, base: string | null | undefined, review: ReviewRes
   const n = review.report.findings.length;
   if (!n) return "No findings";
   const top = review.report.findings[0].severity;
-  return `${n} finding${n === 1 ? "" : "s"} · ${review.report.findings.filter((f) => f.severity === top).length} ${top}`;
-}
-
-function JobButton({ job, href, current, now, jobs }: { job: Job; href: string; current: boolean; now: number; jobs: Job[] }) {
-  const look = lookOf(job.status);
-  // `needs` names jobs; the graph links instances by key, so map each need to its instances.
-  const needs = job.needs.flatMap((n) => jobs.filter((j) => j.job === n || j.key === n).map((j) => j.key));
-  const wait = waited(job, now);
-  const time =
-    job.status === "cached"
-      ? "cached"
-      : job.started_at
-        ? duration(elapsed(job.started_at, job.finished_at, now))
-        : job.status === "queued" && wait != null
-          ? `queued ${duration(wait)}`
-          : statusWord(job.status).toLowerCase();
-  const title = job.started_at && wait != null && wait >= 2 ? `Waited ${duration(wait)} for a runner` : undefined;
-  return (
-    <Link className="job" href={href} scroll={false} aria-current={current ? "true" : undefined} data-job={job.key} data-needs={needs.join(" ")} title={title}>
-      <svg className={look === "skip" ? "" : look}>
-        <use href={`#${iconOf(look)}`} />
-      </svg>
-      <span>{job.key}</span>
-      <span className="tm">{time}</span>
-    </Link>
-  );
-}
-
-function groupLevels(jobs: Job[]): Job[][] {
-  const by = new Map<number, Job[]>();
-  for (const j of jobs) by.set(j.level, [...(by.get(j.level) ?? []), j]);
-  return [...by.entries()].sort(([a], [b]) => a - b).map(([, js]) => js);
+  return `${plural(n, "finding")} · ${review.report.findings.filter((f) => f.severity === top).length} ${top}`;
 }

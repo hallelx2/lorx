@@ -1,4 +1,4 @@
-// Syntax highlighting on the server, in the design's own token classes (app.css: .tk-k keyword,
+// Syntax highlighting on the server, in the design's own token classes (dash-app.css: .tk-k keyword,
 // .tk-s string, .tk-c comment, .tk-n number, .tk-f function). highlight.js tokenises; its
 // classes are mapped onto those, and its HTML is split into lines with every open span closed
 // at the end of a line and reopened on the next, so each line renders in its own table row.

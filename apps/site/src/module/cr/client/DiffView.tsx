@@ -32,6 +32,8 @@ type Props = {
   /** Inline threads and new comments only make sense on the latest revision's lines. */
   commentable: boolean;
   scope: React.ReactNode;
+  /** Beside the diff: the merge box and what the review found. */
+  side?: React.ReactNode;
 };
 
 const add = { color: "oklch(0.55 0.15 152)" };
@@ -131,7 +133,7 @@ function InlineForm({ target, path, onDone, revision }: { target: Target; path: 
   );
 }
 
-export function DiffView({ files: initial, truncated, additions, deletions, revision, sinceRevision, toSha, threads, commentable, scope }: Props) {
+export function DiffView({ files: initial, truncated, additions, deletions, revision, sinceRevision, toSha, threads, commentable, scope, side }: Props) {
   const cr = useCr();
   const [mode, setMode] = useState<"unified" | "split">("unified");
   const [files, setFiles] = useState(initial);
@@ -304,23 +306,12 @@ export function DiffView({ files: initial, truncated, additions, deletions, revi
         </div>
       ) : (
         <div className="files-wrap">
-          <nav className="ftl sticky" aria-label="Changed files">
-            {files.map((f, i) => (
-              <a key={f.path} href={`#f${i}`} className={viewed[f.path] ? "viewed" : undefined} onClick={() => setFolded((x) => ({ ...x, [f.path]: false }))}>
-                <Icon id="d-file" />
-                <span title={f.path}>{f.path.split("/").pop()}</span>
-                <small>
-                  <span style={add}>+{f.additions}</span> <span className="bad-t">−{f.deletions}</span>
-                </small>
-              </a>
-            ))}
-          </nav>
           <div style={{ minWidth: 0 }}>
             {files.map((f, fi) => {
               const isFolded = !!folded[f.path];
               const state = loading[f.path];
               return (
-                <div className={`diff${isFolded ? " folded" : ""}`} id={`f${fi}`} key={f.path}>
+                <div className={`panel diff${isFolded ? " folded" : ""}`} id={`f${fi}`} key={f.path}>
                   <div className="diff-h">
                     <button className="fold" aria-expanded={!isFolded} aria-label={isFolded ? "Expand file" : "Collapse file"} onClick={() => setFolded((x) => ({ ...x, [f.path]: !isFolded }))}>
                       <Icon id="d-chev-d" />
@@ -450,6 +441,25 @@ export function DiffView({ files: initial, truncated, additions, deletions, revi
               );
             })}
           </div>
+          <aside className="files-side">
+            {side}
+          <nav className="panel" aria-label="Changed files">
+            <div className="panel-h">
+              <h2>Files</h2>
+            </div>
+            <div className="ftl">
+            {files.map((f, i) => (
+              <a key={f.path} href={`#f${i}`} className={viewed[f.path] ? "viewed" : undefined} onClick={() => setFolded((x) => ({ ...x, [f.path]: false }))}>
+                <Icon id="d-file" />
+                <span title={f.path}>{f.path.split("/").pop()}</span>
+                <small>
+                  <span style={add}>+{f.additions}</span> <span className="bad-t">−{f.deletions}</span>
+                </small>
+              </a>
+            ))}
+            </div>
+          </nav>
+          </aside>
         </div>
       )}
     </>

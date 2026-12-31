@@ -88,7 +88,7 @@ export function CrReview({ owner, repo, result, missing, runs, files, additions,
           <section id="findings" aria-labelledby="h-find">
             <div className="cx-h">
               <h2 id="h-find">Findings</h2>
-              <span className="note">{report.findings.length ? `${report.findings.length} from the built-in rules` : "None"}</span>
+              <span className="hint">{report.findings.length ? `${report.findings.length} from the built-in rules` : "None"}</span>
               <span className="r">
                 <Link className="btn btn-ghost btn-xs" href={reviewRulesPath(owner, repo)}>
                   <Icon id="d-list" />
@@ -127,7 +127,7 @@ function Visible({ owner, repo, head, visible, report }: { owner: string; repo: 
     <section aria-labelledby="h-sum">
       <div className="cx-h">
         <h2 id="h-sum">What others can see</h2>
-        <span className="note">Public API, routes, API fields, tables, columns and migrations</span>
+        <span className="hint">Public API, routes, API fields, tables, columns and migrations</span>
       </div>
       <div className="box">
         {visible.length ? (
@@ -178,7 +178,7 @@ function Walkthrough({ groups, lines }: { groups: ReturnType<typeof walkthrough>
     <section aria-labelledby="h-walk">
       <div className="cx-h">
         <h2 id="h-walk">Walkthrough</h2>
-        <span className="note">
+        <span className="hint">
           {plural(groups.length, "group")} · {plural(nFiles, "file")}
         </span>
       </div>
@@ -233,7 +233,7 @@ function Checks({ owner, repo, runs, now }: { owner: string; repo: string; runs:
     <section id="checks" aria-labelledby="h-checks">
       <div className="cx-h">
         <h2 id="h-checks">Checks on the head</h2>
-        {Array.isArray(runs) ? <span className="note tnum">{plural(runs.length, "run")}</span> : null}
+        {Array.isArray(runs) ? <span className="hint tnum">{plural(runs.length, "run")}</span> : null}
       </div>
       <div className="box">
         {!Array.isArray(runs) ? (

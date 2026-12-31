@@ -1,19 +1,18 @@
-// /{owner}/{repo}/cr/{n}: one change request, in the design's ChangeRequestView (its markup and
-// CSS classes: .cr-title, .cr-sub, .crtabs, .thread, .merge, .meta-side, .diff, .commit-row),
-// filled from the API: the request with its revisions and timeline, its threads, reviews,
+// /{owner}/{repo}/cr/{n}: one change request: its head, then Conversation, Changes, Commits and
+// Checks, filled from the API: the request with its revisions and timeline, its threads, reviews,
 // commits and files. The interactive parts (editing, comments, reviews, the merge box, the
 // diff) are client leaves; everything they change is re-read from the server, and the page
 // follows the request's live events.
 import Link from "next/link";
 import css from "@/module/app/styles/change-request";
-import { AppPageBehaviors } from "@/module/app/behaviors/AppPageBehaviors";
+import { AppPage } from "@/module/app/components/AppPage";
+import { Ico } from "@/module/app/components/Ico";
 import { Icon } from "@/module/app/components/Icon";
-import { commitPath, crPath, treePath } from "@/lib/paths";
+import { commitPath, crPath, crsPath, repoPath, treePath } from "@/lib/paths";
 import type { DetailData, FilesQuery } from "../data";
 import { ago, exact, plural, sha7 } from "../format";
 import type { AutoMerge, Commit, Review } from "../types";
 import { Initial } from "../components/Avatar";
-import { LiveRepoHeader } from "../components/LiveRepoHeader";
 import { Timeline } from "../components/Timeline";
 import { CrProvider, type CrInfo } from "../client/CrContext";
 import { Composer } from "../client/Composer";
@@ -30,6 +29,7 @@ import { CrReview } from "@/module/review/components/CrReview";
 import { SevIcons } from "@/module/review/components/SevIcons";
 import type { ReviewResult } from "@/module/review/data.server";
 import type { RunDetail } from "@/module/actions/format";
+import { CATEGORY_WORD, countByCategory, SEVERITY_WORD } from "@/module/review/format";
 import reviewCss from "@/module/review/styles";
 
 /** The Review tab's data: the engine's report for the merge base and head, the runs on the head. */
@@ -37,11 +37,11 @@ export type CrReviewData = { result: ReviewResult | null; missing?: string; runs
 
 type Props = DetailData & { me: string | null; fq: FilesQuery; review: CrReviewData };
 
-const STATE: Record<string, [string, string]> = {
-  open: ["Open", "i-cr"],
-  draft: ["Draft", "i-cr"],
-  merged: ["Merged", "i-merge"],
-  closed: ["Closed", "d-x"],
+const STATE: Record<string, [label: string, pill: string]> = {
+  open: ["Open", "cached"],
+  draft: ["Draft", "out"],
+  merged: ["Merged", "passed"],
+  closed: ["Closed", "failed"],
 };
 
 /** Each reviewer's standing: their latest verdict that is a decision, and whether it is on the latest revision. */
@@ -72,57 +72,59 @@ function CommitsPanel({ owner, repo, commits, total }: { owner: string; repo: st
   }
   if (!commits.length) return <div className="box"><div className="empty"><b>No commits</b>The head has nothing its base lacks.</div></div>;
   return (
-    <>
+    <div className="ctl">
       {[...days].map(([day, cs]) => (
-        <div key={day} style={{ marginBottom: "18px" }}>
-          <p className="muted" style={{ fontSize: "13px", marginBottom: "10px" }}>
-            Commits on {day}
+        <div key={day} style={{ display: "contents" }}>
+          <p className="cday">
+            <Ico n="commit" />
+            {day}
           </p>
-          <div className="box rows">
+          <div className="panel">
             {cs.map((c) => (
-              <div className="commit-row" key={c.sha}>
-                <Icon id="i-commit" />
+              <div className="crow" key={c.sha}>
+                <Initial name={c.author.name} size={24} />
                 <div>
-                  <b>
+                  <p className="t">
                     <Link href={commitPath(owner, repo, c.sha)}>{c.summary}</Link>
-                  </b>
-                  <div className="sub">
-                    <Initial name={c.author.name} className="av-s" />
-                    <span title={exact(c.author.at)}>
-                      {c.author.name} committed {ago(c.author.at)}
-                    </span>
+                  </p>
+                  <p className="m">
+                    {c.author.name} · <span title={exact(c.author.at)}>{ago(c.author.at)}</span>
                     {c.signature ? (
-                      c.signature.verified ? (
-                        <span title={`Signed${c.signature.signer ? ` by ${c.signature.signer}` : ""}, verified`} style={{ display: "inline-flex", alignItems: "center", gap: "4px", color: "var(--accent-text)" }}>
-                          <Icon id="d-shield" />
-                          Verified
-                        </span>
-                      ) : (
-                        <span title={`Signed, not verified: ${c.signature.reason.replace(/_/g, " ")}`}>Unverified</span>
-                      )
+                      <>
+                        {" · "}
+                        {c.signature.verified ? (
+                          <span className="sig" title={`Signed${c.signature.signer ? ` by ${c.signature.signer}` : ""}, verified`}>
+                            signed
+                          </span>
+                        ) : (
+                          <span className="sig no" title={`Signed, not verified: ${c.signature.reason.replace(/_/g, " ")}`}>
+                            unverified
+                          </span>
+                        )}
+                      </>
                     ) : null}
-                  </div>
+                  </p>
                 </div>
-                <div className="r">
-                  <code>{c.short_sha}</code>
-                  <button className="icon-btn sm" data-copy={c.sha} data-copy-msg="Commit sha copied." aria-label="Copy the full sha">
-                    <Icon id="d-copy" />
-                  </button>
-                  <Link className="icon-btn sm" href={treePath(owner, repo, c.sha)} aria-label="Browse files at this commit">
-                    <Icon id="i-code" />
-                  </Link>
-                </div>
+                <Link className="iconbtn" href={treePath(owner, repo, c.sha)} aria-label="Browse files at this commit" title="Browse files at this commit">
+                  <Ico n="folder" />
+                </Link>
+                <Link className="sha" href={commitPath(owner, repo, c.sha)}>
+                  {c.short_sha}
+                </Link>
+                <button type="button" className="iconbtn" data-copy={c.sha} data-copy-msg="Commit sha copied." aria-label="Copy the full sha">
+                  <Ico n="copy" />
+                </button>
               </div>
             ))}
           </div>
         </div>
       ))}
       {total > commits.length ? <p className="cr-note">Showing the first {commits.length} of {total} commits. Check the branch out to see the rest.</p> : null}
-    </>
+    </div>
   );
 }
 
-export function CrDetailView({ repo, cr, files, commits, threads, reviews, branches, openCount, me, fq, review }: Props) {
+export function CrDetailView({ repo, cr, files, commits, threads, reviews, branches, me, fq, review }: Props) {
   const owner = repo.owner.username;
   const name = repo.name;
   const latestRev = cr.revisions[cr.revisions.length - 1];
@@ -142,7 +144,7 @@ export function CrDetailView({ repo, cr, files, commits, threads, reviews, branc
     baseRef: cr.base.ref,
     latestRevision: latestRev?.number ?? 1,
   };
-  const [stateLabel, stateIcon] = STATE[cr.state] ?? [cr.state, "i-cr"];
+  const [stateLabel, statePill] = STATE[cr.state] ?? [cr.state, "out"];
   const nCommits = commits.data ? Number(commits.data.total) : undefined;
   const allThreads = threads.data?.threads ?? [];
   const nComments = allThreads.reduce((s, t) => s + t.comments.filter((c) => !c.deleted).length, 0) + reviews.filter((r) => r.body.trim()).length;
@@ -156,8 +158,52 @@ export function CrDetailView({ repo, cr, files, commits, threads, reviews, branc
   const showingLatest = !fq.since && (!fq.revision || fq.revision === latestRev?.number);
   const shownRev = fq.since ? null : (fq.revision ?? latestRev?.number ?? null);
   const shownRevision = cr.revisions.find((r) => r.number === shownRev) ?? latestRev;
-  const merging = cr.state === "merged" ? "merged" : "wants to merge";
   const checkout = `git fetch origin ${cr.head.ref} && git switch ${cr.head.ref}`;
+
+  const mergeBox = (at: string) => (
+    <MergeBox
+at={at}
+        gate={cr.merge_blockers ?? []}
+        mergeable={cr.mergeable ?? null}
+        autoMerge={cr.auto_merge ?? null}
+        autoMergeKnown={"auto_merge" in cr}
+        approvals={st.approvals}
+        changesRequested={st.changes}
+        staleReviews={st.stale}
+        headDeleted={cr.head.deleted}
+        mergedBy={cr.merged_by ?? null}
+        mergeSha={cr.merge_sha ?? null}
+        mergedAt={cr.merged_at ?? null}
+        closedAt={cr.closed_at ?? null}
+        reverts={reverts}
+      />
+  );
+  const report = review.result?.report;
+  const side = (
+    <>
+      {mergeBox("-f")}
+      <section className="panel" data-od-id="cr-findings">
+        <div className="panel-h">
+          <h2>Review</h2>
+          <div className="r">
+            <a className="lnk" href="#review">
+              All checks
+            </a>
+          </div>
+        </div>
+        {report?.findings.length ? (
+          countByCategory(report.findings).map(([category, n, severity]) => (
+            <a className="mainrow" key={category} href="#review">
+              <span className={severity === "critical" || severity === "high" ? "pill fail" : "pill"}>{CATEGORY_WORD[category]}</span> {n}
+              <span className="m">{SEVERITY_WORD[severity].toLowerCase()}</span>
+            </a>
+          ))
+        ) : (
+          <p className="mainrow muted">{report ? "No findings in this change." : "Not reviewed yet."}</p>
+        )}
+      </section>
+    </>
+  );
 
   const conversation = (
     <div className="split-r">
@@ -176,7 +222,7 @@ export function CrDetailView({ repo, cr, files, commits, threads, reviews, branc
           first={
             <div className="tl-item">
               <div className="tl-av">
-                <Initial name={cr.author} size={32} ring />
+                <Initial name={cr.author} size={24} />
               </div>
               <BodyEditor
                 header={
@@ -199,24 +245,11 @@ export function CrDetailView({ repo, cr, files, commits, threads, reviews, branc
             </div>
           }
         />
-        <MergeBox
-gate={cr.merge_blockers ?? []}           mergeable={cr.mergeable ?? null}
-          autoMerge={cr.auto_merge ?? null}
-          autoMergeKnown={"auto_merge" in cr}
-          approvals={st.approvals}
-          changesRequested={st.changes}
-          staleReviews={st.stale}
-          headDeleted={cr.head.deleted}
-          mergedBy={cr.merged_by ?? null}
-          mergeSha={cr.merge_sha ?? null}
-          mergedAt={cr.merged_at ?? null}
-          closedAt={cr.closed_at ?? null}
-          reverts={reverts}
-        />
         <Composer />
       </div>
 
-      <aside className="meta-side sticky" data-od-id="cr-side">
+      <aside className="meta-side cr-side" data-od-id="cr-side">
+        {mergeBox("")}
         <section>
           <h3>Reviews</h3>
           {st.latest.length ? (
@@ -227,17 +260,11 @@ gate={cr.merge_blockers ?? []}           mergeable={cr.mergeable ?? null}
                   {r.author === me ? "you" : r.author}
                   {r.stale ? <span className="lb">outdated</span> : null}
                   {r.verdict === "approve" ? (
-                    <svg className="s ok" aria-label="Approved">
-                      <use href="#d-okc" />
-                    </svg>
+                    <Icon id="d-okc" className="s ok" title="Approved" />
                   ) : r.verdict === "request_changes" ? (
-                    <svg className="s bad" aria-label="Requested changes">
-                      <use href="#d-fail" />
-                    </svg>
+                    <Icon id="d-fail" className="s bad" title="Requested changes" />
                   ) : (
-                    <svg className="s wait" aria-label="Commented">
-                      <use href="#i-chat" />
-                    </svg>
+                    <Icon id="i-chat" className="s wait" title="Commented" />
                   )}
                 </div>
               ))}
@@ -302,6 +329,7 @@ gate={cr.merge_blockers ?? []}           mergeable={cr.mergeable ?? null}
       toSha={files.data.to}
       threads={allThreads}
       commentable={showingLatest && !!me}
+      side={side}
       scope={
         <>
           <RevisionPicker revisions={cr.revisions.map((r) => ({ number: r.number, short: sha7(r.head_sha), forced: r.forced }))} revision={fq.revision} since={fq.since} />
@@ -317,47 +345,57 @@ gate={cr.merge_blockers ?? []}           mergeable={cr.mergeable ?? null}
   );
 
   return (
-    <>
-      <style dangerouslySetInnerHTML={{ __html: css + crCss + reviewCss }} />
+    <AppPage page="cr-detail" css={css + crCss + reviewCss}>
       <SevIcons />
-      <LiveRepoHeader repo={repo} rtab="crs" openCount={openCount} />
-      <main id="main" className="wrap page">
-        <CrProvider info={info}>
-          <header data-od-id="cr-header">
-            <TitleEditor>
-              <div className="dd">
-                <button className="btn btn-dark btn-s" data-dd="m-code" aria-expanded="false">
-                  <Icon id="i-code" />
-                  Code
-                  <Icon id="d-chev-d" />
+      <CrProvider info={info}>
+        <TitleEditor
+          eyebrow={
+            <>
+              <Link href={repoPath(owner, name)}>{name}</Link> · <Link href={crsPath(owner, name)}>change request</Link> #{info.n}
+            </>
+          }
+          sub={
+            <>
+              <span className={`pill ${statePill}`} data-state="">
+                {stateLabel}
+              </span>{" "}
+              <span className="mono">{cr.head.ref}</span>
+              {cr.head.deleted ? " (deleted)" : ""} → <span className="mono">{cr.base.ref}</span>
+              {files.data ? ` · ${plural(files.data.files.length, "file")}` : ""}
+              {nCommits !== undefined ? ` · ${plural(nCommits, "commit")}` : ""} · by {cr.author ?? "someone"}
+            </>
+          }
+        >
+          <div className="dd">
+            <button className="btn ghost" data-dd="m-code" aria-expanded="false">
+              <Ico n="term" />
+              Check out
+              <Ico n="chevD" />
+            </button>
+            <div className="menu" id="m-code" hidden style={{ width: "360px", maxWidth: "calc(100vw - 32px)", padding: "14px" }}>
+              <p className="eyebrow" style={{ marginBottom: "8px" }}>
+                With bit
+              </p>
+              <div className="code">
+                <span className="ell">bit cr checkout {info.n}</span>
+                <button type="button" className="cp" data-copy={`bit cr checkout ${info.n}`} data-copy-msg="Command copied.">
+                  Copy
                 </button>
-                <div className="menu" id="m-code" hidden style={{ minWidth: "340px", padding: "12px" }}>
-                  <div className="menu-h" style={{ padding: "0 0 8px" }}>
-                    Check it out locally
-                  </div>
-                  <div style={{ display: "flex", gap: "8px" }}>
-                    <input className="inp mono" readOnly defaultValue={checkout} data-co="" aria-label="Checkout command" />
-                    <button className="icon-btn sm" data-copy-from="[data-co]" aria-label="Copy" style={{ boxShadow: "inset 0 0 0 1px var(--line)", width: "40px", height: "40px" }}>
-                      <Icon id="d-copy" />
-                    </button>
-                  </div>
-                  <p className="muted" style={{ fontSize: "12.5px", marginTop: "8px" }}>
-                    Or with bit: <code>bit cr checkout {info.n}</code>
-                  </p>
-                </div>
               </div>
-            </TitleEditor>
-            <div className="cr-sub">
-              <span className={`state ${cr.state}`} data-state="">
-                <Icon id={stateIcon} />
-                <span>{stateLabel}</span>
-              </span>
-              <span>
-                <b>{cr.author ?? "Someone"}</b> {merging} {nCommits !== undefined ? <b>{plural(nCommits, "commit")}</b> : "commits"} into <code>{cr.base.ref}</code> from <code>{cr.head.ref}</code>
-                {cr.head.deleted ? " (deleted)" : ""}
-              </span>
+              <p className="eyebrow" style={{ margin: "14px 0 8px" }}>
+                With git
+              </p>
+              <div className="code">
+                <span className="ell" data-co="" title={checkout}>
+                  {checkout}
+                </span>
+                <button type="button" className="cp" data-copy={checkout} data-copy-msg="Command copied.">
+                  Copy
+                </button>
+              </div>
             </div>
-          </header>
+          </div>
+        </TitleEditor>
 
           <Tabs
             hash
@@ -366,8 +404,8 @@ gate={cr.merge_blockers ?? []}           mergeable={cr.mergeable ?? null}
             odId="cr-tabs"
             after={
               files.data ? (
-                <span style={{ marginLeft: "auto", alignSelf: "center", font: "500 13px var(--mono)" }}>
-                  <span style={{ color: "oklch(0.55 0.15 152)" }}>+{files.data.additions}</span> <span className="bad-t">−{files.data.deletions}</span>
+                <span className="mono" style={{ marginLeft: "auto", alignSelf: "center", fontSize: "12px" }}>
+                  <span className="add">+{files.data.additions}</span> <span className="bad-t">−{files.data.deletions}</span>
                 </span>
               ) : null
             }
@@ -376,57 +414,16 @@ gate={cr.merge_blockers ?? []}           mergeable={cr.mergeable ?? null}
                 id: "conversation",
                 label: (
                   <>
-                    <Icon id="i-chat" />
                     Conversation <span className="n">{nComments}</span>
                   </>
                 ),
                 panel: conversation,
               },
               {
-                id: "commits",
-                label: (
-                  <>
-                    <Icon id="i-commit" />
-                    Commits {nCommits !== undefined ? <span className="n">{nCommits}</span> : null}
-                  </>
-                ),
-                panel: commits.data ? (
-                  <CommitsPanel owner={owner} repo={name} commits={commits.data.items} total={Number(commits.data.total)} />
-                ) : (
-                  <p className="cr-err" role="alert">
-                    <Icon id="d-fail" />
-                    <span>Couldn’t load the commits: {commits.error.message}</span>
-                  </p>
-                ),
-              },
-              {
-                id: "review",
-                label: (
-                  <>
-                    <Icon id="d-shield" />
-                    Review {review.result?.report ? <span className="n">{review.result.report.findings.length}</span> : null}
-                  </>
-                ),
-                panel: (
-                  <CrReview
-                    owner={owner}
-                    repo={name}
-                    result={review.result}
-                    missing={review.missing}
-                    runs={review.runs}
-                    files={files.data && showingLatest ? files.data.files.map((f) => ({ path: f.path, additions: f.additions, deletions: f.deletions })) : []}
-                    additions={files.data && showingLatest ? files.data.additions : undefined}
-                    deletions={files.data && showingLatest ? files.data.deletions : undefined}
-                    now={review.now}
-                  />
-                ),
-              },
-              {
                 id: "files",
                 label: (
                   <>
-                    <Icon id="d-file" />
-                    Files changed {files.data ? <span className="n">{files.data.files.length}</span> : null}
+                    Changes {files.data ? <span className="n">{files.data.files.length}</span> : null}
                   </>
                 ),
                 panel: (
@@ -452,17 +449,52 @@ gate={cr.merge_blockers ?? []}           mergeable={cr.mergeable ?? null}
                   </>
                 ),
               },
+              {
+                id: "commits",
+                label: (
+                  <>
+                    Commits {nCommits !== undefined ? <span className="n">{nCommits}</span> : null}
+                  </>
+                ),
+                panel: commits.data ? (
+                  <CommitsPanel owner={owner} repo={name} commits={commits.data.items} total={Number(commits.data.total)} />
+                ) : (
+                  <p className="cr-err" role="alert">
+                    <Icon id="d-fail" />
+                    <span>Couldn’t load the commits: {commits.error.message}</span>
+                  </p>
+                ),
+              },
+              {
+                id: "review",
+                label: (
+                  <>
+                    Checks {review.result?.report ? <span className="n">{review.result.report.findings.length}</span> : null}
+                  </>
+                ),
+                panel: (
+                  <CrReview
+                    owner={owner}
+                    repo={name}
+                    result={review.result}
+                    missing={review.missing}
+                    runs={review.runs}
+                    files={files.data && showingLatest ? files.data.files.map((f) => ({ path: f.path, additions: f.additions, deletions: f.deletions })) : []}
+                    additions={files.data && showingLatest ? files.data.additions : undefined}
+                    deletions={files.data && showingLatest ? files.data.deletions : undefined}
+                    now={review.now}
+                  />
+                ),
+              },
             ]}
           />
           <ReviewDialog />
         </CrProvider>
-      </main>
       <StepUpDialog />
       <LiveRefresh
         topics={[`cr:${repo.full_name}#${info.n}`]}
         kinds={["change_request_updated", "change_request_mergeability", "change_request_commented", "change_request_reviewed"]}
       />
-      <AppPageBehaviors page="cr-detail" body={{ nav: "crs", rtab: "crs" }} />
-    </>
+    </AppPage>
   );
 }

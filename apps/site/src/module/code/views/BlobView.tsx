@@ -1,10 +1,18 @@
+// One file: where it sits in the tree, its code (or preview, or blame), and beside it the runs
+// and commits that changed it.
 import Link from "next/link";
+import { Suspense } from "react";
+import { Ico } from "@/module/app/components/Ico";
 import { Icon } from "@/module/app/components/Icon";
-import { blobPath, commitPath } from "@/lib/paths";
+import { St, runKind } from "@/module/app/components/State";
+import { ago as shortAgo } from "@/module/app/format";
+import { statusWord, type Run } from "@/module/actions/format";
+import { blobPath, commitPath, runPath } from "@/lib/paths";
 import type { Blame, Blob, Commit, Repo } from "../data.server";
 import { ago, bytes, isImage, plural, stamp } from "../format";
 import { CodePage } from "../components/CodePage";
-import { Crumb, LastCommitBar, Toolbar, historyHref, type RefMenu } from "../components/bits";
+import { Av, Crumb, historyHref, type RefMenu } from "../components/bits";
+import { FileTree, FileTreeFrame } from "../components/FileTree";
 import { LineAnchors } from "../components/LineAnchors";
 
 export type BlobMode = "code" | "blame" | "preview";
@@ -14,7 +22,10 @@ export type BlobViewProps = {
   gitRef: string;
   path: string;
   blob: Blob;
-  lastCommit: Commit | null;
+  /** The last few commits that changed the file, newest first. */
+  history: Commit[];
+  /** The latest run of each recent commit. */
+  runs: Map<string, Run>;
   menu: RefMenu;
   mode: BlobMode;
   /** One highlighted HTML string per line, when the file has text to show. */
@@ -37,7 +48,7 @@ function modeHref(base: string, mode: BlobMode, isMarkdown: boolean): string {
   return mode === def ? base : `${base}?view=${mode}`;
 }
 
-export function BlobView({ repo, gitRef, path, blob, lastCommit, menu, mode, lines, previewHtml, blame, rawHref, language }: BlobViewProps) {
+export function BlobView({ repo, gitRef, path, blob, history, runs, menu, mode, lines, previewHtml, blame, rawHref, language }: BlobViewProps) {
   const o = repo.owner.username;
   const base = blobPath(o, repo.name, gitRef, path);
   const isMarkdown = previewHtml !== undefined;
@@ -56,7 +67,7 @@ export function BlobView({ repo, gitRef, path, blob, lastCommit, menu, mode, lin
         <b>Binary file not shown</b>
         {bytes(blob.size)}. Download it to open it.
         <div>
-          <a className="btn btn-ghost btn-s" href={rawHref} download={path.split("/").pop()}>
+          <a className="btn ghost sm" href={rawHref} download={path.split("/").pop()}>
             <Icon id="d-download" />
             Download
           </a>
@@ -69,14 +80,14 @@ export function BlobView({ repo, gitRef, path, blob, lastCommit, menu, mode, lin
         <b>This file is too large to show here</b>
         It is {bytes(blob.size)}. Lorx shows files of up to 1 MB inline; the raw file has all of it.
         <div>
-          <a className="btn btn-ghost btn-s" href={rawHref}>
+          <a className="btn ghost sm" href={rawHref}>
             View raw
           </a>
         </div>
       </div>
     );
   } else if (mode === "preview" && previewHtml !== undefined) {
-    body = <div className="readme-b prose" dangerouslySetInnerHTML={{ __html: previewHtml }} />;
+    body = <div className="rd md prose" dangerouslySetInnerHTML={{ __html: previewHtml }} />;
   } else if (mode === "blame" && blame && "ranges" in blame) {
     body = <BlameTable repo={repo} blame={blame} lines={lines} />;
   } else if (mode === "blame" && blame && "status" in blame) {
@@ -90,7 +101,7 @@ export function BlobView({ repo, gitRef, path, blob, lastCommit, menu, mode, lin
     body = <div className="code-empty">This file is empty.</div>;
   } else {
     body = (
-      <div className="code" data-lines="">
+      <div className="code-t" data-lines="">
         <table>
           <tbody>
             {lines.map((l, i) => (
@@ -109,56 +120,106 @@ export function BlobView({ repo, gitRef, path, blob, lastCommit, menu, mode, lin
     );
   }
 
+  const shown = !blob.binary && !blob.truncated && lines !== null;
+  const last = history[0];
+  const touching = history.flatMap((c) => runs.get(c.sha) ?? []);
+  const views: [BlobMode, string][] = [...(isMarkdown ? [["preview", "Preview"] as [BlobMode, string]] : []), ["code", "Code"], ["blame", "Blame"]];
   return (
     <CodePage repo={repo}>
-      <Toolbar menu={menu}>
-        <Crumb owner={o} repo={repo.name} gitRef={gitRef} path={path} leafIsFile />
-      </Toolbar>
-      <section className="box" data-od-id="file-view" style={{ overflow: "hidden" }}>
-        {lastCommit ? (
-          <LastCommitBar owner={o} repo={repo.name} commit={lastCommit} historyHref={historyHref(o, repo.name, gitRef, path)} historyLabel="History" />
-        ) : null}
-        <div className="file-h">
-          {!blob.binary && !blob.truncated && lines ? (
-            <div className="seg2" role="tablist" aria-label="View">
-              {isMarkdown ? (
-                <Link role="tab" aria-selected={mode === "preview"} href={modeHref(base, "preview", isMarkdown)}>
-                  Preview
-                </Link>
+      <div className="blob">
+        <FileTreeFrame menu={menu}>
+          <Suspense fallback={null}>
+            <FileTree owner={o} repo={repo.name} gitRef={gitRef} sha={blob.commit.sha} path={path} />
+          </Suspense>
+        </FileTreeFrame>
+        <div className="stack" style={{ minWidth: 0 }}>
+          <Crumb owner={o} repo={repo.name} gitRef={gitRef} path={path} />
+          <section className="panel" data-od-id="file-view">
+            <div className="panel-h file-h">
+              {last ? (
+                <>
+                  <Av name={last.author.name} />
+                  <Link className="ell" href={commitPath(o, repo.name, last.sha)} title={`${last.summary}\n${last.author.name}`}>
+                    {last.summary}
+                  </Link>
+                  <span className="mono tip">
+                    {last.short_sha} ·{" "}
+                    <time dateTime={last.author.at} title={stamp(last.author.at)}>
+                      {shortAgo(last.author.at)}
+                    </time>
+                  </span>
+                </>
               ) : null}
-              <Link role="tab" aria-selected={mode === "code"} href={modeHref(base, "code", isMarkdown)}>
-                Code
-              </Link>
-              <Link role="tab" aria-selected={mode === "blame"} href={modeHref(base, "blame", isMarkdown)}>
-                Blame
-              </Link>
+              <div className="r">
+                <span className="mono tip">
+                  {shown ? plural(lineCount, "line") : bytes(blob.size)}
+                  {language ? ` · ${language}` : ""}
+                </span>
+                <span className="seg" role="group" aria-label="View">
+                  {shown
+                    ? views.map(([m, label]) => (
+                        <Link key={m} className={mode === m ? "on" : undefined} aria-current={mode === m ? "page" : undefined} href={modeHref(base, m, isMarkdown)}>
+                          {label}
+                        </Link>
+                      ))
+                    : null}
+                  <a href={rawHref}>Raw</a>
+                </span>
+                {shown && text.length && text.length <= MAX_COPY ? (
+                  <button type="button" className="iconbtn" data-copy={text} data-copy-msg="File copied." aria-label="Copy the file" title="Copy the file">
+                    <Ico n="copy" />
+                  </button>
+                ) : null}
+                <a className="iconbtn" href={rawHref} download={path.split("/").pop()} aria-label="Download the file" title={`Download (${bytes(blob.size)})`}>
+                  <Ico n="download" />
+                </a>
+              </div>
+            </div>
+            {body}
+          </section>
+        </div>
+        <aside className="stack" aria-label="About this file">
+          {touching.length ? (
+            <div className="panel">
+              <div className="panel-h">
+                <h2>Runs touching this file</h2>
+              </div>
+              {touching.map((r) => (
+                <Link className="mainrow" key={r.number} href={runPath(o, repo.name, r.number)}>
+                  <St kind={runKind(r)} />
+                  <span className="ell">
+                    {r.workflow} #{r.number}
+                  </span>
+                  <span className="m">{r.steps && r.status === "passed" ? `${r.steps_cached}/${r.steps} cached` : statusWord(r.status).toLowerCase()}</span>
+                </Link>
+              ))}
             </div>
           ) : null}
-          <span className="fh-l">
-            {!blob.binary && !blob.truncated ? (
-              <b>{plural(lineCount, "line")}</b>
-            ) : null}
-            <span>{bytes(blob.size)}</span>
-            {language ? <span className="lb">{language}</span> : null}
-          </span>
-          <div className="r">
-            {!blob.binary && !blob.truncated && text.length <= MAX_COPY && text.length ? (
-              <button className="btn btn-ghost btn-xs" data-copy={text} data-copy-msg="File copied.">
-                <Icon id="d-copy" />
-                Copy
-              </button>
-            ) : null}
-            <a className="btn btn-ghost btn-xs" href={rawHref}>
-              Raw
-            </a>
-            <a className="btn btn-ghost btn-xs" href={rawHref} download={path.split("/").pop()}>
-              <Icon id="d-download" />
-              Download
-            </a>
-          </div>
-        </div>
-        {body}
-      </section>
+          {history.length ? (
+            <div className="panel">
+              <div className="panel-h">
+                <h2>History</h2>
+                <div className="r">
+                  <Link className="lnk" href={historyHref(o, repo.name, gitRef, path)}>
+                    All
+                  </Link>
+                </div>
+              </div>
+              {history.slice(0, 5).map((c) => (
+                <Link className="mainrow" key={c.sha} href={commitPath(o, repo.name, c.sha)} title={`${c.summary}\n${c.author.name}`}>
+                  <Ico n="commit" />
+                  <span className="ell">{c.summary}</span>
+                  <span className="m">
+                    <time dateTime={c.author.at} title={stamp(c.author.at)}>
+                      {shortAgo(c.author.at)}
+                    </time>
+                  </span>
+                </Link>
+              ))}
+            </div>
+          ) : null}
+        </aside>
+      </div>
       {mode === "code" || mode === "blame" ? <LineAnchors /> : null}
     </CodePage>
   );
@@ -173,7 +234,7 @@ function BlameTable({ repo, blame, lines }: { repo: Repo; blame: Blame; lines: s
   const covered = new Set<number>();
   for (const r of blame.ranges) for (let n = r.start; n <= r.end; n++) covered.add(n);
   return (
-    <div className="code blame" data-lines="">
+    <div className="code-t blame" data-lines="">
       <table>
         <tbody>
           {lines.map((l, i) => {

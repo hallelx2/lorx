@@ -9,7 +9,8 @@ import { useState } from "react";
 import type { components } from "@lorx/api";
 import { Icon } from "@/module/app/components/Icon";
 import { commitPath, crPath } from "@/lib/paths";
-import { ago, crConflictsPath, exact, METHOD_DONE, METHOD_LABEL, sha7 } from "../format";
+import { When } from "../components/When";
+import { crConflictsPath, METHOD_DONE, METHOD_LABEL, sha7 } from "../format";
 import type { AutoMerge, Mergeable, MergeMethod } from "../types";
 import { crParams, useCr } from "./CrContext";
 import { api, LorxApiError, messageOf, send } from "./mutate";
@@ -18,6 +19,8 @@ import { api, LorxApiError, messageOf, send } from "./mutate";
 type GateBlocker = components["schemas"]["Blocker"];
 
 type Props = {
+  /** Told apart where the page draws the box twice (Conversation and Changes): its fields' ids. */
+  at?: string;
   mergeable: Mergeable | null;
   /** The merge gate: CI on the head and the review's findings, as the base's rules ask. */
   gate: GateBlocker[];
@@ -48,6 +51,7 @@ function toast(m: string) {
 }
 
 export function MergeBox(p: Props) {
+  const at = p.at ?? "";
   const cr = useCr();
   const router = useRouter();
   const [method, setMethod] = useState<MergeMethod>("squash");
@@ -228,7 +232,7 @@ export function MergeBox(p: Props) {
       </div>
       <span style={{ display: "flex", gap: "6px" }}>
         {problem.action}
-        <button type="button" className="tog" onClick={() => setProblem(null)}>
+        <button type="button" className="lnk" onClick={() => setProblem(null)}>
           Dismiss
         </button>
       </span>
@@ -238,7 +242,10 @@ export function MergeBox(p: Props) {
   /* ─── merged ─── */
   if (cr.state === "merged") {
     return (
-      <div className="merge" style={{ marginTop: "20px" }} data-od-id="merge-box">
+      <div className="merge" data-od-id="merge-box">
+      <div className="panel-h">
+        <h2>Merge</h2>
+      </div>
         {problemBox}
         {p.reverts.map((r) => (
           <div className="merge-row" key={r.number}>
@@ -255,8 +262,8 @@ export function MergeBox(p: Props) {
         {revertOpen ? (
           <div className="merge-msg">
             <div className="field">
-              <label htmlFor="rv-title">Title of the revert</label>
-              <input id="rv-title" className="inp" value={revertTitle} onChange={(e) => setRevertTitle(e.target.value)} />
+              <label htmlFor={`rv-title${at}`}>Title of the revert</label>
+              <input id={`rv-title${at}`} className="inp" value={revertTitle} onChange={(e) => setRevertTitle(e.target.value)} />
             </div>
             <label className="check" style={{ fontSize: "13.5px" }}>
               <input type="checkbox" checked={revertDraft} onChange={(e) => setRevertDraft(e.target.checked)} />
@@ -272,7 +279,7 @@ export function MergeBox(p: Props) {
           <b>Merged into {cr.baseRef}</b>
           <span className="why">
             {p.mergedBy ? `by ${p.mergedBy} ` : ""}
-            {p.mergedAt ? <span title={exact(p.mergedAt)}>{ago(p.mergedAt)}</span> : null}
+            {p.mergedAt ? <When at={p.mergedAt} /> : null}
             {p.mergeSha ? (
               <>
                 {" · "}
@@ -308,12 +315,15 @@ export function MergeBox(p: Props) {
   /* ─── closed ─── */
   if (cr.state === "closed") {
     return (
-      <div className="merge" style={{ marginTop: "20px" }} data-od-id="merge-box">
+      <div className="merge" data-od-id="merge-box">
+      <div className="panel-h">
+        <h2>Merge</h2>
+      </div>
         {problemBox}
         <div className="merge-acts merge-done">
           <Icon id="d-x" />
           <b>Closed without merging</b>
-          <span className="why">{p.closedAt ? <span title={exact(p.closedAt)}>{ago(p.closedAt)}</span> : null}</span>
+          <span className="why">{p.closedAt ? <When at={p.closedAt} /> : null}</span>
           {cr.canEdit ? (
             <div className="r">
               <button type="button" className="btn btn-dark btn-xs" disabled={busy === "reopen"} onClick={() => void reopen()}>
@@ -340,7 +350,10 @@ export function MergeBox(p: Props) {
   const canMerge = cr.canEdit && !draft && clean && !p.headDeleted && p.gate.length === 0;
 
   return (
-    <div className="merge" style={{ marginTop: "20px" }} data-od-id="merge-box">
+    <div className="merge" data-od-id="merge-box">
+      <div className="panel-h">
+        <h2>Merge</h2>
+      </div>
       {problemBox}
       {draft ? (
         <div className="merge-row">
@@ -418,7 +431,7 @@ export function MergeBox(p: Props) {
                 ? m.conflicts.join(", ")
                 : m.state === "unrelated"
                   ? "The branches started separately, so they can’t be merged."
-                  : `Checked ${ago(m.checked_at)}.`}
+                  : m.checked_at ? <>Checked <When at={m.checked_at} />.</> : null}
           </span>
         </div>
         {m?.state === "conflicts" ? (
@@ -461,7 +474,7 @@ export function MergeBox(p: Props) {
             <b>Auto-merge is on</b>
             <span className="d">
               It will {METHOD_LABEL[(p.autoMerge.method as MergeMethod) ?? "merge"]?.toLowerCase() ?? p.autoMerge.method} as soon as nothing stands in the way
-              {p.autoMerge.delete_branch ? `, then delete ${cr.headRef}` : ""}. Armed by {p.autoMerge.enabled_by ?? "someone"} {ago(p.autoMerge.enabled_at)}.
+              {p.autoMerge.delete_branch ? `, then delete ${cr.headRef}` : ""}. Armed by {p.autoMerge.enabled_by ?? "someone"} <When at={p.autoMerge.enabled_at} />.
             </span>
           </div>
           {cr.canEdit ? (
@@ -478,9 +491,9 @@ export function MergeBox(p: Props) {
           {withMsg ? (
             <div className="merge-msg">
               <div className="field">
-                <label htmlFor="mg-title">Commit title</label>
+                <label htmlFor={`mg-title${at}`}>Commit title</label>
                 <input
-                  id="mg-title"
+                  id={`mg-title${at}`}
                   className="inp"
                   value={title}
                   onChange={(e) => {
@@ -490,9 +503,9 @@ export function MergeBox(p: Props) {
                 />
               </div>
               <div className="field">
-                <label htmlFor="mg-msg">Commit message</label>
+                <label htmlFor={`mg-msg${at}`}>Commit message</label>
                 <textarea
-                  id="mg-msg"
+                  id={`mg-msg${at}`}
                   className="ta"
                   value={message}
                   onChange={(e) => {
@@ -512,15 +525,15 @@ export function MergeBox(p: Props) {
               <div className="dd">
                 <button
                   className="btn btn-accent btn-s"
-                  data-dd="m-merge"
+                  data-dd={`m-merge${at}`}
                   aria-label="Merge method"
                   aria-expanded="false"
-                  style={{ borderRadius: "0 999px 999px 0", marginLeft: "1px", padding: "0 10px" }}
+                  style={{ marginLeft: "-1px", padding: "0 8px" }}
                   disabled={!!busy}
                 >
                   <Icon id="d-chev-d" />
                 </button>
-                <div className="menu left" id="m-merge" hidden>
+                <div className="menu left" id={`m-merge${at}`} hidden>
                   {METHODS.map(([k, hint]) => (
                     <button key={k} type="button" className="mi" aria-current={method === k || undefined} onClick={() => pickMethod(k)}>
                       <span>
@@ -543,13 +556,13 @@ export function MergeBox(p: Props) {
               Delete <code>{cr.headRef}</code> after merge
             </label>
             {method !== "rebase" ? (
-              <button type="button" className="tog" style={{ fontSize: "13px", color: "var(--muted)" }} onClick={() => setEditMsg((v) => !v)} aria-expanded={editMsg}>
+              <button type="button" className="lnk" style={{ fontSize: "13px", color: "var(--muted)" }} onClick={() => setEditMsg((v) => !v)} aria-expanded={editMsg}>
                 {editMsg ? "Use the default message" : "Edit commit message"}
               </button>
             ) : (
               <span className="why">Each commit keeps its own message.</span>
             )}
-            <span className="why" style={{ marginLeft: "auto" }}>
+            <span className="why">
               {blockers.length ? (
                 <>
                   <b>Blocked:</b> {blockers.join(", ")}

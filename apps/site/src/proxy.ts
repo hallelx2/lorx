@@ -1,7 +1,7 @@
 // Host routing for docs.lorx.space and bit.lorx.space, then the signed-in app gate.
 // The session check only looks for a cookie; each page confirms it with the API.
 import { NextResponse, type NextRequest } from "next/server";
-import { NAV_BY_ROUTE } from "./module/app/routes";
+import { APP_ROUTES } from "./lib/app-routes";
 import { ALL } from "./module/docs/nav";
 import { SITE_ORIGIN, docsBaseForHost, isBitHost, isDocsHost, isLocalHost, resolveRequestHost } from "./module/public/hosts";
 
@@ -9,12 +9,6 @@ import { SITE_ORIGIN, docsBaseForHost, isBitHost, isDocsHost, isLocalHost, resol
 const RETURN_HEADER = "x-lorx-return";
 
 const SESSION_COOKIES = ["__Host-lorx_session", "lorx_session"];
-
-/**
- * The signed-in app's pages: every route the design has, plus /new. /{owner} is not here: an
- * account's page is open to signed-out visitors, like its public repositories.
- */
-const APP_PREFIXES = [...Object.keys(NAV_BY_ROUTE), "/new"];
 
 const DOC_PAGES = new Set(ALL.map(([section, page]) => `${section}/${page}`));
 
@@ -78,10 +72,11 @@ export function proxy(request: NextRequest) {
     return redirect(`https://docs.lorx.space${publicDocsPath(pathname)}${search}`);
   }
 
-  const inApp = APP_PREFIXES.some((p) => pathname === p || pathname.startsWith(`${p}/`));
+  const inApp = APP_ROUTES.some((p) => pathname === p || pathname.startsWith(`${p}/`));
   const forwardedPath = withPath(request, pathname, docsBase, host);
   if (!inApp) return NextResponse.next({ request: { headers: forwardedPath } });
   if (SESSION_COOKIES.some((name) => request.cookies.get(name)?.value)) {
+    // Always set, so a client cannot supply its own; the page uses it to come back after sign-in.
     forwardedPath.set(RETURN_HEADER, pathname + search);
     return NextResponse.next({ request: { headers: forwardedPath } });
   }

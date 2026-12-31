@@ -5,7 +5,8 @@
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { Icon } from "@/module/app/components/Icon";
-import { ago, exact } from "../format";
+import { When } from "../components/When";
+import { exact } from "../format";
 import type { Comment, Thread } from "../types";
 import { Initial } from "../components/Avatar";
 import { Markdown } from "../components/Markdown";
@@ -52,8 +53,8 @@ function CommentBody({ c, isFirst, threadAuthor }: { c: Comment; isFirst: boolea
       <div className="cmt-h">
         <Initial name={c.author} size={20} />
         <b>{c.author ?? "someone"}</b>
-        <span className="when" title={exact(c.created_at)}>
-          {isFirst ? "commented" : "replied"} {ago(c.created_at)}
+        <span className="when">
+          {isFirst ? "commented" : "replied"} <When at={c.created_at} />
         </span>
         {c.author && c.author === cr.author ? <span className="lb">Author</span> : null}
         {!isFirst && c.author && c.author === threadAuthor && c.author !== cr.author ? <span className="lb">Started this</span> : null}

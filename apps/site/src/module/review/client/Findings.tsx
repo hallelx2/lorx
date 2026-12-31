@@ -144,9 +144,7 @@ function Item({ f, open, onToggle, owner, repo, head, base }: { f: Finding; open
   return (
     <div className="rf-item" data-cat={f.category}>
       <button type="button" className="rf-row" aria-expanded={open} aria-controls={detail} onClick={onToggle}>
-        <svg className="cv" aria-hidden="true">
-          <use href="#d-chev-r" />
-        </svg>
+        <Icon id="d-chev-r" className="cv" />
         <SevTag severity={f.severity} />
         <span className="rf-body">
           <span className="rf-msg">{f.message}</span>

@@ -341,6 +341,29 @@ async fn later_pushes_run_only_what_they_change() {
         .map(|r| r["number"].as_i64().unwrap())
         .collect();
     assert_eq!(numbers, [2, 1]);
+
+    // What a list needs to draw a run: its title, its jobs by level, what was left out and why.
+    let second = &runs["items"][0];
+    assert_eq!(second["title"], "code only");
+    assert_eq!(second["source"]["kind"], "push");
+    assert_eq!(second["left_out"][0]["job"], "docs");
+    let reason = second["left_out"][0]["reason"].as_str().unwrap();
+    assert!(reason.starts_with("nothing changed under"), "{reason}");
+    let summary: Vec<&str> = second["jobs_summary"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|j| j["key"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        summary, keys,
+        "the summary is the run's jobs, in plan order"
+    );
+    assert!(second["steps"].as_u64().unwrap() >= summary.len() as u64);
+    assert_eq!(second["steps_cached"], 0);
+    // The first push changed everything, so it left nothing out.
+    assert_eq!(runs["items"][1]["left_out"], json!([]));
+    assert_eq!(runs["items"][1]["title"], "start");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -526,6 +549,71 @@ async fn by_hand_cancel_and_logs() {
             .await
             .unwrap()
     );
+}
+
+/// The counts and keys come from what the runner reported, and a commit's message stays with
+/// those who may read the code.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_run_counts_its_cached_steps_and_keeps_its_title_from_a_runs_only_token() {
+    require_git();
+    let f = fixture("private").await;
+    f.commit(
+        &[(".lorx/ci.yml", "a: echo a\nb: echo b\n")],
+        "secret plans",
+    );
+    f.push();
+    f.run(1).await;
+    let store = &f.server.state.store;
+    for outcome in ["cached", "passed"] {
+        let leased = lease(store, "r1", &[], chrono::Duration::seconds(60))
+            .await
+            .unwrap()
+            .unwrap();
+        let status = JobStatus::parse(outcome);
+        let result =
+            json!({ "steps": [{ "name": "x", "key": "k1", "outcome": outcome, "seconds": 1.0 }] });
+        assert!(
+            store
+                .finish_job(
+                    &leased.job.id,
+                    &rid(store, "r1").await,
+                    status,
+                    &result.to_string()
+                )
+                .await
+                .unwrap()
+        );
+    }
+    let run = f.run_now(1).await;
+    assert_eq!(run["steps"], 2, "{run}");
+    assert_eq!(run["steps_cached"], 1);
+    assert_eq!(run["title"], "secret plans");
+    for j in run["jobs"].as_array().unwrap() {
+        assert_eq!(j["steps"][0]["key"], "k1");
+    }
+
+    let res = f
+        .anna
+        .post("/api/v1/user/tokens", json!({ "name": "runs", "expires_in_days": 7, "repo_scope": "all_mine", "permissions": { "runs": "read" } }))
+        .await;
+    let secret = res.json::<Value>().await.unwrap()["secret"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let list: Value = reqwest::Client::new()
+        .get(format!(
+            "{}/api/v1/repos/anna/app/runs",
+            f.server.base_url()
+        ))
+        .bearer_auth(secret)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(list["items"][0]["number"], 1, "{list}");
+    assert_eq!(list["items"][0]["title"], Value::Null);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

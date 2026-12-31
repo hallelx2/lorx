@@ -23,7 +23,7 @@ const pp = (owner: string, repo: string) => ({ path: { owner, repo } });
 export const STATUS_FILTERS = ["failed", "running", "queued", "passed", "cancelled", "error"] as const;
 export type StatusFilter = (typeof STATUS_FILTERS)[number];
 
-export const TRIGGERS = ["push", "manual", "schedule", "change_request"] as const;
+export const TRIGGERS = ["push", "change_request", "github", "manual", "schedule"] as const;
 export type TriggerFilter = (typeof TRIGGERS)[number];
 
 export type RunsQuery = { status?: StatusFilter; branch?: string; workflow?: string; trigger?: TriggerFilter; before?: number };

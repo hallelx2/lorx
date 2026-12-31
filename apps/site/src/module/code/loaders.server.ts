@@ -10,6 +10,7 @@ import {
 } from "@/lib/paths";
 import {
   getBlame,
+  getBranches,
   getBlob,
   getCommit,
   getCommits,
@@ -25,7 +26,10 @@ import {
   kindAt,
 } from "./data.server";
 import { highlightLines, languageFor } from "./highlight.server";
-import { renderMarkdown } from "./markdown.server";
+import { renderMarkdown, type Rendered } from "./markdown.server";
+import { listRuns, recentRuns } from "@/module/actions/data.server";
+import type { Run } from "@/module/actions/format";
+import { loadGithubLink } from "./settings.server";
 import { refLabel, refMenu } from "./menu.server";
 import type { TreeViewProps } from "./views/TreeView";
 import type { BlobMode, BlobViewProps } from "./views/BlobView";
@@ -56,23 +60,21 @@ export async function gate(
   return { owner: safeDecode(p.owner), repo: safeDecode(p.repo) };
 }
 
+/** The latest run of each commit in the repository's last 100: extra to the page, so never fatal. */
+async function runsByCommit(owner: string, repo: string): Promise<Map<string, Run>> {
+  const runs = await recentRuns(owner, repo).catch(() => [] as Run[]);
+  const by = new Map<string, Run>();
+  for (const r of runs) if (!by.has(r.commit)) by.set(r.commit, r); // newest first
+  return by;
+}
+
 const MARKDOWN = /\.(md|markdown|mdown|mkd|mdx)$/i;
 
 /** A README (or any markdown file) as safe HTML; a plain-text README as preformatted text. */
-function readmeHtml(
-  text: string,
-  owner: string,
-  repo: string,
-  ref: string,
-  path: string,
-): string {
-  if (MARKDOWN.test(path))
-    return renderMarkdown(text, { owner, repo, ref, path });
-  const esc = text
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;");
-  return `<pre style="white-space:pre-wrap">${esc}</pre>`;
+function readme(text: string, owner: string, repo: string, ref: string, path: string): Rendered {
+  if (MARKDOWN.test(path)) return renderMarkdown(text, { owner, repo, ref, path });
+  const esc = text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  return { html: `<pre class="plain">${esc}</pre>`, toc: [], minutes: 1 };
 }
 
 /** The home page (ref undefined, path "") or a directory. */
@@ -110,7 +112,14 @@ export async function loadTree(
   const lastCommit =
     last && last !== "empty" && last.items[0] ? last.items[0] : tree.commit;
   const isDefault = gitRef === r.default_branch;
-  const branches = await getRefs(owner, repo, "branch");
+  const [branches, lastRun, github] = await Promise.all([
+    getRefs(owner, repo, "branch"),
+    home
+      ? listRuns(owner, repo, { branch: r.default_branch }, 1).then((p) => p.runs[0] ?? null, () => null)
+      : Promise.resolve(null),
+    // Only the repository's admins may read the link.
+    home && r.viewer.can.includes("admin") ? loadGithubLink(owner, repo) : Promise.resolve(null),
+  ]);
   const isBranch = branches.some((b) => b.name === gitRef);
   return {
     kind: "view",
@@ -123,9 +132,9 @@ export async function loadTree(
       stats,
       community,
       menu,
-      readmeHtml:
+      readme:
         tree.readme?.text != null
-          ? readmeHtml(tree.readme.text, owner, repo, gitRef, tree.readme.path)
+          ? readme(tree.readme.text, owner, repo, gitRef, tree.readme.path)
           : undefined,
       compareHref:
         isBranch && !isDefault
@@ -133,6 +142,8 @@ export async function loadTree(
           : `${repoPath(owner, repo)}/compare`,
       home,
       isBranch,
+      lastRun,
+      github: github?.ok ? github.data : null,
     },
   };
 }
@@ -183,12 +194,13 @@ export async function loadBlob(
       ? blob.text!.slice(0, -1)
       : blob.text!
     : "";
-  const [menu, last, blame] = await Promise.all([
+  const [menu, last, blame, runs] = await Promise.all([
     refMenu(owner, repo, refLabel(ref), (x) => blobPath(owner, repo, x, path)),
-    getCommits(owner, repo, { ref: blob.commit.sha, path, limit: 1 }),
+    getCommits(owner, repo, { ref: blob.commit.sha, path, limit: 6 }),
     mode === "blame" && showable
       ? getBlame(owner, repo, blob.commit.sha, path)
       : Promise.resolve(null),
+    runsByCommit(owner, repo),
   ]);
   const raw = `/api/v1/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/raw?ref=${blob.commit.sha}&path=${encodeURIComponent(path)}`;
   return {
@@ -198,7 +210,8 @@ export async function loadBlob(
       gitRef: ref,
       path,
       blob,
-      lastCommit: last !== "empty" ? (last.items[0] ?? null) : null,
+      history: last !== "empty" ? last.items : [],
+      runs,
       menu,
       mode,
       lines: showable
@@ -206,7 +219,7 @@ export async function loadBlob(
         : null,
       previewHtml:
         isMarkdown && showable
-          ? renderMarkdown(blob.text!, { owner, repo, ref, path })
+          ? renderMarkdown(blob.text!, { owner, repo, ref, path }).html
           : undefined,
       blame:
         blame === null
@@ -236,8 +249,10 @@ export async function loadCommits(
     ? segments.map(safeDecode).join("/")
     : r.default_branch;
   const path = q.path ?? "";
-  const [list, menu] = await Promise.all([
+  const [list, runs, branches, menu] = await Promise.all([
     getCommits(owner, repo, { ref, path, cursor: q.cursor, limit: 40 }),
+    runsByCommit(owner, repo),
+    getRefs(owner, repo, "branch"),
     refMenu(
       owner,
       repo,
@@ -258,6 +273,8 @@ export async function loadCommits(
       gitRef: ref,
       path,
       commits: list.items,
+      runs,
+      branchCount: branches.length,
       menu,
       olderHref: list.next_cursor
         ? `${commitsPath(owner, repo, ref)}?${params}`
@@ -294,11 +311,14 @@ export async function loadBranches(
   kind: "branch" | "tag",
   q: string,
 ) {
-  const [r, branches, tags] = await Promise.all([
+  const [r, branches, tags, runs] = await Promise.all([
     getRepo(owner, repo),
-    getRefs(owner, repo, "branch"),
+    kind === "branch" ? getBranches(owner, repo) : getRefs(owner, repo, "branch"),
     getRefs(owner, repo, "tag"),
+    kind === "branch" ? recentRuns(owner, repo).catch(() => [] as Run[]) : Promise.resolve([] as Run[]),
   ]);
+  const lastRuns = new Map<string, Run>();
+  for (const run of runs) if (run.branch && !lastRuns.has(run.branch)) lastRuns.set(run.branch, run);
   const needle = q.trim().toLowerCase();
   const refs = (kind === "branch" ? branches : tags).filter(
     (x) => !needle || x.name.toLowerCase().includes(needle),
@@ -307,6 +327,7 @@ export async function loadBranches(
     repo: r,
     kind,
     refs,
+    lastRuns,
     q,
     branchCount: branches.length,
     tagCount: tags.length,

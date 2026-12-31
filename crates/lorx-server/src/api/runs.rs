@@ -8,6 +8,7 @@ use axum::{
 };
 use chrono::{DateTime, Utc};
 use lorx_actions::{Trigger, spec::JobSpec};
+use lorx_core::Repo;
 use lorx_db::{Run, RunFilter, RunJob};
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
@@ -15,20 +16,52 @@ use utoipa::{IntoParams, ToSchema};
 use super::repos::load;
 use crate::{
     actions::{self, Started},
-    authz::{Action, Area, Principal},
+    authz::{Action, Area, Principal, Resource, permit},
     error::{ApiError, ApiResult, ErrorBody},
     state::AppState,
 };
+
+/// What set a run off, beyond its `trigger`: enough to say "CR #57", "GitHub check" or "agent".
+#[derive(Serialize, ToSchema)]
+pub struct RunSource {
+    /// `push`, `change_request`, `github`, `mcp`, `manual` or `schedule`.
+    pub kind: String,
+    /// The change request it ran for.
+    pub change_request: Option<u64>,
+    /// The GitHub pull request it ran for. The GitHub repository's name is not given: it may be
+    /// private, and only the owner may read the link.
+    pub github_pull_request: Option<u64>,
+}
+
+/// One job of a run, as a list shows it.
+#[derive(Serialize, ToSchema)]
+pub struct JobSummary {
+    pub key: String,
+    pub level: i32,
+    /// As in `JobOut`.
+    pub status: String,
+}
+
+/// A job of the workflow this run's trigger left out.
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct LeftOut {
+    pub job: String,
+    /// `nothing changed under docs/**`, for example.
+    pub reason: String,
+}
 
 #[derive(Serialize, ToSchema)]
 pub struct RunOut {
     pub number: i64,
     pub workflow: String,
-    /// `push`, `manual`, `schedule` or `change_request`
+    /// `push`, `manual`, `schedule`, `change_request` or `github`
     pub trigger: String,
     /// Who set it off, when anyone did.
     pub actor: Option<String>,
     pub commit: String,
+    /// The first line of the commit's message, for callers who may read the code.
+    pub title: Option<String>,
+    pub source: RunSource,
     pub branch: Option<String>,
     /// What a review of this run compares against, as its runner's `LORX_BASE`: for a branch,
     /// where it left the default branch (HAL-2338); for the default branch, its previous head.
@@ -41,6 +74,15 @@ pub struct RunOut {
     pub attempt: i32,
     /// For `error`: what is wrong with the workflow, with lines.
     pub problems: Vec<serde_json::Value>,
+    /// Its jobs in plan order.
+    pub jobs_summary: Vec<JobSummary>,
+    /// Jobs the trigger left out (their `paths` did not change, another branch, a false
+    /// condition). Empty for runs recorded before 2026-12-30, which did not keep them.
+    pub left_out: Vec<LeftOut>,
+    /// Steps in all its jobs.
+    pub steps: u32,
+    /// Steps that were not run because their key had passed before.
+    pub steps_cached: u32,
     pub created_at: DateTime<Utc>,
     pub started_at: Option<DateTime<Utc>>,
     pub finished_at: Option<DateTime<Utc>>,
@@ -54,6 +96,8 @@ pub struct StepOut {
     /// `not_run`.
     pub outcome: Option<String>,
     pub seconds: Option<f64>,
+    /// Its cache key, once the job has reported. The same key in two jobs is the same step.
+    pub key: Option<String>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -94,32 +138,97 @@ pub struct RunList {
     pub next_before: Option<i64>,
 }
 
-async fn run_out(state: &AppState, r: Run) -> RunOut {
-    let actor = match &r.actor_id {
-        Some(id) => state
-            .store
-            .user_by_id(id)
-            .await
-            .ok()
-            .flatten()
-            .map(|u| u.username),
-        None => None,
+fn source_of(r: &Run, detail: &serde_json::Value) -> RunSource {
+    let kind = match r.trigger.as_str() {
+        "manual" if detail["via"] == "mcp" => "mcp",
+        other => other,
     };
-    RunOut {
-        base: super::runners::run_base(&r.trigger_detail),
-        problems: serde_json::from_str(&r.problems).unwrap_or_default(),
-        number: r.number,
-        workflow: r.workflow,
-        trigger: r.trigger,
-        actor,
-        commit: r.commit_sha,
-        branch: r.branch,
-        status: r.status,
-        attempt: r.attempt,
-        created_at: r.created_at,
-        started_at: r.started_at,
-        finished_at: r.finished_at,
+    RunSource {
+        kind: kind.to_owned(),
+        change_request: detail["change_request"].as_u64(),
+        github_pull_request: detail["github"]["number"].as_u64(),
     }
+}
+
+/// How many steps a job has, and how many of them came from the cache.
+fn step_counts(j: &RunJob) -> (u32, u32) {
+    let steps = serde_json::from_str::<JobSpec>(&j.spec).map_or(0, |s| s.steps.len());
+    let result: serde_json::Value = serde_json::from_str(&j.result).unwrap_or_default();
+    let cached = result["steps"]
+        .as_array()
+        .map_or(0, |a| a.iter().filter(|s| s["outcome"] == "cached").count());
+    (steps as u32, cached as u32)
+}
+
+/// Runs of one repository as the API gives them. One query for all their jobs, one git call
+/// for all their titles and one lookup per distinct actor, however many runs.
+async fn runs_out(
+    state: &AppState,
+    principal: &Principal,
+    repo: &Repo,
+    runs: Vec<Run>,
+) -> ApiResult<Vec<RunOut>> {
+    let ids: Vec<String> = runs.iter().map(|r| r.id.clone()).collect();
+    let mut jobs = state.store.jobs_of_runs(&ids).await?;
+    // A commit's message is code: a token for runs alone does not get it.
+    let titles = if permit(principal, Action::Read(Area::Code), &Resource::Repo(repo)).is_ok() {
+        let commits: Vec<String> = runs.iter().map(|r| r.commit_sha.clone()).collect();
+        crate::git::subjects(&state.data.repo(&repo.id), &commits)
+            .await
+            .unwrap_or_else(|e| {
+                tracing::warn!(error = %e, repo = %repo.id, "reading runs' commit titles failed");
+                Default::default()
+            })
+    } else {
+        Default::default()
+    };
+    let mut actors = std::collections::HashMap::<String, Option<String>>::new();
+    for id in runs.iter().filter_map(|r| r.actor_id.as_deref()) {
+        if !actors.contains_key(id) {
+            let name = state.store.user_by_id(id).await?.map(|u| u.username);
+            actors.insert(id.to_owned(), name);
+        }
+    }
+    Ok(runs
+        .into_iter()
+        .map(|r| {
+            let detail: serde_json::Value =
+                serde_json::from_str(&r.trigger_detail).unwrap_or_default();
+            let jobs = jobs.remove(&r.id).unwrap_or_default();
+            let (steps, steps_cached) = jobs
+                .iter()
+                .map(step_counts)
+                .fold((0, 0), |(a, b), (c, d)| (a + c, b + d));
+            RunOut {
+                base: super::runners::run_base(&r.trigger_detail),
+                source: source_of(&r, &detail),
+                title: titles.get(&r.commit_sha).cloned(),
+                left_out: serde_json::from_value(detail["left_out"].clone()).unwrap_or_default(),
+                jobs_summary: jobs
+                    .into_iter()
+                    .map(|j| JobSummary {
+                        key: j.key,
+                        level: j.level,
+                        status: j.status.as_str().to_owned(),
+                    })
+                    .collect(),
+                steps,
+                steps_cached,
+                problems: serde_json::from_str(&r.problems).unwrap_or_default(),
+                actor: r.actor_id.as_ref().and_then(|id| actors[id].clone()),
+                number: r.number,
+                workflow: r.workflow,
+                trigger: r.trigger,
+                commit: r.commit_sha,
+                branch: r.branch,
+                status: r.status,
+                attempt: r.attempt,
+                created_at: r.created_at,
+                started_at: r.started_at,
+                finished_at: r.finished_at,
+            }
+        })
+        .collect())
 }
 
 fn job_out(j: RunJob, ran_on: Option<String>) -> JobOut {
@@ -140,6 +249,11 @@ fn job_out(j: RunJob, ran_on: Option<String>) -> JobOut {
                         .and_then(|o| o["outcome"].as_str())
                         .map(str::to_owned),
                     seconds: outcomes.get(i).and_then(|o| o["seconds"].as_f64()),
+                    key: outcomes
+                        .get(i)
+                        .and_then(|o| o["key"].as_str())
+                        .filter(|k| !k.is_empty())
+                        .map(str::to_owned),
                 })
                 .collect()
         })
@@ -163,7 +277,12 @@ fn job_out(j: RunJob, ran_on: Option<String>) -> JobOut {
     }
 }
 
-async fn detail(state: &AppState, r: Run) -> ApiResult<RunDetail> {
+async fn detail(
+    state: &AppState,
+    principal: &Principal,
+    repo: &Repo,
+    r: Run,
+) -> ApiResult<RunDetail> {
     let jobs = state.store.run_jobs(&r.id).await?;
     // Each runner's name, once: a run's jobs mostly share a few.
     let mut names = std::collections::HashMap::<String, Option<String>>::new();
@@ -173,8 +292,12 @@ async fn detail(state: &AppState, r: Run) -> ApiResult<RunDetail> {
             names.insert(id.to_owned(), name);
         }
     }
+    let run = runs_out(state, principal, repo, vec![r])
+        .await?
+        .pop()
+        .expect("one run in, one out");
     Ok(RunDetail {
-        run: run_out(state, r).await,
+        run,
         jobs: jobs
             .into_iter()
             .map(|j| {
@@ -235,10 +358,13 @@ pub async fn list(
         )
         .await?;
     let more = runs.len() as u64 > limit;
-    let mut items = Vec::new();
-    for r in runs.into_iter().take(limit as usize) {
-        items.push(run_out(&state, r).await);
-    }
+    let items = runs_out(
+        &state,
+        &principal,
+        &repo,
+        runs.into_iter().take(limit as usize).collect(),
+    )
+    .await?;
     let next_before = if more {
         items.last().map(|r| r.number)
     } else {
@@ -267,7 +393,7 @@ pub async fn get(
         .run_by_number(&repo.id, number)
         .await?
         .ok_or_else(run_not_found)?;
-    Ok(Json(detail(&state, r).await?))
+    Ok(Json(detail(&state, &principal, &repo, r).await?))
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -447,7 +573,7 @@ pub async fn create(
         Started::Runs(runs) => {
             let mut items = Vec::new();
             for r in runs {
-                items.push(detail(&state, r).await?);
+                items.push(detail(&state, &principal, &repo, r).await?);
             }
             Ok((StatusCode::CREATED, Json(StartedRuns { items })))
         }
@@ -492,7 +618,7 @@ pub async fn cancel(
         .run_by_id(&r.id)
         .await?
         .ok_or_else(run_not_found)?;
-    Ok(Json(detail(&state, r).await?))
+    Ok(Json(detail(&state, &principal, &repo, r).await?))
 }
 
 #[derive(Deserialize, ToSchema, Default)]
@@ -546,7 +672,7 @@ pub async fn rerun(
         }
         Err(e) => return Err(e.into()),
     };
-    Ok(Json(detail(&state, r).await?))
+    Ok(Json(detail(&state, &principal, &repo, r).await?))
 }
 
 #[derive(Deserialize, IntoParams)]

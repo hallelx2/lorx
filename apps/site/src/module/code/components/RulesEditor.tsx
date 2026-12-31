@@ -59,7 +59,7 @@ function summary(s: Settings): string {
 }
 
 function Switch({ on, label, disabled, onChange }: { on: boolean; label: string; disabled?: boolean; onChange: (v: boolean) => void }) {
-  return <button type="button" className="switch" role="switch" aria-checked={on} aria-label={label} disabled={disabled} onClick={() => onChange(!on)} />;
+  return <button type="button" className="tog" role="switch" aria-checked={on} aria-label={label} disabled={disabled} onClick={() => onChange(!on)}><i /></button>;
 }
 
 /** The settings: switches, and the review's level. Deletion shows as blocked, and can't be
@@ -70,19 +70,19 @@ function Rows({ s, set, disabled }: { s: Settings; set: (s: Settings) => void; d
       {SETTINGS.map(([k, title, d]) => {
         const implied = k === "block_deletion" && deletionImplied(s);
         return (
-          <div className="set-row" key={k}>
+          <div className="srow" key={k}>
             <div>
-              <b>{title}</b>
-              <span className="d">{implied ? "Always, while a change request is required or force pushes are blocked." : d}</span>
+              <p className="st1">{title}</p>
+              <p className="st2">{implied ? "Always, while a change request is required or force pushes are blocked." : d}</p>
             </div>
             <Switch on={s[k] || implied} label={title} disabled={disabled || implied} onChange={(v) => set({ ...s, [k]: v })} />
           </div>
         );
       })}
-      <div className="set-row">
+      <div className="srow">
         <div>
-          <b>Block on review findings</b>
-          <span className="d">A change request into it can&apos;t merge while the review of its change finds something this severe. The review is the one <code>bit review</code> runs.</span>
+          <p className="st1">Block on review findings</p>
+          <p className="st2">A change request into it can&apos;t merge while the review of its change finds something this severe. The review is the one <code>bit review</code> runs.</p>
         </div>
         <select
           className="inp"
@@ -106,7 +106,7 @@ function Rows({ s, set, disabled }: { s: Settings; set: (s: Settings) => void; d
 
 function Card({ rule, admin, owner, repo, isDefault }: { rule: Rule; admin: boolean; owner: string; repo: string; isDefault: boolean }) {
   const router = useRouter();
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(isDefault);
   const saved = settingsOf(rule);
   const [s, setS] = useState<Settings>(saved);
   const [busy, setBusy] = useState(false);
@@ -127,22 +127,20 @@ function Card({ rule, admin, owner, repo, isDefault }: { rule: Rule; admin: bool
     }
   };
   return (
-    <section className={`rule${open ? " open" : ""}`} data-rule={rule.pattern}>
-      <button className="rh" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+    <section className={open ? "panel raised rule open" : "panel rule"} data-rule={rule.pattern}>
+      <button type="button" className="panel-h rh" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
         <Icon id="d-shield" />
-        <span>
-          <b>{rule.pattern}</b>
-          <small>{summary(saved)}</small>
-        </span>
-        {isDefault ? <span className="lb solid">Default branch</span> : <span></span>}
+        <h2>{open ? `Branch rule · ${rule.pattern}` : rule.pattern}</h2>
+        {isDefault ? <span className="pill">default branch</span> : null}
+        <span className="r">{open ? `protects ${rule.pattern}` : summary(saved)}</span>
         <Icon id="d-chev-d" className="cv" />
       </button>
-      <div className="rb">
+      <div className="rb" hidden={!open}>
         <Rows s={s} set={setS} disabled={!admin || busy} />
         {admin ? (
           <div className="box-f">
             {err ? (
-              <span role="alert" style={{ color: "var(--danger, #c0392b)" }} data-rule-error="">
+              <span role="alert" style={{ color: "var(--red)" }} data-rule-error="">
                 {err}
               </span>
             ) : confirmDelete ? (
@@ -152,11 +150,11 @@ function Card({ rule, admin, owner, repo, isDefault }: { rule: Rule; admin: bool
             )}
             {confirmDelete ? (
               <>
-                <button className="btn btn-ghost btn-xs" style={{ marginLeft: "auto" }} disabled={busy} onClick={() => setConfirmDelete(false)}>
+                <button className="btn ghost sm" style={{ marginLeft: "auto" }} disabled={busy} onClick={() => setConfirmDelete(false)}>
                   Keep it
                 </button>
                 <button
-                  className="btn btn-dark btn-xs"
+                  className="btn pri sm"
                   disabled={busy}
                   data-del-rule-confirm=""
                   onClick={() => run(() => send((headers) => api().DELETE("/api/v1/repos/{owner}/{repo}/rules/{id}", { params, headers })))}
@@ -165,12 +163,12 @@ function Card({ rule, admin, owner, repo, isDefault }: { rule: Rule; admin: bool
                 </button>
               </>
             ) : (
-              <button className="btn btn-ghost btn-xs" style={{ marginLeft: "auto" }} disabled={busy} data-del-rule="" onClick={() => setConfirmDelete(true)}>
+              <button className="btn ghost sm" style={{ marginLeft: "auto" }} disabled={busy} data-del-rule="" onClick={() => setConfirmDelete(true)}>
                 Delete rule
               </button>
             )}
             <button
-              className="btn btn-dark btn-xs"
+              className="btn pri sm"
               disabled={busy || !dirty}
               hidden={confirmDelete}
               data-save-rule=""
@@ -206,26 +204,26 @@ function AddRule({ owner, repo, defaultBranch, taken, onDone }: { owner: string;
     }
   };
   return (
-    <form className="rule open" onSubmit={add} data-add-rule-form="">
-      <div className="set-row">
+    <form className="panel raised rule open" onSubmit={add} data-add-rule-form="">
+      <div className="srow">
         <div>
-          <b>Branch</b>
-          <span className="d">A branch name, or a pattern such as release/* for every branch it matches.</span>
+          <p className="st1">Branch</p>
+          <p className="st2">A branch name, or a pattern such as release/* for every branch it matches.</p>
         </div>
         <input className="inp mono" style={{ width: "220px" }} value={pattern} onChange={(e) => setPattern(e.target.value)} aria-label="Branch or pattern" autoFocus required />
       </div>
-      <div className="rb" style={{ display: "block" }}>
+      <div className="rb">
         <Rows s={s} set={setS} disabled={busy} />
         <div className="box-f">
           {err ? (
-            <span role="alert" style={{ color: "var(--danger, #c0392b)" }} data-rule-error="">
+            <span role="alert" style={{ color: "var(--red)" }} data-rule-error="">
               {err}
             </span>
           ) : null}
-          <button type="button" className="btn btn-ghost btn-xs" style={{ marginLeft: "auto" }} onClick={onDone} disabled={busy}>
+          <button type="button" className="btn ghost sm" style={{ marginLeft: "auto" }} onClick={onDone} disabled={busy}>
             Cancel
           </button>
-          <button type="submit" className="btn btn-dark btn-xs" disabled={busy || !pattern.trim()} data-create-rule="">
+          <button type="submit" className="btn pri sm" disabled={busy || !pattern.trim()} data-create-rule="">
             {busy ? "Adding…" : "Add rule"}
           </button>
         </div>
@@ -239,23 +237,18 @@ export function RulesEditor({ owner, repo, defaultBranch, rules, admin }: { owne
   const taken = rules.some((r) => r.pattern === defaultBranch);
   return (
     <>
-      <div className="sec-h">
-        <div>
-          <h2>Branch rules</h2>
-          <p>What has to be true before anything lands on a branch.</p>
-        </div>
+      <div className="rules-top">
+        <p className="muted">What has to be true before anything lands on a branch.</p>
         {admin && !adding ? (
-          <div className="acts">
-            <button className="btn btn-dark btn-s" data-add-rule="" onClick={() => setAdding(true)}>
-              <Icon id="d-plus" />
-              Add rule
-            </button>
-          </div>
+          <button type="button" className="btn ghost sm" data-add-rule="" onClick={() => setAdding(true)}>
+            <Icon id="d-plus" />
+            Add rule
+          </button>
         ) : null}
       </div>
       {adding ? <AddRule owner={owner} repo={repo} defaultBranch={defaultBranch} taken={taken} onDone={() => setAdding(false)} /> : null}
       {rules.length ? (
-        <div data-rules="" style={{ marginTop: adding ? "14px" : 0 }}>
+        <div className="stack" data-rules="">
           {rules.map((r) => (
             // Keyed on the saved version too: a rule changed elsewhere starts its card afresh
             // after a refresh, rather than keeping switches that would save the old values back.
@@ -263,8 +256,8 @@ export function RulesEditor({ owner, repo, defaultBranch, rules, admin }: { owne
           ))}
         </div>
       ) : !adding ? (
-        <section className="box" data-no-rules="">
-          <p style={{ padding: "22px 20px", fontSize: "14px", color: "var(--muted)", lineHeight: 1.6 }}>
+        <section className="panel" data-no-rules="">
+          <p className="none">
             {`No branch rules yet: anyone who can push can change ${defaultBranch} directly, force-push it or delete it.`}
             {admin ? ` Add a rule to protect ${defaultBranch}.` : ""}
           </p>

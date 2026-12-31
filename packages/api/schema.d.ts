@@ -2852,6 +2852,14 @@ export interface components {
             status: string;
             steps: components["schemas"]["StepOut"][];
         };
+        /** @description One job of a run, as a list shows it. */
+        JobSummary: {
+            key: string;
+            /** Format: int32 */
+            level: number;
+            /** @description As in `JobOut`. */
+            status: string;
+        };
         KeyList: {
             items: components["schemas"]["KeyOut"][];
         };
@@ -2948,6 +2956,12 @@ export interface components {
              * @description How long to wait for a job, up to 30 seconds (0: answer at once).
              */
             wait_secs?: number;
+        };
+        /** @description A job of the workflow this run's trigger left out. */
+        LeftOut: {
+            job: string;
+            /** @description `nothing changed under docs/**`, for example. */
+            reason: string;
         };
         License: {
             /** @description For display: `MIT License`, `Apache License 2.0`, or `Other` when it is not one we know. */
@@ -3169,6 +3183,19 @@ export interface components {
             items: components["schemas"]["RefOut"][];
         };
         RefOut: {
+            /**
+             * Format: int64
+             * @description Commits it has that the default branch does not, when `divergence` was asked for. Counted
+             *     for the first 50 branches, so absent means not counted, never zero.
+             */
+            ahead?: number | null;
+            /** @description Who wrote the commit it points at. */
+            author?: string | null;
+            /**
+             * Format: int64
+             * @description Commits the default branch has that it does not (see `ahead`).
+             */
+            behind?: number | null;
             /** Format: date-time */
             committed_at?: string | null;
             default: boolean;
@@ -3470,10 +3497,18 @@ export interface components {
             created_at: string;
             /** Format: date-time */
             finished_at?: string | null;
+            /** @description Its jobs in plan order. */
+            jobs_summary: components["schemas"]["JobSummary"][];
+            /**
+             * @description Jobs the trigger left out (their `paths` did not change, another branch, a false
+             *     condition). Empty for runs recorded before 2026-12-30, which did not keep them.
+             */
+            left_out: components["schemas"]["LeftOut"][];
             /** Format: int64 */
             number: number;
             /** @description For `error`: what is wrong with the workflow, with lines. */
             problems: unknown[];
+            source: components["schemas"]["RunSource"];
             /** Format: date-time */
             started_at?: string | null;
             /**
@@ -3481,9 +3516,37 @@ export interface components {
              *     be planned: see `problems`).
              */
             status: string;
-            /** @description `push`, `manual`, `schedule` or `change_request` */
+            /**
+             * Format: int32
+             * @description Steps in all its jobs.
+             */
+            steps: number;
+            /**
+             * Format: int32
+             * @description Steps that were not run because their key had passed before.
+             */
+            steps_cached: number;
+            /** @description The first line of the commit's message, for callers who may read the code. */
+            title?: string | null;
+            /** @description `push`, `manual`, `schedule`, `change_request` or `github` */
             trigger: string;
             workflow: string;
+        };
+        /** @description What set a run off, beyond its `trigger`: enough to say "CR #57", "GitHub check" or "agent". */
+        RunSource: {
+            /**
+             * Format: int64
+             * @description The change request it ran for.
+             */
+            change_request?: number | null;
+            /**
+             * Format: int64
+             * @description The GitHub pull request it ran for. The GitHub repository's name is not given: it may be
+             *     private, and only the owner may read the link.
+             */
+            github_pull_request?: number | null;
+            /** @description `push`, `change_request`, `github`, `mcp`, `manual` or `schedule`. */
+            kind: string;
         };
         /** @enum {string} */
         ScopeWord: "all_mine";
@@ -3619,6 +3682,8 @@ export interface components {
             items: components["schemas"]["RunDetail"][];
         };
         StepOut: {
+            /** @description Its cache key, once the job has reported. The same key in two jobs is the same step. */
+            key?: string | null;
             name: string;
             /**
              * @description The step's outcome once the job has run: `passed`, `cached`, `failed`, `timed_out` or
@@ -6560,6 +6625,8 @@ export interface operations {
     refs: {
         parameters: {
             query?: {
+                /** @description Count how far each branch is ahead of and behind the default branch (the first 50). */
+                divergence?: boolean | null;
                 /** @description `branch` (default) or `tag`. */
                 kind?: string | null;
                 /** @description Only names containing this, ignoring case. */

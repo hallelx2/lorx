@@ -1,5 +1,4 @@
-// A diff in the design's markup (app.css .diff / .diff-h / .diff-b, as change-request.html draws
-// it), from the API's DiffFile: hunks exactly as git shows them, highlighted per hunk.
+// One file's diff (dash-app.css .diff / .diff-h / .diff-b), from the API's DiffFile: hunks exactly as git shows them, highlighted per hunk.
 import Link from "next/link";
 import { Icon } from "@/module/app/components/Icon";
 import type { DiffFile } from "../data.server";
@@ -70,7 +69,7 @@ export function DiffFileBlock({ file, viewHref, loadHref }: Props) {
     );
 
   return (
-    <div className="diff" id={diffId(file.path)}>
+    <div className="diff panel" id={diffId(file.path)}>
       <div className="diff-h">
         <button className="fold" data-fold="" aria-expanded="true" aria-label="Fold this file">
           <Icon id="d-chev-d" />
@@ -100,13 +99,13 @@ export function DiffFileBlock({ file, viewHref, loadHref }: Props) {
 /** The list of changed files above the diffs, each linking to its diff. */
 export function FileToc({ files }: { files: DiffFile[] }) {
   return (
-    <section className="box rows ftoc" aria-label="Files changed">
+    <section className="panel rows ftoc" aria-label="Files changed">
       {files.map((f) => (
         <a href={`#${diffId(f.path)}`} key={f.path}>
           <Icon id="d-file" />
           <span className="p">
             {f.path}
-            {f.status !== "modified" ? <span className="st">{STATUS[f.status] ?? f.status}</span> : null}
+            {f.status !== "modified" ? <span className="how">{STATUS[f.status] ?? f.status}</span> : null}
           </span>
           <span className="ch">
             {f.large ? (

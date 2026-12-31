@@ -612,6 +612,40 @@ pub async fn changed_paths(dir: &Path, from: &str, to: &str) -> Result<Vec<Strin
         .collect())
 }
 
+/// The first line of each commit's message, by full sha, in one call. Commits that are not there
+/// (or not commits) are left out.
+pub async fn subjects(
+    dir: &Path,
+    commits: &[String],
+) -> Result<std::collections::HashMap<String, String>, GitError> {
+    let input: String = commits
+        .iter()
+        .filter(|c| c.len() >= 40 && c.bytes().all(|b| b.is_ascii_hexdigit()))
+        .map(|c| format!("{c}\n"))
+        .collect();
+    if input.is_empty() {
+        return Ok(Default::default());
+    }
+    let out = run(
+        Some(dir),
+        &[
+            "log",
+            "--no-walk=unsorted",
+            "--ignore-missing",
+            "--format=%H%x00%s",
+            "--stdin",
+        ],
+        &[],
+        Some(input.as_bytes()),
+    )
+    .await?;
+    Ok(out
+        .lines()
+        .filter_map(|l| l.split_once('\0'))
+        .map(|(sha, subject)| (sha.to_owned(), subject.to_owned()))
+        .collect())
+}
+
 /// The names of the files directly in `path` at a commit (none when it is not there).
 pub async fn list_dir(dir: &Path, commit: &str, path: &str) -> Result<Vec<String>, GitError> {
     let spec = format!("{commit}:{path}");

@@ -292,7 +292,7 @@ Tables: `org`, `membership`, `invite`, `team`, `team_member`, `repo_grant`, `org
 | POST | `/repos/{owner}/{repo}/transfer` | `{ new_owner, confirm: "owner/repo" }`, step-up | |
 | POST | `/repos/{owner}/{repo}/archive` | step-up | |
 | GET | `/orgs/{org}/repos`, `/users/{username}/repos` | `?q&sort` → repos with `activity: [12 buckets]`, ci status | org, profile |
-| GET | `/repos/{owner}/{repo}/refs` | `?kind=branch\|tag&q=` → refs (protected, default, linked CR or session, latest run) | ref picker, mobile branches |
+| GET | `/repos/{owner}/{repo}/refs` | `?kind=branch\|tag&q=&divergence=` → refs (protected, default, author, linked CR or session, latest run; `divergence=true` adds ahead and behind for the first 50 branches) | ref picker, mobile branches |
 | GET | `/repos/{owner}/{repo}/tree?ref&path` | `{ commit, entries: [{ name, kind: file\|dir\|submodule\|symlink, size, last_commit: { sha, message, author, at } }], readme? }` | repo, code, mobile code |
 | GET | `/repos/{owner}/{repo}/blob?ref&path` | `{ commit, path, size, lines, language, binary, truncated, text?, raw_url }` | repo, code |
 | GET | `/repos/{owner}/{repo}/raw?ref&path` | raw bytes | |

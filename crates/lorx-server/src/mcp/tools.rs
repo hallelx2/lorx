@@ -688,7 +688,7 @@ async fn trigger_run(
         }
     }
     let branch_name = branch.clone().unwrap_or_default();
-    let detail_json = json!({ "ref": at, "workflow": workflow, "jobs": jobs });
+    let detail_json = json!({ "ref": at, "workflow": workflow, "jobs": jobs, "via": "mcp" });
     let started = actions::start(
         state,
         &repo,

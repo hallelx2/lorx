@@ -5,18 +5,16 @@
 // compares the visible text of <main>. Also fails on console errors in the port.
 //
 //   bun run build && bun run verify            # all pages
-//   PAGES=home,docs WIDTHS=390 bun run verify  # a subset
+//   PAGES=about,company WIDTHS=390 bun run verify  # a subset
 //
 // Output: verify-out/<page>-<width>-<theme>-{design,port,diff}.png and report.json
 import { chromium } from "playwright";
 import { PNG } from "pngjs";
 import pixelmatch from "pixelmatch";
 import { spawn } from "node:child_process";
-import { wiredPairs as pairsFor, toPort, restoreDesignText, liveScreens } from "./wired-text.mjs";
-import { startStubApi, SESSION_COOKIE } from "./stub-api.mjs";
+import { startStubApi } from "./stub-api.mjs";
 import { createServer } from "node:http";
 import { readFile, mkdir, writeFile } from "node:fs/promises";
-import { readFileSync } from "node:fs";
 import { join, extname } from "node:path";
 
 const ROOT = new URL("..", import.meta.url).pathname;
@@ -25,24 +23,11 @@ const DESIGN_PORT = 4043, SITE_PORT = 4044;
 const THRESHOLD = Number(process.env.MAX_DIFF ?? 0.1); // percent of pixels allowed to differ
 
 
-// Every screen the handoff defines: the marketing pages, plus the app screens listed in design-source/app.html.
+// The marketing pages. The signed-in app is on real data: scripts/e2e-*.mjs and shots.mjs check it.
 const SITE = { home: ["index.html", "/"], product: ["product.html", "/product"], pricing: ["pricing.html", "/pricing"], docs: ["docs.html", "/docs"], about: ["about.html", "/about"], company: ["company.html", "/company"], register: ["register.html", "/register"] };
-const ROUTES = Object.fromEntries(
-  [...readFileSync(join(ROOT, "src/module/app/routes.ts"), "utf8").matchAll(/^  "?([a-z-]+)"?: "(\/[^"]*)",?$/gm)].map((m) => [m[1], m[2]]),
-);
-const APP = Object.fromEntries(
-  [...readFileSync(join(ROOT, "design-source/app.html"), "utf8").matchAll(/\['([a-z-]+)\.html([^']*)', '([^']+)'/g)].map(([, file, rest, title]) => {
-    const key = `app:${file}${rest}`.replace(/[?#=&/.]+/g, "-").replace(/-$/, "");
-    return [key, [`${file}.html${rest}`, `${ROUTES[file]}${rest}`, title]];
-  }),
-);
-const ALL = { ...SITE, ...APP };
-// Screens on real data are checked end to end (scripts/e2e-repos.mjs), not against the design's sample.
-const LIVE = liveScreens(ROOT);
-const isLive = (k) => k.startsWith("app:") && LIVE.has(ALL[k][0].replace(/\.html.*$/, ""));
-const pages = (process.env.PAGES?.split(",") ?? Object.keys(ALL).filter((k) => !isLive(k))).flatMap((k) => (k === "app" ? Object.keys(APP).filter((a) => !isLive(a)) : k === "site" ? Object.keys(SITE) : [k])).map((k) => {
-  if (!ALL[k]) throw new Error(`unknown page ${k}; known: ${Object.keys(ALL).join(", ")}`);
-  return [k, ...ALL[k]];
+const pages = (process.env.PAGES?.split(",") ?? Object.keys(SITE)).map((k) => {
+  if (!SITE[k]) throw new Error(`unknown page ${k}; known: ${Object.keys(SITE).join(", ")}`);
+  return [k, ...SITE[k]];
 });
 const widths = (process.env.WIDTHS ?? "1440,1024,768,390").split(",").map(Number);
 const themes = (process.env.THEMES ?? "light,dark").split(",");
@@ -63,22 +48,7 @@ const design = createServer(async (req, res) => {
 }).listen(DESIGN_PORT);
 
 // SITE_URL=https://lorx.space bun run verify checks a deployment instead of a local build.
-// App pages there need a real signed-in session: sign in to a test account and pass its session
-// cookie as VERIFY_SESSION=<name>=<value> (never commit it). Without one, only the marketing
-// pages can be checked.
 const SITE_BASE = process.env.SITE_URL ?? `http://localhost:${SITE_PORT}`;
-const SITE_ORIGIN = SITE_BASE;
-let session = SESSION_COOKIE;
-if (process.env.SITE_URL) {
-  const given = process.env.VERIFY_SESSION;
-  if (given) {
-    const at = given.indexOf("=");
-    session = { name: given.slice(0, at), value: given.slice(at + 1) };
-  } else if (pages.some(([k]) => k.startsWith("app:"))) {
-    console.error("SITE_URL checks app pages only with VERIFY_SESSION=<cookie name>=<value> from a signed-in test account; or run PAGES=site.");
-    process.exit(2);
-  }
-}
 const stubApi = process.env.SITE_URL ? { close() {} } : startStubApi(4047);
 const site = process.env.SITE_URL ? null : spawn("bunx", ["next", "start", "-p", String(SITE_PORT)], { cwd: ROOT, stdio: "ignore", env: { ...process.env, LORX_API_ORIGIN: stubApi.origin } });
 for (let i = 0; ; i++) {
@@ -94,7 +64,7 @@ const browser = await chromium.launch({ chromiumSandbox: true });
 const report = [];
 let failed = false;
 
-async function shoot(ctx, url, errors, restore = []) {
+async function shoot(ctx, url, errors) {
   const page = await ctx.newPage();
   page.on("console", (m) => m.type() === "error" && errors?.push(m.text()));
   page.on("pageerror", (e) => errors?.push(String(e)));
@@ -114,7 +84,6 @@ async function shoot(ctx, url, errors, restore = []) {
   // SMIL spinners are not stopped by the CSS animation switch; pause them at t=0.
   await page.evaluate(() => document.querySelectorAll("svg").forEach((s) => { s.pauseAnimations?.(); s.setCurrentTime?.(0); }));
   const text = await page.evaluate(() => document.querySelector("main")?.innerText.replace(/\s+/g, " ").trim());
-  if (restore.length) await page.evaluate(restoreDesignText, restore);
   const png = await page.screenshot({ fullPage: true, animations: "disabled" });
   await page.close();
   return { png, text };
@@ -124,10 +93,9 @@ for (const [key, file, route] of pages) {
   for (const width of widths) {
     for (const theme of themes) {
       const ctx = await browser.newContext({ viewport: { width, height: 900 }, deviceScaleFactor: 1, reducedMotion: "reduce" });
-  await ctx.addCookies([{ ...session, url: SITE_ORIGIN }]);
       const errors = [];
       const d = await shoot(ctx, `http://localhost:${DESIGN_PORT}/site/${withParams(file, theme)}`);
-      const p = await shoot(ctx, `${SITE_BASE}${withParams(route, theme)}`, errors, pairsFor(key, SITE_BASE));
+      const p = await shoot(ctx, `${SITE_BASE}${withParams(route, theme)}`, errors);
       await ctx.close();
 
       const a = PNG.sync.read(d.png), b = PNG.sync.read(p.png);
@@ -146,7 +114,7 @@ for (const [key, file, route] of pages) {
       await writeFile(join(OUT, `${name}-port.png`), p.png);
       await writeFile(join(OUT, `${name}-diff.png`), PNG.sync.write(diff));
 
-      const designText = toPort(d.text ?? "", pairsFor(key, SITE_BASE));
+      const designText = d.text ?? "";
       const row = { page: key, width, theme, diffPct: +pct.toFixed(3), heights: [a.height, b.height], textMatch: designText === p.text, errors };
       const ok = pct <= THRESHOLD && row.textMatch && a.height === b.height && errors.length === 0;
       if (!ok) failed = true;

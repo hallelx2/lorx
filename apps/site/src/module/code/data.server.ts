@@ -232,6 +232,26 @@ export const getRefs = cache(
   },
 );
 
+/** The branches, with how far each is from the default one. */
+export async function getBranches(owner: string, repo: string): Promise<Ref[]> {
+  const c = await client();
+  return take(
+    "GET refs",
+    await c.GET("/api/v1/repos/{owner}/{repo}/refs", {
+      params: { ...pp(owner, repo), query: { kind: "branch", divergence: true } },
+    }),
+  ).items;
+}
+
+/** How many change requests are open, for the repository's tabs; undefined when it can't be read. */
+export const openCrCount = cache(async (owner: string, repo: string): Promise<number | undefined> => {
+  const c = await client();
+  const res = await c
+    .GET("/api/v1/repos/{owner}/{repo}/crs", { params: { ...pp(owner, repo), query: { state: "open", limit: 1 } } })
+    .catch(() => null);
+  return res?.data ? Number(res.data.totals.open) : undefined;
+});
+
 /** Stats for a ref, or null when there is nothing to count yet. */
 export async function getStats(
   owner: string,

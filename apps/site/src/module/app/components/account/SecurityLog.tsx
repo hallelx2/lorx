@@ -4,6 +4,7 @@
 // sign-ins, tokens and keys made or removed, and so on, newest first, with where they came from.
 // The first page arrives with the page; older ones load on request.
 
+import { Icon } from "@/module/app/components/Icon";
 import { useEffect, useState } from "react";
 import type { components } from "@lorx/api";
 import { api, LorxApiError, unwrap } from "@/lib/api";
@@ -104,7 +105,7 @@ export function SecurityLog({ events, now: serverNow }: { events: Loaded<Page>; 
   if (!events.ok) {
     return (
       <div className="empty">
-        <b>Couldn&rsquo;t load your security log</b>
+        <p className="st1"><span>Couldn&rsquo;t load your security log</span></p>
         {events.message}
         {events.requestId ? ` (${events.requestId})` : ""}
       </div>
@@ -113,7 +114,7 @@ export function SecurityLog({ events, now: serverNow }: { events: Loaded<Page>; 
   if (!page.items.length) {
     return (
       <div className="empty">
-        <b>Nothing yet</b>Sign-ins and changes to your tokens and keys show up here.
+        <p className="st1"><span>Nothing yet</span></p>Sign-ins and changes to your tokens and keys show up here.
       </div>
     );
   }
@@ -123,27 +124,25 @@ export function SecurityLog({ events, now: serverNow }: { events: Loaded<Page>; 
         const [text, bad] = describe(e);
         const from = [client(e.user_agent), e.ip].filter(Boolean).join(" · ");
         return (
-          <div className="krow" key={e.id} data-event={e.action}>
-            <svg aria-hidden="true">
-              <use href={bad ? "#d-shield" : e.action.startsWith("token.") ? "#d-lock" : e.action.startsWith("ssh_key.") ? "#d-key" : "#d-clock"} />
-            </svg>
+          <div className="srow" key={e.id} data-event={e.action}>
+            <Icon id={bad ? "d-shield" : e.action.startsWith("token.") ? "d-lock" : e.action.startsWith("ssh_key.") ? "d-key" : "d-clock"} />
             <div>
-              <b className={bad ? "bad-t" : ""}>{text}</b>
-              <small>
+              <p className="st1"><span className={bad ? "bad-t" : ""}>{text}</span></p>
+              <p className="st2">
                 <span title={exact(e.occurred_at)}>{relative(e.occurred_at, now)}</span>
                 {from ? ` · ${from}` : ""}
                 {e.actor === "anonymous" ? " · not signed in" : ""}
-              </small>
+              </p>
             </div>
-            <code title="Request id, for support">{e.request_id}</code>
+            <code className="when hide-m" title="Request id, for support">{e.request_id}</code>
           </div>
         );
       })}
       {page.nextCursor || error ? (
-        <div className="set-row" style={{ borderTop: "1px solid var(--line)" }}>
+        <div className="srow">
           <div>{error ? <span className="err-t">{error}</span> : null}</div>
           {page.nextCursor ? (
-            <button className="btn btn-ghost btn-xs" disabled={loading} onClick={() => void more()}>
+            <button className="btn ghost sm" disabled={loading} onClick={() => void more()}>
               {loading ? "Loading…" : "Show older"}
             </button>
           ) : null}

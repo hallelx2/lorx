@@ -1,0 +1,9 @@
+/** The Lorx mark, as the dashboard design draws it: an ink L with a green block. */
+export function Mark({ size = 24 }: { size?: number }) {
+  return (
+    <svg viewBox="0 0 48 48" width={size} height={size} aria-hidden="true">
+      <path d="M9 7 H18 V29 H27 V22 H39 V38 H16 A7 7 0 0 1 9 31 Z" fill="#1c1c1c" />
+      <rect x="27" y="10" width="12" height="9" rx="1.5" fill="#1f8a5b" />
+    </svg>
+  );
+}

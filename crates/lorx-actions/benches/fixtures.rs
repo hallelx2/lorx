@@ -63,7 +63,7 @@ pub fn log_buffer(bytes: usize) -> String {
     let mut out = String::with_capacity(bytes + 128);
     let mut i = 0usize;
     while out.len() < bytes {
-        if i % 32 == 0 {
+        if i.is_multiple_of(32) {
             out.push_str("token=");
             out.push_str(secrets[i / 32 % secrets.len()]);
             out.push('\n');

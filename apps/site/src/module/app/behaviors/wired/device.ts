@@ -1,5 +1,5 @@
-// The /device page (approving `bit auth login`), wired to lorx-server. It draws the design's
-// three steps (enter the code, allow this device?, done) with the real request: the client and
+// The /device page (approving `bit auth login`), wired to lorx-server. It draws the
+// three steps (enter the code, approve this device?, done) with the real request: the client and
 // machine the device reported, where it asked from, what it will be allowed to do (as the
 // server states it), and the SSH key it offers for signing.
 // ?code= pre-fills the code, as the link bit prints does. ?step_up= is the confirmation a
@@ -26,13 +26,13 @@ function ago(iso: string): string {
   return `${m} minute${m === 1 ? "" : "s"} ago`;
 }
 
-/** What each capability the server can grant means, in the design's words. */
-const CAPABILITY: Record<string, [icon: string, html: string]> = {
-  "code:write": ["i-code", "Clone and push to repositories you can write to"],
-  "change_requests:write": ["i-cr", "Open and update change requests"],
-  review: ["i-cr", "Run <code>bit review</code>"],
-  "runs:write": ["i-actions", "Run ci on hosted runners and read job logs"],
-  "repos:create": ["i-repo", "Create repositories under your account"],
+/** What each capability the server can grant means, in a few words. */
+const CAPABILITY: Record<string, string> = {
+  "code:write": "repositories you can write to",
+  "change_requests:write": "change requests",
+  review: "reviews",
+  "runs:write": "runs and their logs",
+  "repos:create": "creating repositories",
 };
 const CANNOT: Record<string, string> = { settings: "settings", secrets: "secrets", access: "who has access" };
 
@@ -40,10 +40,13 @@ const CANNOT: Record<string, string> = { settings: "settings", secrets: "secrets
 const orList = (items: string[]) => (items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} or ${items[items.length - 1]}`);
 
 export default function init({ setTimeout }: PageTimers) {
-  const { $, esc, I, toast } = window.LorxApp;
+  const { $, toast } = window.LorxApp;
+  const esc = (t: string) => t.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
   const card = $("[data-card]") as HTMLElement;
-  const bar = (n: number) =>
-    `<div class="steps-i" aria-hidden="true">${[1, 2, 3].map((i) => `<i class="${i <= n ? "on" : ""}"></i>`).join("")}</div>`;
+  const MARK = document.querySelector(".brand svg")?.outerHTML ?? "";
+  const top = `<div class="dev-top">${MARK}<b>Lorx</b></div>`;
+  /** The code in the design's boxes. */
+  const boxes = (code: string) => `<div class="dcode" role="img" aria-label="${esc(code)}">${[...code].map((c) => (c === "-" ? "<i>–</i>" : `<span>${esc(c)}</span>`)).join("")}</div>`;
   let me = "";
   let identities: string[] = [];
   const meReady = api()
@@ -55,13 +58,10 @@ export default function init({ setTimeout }: PageTimers) {
     .catch(() => undefined);
 
   const stepCode = (val = "", err = "") => {
-    card.innerHTML = `${bar(1)}<h1>Sign in bit on a device</h1><p class="l">Type the code that <code>bit auth login</code> printed in your terminal.</p>
-      <form data-cf novalidate><label class="sr-only" for="code">Device code</label><div class="code-in"><input id="code" data-code maxlength="9" autocomplete="one-time-code" autocapitalize="characters" spellcheck="false" placeholder="XXXX-XXXX" value="${esc(val)}" ${err ? 'aria-invalid="true" aria-describedby="code-err"' : ""} /></div>
-      ${err ? `<p class="err-t" id="code-err" style="margin-top:10px">${esc(err)}</p>` : ""}
-      <div class="acts"><button class="btn btn-dark btn-s">Continue</button></div></form>
-      <div class="term3"><span class="d">$</span> bit auth login
-<span class="d">! Open ${esc(location.origin)}/device and enter</span> XXXX-XXXX
-<span class="d">  Waiting for you to approve…</span></div>`;
+    card.innerHTML = `${top}<h1>Sign in bit on a device</h1><p class="sub">Type the code that <code>bit auth login</code> printed in your terminal.</p>
+      <form data-cf novalidate><label class="sr-only" for="code">Device code</label><input class="inp mono dev-in" id="code" data-code maxlength="9" autocomplete="one-time-code" autocapitalize="characters" spellcheck="false" placeholder="XXXX-XXXX" value="${esc(val)}" ${err ? 'aria-invalid="true" aria-describedby="code-err"' : ""} />
+      ${err ? `<p class="err-t" id="code-err" role="alert">${esc(err)}</p>` : ""}
+      <div class="dev-acts"><button class="btn pri">Continue</button></div></form>`;
     const inp = $("[data-code]") as HTMLInputElement;
     inp.focus();
     inp.addEventListener("input", () => {
@@ -90,31 +90,18 @@ export default function init({ setTimeout }: PageTimers) {
     const who = [req.client.name, req.client.version].filter(Boolean).join(" ");
     const machine = req.client.host ? `${who} on ${req.client.host}` : who;
     const where = [req.client.os, req.client.arch, req.ip].filter(Boolean).join(" · ");
-    const will: string[] = [];
-    for (const cap of req.requested_capabilities) {
-      if (cap === "ssh_signing_key") continue;
-      if (cap === "review" && req.requested_capabilities.includes("change_requests:write")) continue;
-      if (cap === "change_requests:write" && req.requested_capabilities.includes("review")) {
-        will.push(`<div>${I("i-cr")}<span>Open and update change requests, and run <code>bit review</code></span></div>`);
-        continue;
-      }
-      const [icon, text] = CAPABILITY[cap] ?? ["i-code", esc(cap)];
-      will.push(`<div>${I(icon)}<span>${text}</span></div>`);
-    }
+    const access = req.requested_capabilities.filter((c) => c !== "ssh_signing_key").map((c) => CAPABILITY[c] ?? c);
     const offersKey = req.requested_capabilities.includes("ssh_signing_key") && !!req.ssh_key_fingerprint;
-    if (offersKey) {
-      will.push(
-        `<div>${I("d-key")}<span><label style="display:inline-flex;gap:8px;align-items:baseline;cursor:pointer"><input type="checkbox" data-add-key checked /> Add this machine's SSH key for signing commits <code>${esc(req.ssh_key_fingerprint!)}</code></label></span></div>`,
-      );
-    }
     const cannot = req.cannot.map((c) => CANNOT[c] ?? c);
-    card.innerHTML = `${bar(2)}<h1>Allow this device?</h1><p class="l">bit will act as <b>${esc(me || "you")}</b> from this machine until you sign it out.</p>
-      <div class="dev-row"><span class="ic">${I("i-terminal")}</span><div><b>${esc(machine)}</b><small>${esc(where)}${where ? " · " : ""}asked ${esc(ago(req.asked_at))}</small></div></div>
-      ${req.same_address_as_you ? "" : `<p class="warn">This request came from a different network than you are on. Only allow it if you just ran <code>bit auth login</code> there yourself.</p>`}
-      <div class="will">${will.join("")}</div>
-      ${cannot.length ? `<p class="warn">It <b>can't</b> change ${esc(orList(cannot))}.</p>` : ""}
-      <div data-stepup hidden><label class="sr-only" for="su-pw">Your password</label><input class="input" id="su-pw" type="password" autocomplete="current-password" placeholder="Confirm with your password" /></div>
-      <div class="acts"><button class="btn btn-ghost btn-s" data-deny>Deny</button><button class="btn btn-dark btn-s" data-allow>Allow</button></div>`;
+    card.innerHTML = `${top}<h1>Approve bit on this device?</h1><p class="sub">Check that this code matches the one in your terminal. bit will act as <b>${esc(me || "you")}</b> until you sign it out.</p>
+      ${boxes(req.user_code)}
+      <dl class="kv"><dt>Device</dt><dd>${esc(machine)}</dd>${where ? `<dt>From</dt><dd>${esc(where)}</dd>` : ""}<dt>Access</dt><dd>${esc(access.join(", "))}</dd>${
+        cannot.length ? `<dt>Can't change</dt><dd>${esc(orList(cannot))}</dd>` : ""
+      }<dt>Requested</dt><dd>${esc(ago(req.asked_at))}</dd></dl>
+      ${req.same_address_as_you ? "" : `<p class="note">This request came from a different network than you are on. Only approve it if you just ran bit auth login there yourself.</p>`}
+      ${offersKey ? `<label class="check dev-key"><input type="checkbox" data-add-key checked /><span>Add this machine's SSH key for signing commits<small class="mono">${esc(req.ssh_key_fingerprint!)}</small></span></label>` : ""}
+      <div data-stepup hidden><label class="sr-only" for="su-pw">Your password</label><input class="inp" id="su-pw" type="password" autocomplete="current-password" placeholder="Confirm with your password" /></div>
+      <div class="dev-acts"><button class="btn ghost" data-deny>Deny</button><button class="btn pri" data-allow>Approve</button></div>`;
     const allow = $("[data-allow]") as HTMLButtonElement;
     const stepUpBox = $("[data-stepup]") as HTMLElement;
     let stepUpId: string | undefined = broughtStepUp;
@@ -148,7 +135,7 @@ export default function init({ setTimeout }: PageTimers) {
           // Whatever confirmation was sent (none, or one that has expired) did not do.
           stepUpId = undefined;
           stepUpBox.hidden = false;
-          allow.textContent = "Confirm and allow";
+          allow.textContent = "Confirm and approve";
           ($("#su-pw") as HTMLInputElement).focus();
           return;
         }
@@ -164,8 +151,8 @@ export default function init({ setTimeout }: PageTimers) {
           viaGithub = true;
           toast(
             stepUpProvider === "google"
-              ? "Your account signs in with Google. Confirm it's you there, then allow the device."
-              : "Your account signs in with GitHub. Confirm it's you there, then allow the device.",
+              ? "Your account signs in with Google. Confirm it's you there, then approve the device."
+              : "Your account signs in with GitHub. Confirm it's you there, then approve the device.",
           );
           return;
         }
@@ -195,19 +182,16 @@ export default function init({ setTimeout }: PageTimers) {
   };
 
   const done = (machine: string, req: Request, keyAdded: boolean) => {
-    card.innerHTML = `${bar(3)}<div class="big-ic ok">${I("d-okc")}</div><h1>bit is signed in</h1><p class="l">You can close this tab and go back to your terminal.</p>
-      <div class="term3"><span class="d">$</span> bit auth login
-<span class="ok">Signed in</span> as ${esc(me)} on ${esc(location.host)}${keyAdded ? `\n<span class="ok">Added</span> ${esc(req.client.host || "this machine")}'s key for signing` : ""}
-<span class="d">$</span> <span class="d">▍</span></div>
-      <div class="acts"><a href="/dashboard" class="btn btn-ghost btn-s">Go to your dashboard</a></div>`;
+    card.innerHTML = `${top}<h1>bit is signed in</h1><p class="sub">${esc(machine)} can now use bit as ${esc(me || "you")}.${keyAdded ? ` ${esc(req.client.host || "This machine")}'s key was added for signing.` : ""} You can close this tab and go back to your terminal.</p>
+      <div class="dev-acts"><a href="/dashboard" class="btn ghost">Go to your dashboard</a></div>`;
     toast(`${machine} can now use bit as you.`);
   };
   const denied = () => {
-    card.innerHTML = `<div class="big-ic bad">${I("d-fail")}</div><h1>Denied</h1><p class="l">That device wasn't signed in. bit shows an error in the terminal. If you didn't start this, change nothing; the code has already stopped working.</p><div class="acts"><button class="btn btn-ghost btn-s" data-again>Enter another code</button></div>`;
+    card.innerHTML = `${top}<h1>Denied</h1><p class="sub">That device wasn't signed in. bit shows an error in the terminal. If you didn't start this, change nothing; the code has already stopped working.</p><div class="dev-acts"><button class="btn ghost" data-again>Enter another code</button></div>`;
     $("[data-again]")!.addEventListener("click", () => stepCode());
   };
   const expired = () => {
-    card.innerHTML = `<div class="big-ic bad">${I("d-clock")}</div><h1>That code has expired</h1><p class="l">Codes last 15 minutes. Run <code>bit auth login</code> again for a new one.</p><div class="acts"><button class="btn btn-ghost btn-s" data-again>Enter a new code</button></div>`;
+    card.innerHTML = `${top}<h1>That code has expired</h1><p class="sub">Codes last 15 minutes. Run <code>bit auth login</code> again for a new one.</p><div class="dev-acts"><button class="btn ghost" data-again>Enter a new code</button></div>`;
     $("[data-again]")!.addEventListener("click", () => stepCode());
   };
 

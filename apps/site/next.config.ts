@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { NextConfig } from "next";
-import { ROUTES } from "./src/module/app/routes";
+import { HTML_REDIRECTS } from "./src/lib/app-routes";
 
 /** The first 10 hex digits of a design stylesheet's SHA-256, for its cache-busting ?v=. */
 const cssVersion = (sheet: string, dir = "") =>
@@ -16,7 +16,8 @@ const nextConfig: NextConfig = {
   // serves the site cannot read public/ at request time.
   env: {
     LORX_CSS_VERSION_LORX: cssVersion("lorx"),
-    LORX_CSS_VERSION_APP: cssVersion("app"),
+    LORX_CSS_VERSION_DASH: cssVersion("dash"),
+    LORX_CSS_VERSION_DASHAPP: cssVersion("dash-app"),
     LORX_CSS_VERSION_PUBLIC: cssVersion("public"),
     LORX_CSS_VERSION_SITE: cssVersion("site", "design"),
     LORX_CSS_VERSION_V5: cssVersion("v5", "design"),
@@ -51,7 +52,7 @@ const nextConfig: NextConfig = {
   },
   // The handoff used page.html URLs; keep old links working for every page.
   async redirects() {
-    return Object.entries(ROUTES).map(([page, route]) => ({ source: `/${page}.html`, destination: route, permanent: true }));
+    return Object.entries(HTML_REDIRECTS).map(([page, route]) => ({ source: `/${page}.html`, destination: route, permanent: true }));
   },
 };
 

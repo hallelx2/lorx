@@ -31,7 +31,7 @@ const LOOK: Record<string, Look> = {
 export const lookOf = (status: string | null | undefined): Look => LOOK[status ?? ""] ?? "skip";
 
 /** The sprite icon for a look (app sprite ids). */
-export const iconOf = (look: Look): string => ({ ok: "d-okc", bad: "d-fail", run: "d-run", skip: "d-skip" })[look];
+export const iconOf = (look: Look) => (({ ok: "d-okc", bad: "d-fail", run: "d-run", skip: "d-skip" }) as const)[look];
 
 /** The class the design colours an icon with: `sk` for skipped, else the look itself. */
 export const iconClass = (look: Look): string => (look === "skip" ? "sk" : look);

@@ -1,24 +1,14 @@
-// A repository's branch rules, in the design's rule cards (design-source/site/settings-rules.html),
-// with only what the server enforces: a change request required, force pushes blocked, deletion
-// blocked. Editing is for admins; everyone else reads them.
-import rulesCss from "@/module/app/styles/settings-rules";
-import { StepUpDialog } from "@/module/cr/client/StepUpDialog";
+// A repository's branch rules, with only what the server enforces: a change request required,
+// CI passed, the review clean enough, force pushes and deletion blocked. The design's approval
+// count and rule-level auto-merge are not here: no rule stores them.
 import type { BranchRule, Repo } from "../data.server";
-import { CodePage } from "../components/CodePage";
 import { RulesEditor } from "../components/RulesEditor";
-import { RepoSettingsNav } from "../components/RepoSettingsNav";
+import { SettingsPage } from "../components/SettingsPage";
 
 export function RulesView({ repo, rules }: { repo: Repo; rules: BranchRule[] }) {
-  const admin = repo.viewer.can.includes("admin");
   return (
-    <CodePage repo={repo} tab="settings" extraCss={rulesCss}>
-      <div className="split-l">
-        <RepoSettingsNav owner={repo.owner.username} repo={repo.name} active="rules" />
-        <div style={{ minWidth: 0, maxWidth: "860px" }}>
-          <RulesEditor owner={repo.owner.username} repo={repo.name} defaultBranch={repo.default_branch} rules={rules} admin={admin} />
-        </div>
-      </div>
-      {admin ? <StepUpDialog /> : null}
-    </CodePage>
+    <SettingsPage repo={repo} tab="rules">
+      <RulesEditor owner={repo.owner.username} repo={repo.name} defaultBranch={repo.default_branch} rules={rules} admin={repo.viewer.can.includes("admin")} />
+    </SettingsPage>
   );
 }

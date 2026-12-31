@@ -10,7 +10,7 @@
 //     can see, the walkthrough, the CI run on its head and the review effort;
 //   - the rules page lists the engine's whole catalog;
 //   - each finding opens, with its evidence, and the filters narrow the list;
-//   - at 390 px nothing scrolls sideways, in dark and light.
+//   - at 390 px nothing scrolls sideways.
 //
 // Needs `cargo build -p lorx-server -p bit` and `bun run build` first. Screenshots go to
 // verify-out/.
@@ -211,7 +211,7 @@ await page.goto(`${SITE}/anna/shop/actions/runs/${onHead.number}?job=review`);
 await page.waitForSelector(".rf-panel");
 const got = await shownFindings(".rf-panel");
 check(JSON.stringify(got) === JSON.stringify(want), `the run page shows bit review's findings (${got.length})`);
-const cellText = async () => (await page.locator(".summary.six > div").last().innerText()).replace(/\s+/g, " ");
+const cellText = async () => (await page.locator(".sumrow > div").last().innerText()).replace(/\s+/g, " ").replace(/^review/i, "Review");
 const reviewCell = await cellText();
 check(reviewCell === `Review ${want.length} findings · ${want.filter((w) => w.startsWith("high ")).length} high`, `the run summary has a Review cell: "${reviewCell}"`);
 const sum = await page.locator(".rf-sum").innerText();
@@ -228,8 +228,9 @@ if (cats > 2) {
   check(narrowed > 0 && narrowed < want.length, `a category filter narrows the list (${narrowed} of ${want.length})`);
 }
 await page.click("text=Raw log");
-await page.waitForSelector(".log");
-check((await page.locator(".log").innerText()).includes("review"), "Raw log shows the job's own output");
+await page.waitForSelector('[data-od-id="job-log"] .cl');
+const raw = await page.locator('[data-od-id="job-log"]').innerText();
+check(/finding/i.test(raw), `Raw log shows the job's own output (${raw.slice(0, 120).replace(/\s+/g, " ")})`);
 
 // The first push had nothing before it.
 await page.goto(`${SITE}/anna/shop/actions/runs/${onMain.number}?job=review`);
@@ -258,27 +259,26 @@ await shot("cr-review");
 res = await confirmed("POST", "/api/v1/repos/anna/shop/rules", { pattern: "main", review_block_at: "high" });
 check(res.status === 201 && res.body?.review_block_at === "high", `a rule on main blocks on high findings (${res.status})`);
 await page.goto(`${SITE}/anna/shop/cr/${cr}`);
-await page.waitForSelector('[data-gate="review"]');
-const gateText = await page.locator('[data-gate="review"]').innerText();
+await page.waitForSelector('.cr-side [data-gate="review"]');
+const gateText = await page.locator('.cr-side [data-gate="review"]').innerText();
 check(/no-secrets-in-logs/.test(gateText) && /src\/lease\.rs:2/.test(gateText), "the merge box names the finding that blocks it");
-check(await page.locator("[data-merge]").isDisabled(), "and the merge button is off");
+check(await page.locator(".cr-side [data-merge]").isDisabled(), "and the merge button is off");
 await shot("cr-gate");
 res = await call("POST", `/api/v1/repos/anna/shop/crs/${cr}/merge`, { method: "merge" });
 check(res.status === 409 && res.body?.error?.code === "checks", `the server refuses the merge too (${res.status} ${res.body?.error?.code})`);
 await page.goto(`${SITE}/anna/shop/settings/rules`);
-await page.click('[data-rule="main"] .rh');
 check((await page.locator('[data-rule="main"] [data-review-block-at]').inputValue()) === "high", "the rules page shows the review's level");
 
 // ── 3. the rules page: the engine's catalog ──
 const catalog = (await call("GET", "/api/v1/review/rules")).body;
 await page.goto(`${SITE}/anna/shop/review/rules`);
-await page.waitForSelector(".ru-tbl");
-check((await page.locator(".ru-tbl tbody tr").count()) === catalog.length, `the rules page lists all ${catalog.length} rules`);
-for (const f of expected.findings) check((await page.locator(`.ru-tbl tr[id="${f.rule}"]`).count()) === 1, `the catalog has ${f.rule}`);
+await page.waitForSelector(".rules-t");
+check((await page.locator(".rules-t tbody tr").count()) === catalog.length, `the rules page lists all ${catalog.length} rules`);
+for (const f of expected.findings) check((await page.locator(`.rules-t tr[id="${f.rule}"]`).count()) === 1, `the catalog has ${f.rule}`);
 await shot("rules");
 
-// ── 4. phone width, dark and light ──
-for (const scheme of ["dark", "light"]) {
+// ── 4. phone width (the app is light only) ──
+for (const scheme of ["light"]) {
   await page.emulateMedia({ colorScheme: scheme });
   await page.setViewportSize({ width: 390, height: 860 });
   for (const [name, path] of [
@@ -294,7 +294,7 @@ for (const scheme of ["dark", "light"]) {
       const w = await page.locator(".rf-row .rf-msg").first().evaluate((el) => el.getBoundingClientRect().width);
       check(w > 250, `${name} at 390 px, ${scheme}: a finding's message is ${Math.round(w)} px wide`);
     } else {
-      const seen = await page.locator(".ru-tbl .hide-d .rf-sev").evaluateAll((els) => els.filter((e) => e.getBoundingClientRect().width > 0).length);
+      const seen = await page.locator(".rules-t td.num").evaluateAll((els) => els.filter((e) => e.getBoundingClientRect().width > 0).length);
       check(seen === catalog.length, `rules at 390 px, ${scheme}: every rule shows its severity (${seen})`);
     }
     await page.screenshot({ path: join(OUT, `e2e-review-${name}-390-${scheme}.png`), fullPage: true, caret: "initial" });

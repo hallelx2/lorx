@@ -74,7 +74,7 @@ const codeFor = async (email) => {
 const browser = await chromium.launch({ chromiumSandbox: true });
 async function signUp(name, username, email) {
   const page = await (await browser.newContext()).newPage();
-  page.on("pageerror", (e) => fail(`${username}: page error ${e.message}`));
+  page.on("pageerror", (e) => fail(`${username}: page error on ${page.url()}: ${e.message.slice(0, 160)}`));
   await page.goto(`${SITE}/register`);
   await page.waitForSelector('#main[data-behaviors="ready"]');
   await page.fill("#r-first", name);

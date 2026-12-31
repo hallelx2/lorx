@@ -1,21 +1,21 @@
 "use client";
 
 // Runners (HAL-1612), live on /api/v1/user/runners and /api/v1/repos/{owner}/{repo}/runners, in
-// the design's markup (design-source/site/settings-runners.html, CSS ../../styles/settings-runners).
+// the dashboard design's runners screen: a table, the routing, and "Add a runner" beside them.
 // A runner is a machine running `bit runner run`: it takes the jobs of its account's
 // repositories, or of one repository, that ask for labels it has. Registering one takes a
-// one-time token (step-up), shown once in the dialog with the commands to use it; the dialog
+// one-time token (step-up), shown once in the panel with the commands to use it; the panel
 // then watches the list until the new runner checks in.
 //
-// The design's hosted pool and microVM images are not here: Lorx runs no hosted runners yet, and
-// a page that showed their numbers would be making them up.
+// The design's managed runners and shared cache are not here: neither exists yet.
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import type { components } from "@lorx/api";
 import { api, LorxApiError, unwrap } from "@/lib/api";
 import { toast } from "@/module/site/behaviors/site";
-import { Icon } from "@/module/app/components/Icon";
+import { RunnersArt } from "../Art";
+import { Ico } from "../Ico";
 import { send } from "@/module/cr/client/mutate";
 import { useConfirm } from "../account/Confirm";
 import { exact, relative, useNow } from "../account/format";
@@ -61,10 +61,13 @@ function status(r: Runner, now: number): { text: string; dot: string; off: boole
 
 function Cmd({ text, n }: { text: string; n: number }) {
   return (
-    <div className="cmd">
-      <span data-c={n}>{text}</span>
-      <button type="button" className="icon-btn sm" data-copy={text} data-copy-msg="Command copied." aria-label="Copy">
-        <Icon id="d-copy" />
+    <div className="code" style={{ fontSize: 11.5 }}>
+      <span className="p">$</span>
+      <span className="v" data-c={n} title={text}>
+        {text}
+      </span>
+      <button type="button" className="cp" data-copy={text} data-copy-msg="Command copied.">
+        Copy
       </button>
     </div>
   );
@@ -98,8 +101,7 @@ export function RunnersPanel({
     return res.data.items;
   }, [scope]);
 
-  // the register dialog
-  const dialog = useRef<HTMLDialogElement>(null);
+  // the "Add a runner" panel
   const [os, setOs] = useState<Os>("linux");
   const [reg, setReg] = useState<{ command: string; expiresAt: string } | null>(null);
   const [connected, setConnected] = useState<Runner | null>(null);
@@ -117,7 +119,6 @@ export function RunnersPanel({
       before.current = new Set(items.map((r) => r.id));
       setConnected(null);
       setReg({ command: made.command, expiresAt: made.expires_at });
-      dialog.current?.showModal();
     } catch (e) {
       if (!cancelled(e)) toast(errMsg(e));
     } finally {
@@ -125,12 +126,12 @@ export function RunnersPanel({
     }
   };
 
-  // While the dialog is open, watch for the runner that token registers.
+  // While the token is on screen, watch for the runner that token registers.
   useEffect(() => {
     if (!reg || connected) return;
     let stop = false;
     const tick = async () => {
-      if (stop || !dialog.current?.open) return;
+      if (stop) return;
       const list = await refresh().catch(() => null);
       const fresh = list?.find((r) => !before.current.has(r.id));
       if (fresh) {
@@ -145,10 +146,10 @@ export function RunnersPanel({
     };
   }, [reg, connected, refresh, router]);
 
-  const closeDialog = () => {
-    dialog.current?.close();
-    // The token is shown once: forget it with the dialog.
+  // The token is shown once: forget it when they are done with it.
+  const finish = () => {
     setReg(null);
+    setConnected(null);
   };
 
   const drain = async (r: Runner) => {
@@ -187,198 +188,191 @@ export function RunnersPanel({
   const online = (rs: Runner[]) => rs.filter((r) => r.state !== "offline");
   const names = (rs: Runner[]) => (rs.length > 3 ? `${rs.slice(0, 3).map((r) => r.name).join(", ")} and ${rs.length - 3} more` : rs.map((r) => r.name).join(", "));
 
-  return (
-    <>
-      <div className="ph">
-        <div>
-          <h1>Runners</h1>
-          <p>
-            {scope.kind === "account"
-              ? "Machines that run CI for every repository you own. A runner is any computer with bit on it: jobs queue on Lorx, and it takes the ones that ask for labels it has."
-              : `Machines that run CI for ${scope.owner}/${scope.repo}: its own, and the runners on ${scope.owner}'s account.`}
-          </p>
-        </div>
-        <div className="acts">
-          <button className="btn btn-dark btn-s" onClick={register} disabled={asking} data-reg-open="">
-            <Icon id="d-plus" />
-            {asking ? "Getting a token…" : "Register a runner"}
-          </button>
-        </div>
-      </div>
+  const up = online(items).length;
+  const step = (done: boolean, cur: boolean) => (done ? "done" : cur ? "cur" : undefined);
 
-      <section className="box" data-od-id="own-runners">
-        <div className="box-h">
-          {scope.kind === "account" ? "Your runners" : "Runners for this repository"}
-          <span className="count">{items.length}</span>
-          <span className="more">Free on every plan</span>
-        </div>
-        {!runners.ok ? (
-          <div className="empty" data-load-error="">
-            <b>Couldn&apos;t load the runners</b>
-            {runners.message}
-            {runners.requestId ? ` (reference ${runners.requestId})` : ""}
-          </div>
-        ) : items.length === 0 ? (
-          <div className="empty" data-no-runners="">
-            <b>No runners yet</b>
-            Register a machine and it starts taking this {scope.kind === "account" ? "account's" : "repository's"} jobs. Until one checks in, jobs wait in the queue.
-          </div>
-        ) : (
-          <table className="tbl">
-            <thead>
-              <tr>
-                <th>Runner</th>
-                <th className="col-labels">Labels</th>
-                <th>Status</th>
-                <th className="hide-m">Version</th>
-                <th></th>
-              </tr>
-            </thead>
-            <tbody data-runners="">
-              {items.map((r) => {
-                const st = status(r, now);
-                const tags = r.labels.map((t) => <code key={t}>{t}</code>);
-                return (
-                  <tr key={r.id} data-runner={r.name}>
-                    <td>
-                      <div className="rn">
-                        <Icon id="i-runner" />
-                        <div>
-                          <code>{r.name}</code>
-                          <small title={exact(r.created_at)}>
-                            {scope.kind === "repo" && r.scope === "account" ? "account runner · " : ""}
-                            added {relative(r.created_at, now)}
-                            {r.os ? ` · ${r.os} ${r.arch}` : ""}
-                          </small>
-                          <div className="tags tags-in">{tags}</div>
-                        </div>
+  const table = !runners.ok ? (
+    <div className="none" data-load-error="">
+      <b>Couldn&apos;t load the runners</b>
+      {runners.message}
+      {runners.requestId ? ` (reference ${runners.requestId})` : ""}
+    </div>
+  ) : items.length === 0 ? (
+    <div className="none" data-no-runners="">
+      <b>No runners yet</b>
+      Register a machine and it starts taking this {scope.kind === "account" ? "account's" : "repository's"} jobs. Until one checks in, jobs wait in the queue.
+    </div>
+  ) : (
+    <div className="ledger-w runners-w">
+      <table className="ledger">
+        <thead>
+          <tr>
+            <th style={{ width: 36 }}>
+              <span className="sr-only">State</span>
+            </th>
+            <th>Runner</th>
+            <th>Status</th>
+            <th className="hide-m">Version</th>
+            <th className="hide-m" style={{ textAlign: "right" }}>
+              Seen
+            </th>
+            {manage ? (
+              <th style={{ width: 44 }}>
+                <span className="sr-only">Actions</span>
+              </th>
+            ) : null}
+          </tr>
+        </thead>
+        <tbody data-runners="">
+          {items.map((r) => {
+            const st = status(r, now);
+            return (
+              <tr key={r.id} data-runner={r.name}>
+                <td>
+                  <span className={st.off ? "dot off" : r.job_id ? "dot busy" : "dot"} />
+                </td>
+                <td className="t">
+                  {r.name}
+                  <div className="m" title={`Added ${exact(r.created_at)}`}>
+                    {r.labels.join(" · ")}
+                    {scope.kind === "repo" && r.scope === "account" ? " · account runner" : ""}
+                  </div>
+                </td>
+                <td className="m" data-state={r.state}>
+                  {st.text}
+                </td>
+                <td className="m hide-m">{r.version ? `bit ${r.version.replace(/^bit\s+/, "")}` : "?"}</td>
+                <td className="num faint hide-m" title={r.last_seen_at ? exact(r.last_seen_at) : undefined}>
+                  {st.off ? (r.last_seen_at ? relative(r.last_seen_at, now).replace(/ ago$/, "") : "never") : "now"}
+                </td>
+                {manage ? (
+                  <td>
+                    <div className="dd">
+                      <button type="button" className="iconbtn" data-dd={`rn-${r.id}`} aria-expanded="false" aria-label={`Actions for ${r.name}`}>
+                        <Ico n="dots" />
+                      </button>
+                      <div className="menu" id={`rn-${r.id}`} hidden>
+                        <button type="button" className="mi" data-drain={r.name} onClick={() => drain(r)}>
+                          <Ico n="stop" />
+                          <span>
+                            {r.draining ? "Resume" : "Drain"}
+                            <small>{r.draining ? "take jobs again" : "finish its job, take no more"}</small>
+                          </span>
+                        </button>
+                        <button type="button" className="mi" data-rm={r.name} onClick={() => remove(r)}>
+                          <Ico n="trash" />
+                          Remove
+                        </button>
                       </div>
-                    </td>
-                    <td className="col-labels">
-                      <div className="tags">{tags}</div>
-                    </td>
-                    <td>
-                      <span className={`st${st.off ? " off" : ""}`} data-state={r.state}>
-                        <span className={`st-dot ${st.dot}`}></span>
-                        {st.text}
-                      </span>
-                    </td>
-                    <td className="hide-m">
-                      <code style={{ fontSize: "12.5px" }}>{r.version || "?"}</code>
-                    </td>
-                    <td className="r">
-                      {manage ? (
-                        <div className="dd" style={{ display: "inline-block" }}>
-                          <button className="icon-btn sm" data-dd={`rn-${r.id}`} aria-label={`Actions for ${r.name}`}>
-                            <Icon id="d-dots" />
-                          </button>
-                          <div className="menu" id={`rn-${r.id}`} hidden>
-                            <button className="mi" data-drain={r.name} onClick={() => drain(r)}>
-                              <Icon id="d-stop" />
-                              {r.draining ? "Resume" : "Drain"}
-                              <small style={{ marginLeft: "auto" }}>{r.draining ? "take jobs again" : "finish, take no more"}</small>
-                            </button>
-                            <button className="mi" data-rm={r.name} onClick={() => remove(r)}>
-                              <Icon id="d-trash" />
-                              Remove
-                            </button>
-                          </div>
-                        </div>
-                      ) : null}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        )}
-      </section>
+                    </div>
+                  </td>
+                ) : null}
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
 
-      <section className="box" data-od-id="routing">
-        <div className="box-h">
-          Routing
-          <span className="more">
-            From <code>runner:</code> in .lorx/actions/*.yml
-          </span>
-        </div>
-        <div className="rows">
-          <div className="route">
-            <span>
-              Jobs with no <code>runner</code>
-            </span>
-            <Icon id="i-right" />
-            <span className={online(items).length ? undefined : "bad-t"}>
-              {online(items).length ? `Any runner here · ${online(items).length} online` : "No runner online: jobs will wait"}
-            </span>
+  return (
+    <div className={scope.kind === "account" ? "cols w420" : "stack"}>
+      <div className="stack">
+        <section className="panel" data-od-id="own-runners">
+          <div className="panel-h">
+            <h2>{scope.kind === "account" ? "Your runners" : "Runners for this repository"}</h2>
+            {items.length ? (
+              <div className="r">
+                <span className="mono">
+                  {up} of {items.length} online
+                </span>
+              </div>
+            ) : null}
+          </div>
+          {table}
+        </section>
+        <section className="panel" data-od-id="routing">
+          <div className="panel-h">
+            <h2>Routing</h2>
+            <div className="r">
+              from <code>runner:</code> in your workflows
+            </div>
           </div>
           {[...byLabel].map(([label, rs]) => (
-            <div className="route" key={label}>
-              <span>
-                <code>runner: {label}</code>
+            <div className="mainrow" key={label}>
+              <span className="nm">
+                Jobs with <code>runner: {label}</code>
               </span>
-              <Icon id="i-right" />
-              <span className={online(rs).length ? undefined : "bad-t"}>
-                {online(rs).length ? `${names(rs)} · ${rs.length} runner${rs.length === 1 ? "" : "s"}` : `${names(rs)} · offline, jobs will wait`}
-              </span>
+              <span className={online(rs).length ? "m" : "m bad-t"}>{online(rs).length ? names(online(rs)) : `${names(rs)}, offline: they wait`}</span>
             </div>
           ))}
-        </div>
-      </section>
-
-      <dialog className="modal" id="reg" ref={dialog} aria-labelledby="rg-t" style={{ width: "min(620px,calc(100% - 32px))" }} onClose={() => setReg(null)}>
-        <div className="modal-h">
-          <h2 id="rg-t">Register a runner</h2>
-          <button type="button" className="icon-btn sm" onClick={closeDialog} aria-label="Close">
-            <Icon id="d-x" />
-          </button>
-        </div>
-        <div className="modal-b">
-          <div className="seg2" role="tablist" aria-label="Operating system" data-os="">
+          <div className="mainrow">
+            <span className="nm">Jobs with no label</span>
+            <span className={up ? "m" : "m bad-t"}>{up ? "any idle runner here" : "no runner online: they wait"}</span>
+          </div>
+        </section>
+      </div>
+      <section className="panel raised" id="reg" data-od-id="add-runner">
+        <div className="panel-h">
+          <Ico n="plus" />
+          <h2>Add a runner</h2>
+          <div className="r seg" role="group" aria-label="Operating system" data-os="">
             {OS.map(([o, label]) => (
-              <button key={o} role="tab" aria-selected={os === o} data-o={o} onClick={() => setOs(o)}>
+              <button key={o} type="button" className={os === o ? "on" : undefined} aria-pressed={os === o} data-o={o} onClick={() => setOs(o)}>
                 {label}
               </button>
             ))}
           </div>
-          <div className="steps">
-            <div>
-              <span>
-                <b>Install bit</b> <span className="muted" style={{ fontSize: "13px" }}>· skip if it&apos;s there</span>
-                <Cmd n={1} text={INSTALL[os]} />
-              </span>
+        </div>
+        <div style={{ padding: "6px 22px 0" }}>
+          <RunnersArt />
+        </div>
+        <ol className="nsteps">
+          <li className={step(!!reg, !reg)}>
+            <p className="nt">Mint a one-time token</p>
+            {reg ? (
+              <div className="tok">
+                <code>in the command below</code>
+                <span className="mono">expires {relative(reg.expiresAt, now)}</span>
+              </div>
+            ) : (
+              <button type="button" className="btn pri sm" onClick={register} disabled={asking} data-reg-open="">
+                <Ico n="key" />
+                {asking ? "Getting a token…" : "Get a token"}
+              </button>
+            )}
+          </li>
+          <li className={step(!!connected, !!reg && !connected)}>
+            <p className="nt">Run this on the machine</p>
+            <div className="cmds">
+              <Cmd n={1} text={INSTALL[os]} />
+              {reg ? <Cmd n={2} text={reg.command} /> : null}
+              <Cmd n={3} text="bit runner run" />
             </div>
-            <div>
-              <span>
-                <b>Register it with this one-time token</b>{" "}
-                <span className="muted" style={{ fontSize: "13px" }}>
-                  · expires {reg ? relative(reg.expiresAt, now) : "in 1 hour"}
+          </li>
+          <li className={step(!!connected, false)}>
+            <p className="nt">Wait for it to connect</p>
+            <p className="wait" data-wait="" role="status">
+              {connected ? (
+                <span data-wait-t="">
+                  {connected.name} is connected ({connected.labels.join(", ")}).{" "}
+                  <button type="button" className="lnk" onClick={finish}>
+                    Done
+                  </button>
                 </span>
-                <Cmd n={2} text={reg?.command ?? ""} />
-              </span>
-            </div>
-            <div>
-              <span>
-                <b>Start it</b>
-                <Cmd n={3} text="bit runner run" />
-              </span>
-            </div>
-          </div>
-          <div className={`wait${connected ? " ok" : ""}`} data-wait="">
-            <Icon id={connected ? "d-okc" : "d-run"} />
-            <span data-wait-t="">
-              {connected
-                ? `Connected: ${connected.name} (${connected.labels.join(", ")}). It will pick up the next matching job.`
-                : "Waiting for the runner to connect…"}
-            </span>
-          </div>
-        </div>
-        <div className="modal-f">
-          <button type="button" className="btn btn-ghost btn-s" onClick={closeDialog}>
-            {connected ? "Done" : "Close"}
-          </button>
-        </div>
-      </dialog>
+              ) : reg ? (
+                <>
+                  <span className="ping" />
+                  <span data-wait-t="">Listening for the runner…</span>
+                </>
+              ) : (
+                <span data-wait-t="">Starts once you have a token.</span>
+              )}
+            </p>
+          </li>
+        </ol>
+      </section>
       {confirmNode}
-    </>
+    </div>
   );
 }

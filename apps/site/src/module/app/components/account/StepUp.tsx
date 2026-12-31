@@ -7,6 +7,7 @@
 // it is reused until then instead of asking again. An account with no password confirms with
 // GitHub instead, which brings the id back as ?step_up=.
 
+import { Icon } from "@/module/app/components/Icon";
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { api, LorxApiError, unwrap } from "@/lib/api";
 import { toast } from "@/module/site/behaviors/site";
@@ -166,9 +167,7 @@ export function StepUpProvider({ children, githubSignIn, googleSignIn, identitie
           <div className="modal-h">
             <h2 id="su-t">Confirm it&rsquo;s you</h2>
             <button type="button" className="icon-btn sm" aria-label="Close" onClick={() => dialog.current?.close()}>
-              <svg aria-hidden="true">
-                <use href="#d-x" />
-              </svg>
+              <Icon id="d-x" />
             </button>
           </div>
           <div className="modal-b">

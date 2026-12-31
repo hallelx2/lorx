@@ -34,7 +34,8 @@ function usePatch() {
   return { patch, busy, err, setErr };
 }
 
-export function TitleEditor({ children }: { children: React.ReactNode }) {
+/** The page head: the title, edited in place, with the state and branches under it. */
+export function TitleEditor({ eyebrow, sub, children }: { eyebrow: React.ReactNode; sub: React.ReactNode; children: React.ReactNode }) {
   const cr = useCr();
   const { patch, busy, err } = usePatch();
   const [editing, setEditing] = useState(false);
@@ -44,7 +45,9 @@ export function TitleEditor({ children }: { children: React.ReactNode }) {
     if (await patch({ title: title.trim() })) setEditing(false);
   };
   return (
-    <div className="cr-title">
+    <div className="ph" data-od-id="cr-header">
+      <div style={{ flex: "1 1 420px", minWidth: 0 }}>
+      <p className="eyebrow">{eyebrow}</p>
       <h1 data-title-h="">
         {editing ? (
           <span data-title="">
@@ -60,9 +63,7 @@ export function TitleEditor({ children }: { children: React.ReactNode }) {
             />
           </span>
         ) : (
-          <>
-            <span data-title="">{cr.title}</span> <span>#{cr.n}</span>
-          </>
+          <span data-title="">{cr.title}</span>
         )}
         {err ? (
           <span className="err-t" style={{ display: "block", fontSize: "13px", fontWeight: 400 }}>
@@ -70,7 +71,9 @@ export function TitleEditor({ children }: { children: React.ReactNode }) {
           </span>
         ) : null}
       </h1>
-      <div style={{ display: "flex", gap: "8px", paddingTop: "4px" }}>
+      <div className="sub">{sub}</div>
+      </div>
+      <div className="acts">
         {cr.canEdit ? (
           editing ? (
             <>

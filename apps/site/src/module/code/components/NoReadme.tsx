@@ -6,22 +6,8 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { Icon } from "@/module/app/components/Icon";
+import { Ico } from "@/module/app/components/Ico";
 import { api, messageOf, send } from "@/module/cr/client/mutate";
-
-const css = String.raw`
-  .no-readme .readme-none { padding: 22px 20px; font-size: 14px; line-height: 1.6; color: var(--muted); }
-  .no-readme .readme-none b { color: var(--fg); font-weight: 600; }
-  .no-readme .acts { display: flex; flex-wrap: wrap; gap: 8px; padding: 0 20px 20px; }
-  .no-readme form { display: grid; gap: 12px; padding: 0 20px 20px; }
-  .no-readme textarea { width: 100%; min-height: 220px; padding: 12px 14px; border: 0; border-radius: 12px; background: var(--bg); box-shadow: inset 0 0 0 1px var(--line); font: 400 13px/1.65 var(--mono); color: var(--fg); resize: vertical; }
-  .no-readme textarea:focus, .no-readme input:focus { outline: none; box-shadow: inset 0 0 0 1.5px var(--fg); }
-  .no-readme .row2 { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: center; }
-  .no-readme .where { font-size: 12.5px; color: var(--muted); }
-  .no-readme .where code { font-size: 12px; }
-  .no-readme .readme-err { font-size: 13px; font-weight: 600; color: var(--down, #c0392b); }
-  @media (max-width: 560px) { .no-readme .row2 { grid-template-columns: minmax(0, 1fr); } }
-`;
 
 function seed(repo: string, description: string | null | undefined) {
   return `# ${repo}\n\n${description?.trim() ? `${description.trim()}\n\n` : ""}## Getting started\n\n`;
@@ -71,11 +57,10 @@ export function NoReadme({
   };
 
   return (
-    <section className="box no-readme" data-od-id="readme" data-no-readme-box="" id="readme" style={{ marginTop: "20px" }}>
-      <style dangerouslySetInnerHTML={{ __html: css }} />
-      <div className="readme-h">
-        <Icon id="i-doc" />
-        No README
+    <section className="panel no-readme" data-od-id="readme" data-no-readme-box="" id="readme" style={{ marginTop: "18px" }}>
+      <div className="panel-h">
+        <Ico n="book" />
+        <h2>No README</h2>
       </div>
       {!open ? (
         <>
@@ -85,8 +70,8 @@ export function NoReadme({
           </p>
           {writable ? (
             <div className="acts">
-              <button type="button" className="btn btn-dark btn-s" data-add-readme="" onClick={() => setOpen(true)}>
-                <Icon id="d-plus" />
+              <button type="button" className="btn pri" data-add-readme="" onClick={() => setOpen(true)}>
+                <Ico n="plus" />
                 Add a README
               </button>
             </div>
@@ -111,10 +96,10 @@ export function NoReadme({
             </label>
             <input id="readme-msg" className="inp" value={message} onChange={(e) => setMessage(e.target.value)} placeholder="Commit message" />
             <div style={{ display: "flex", gap: "8px" }}>
-              <button type="button" className="btn btn-ghost btn-s" onClick={() => setOpen(false)} disabled={busy}>
+              <button type="button" className="btn ghost" onClick={() => setOpen(false)} disabled={busy}>
                 Cancel
               </button>
-              <button type="submit" className="btn btn-dark btn-s" disabled={busy || !text.trim()} data-commit-readme="">
+              <button type="submit" className="btn pri" disabled={busy || !text.trim()} data-commit-readme="">
                 {busy ? "Committing…" : "Commit README.md"}
               </button>
             </div>

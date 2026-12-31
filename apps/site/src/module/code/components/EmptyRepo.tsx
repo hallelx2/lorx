@@ -3,12 +3,13 @@
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { api } from "@/lib/api";
-import { Icon } from "@/module/app/components/Icon";
+import { Ico, type Glyph } from "@/module/app/components/Ico";
+import { St } from "@/module/app/components/State";
 
 type Props = { owner: string; repo: string; defaultBranch: string; https: string; ssh?: string | null };
 
 /**
- * The design's empty-repository screen (repo-new.html): the clone URL by protocol, the commands
+ * A repository with nothing in it yet: the clone URL by protocol, the commands
  * to push, and "waiting for your first push", which is real: the repository is polled and the
  * page re-renders with the code as soon as something lands.
  */
@@ -42,72 +43,73 @@ export function EmptyRepo({ owner, repo, defaultBranch, https, ssh }: Props) {
   const existing = `git remote add lorx ${url}\ngit push --mirror lorx`;
   const plain = `git init\ngit add .\ngit commit -m "first commit"\ngit branch -M ${defaultBranch}\ngit remote add origin ${url}\ngit push -u origin ${defaultBranch}`;
   const term = (text: string) => (
-    <div className="term2">
-      {text.split("\n").map((l, i) => (
-        <span key={i}>
-          <span className="p">$ </span>
-          {l}
-          {"\n"}
-        </span>
-      ))}
-      <button className="icon-btn sm" data-copy={text} data-copy-msg="Commands copied." aria-label="Copy commands">
-        <Icon id="d-copy" />
-      </button>
+    <div className="cb">
+      <div className="cb-top">
+        <span className="cb-t">shell</span>
+        <button type="button" className="cb-cp" data-copy={text} data-copy-msg="Commands copied." aria-label="Copy commands">
+          <Ico n="copy" />
+          Copy
+        </button>
+      </div>
+      <pre className="cb-body">
+        {text.split("\n").map((l, i) => (
+          <span className="cl" key={i}>
+            <span className="tk-c">$ </span>
+            {l}
+          </span>
+        ))}
+      </pre>
     </div>
   );
+  const ways: [Glyph, string, string, string][] = [
+    ["term", "Start on your machine", "A new project. Anything bit doesn't know goes straight to git, so these are the usual commands.", fresh],
+    ["branch", "Push an existing repository", "Everything, with every branch and tag. Works with plain git.", existing],
+    ["file", "With plain git", "No bit installed? A new project, from scratch, with git alone.", plain],
+  ];
 
   return (
     <>
-      <section className="hero" data-od-id="empty-hero">
-        <h1>This repository is empty</h1>
+      <section className="panel raised empty-repo" data-od-id="empty-hero">
+        <h2>This repository is empty</h2>
         <p>Push from any git client. Lorx is plain git, so nothing on your machine has to change.</p>
         <div className="urlrow">
-          <div className="seg2" role="tablist" aria-label="Protocol">
-            <button role="tab" aria-selected={proto === "https"} onClick={() => setProto("https")}>
+          <span className="seg" role="tablist" aria-label="Protocol">
+            <button type="button" role="tab" className={proto === "https" ? "on" : undefined} aria-selected={proto === "https"} onClick={() => setProto("https")}>
               HTTPS
             </button>
             {ssh ? (
-              <button role="tab" aria-selected={proto === "ssh"} onClick={() => setProto("ssh")}>
+              <button type="button" role="tab" className={proto === "ssh" ? "on" : undefined} aria-selected={proto === "ssh"} onClick={() => setProto("ssh")}>
                 SSH
               </button>
             ) : null}
+          </span>
+          <div className="code">
+            <span className="ell" id="empty-url">
+              {url}
+            </span>
+            <button type="button" className="cp" data-copy={url} data-copy-msg="Clone address copied.">
+              Copy
+            </button>
           </div>
-          <input className="inp mono" readOnly value={url} aria-label="Repository URL" id="empty-url" />
-          <button className="btn btn-ghost btn-s" data-copy-from="#empty-url">
-            <Icon id="d-copy" />
-            Copy
-          </button>
         </div>
-        <div className={`waiting${landed ? " ok" : ""}`} role="status">
-          <Icon id={landed ? "d-okc" : "d-run"} />
-          <span>{landed ? "Your push landed. Loading the code…" : "Waiting for your first push. This page updates on its own."}</span>
-        </div>
+        <p className="waiting" role="status">
+          <St kind={landed ? "passed" : "running"} label={landed ? "Landed" : "Waiting"} />
+          {landed ? "Your push landed. Loading the code…" : "Waiting for your first push. This page updates on its own."}
+        </p>
       </section>
-      <div className="paths" data-od-id="setup-paths">
-        <section className="path">
-          <span className="ic">
-            <Icon id="i-terminal" />
-          </span>
-          <h2>Start on your machine</h2>
-          <p>A new project. Anything bit doesn&apos;t know goes straight to git, so these are the usual commands.</p>
-          {term(fresh)}
-        </section>
-        <section className="path">
-          <span className="ic">
-            <Icon id="i-branch" />
-          </span>
-          <h2>Push an existing repository</h2>
-          <p>Everything, with every branch and tag. Works with plain git.</p>
-          {term(existing)}
-        </section>
-        <section className="path">
-          <span className="ic">
-            <Icon id="i-code" />
-          </span>
-          <h2>With plain git</h2>
-          <p>No bit installed? A new project, from scratch, with git alone.</p>
-          {term(plain)}
-        </section>
+      <div className="ways" data-od-id="setup-paths">
+        {ways.map(([icon, title, why, commands]) => (
+          <section className="panel" key={title}>
+            <div className="panel-h">
+              <Ico n={icon} />
+              <h2>{title}</h2>
+            </div>
+            <div className="way">
+              <p>{why}</p>
+              {term(commands)}
+            </div>
+          </section>
+        ))}
       </div>
     </>
   );

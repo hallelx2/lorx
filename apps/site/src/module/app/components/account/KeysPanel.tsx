@@ -6,6 +6,7 @@
 // already on this account or another, a malformed key, a bad name) show under the field they
 // are about.
 
+import { Icon } from "@/module/app/components/Icon";
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import type { components } from "@lorx/api";
@@ -159,25 +160,18 @@ export function KeysPanel({ keys, now: serverNow }: { keys: Loaded<Key[]>; now: 
 
   return (
     <>
-      <div className="ph">
-        <div>
-          <h1>SSH and signing keys</h1>
-          <p>Push over SSH, and sign commits so they show as verified.</p>
+      <section className="panel">
+        <div className="panel-h">
+          <Icon id="d-key" />
+          <h2>SSH and signing keys</h2>
+          <div className="r">
+            <button type="button" className="btn ghost sm" data-add-key="" onClick={openAdd} disabled={!keys.ok}>
+              <Icon id="d-plus" />
+              Add key
+            </button>
+          </div>
         </div>
-        <div className="acts">
-          <button className="btn btn-dark btn-s" data-add-key="" onClick={openAdd} disabled={!keys.ok}>
-            <svg aria-hidden="true">
-              <use href="#d-plus" />
-            </svg>
-            Add key
-          </button>
-        </div>
-      </div>
-      <section className="box">
-        <div className="box-h">
-          Keys<span className="count">{keys.ok ? items.length : ""}</span>
-        </div>
-        <div className="rows" data-keys="">
+        <div data-keys="">
           {!keys.ok ? (
             <div className="empty">
               <b>Couldn&rsquo;t load your keys</b>
@@ -190,32 +184,32 @@ export function KeysPanel({ keys, now: serverNow }: { keys: Loaded<Key[]>; now: 
             </div>
           ) : (
             items.map((k) => (
-              <div className="krow" key={k.id} data-key={k.name}>
-                <svg aria-hidden="true">
-                  <use href="#d-key" />
-                </svg>
+              <div className="srow" key={k.id} data-key={k.name}>
+                <Icon id="d-key" />
                 <div>
-                  <b>{k.name}</b>
-                  <code title={k.public_key}>{k.fingerprint}</code>
-                  <small>
-                    {USAGE_LABEL[k.usage]} · {k.algorithm} ·{" "}
+                  <p className="st1">{k.name}</p>
+                  <p className="st2 mono" style={{ fontSize: 11.5 }} title={k.public_key}>
+                    {k.fingerprint}
+                  </p>
+                  <p className="st2">
                     {k.last_used_at ? <span title={exact(k.last_used_at)}>{`used ${relative(k.last_used_at, now)}`}</span> : "never used"} · added {day(k.created_at)}
-                  </small>
+                  </p>
                 </div>
-                <div style={{ display: "flex", gap: 6 }}>
-                  <button className="btn btn-ghost btn-xs" data-edit-key="" disabled={busy === k.id} onClick={() => openEdit(k)}>
+                <span className={k.usage === "signing" ? "pill" : "pill cached"}>{USAGE_LABEL[k.usage]}</span>
+                <span className="btns">
+                  <button type="button" className="btn ghost sm" data-edit-key="" disabled={busy === k.id} onClick={() => openEdit(k)}>
                     Edit
                   </button>
-                  <button className="btn btn-ghost btn-xs" data-rm-key="" disabled={busy === k.id} onClick={() => void remove(k)}>
+                  <button type="button" className="btn ghost sm" data-rm-key="" disabled={busy === k.id} onClick={() => void remove(k)}>
                     Remove
                   </button>
-                </div>
+                </span>
               </div>
             ))
           )}
         </div>
       </section>
-      <p className="muted" style={{ fontSize: 13, marginTop: 12 }}>
+      <p className="faint-note">
         Signing with your SSH key: <code style={{ fontSize: 12 }}>git config --global gpg.format ssh</code>. bit sets this up for you on <code style={{ fontSize: 12 }}>bit auth login</code>.
       </p>
 
@@ -224,9 +218,7 @@ export function KeysPanel({ keys, now: serverNow }: { keys: Loaded<Key[]>; now: 
           <div className="modal-h">
             <h2 id="k-t">Add a key</h2>
             <button type="button" className="icon-btn sm" aria-label="Close" onClick={() => addDialog.current?.close()}>
-              <svg aria-hidden="true">
-                <use href="#d-x" />
-              </svg>
+              <Icon id="d-x" />
             </button>
           </div>
           <div className="modal-b">
@@ -276,9 +268,7 @@ export function KeysPanel({ keys, now: serverNow }: { keys: Loaded<Key[]>; now: 
           <div className="modal-h">
             <h2 id="ke-t">Edit {editing?.name ?? "key"}</h2>
             <button type="button" className="icon-btn sm" aria-label="Close" onClick={() => editDialog.current?.close()}>
-              <svg aria-hidden="true">
-                <use href="#d-x" />
-              </svg>
+              <Icon id="d-x" />
             </button>
           </div>
           <div className="modal-b">

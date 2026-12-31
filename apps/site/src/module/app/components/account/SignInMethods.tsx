@@ -1,9 +1,10 @@
 "use client";
 
-// How this account signs in: its password, and the GitHub identities linked to it
+// How this account signs in: its password, and the GitHub and Google identities linked to it
 // (/api/v1/user/identities). Unlinking needs step-up, and the server refuses to remove the last
-// way in (409 `last_sign_in_method`). Linking goes through GitHub and comes back with ?linked=.
+// way in (409 `last_sign_in_method`). Linking goes through the provider and comes back with ?linked=.
 
+import { Icon } from "@/module/app/components/Icon";
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import type { components } from "@lorx/api";
@@ -16,7 +17,15 @@ import { useConfirm } from "./Confirm";
 type Identity = components["schemas"]["IdentityOut"];
 type Loaded<T> = { ok: true; data: T } | { ok: false; message: string; requestId: string };
 
-const PROVIDER: Record<string, string> = { github: "GitHub", google: "Google" };
+const PROVIDERS = [
+  { id: "github", name: "GitHub", icon: "i-github" },
+  { id: "google", name: "Google", icon: "i-google" },
+] as const;
+type ProviderId = (typeof PROVIDERS)[number]["id"];
+const PROVIDER: Record<string, string> = Object.fromEntries(PROVIDERS.map((p) => [p.id, p.name]));
+
+/** GitHub logins are handles; Google's is the address or name it gave us. */
+const handle = (i: Identity) => (i.provider === "github" ? `@${i.login}` : i.login);
 
 export function SignInMethods({ hasPassword, identities, githubSignIn, googleSignIn, now: serverNow }: { hasPassword: boolean; identities: Loaded<Identity[]>; githubSignIn: boolean; googleSignIn: boolean; now: number }) {
   const router = useRouter();
@@ -27,7 +36,7 @@ export function SignInMethods({ hasPassword, identities, githubSignIn, googleSig
   const [busy, setBusy] = useState<string | null>(null);
   const now = useNow(serverNow);
 
-  // Back from linking on GitHub.
+  // Back from linking at the provider.
   useEffect(() => {
     const url = new URL(location.href);
     const linked = url.searchParams.get("linked");
@@ -41,7 +50,7 @@ export function SignInMethods({ hasPassword, identities, githubSignIn, googleSig
     const name = PROVIDER[i.provider] ?? i.provider;
     const yes = await confirm({
       title: `Unlink ${name}?`,
-      body: `You won't be able to sign in with ${name} as @${i.login} any more. You can link it again later.`,
+      body: `You won't be able to sign in with ${name} as ${handle(i)} any more. You can link it again later.`,
       yes: `Unlink ${name}`,
     });
     if (!yes) return;
@@ -60,7 +69,7 @@ export function SignInMethods({ hasPassword, identities, githubSignIn, googleSig
 
   // Linking adds a lasting way into the account, so it needs step-up; a navigation cannot send
   // the header, so the id goes in the query.
-  const link = async (provider: "github" | "google") => {
+  const link = async (provider: ProviderId) => {
     let stepUp: string;
     try {
       stepUp = await confirmed();
@@ -71,148 +80,81 @@ export function SignInMethods({ hasPassword, identities, githubSignIn, googleSig
     location.href = `/api/v1/auth/${provider}/start?intent=link&step_up=${encodeURIComponent(stepUp)}&return_to=${encodeURIComponent("/settings/account#security")}`;
   };
 
-  const github = items.filter((i) => i.provider === "github");
-  const google = items.filter((i) => i.provider === "google");
+  const offered = { github: githubSignIn, google: googleSignIn };
 
   return (
     <>
-      <div className="sec-card" data-method="password">
-        <span className="ic">
-          <svg aria-hidden="true">
-            <use href="#d-lock" />
-          </svg>
-        </span>
+      <div className="srow" data-method="password">
+        <Icon id="d-lock" />
         <div>
-          <b>Password</b>
-          <small>
+          <p className="st1">Password</p>
+          <p className="st2">
             {hasPassword
               ? "Sign in with your username or email and password. It also confirms risky actions. Changing it here is not available yet; use “Forgot password” on the sign-in page."
               : "You have no password: you sign in with a linked account, which also confirms risky actions."}
-          </small>
+          </p>
         </div>
-        <div>{hasPassword ? <span className="on-t">On</span> : <span className="muted" style={{ fontSize: 12.5 }}>Off</span>}</div>
+        <span className="btns">{hasPassword ? <span className="pill cached">on</span> : <span className="pill">off</span>}</span>
       </div>
       {!identities.ok ? (
-        <div className="sec-card">
-          <span className="ic">
-            <svg aria-hidden="true">
-              <use href="#i-github" />
-            </svg>
-          </span>
+        <div className="srow">
+          <Icon id="d-link" />
           <div>
-            <b>GitHub</b>
-            <small className="bad-t">
+            <p className="st1">Linked accounts</p>
+            <p className="st2 bad">
               Couldn&rsquo;t load linked accounts: {identities.message}
               {identities.requestId ? ` (${identities.requestId})` : ""}
-            </small>
+            </p>
           </div>
-          <div />
         </div>
-      ) : github.length ? (
-        github.map((i) => (
-          <div className="sec-card" key={i.id} data-method="github">
-            <span className="ic">
-              <svg aria-hidden="true">
-                <use href="#i-github" />
-              </svg>
-            </span>
-            <div>
-              <b>GitHub · @{i.login}</b>
-              <small>
-                {i.email ? `${i.email} · ` : ""}linked {day(i.created_at)}
-                {i.last_used_at ? (
-                  <>
-                    {" · "}
-                    <span title={exact(i.last_used_at)}>{`last used ${relative(i.last_used_at, now)}`}</span>
-                  </>
-                ) : (
-                  " · not used to sign in yet"
-                )}
-              </small>
-            </div>
-            <div>
-              <span className="on-t">On</span>
-              <button className="btn btn-ghost btn-xs" disabled={busy === i.id} onClick={() => void unlink(i)}>
-                Unlink
-              </button>
-            </div>
-          </div>
-        ))
       ) : (
-        <div className="sec-card" data-method="github">
-          <span className="ic">
-            <svg aria-hidden="true">
-              <use href="#i-github" />
-            </svg>
-          </span>
-          <div>
-            <b>GitHub</b>
-            <small>{githubSignIn ? "Not linked. Link it to sign in with GitHub." : "This Lorx server does not offer GitHub sign-in."}</small>
-          </div>
-          <div>
-            {githubSignIn ? (
-              <button className="btn btn-ghost btn-xs" onClick={() => void link("github")}>
-                Link
-              </button>
-            ) : null}
-          </div>
-        </div>
-      )}
-      {!identities.ok ? null : google.length ? (
-        google.map((i) => (
-          <div className="sec-card" key={i.id} data-method="google">
-            <span className="ic">
-              <svg aria-hidden="true" viewBox="0 0 24 24">
-                <path fill="currentColor" d="M21.6 12.23c0-.74-.07-1.45-.19-2.13H12v4.03h5.38a4.6 4.6 0 0 1-2 3.02v2.5h3.23c1.89-1.74 2.99-4.3 2.99-7.42Z" />
-                <path fill="currentColor" d="M12 22c2.7 0 4.96-.9 6.62-2.35l-3.23-2.5c-.9.6-2.04.96-3.39.96-2.6 0-4.81-1.76-5.6-4.12H3.07v2.58A10 10 0 0 0 12 22Z" />
-                <path fill="currentColor" d="M6.4 13.99A6 6 0 0 1 6.08 12c0-.69.12-1.36.32-1.99V7.43H3.07A10 10 0 0 0 2 12c0 1.61.39 3.14 1.07 4.57l3.33-2.58Z" />
-                <path fill="currentColor" d="M12 5.96c1.47 0 2.79.5 3.83 1.5l2.87-2.87C16.95 2.97 14.7 2 12 2A10 10 0 0 0 3.07 7.43l3.33 2.58C7.19 7.72 9.4 5.96 12 5.96Z" />
-              </svg>
-            </span>
-            <div>
-              <b>Google · {i.login}</b>
-              <small>
-                {i.email ? `${i.email} · ` : ""}linked {day(i.created_at)}
-                {i.last_used_at ? (
-                  <>
-                    {" · "}
-                    <span title={exact(i.last_used_at)}>{`last used ${relative(i.last_used_at, now)}`}</span>
-                  </>
-                ) : (
-                  " · not used to sign in yet"
-                )}
-              </small>
+        PROVIDERS.map(({ id, name, icon }) => {
+          const linked = items.filter((i) => i.provider === id);
+          if (!linked.length)
+            return (
+              <div className="srow" key={id} data-method={id}>
+                <Icon id={icon} />
+                <div>
+                  <p className="st1">{name}</p>
+                  <p className="st2">{offered[id] ? `Not linked. Link it to sign in with ${name}.` : `This Lorx server does not offer ${name} sign-in.`}</p>
+                </div>
+                <span className="btns">
+                  {offered[id] ? (
+                    <button className="btn ghost sm" onClick={() => void link(id)}>
+                      Link
+                    </button>
+                  ) : null}
+                </span>
+              </div>
+            );
+          return linked.map((i) => (
+            <div className="srow" key={i.id} data-method={id}>
+              <Icon id={icon} />
+              <div>
+                <p className="st1">
+                  {name} · {handle(i)}
+                </p>
+                <p className="st2">
+                  {i.email && i.email !== i.login ? `${i.email} · ` : ""}linked {day(i.created_at)}
+                  {i.last_used_at ? (
+                    <>
+                      {" · "}
+                      <span title={exact(i.last_used_at)}>{`last used ${relative(i.last_used_at, now)}`}</span>
+                    </>
+                  ) : (
+                    " · not used to sign in yet"
+                  )}
+                </p>
+              </div>
+              <span className="btns">
+                <span className="pill cached">on</span>
+                <button className="btn ghost sm" disabled={busy === i.id} onClick={() => void unlink(i)}>
+                  Unlink
+                </button>
+              </span>
             </div>
-            <div>
-              <span className="on-t">On</span>
-              <button className="btn btn-ghost btn-xs" disabled={busy === i.id} onClick={() => void unlink(i)}>
-                Unlink
-              </button>
-            </div>
-          </div>
-        ))
-      ) : (
-        <div className="sec-card" data-method="google">
-          <span className="ic">
-            <svg aria-hidden="true" viewBox="0 0 24 24">
-              <path fill="currentColor" d="M21.6 12.23c0-.74-.07-1.45-.19-2.13H12v4.03h5.38a4.6 4.6 0 0 1-2 3.02v2.5h3.23c1.89-1.74 2.99-4.3 2.99-7.42Z" />
-              <path fill="currentColor" d="M12 22c2.7 0 4.96-.9 6.62-2.35l-3.23-2.5c-.9.6-2.04.96-3.39.96-2.6 0-4.81-1.76-5.6-4.12H3.07v2.58A10 10 0 0 0 12 22Z" />
-              <path fill="currentColor" d="M6.4 13.99A6 6 0 0 1 6.08 12c0-.69.12-1.36.32-1.99V7.43H3.07A10 10 0 0 0 2 12c0 1.61.39 3.14 1.07 4.57l3.33-2.58Z" />
-              <path fill="currentColor" d="M12 5.96c1.47 0 2.79.5 3.83 1.5l2.87-2.87C16.95 2.97 14.7 2 12 2A10 10 0 0 0 3.07 7.43l3.33 2.58C7.19 7.72 9.4 5.96 12 5.96Z" />
-            </svg>
-          </span>
-          <div>
-            <b>Google</b>
-            <small>{googleSignIn ? "Not linked. Link it to sign in with Google." : "This Lorx server does not offer Google sign-in."}</small>
-          </div>
-          <div>
-            {googleSignIn ? (
-              <button className="btn btn-ghost btn-xs" onClick={() => void link("google")}>
-                Link
-              </button>
-            ) : null}
-          </div>
-        </div>
+          ));
+        })
       )}
       {confirmNode}
     </>

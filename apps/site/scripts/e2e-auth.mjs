@@ -72,7 +72,7 @@ const step = (name) => console.log(`ok   ${name}`);
 
 // 1. Signed out, the app sends you to sign in.
 await page.goto(`${SITE}/dashboard`);
-if (!page.url().includes("/register")) fail(`signed-out /dashboard went to ${page.url()}`);
+if (!page.url().includes("/sign-in")) fail(`signed-out /dashboard went to ${page.url()}`);
 step("signed out, /dashboard sends you to sign in");
 
 // 2. Sign up, verify, land on the dashboard.
@@ -94,18 +94,18 @@ await page.waitForURL(`${SITE}/dashboard`, { timeout: 10000 }).catch(() => fail(
 step("sign up, verify with the emailed code, land on the dashboard");
 
 // 3. Sign out; sign in through the gate and come back to where you were going.
-await page.click('[data-open-menu], .avatar-btn, button[aria-haspopup]').catch(() => {});
-await page.evaluate(() => [...document.querySelectorAll("a")].find((a) => a.textContent?.includes("Sign out"))?.click());
+await page.click('[data-dd="m-me"]');
+await page.locator("#m-me").getByText("Sign out").click();
 await page.waitForURL((u) => !u.pathname.startsWith("/dashboard"), { timeout: 10000 });
 const me = await page.evaluate(() => fetch("/api/v1/me").then((r) => r.status));
 if (me !== 401) fail(`after signing out /me answered ${me}`);
-await page.goto(`${SITE}/inbox`);
+await page.goto(`${SITE}/change-requests`);
 await page.waitForSelector('#main[data-behaviors="ready"]');
 await page.fill("#s-email", "anna@lorx.test");
 await page.fill("#s-pw", "a sensible passphrase");
 await page.click("#signin-form .btn-dark, #signin-form button[type=submit]");
-await page.waitForURL(`${SITE}/inbox`, { timeout: 10000 }).catch(() => fail(`after signing in, landed on ${page.url()}`));
-step("sign out, then sign in through the gate and return to /inbox");
+await page.waitForURL(`${SITE}/change-requests`, { timeout: 10000 }).catch(() => fail(`after signing in, landed on ${page.url()}`));
+step("sign out, then sign in through the gate and return to /change-requests");
 
 // 4. bit auth login, approved on /device.
 const home = join(dir, "home");
@@ -131,7 +131,7 @@ for (let i = 0; i < 40 && !userCode; i++) {
 if (!userCode) fail(`bit showed no code:\n${bitOut}`);
 await page.goto(`${SITE}/device?code=${userCode}`);
 await page.waitForSelector("[data-code]");
-await page.click("[data-cf] .btn-dark");
+await page.click("[data-cf] button[type=submit], [data-cf] .btn-dark, [data-cf] .btn.pri");
 await page.waitForSelector("[data-allow]");
 const confirmText = await page.locator("[data-card]").innerText();
 if (confirmText.includes(FORGED)) fail("the forged X-Forwarded-For reached the API");

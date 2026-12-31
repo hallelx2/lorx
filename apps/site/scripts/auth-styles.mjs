@@ -7,7 +7,7 @@ const check = (ok, msg) => {
   if (!ok) failures.push(msg);
 };
 
-const browser = await chromium.launch();
+const browser = await chromium.launch({ chromiumSandbox: true });
 
 async function authState(page, path) {
   await page.goto(base + path, { waitUntil: "networkidle" });

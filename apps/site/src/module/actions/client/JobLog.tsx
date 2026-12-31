@@ -1,5 +1,5 @@
 "use client";
-// One job's log, as the design's dark log panel: lines grouped into steps, the failing or
+// One job's log, as the design's log screen: the run's jobs beside the lines, grouped into steps, the failing or
 // running step open, search that opens the steps it matches, expand all, and download.
 //
 // Lines come from GET /runs/{n}/jobs/{job}/log in order, `after` the last sequence number held,
@@ -12,7 +12,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, unwrap } from "@/lib/api";
 import { messageOf } from "@/module/cr/client/mutate";
-import { duration, iconClass, iconOf, lookOf, stepTime, waited, type Job, type LogLine, type Look } from "../format";
+import { Ico } from "@/module/app/components/Ico";
+import { St, type Kind } from "@/module/app/components/State";
+import { lookOf, stepTime, type Job, type LogLine, type Look } from "../format";
 
 type Props = {
   owner: string;
@@ -21,7 +23,12 @@ type Props = {
   /** The run's attempt: a re-run starts each job's log afresh (from seq 1), under the same job id. */
   runAttempt: number;
   job: Job;
+  /** The page's heading and the list of the run's jobs, rendered on the server. */
+  head: React.ReactNode;
+  nav: React.ReactNode;
 };
+
+const KIND: Record<Look, Kind> = { ok: "passed", bad: "failed", run: "running", skip: "out" };
 
 type Group = { name: string; lines: { n: number; text: string }[]; look: Look; time: string; setup: boolean };
 
@@ -29,7 +36,7 @@ const START = "▶ ";
 const END = "■ ";
 const CACHED_SUFFIX = ": skipped, it passed before with the same inputs";
 
-export function JobLog({ owner, repo, run, runAttempt, job }: Props) {
+export function JobLog({ owner, repo, run, runAttempt, job, head, nav }: Props) {
   const [lines, setLines] = useState<LogLine[]>([]);
   const [done, setDone] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -178,88 +185,74 @@ export function JobLog({ owner, repo, run, runAttempt, job }: Props) {
   };
 
   return (
-    <section className="log" data-od-id="job-log">
-      <div className="log-h">
-        <b>{job.job}</b>
-        <span style={{ color: "var(--log-dim)", fontSize: "13px" }}>{subtitle(job)}</span>
-        <div className="r">
-          <input className="log-search" placeholder="Search log" aria-label="Search log" value={q} onChange={(e) => setQ(e.target.value)} />
-          <button className="icon-btn sm" aria-label={allOpen ? "Collapse all steps" : "Expand all steps"} onClick={toggleAll} disabled={!groups.length}>
-            <svg>
-              <use href="#d-list" />
-            </svg>
+    <>
+      <div className="ph">
+        {head}
+        <div className="acts">
+          <label className="search log-q">
+            <Ico n="search" />
+            <span className="sr-only">Search log</span>
+            <input type="search" className="log-search" placeholder="Search log" value={q} onChange={(e) => setQ(e.target.value)} />
+          </label>
+          <button type="button" className="btn ghost sm" onClick={toggleAll} disabled={!groups.length}>
+            {allOpen ? "Collapse all" : "Expand all"}
           </button>
-          <button className="icon-btn sm" aria-label="Download log" onClick={download} disabled={!lines.length}>
-            <svg>
-              <use href="#d-download" />
-            </svg>
+          <button type="button" className="btn ghost sm" onClick={download} disabled={!lines.length}>
+            Download
           </button>
         </div>
       </div>
-      <div
-        ref={box}
-        className="log-body"
-        onScroll={(e) => {
-          const el = e.currentTarget;
-          stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
-        }}
-      >
-        {error ? <div className="lline err log-note">{error} Retrying…</div> : null}
-        {!groups.length ? <div className="lline dim log-note">{emptyNote(job, done)}</div> : null}
-        {groups.map((g, i) => {
-          const o = isOpen(g, i);
-          return (
-            <div key={g.name + i} className={`lstep${o ? " open" : ""}`}>
-              <button
-                aria-expanded={o}
-                onClick={(e) => {
-                  // app.ts toggles `.lstep` on its own document listener; this panel owns its state.
-                  e.stopPropagation();
-                  setOpen((s) => ({ ...s, [g.name + i]: !o }));
-                }}
-              >
-                <svg className="cv">
-                  <use href="#d-chev-r" />
-                </svg>
-                <svg className={`ic ${iconClass(g.look)}`}>
-                  <use href={`#${iconOf(g.look)}`} />
-                </svg>
-                <span>{g.name}</span>
-                <span className="tm">{g.time}</span>
-              </button>
-              {o ? (
-                <div className="lines">
-                  {g.lines.map((l) => (
-                    <div key={l.n} className={`lline ${lineClass(l.text)}`}>
-                      <span className="n">{l.n}</span>
-                      <span>{mark(l.text, needle)}</span>
-                    </div>
-                  ))}
-                </div>
-              ) : null}
-            </div>
-          );
-        })}
-        {!jobFinished && groups.length ? (
-          <div className="lline dim log-note">
-            <span className="log-pulse" aria-hidden="true" /> Following the log…
-          </div>
-        ) : null}
+      <div className="cols logcols">
+        {nav}
+        <section
+          className="panel logs"
+          data-od-id="job-log"
+          ref={box}
+          onScroll={(e) => {
+            const el = e.currentTarget;
+            stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+          }}
+        >
+          {error ? (
+            <p className="log-note err" role="alert">
+              {error} Retrying…
+            </p>
+          ) : null}
+          {!groups.length ? <p className="log-note">{emptyNote(job, done)}</p> : null}
+          {groups.map((g, i) => {
+            const o = isOpen(g, i);
+            const cached = g.time === "cached";
+            return (
+              <div key={g.name + i} className={["lg", cached ? "lc" : "", o ? "open" : ""].filter(Boolean).join(" ")}>
+                <button type="button" className="lg-h" aria-expanded={o} onClick={() => setOpen((s) => ({ ...s, [g.name + i]: !o }))}>
+                  <Ico n="chevR" />
+                  <St kind={cached ? "cached" : KIND[g.look]} />
+                  <span className="ell">{g.name}</span>
+                  {cached ? <em className="pill cached">cached · not run</em> : null}
+                  <span className="t">{cached ? "" : g.time}</span>
+                </button>
+                {o ? (
+                  <pre className="lg-b">
+                    {g.lines.map((l) => (
+                      <span key={l.n} className={`cl ${lineClass(l.text)}`.trim()}>
+                        <b>{l.n}</b>
+                        <span>{mark(l.text, needle)}</span>
+                      </span>
+                    ))}
+                  </pre>
+                ) : null}
+              </div>
+            );
+          })}
+          {!jobFinished && groups.length ? (
+            <p className="log-note">
+              <span className="ping" aria-hidden="true" /> Following the log…
+            </p>
+          ) : null}
+        </section>
       </div>
-    </section>
+    </>
   );
-}
-
-function subtitle(job: Job): string {
-  // Only once it started: the wait is then fixed, and a second or two of it is just the lease.
-  const wait = job.started_at ? waited(job, Date.now()) : null;
-  const parts = [
-    job.ran_on ?? job.runner ?? null,
-    wait != null && wait >= 2 ? `waited ${duration(wait)} for a runner` : null,
-    job.image ? `image ${job.image}` : null,
-    job.attempt > 1 ? `attempt ${job.attempt}` : null,
-  ];
-  return parts.filter(Boolean).join(" · ") || (job.status === "queued" ? "waiting for a runner" : "");
 }
 
 function emptyNote(job: Job, done: boolean): string {
@@ -271,7 +264,7 @@ function emptyNote(job: Job, done: boolean): string {
     case "not_run":
       return job.error ?? "This job did not run: a job it needs did not pass.";
     case "cancelled":
-      return "Cancelled before it started.";
+      return job.started_at ? "Cancelled before it wrote anything." : "Cancelled before it started.";
     default:
       return done || !["running"].includes(job.status) ? (job.error ?? "This job wrote no log.") : "Starting…";
   }

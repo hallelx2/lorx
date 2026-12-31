@@ -382,6 +382,30 @@ async fn trees_files_refs_and_compare() {
     assert_eq!(names[0], "main");
     assert!(names.contains(&"feature"));
     assert_eq!(branches["items"][0]["default"], true);
+    assert!(
+        branches["items"][0].get("ahead").is_none(),
+        "divergence is counted only when it is asked for"
+    );
+
+    // How far each branch is from the default one, as `git rev-list --left-right --count` says.
+    let counted = get(&f.anna, "/api/v1/repos/anna/app/refs?divergence=true").await;
+    for r in counted["items"].as_array().unwrap() {
+        let name = r["name"].as_str().unwrap();
+        let git = f.work.run(&[
+            "rev-list",
+            "--left-right",
+            "--count",
+            &format!("main...{name}"),
+        ]);
+        let git: Vec<u64> = git.split_whitespace().map(|n| n.parse().unwrap()).collect();
+        assert_eq!(
+            (r["behind"].as_u64(), r["ahead"].as_u64()),
+            (Some(git[0]), Some(git[1])),
+            "{name}"
+        );
+        let author = f.work.run(&["log", "-1", "--format=%an", name]);
+        assert_eq!(r["author"].as_str(), Some(author.trim()), "{name}");
+    }
     let tags = get(&f.anna, "/api/v1/repos/anna/app/refs?kind=tag").await;
     assert_eq!(tags["items"][0]["name"], "v1.0");
 

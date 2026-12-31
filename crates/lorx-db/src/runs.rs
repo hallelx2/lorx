@@ -741,6 +741,27 @@ impl Store {
             .collect())
     }
 
+    /// The jobs of several runs in one query, by run id, each run's as [`Store::run_jobs`]
+    /// orders them.
+    pub async fn jobs_of_runs(
+        &self,
+        run_ids: &[String],
+    ) -> Result<HashMap<String, Vec<RunJob>>, Error> {
+        let mut by_run: HashMap<String, Vec<RunJob>> = HashMap::new();
+        if run_ids.is_empty() {
+            return Ok(by_run);
+        }
+        for m in run_jobs::Entity::find()
+            .filter(run_jobs::Column::RunId.is_in(run_ids.iter().map(String::as_str)))
+            .order_by_asc(run_jobs::Column::Position)
+            .all(&self.db)
+            .await?
+        {
+            by_run.entry(m.run_id.clone()).or_default().push(job(m));
+        }
+        Ok(by_run)
+    }
+
     pub async fn run_job(&self, id: &str) -> Result<Option<RunJob>, Error> {
         Ok(run_jobs::Entity::find_by_id(id.to_owned())
             .one(&self.db)
