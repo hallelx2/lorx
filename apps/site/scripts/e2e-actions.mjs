@@ -111,7 +111,7 @@ await page.goto(`${SITE}/actions`);
 let text = await mainText();
 check(!text.includes("lorx/lorx") && !text.includes("1,902"), "/actions shows none of the design's sample data");
 check((await page.locator('nav[aria-label="Status"] a').count()) === 4, "/actions has the status filters");
-check((await page.locator("nav a", { hasText: NAME }).count()) >= 1, `the sidebar lists ${NAME}`);
+check((await page.locator(`aside [data-repo="${REPO}"]`).count()) === 1, `the sidebar lists ${NAME}`);
 const homeRows = await page.locator("[data-run-row]").count();
 check(homeRows === homeRuns.length, `/actions shows the latest runs (${homeRows})`);
 check(text.includes(`${NAME} · ${homeRuns[0].workflow} #${homeRuns[0].number}`), "each row names its repository");
