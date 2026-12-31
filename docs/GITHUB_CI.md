@@ -58,9 +58,9 @@ In Lorx, open **Integrations** and press **Connect GitHub**:
 2. Choose repositories on GitHub. It brings you back to Lorx.
 3. Press **Run on Lorx** beside a repository. That creates a private Lorx repository, or uses one you already have, and links it.
 
-Only repositories you administer on GitHub are listed, and linking checks again. The `installation_id` GitHub sends back can be forged, so Lorx never takes it as proof: it asks GitHub for your permission on the installation's repositories, by your numeric account id. The return is also bound to the browser session that started it, once, for an hour. In an organisation with more than 300 repositories in the installation, the return looks at the first 300 for one you administer; past that, link by hand.
+Only repositories you administer on GitHub are listed, and linking checks again. The `installation_id` GitHub sends back can be forged, so Lorx never takes it as proof: it asks GitHub for your permission on the installation's repositories, by your numeric account id. The return is also bound to the browser session that started it, once, for an hour. In an organisation with more than 300 repositories in the installation, the return looks at the first 300 for one you administer; past that, link by hand. When that takes longer than 15 seconds, Lorx sends you on and finishes the check in the background.
 
-If the app is removed, suspended, or loses the repository on GitHub, runs stop and the link shows **no access**. They resume when a suspension ends or the repository is allowed again. An app that was removed and installed again is a new installation: press **Reconnect** once.
+If the app is removed, suspended, or loses the repository on GitHub, pushes and pull requests stop starting runs and the link shows **no access**. (Running an earlier run again still works: Lorx has its code.) They resume when a suspension ends or the repository is allowed again. An app that was removed and installed again is a new installation: press **Reconnect** once.
 
 ### By hand
 

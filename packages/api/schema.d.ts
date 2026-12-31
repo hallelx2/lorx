@@ -2757,7 +2757,7 @@ export interface components {
             /**
              * Format: date-time
              * @description Since when the GitHub App cannot reach the repository: it was removed or suspended
-             *     there. No runs start until access returns.
+             *     there. Pushes and pull requests start no runs until access returns.
              */
             access_lost_at?: string | null;
             /** Format: date-time */
@@ -2802,6 +2802,8 @@ export interface components {
             lorx_repo?: string | null;
             name: string;
             owner: string;
+            /** @description The link is paused in your Lorx repository's settings, so nothing runs. */
+            paused: boolean;
             private: boolean;
             /** @description Another Lorx account already runs it. */
             taken: boolean;
@@ -4861,7 +4863,10 @@ export interface operations {
     };
     github_connect_start: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description The name of a Lorx repository of yours to connect. It is handed back to the page. */
+                into?: string | null;
+            };
             header?: never;
             path?: never;
             cookie?: never;

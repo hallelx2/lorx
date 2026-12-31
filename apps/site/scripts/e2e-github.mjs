@@ -22,6 +22,7 @@ await mkdir(OUT, { recursive: true });
 const children = [];
 const stop = () => children.forEach((c) => c.kill("SIGTERM"));
 process.on("exit", stop);
+for (const s of ["SIGINT", "SIGTERM"]) process.on(s, () => process.exit(1));
 let failures = 0;
 const check = (ok, what) => {
   console.log(`${ok ? "ok  " : "FAIL"} ${what}`);
@@ -75,7 +76,7 @@ async function person(name, viewport, video) {
   // The browser logs a refused request itself (the name in use answers 409, on purpose).
   page.on("console", (m) => m.type() === "error" && !m.text().startsWith("Failed to load resource") && errors.push(`${new URL(page.url()).pathname}: ${m.text()}`));
   await page.goto(`${SITE}/sign-in`, { waitUntil: "load" });
-  await page.waitForTimeout(3000);
+  await page.waitForSelector('#main[data-behaviors="ready"]');
   await page.fill("#signin-form input[name=username]", name);
   await page.fill("#signin-form input[type=password]", password);
   await page.click("#signin-form button[type=submit]");

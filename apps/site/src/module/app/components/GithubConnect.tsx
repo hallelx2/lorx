@@ -14,14 +14,14 @@ import { Ico } from "./Ico";
 type Repo = components["schemas"]["GithubRepoOut"];
 
 /** Linking adds a way into the account, so it asks for the password first (the id goes in the query). */
-export function LinkGithubButton() {
+export function LinkGithubButton({ into }: { into?: string }) {
   const { confirmed } = useStepUp();
   const [err, setErr] = useState<string | null>(null);
   const link = async () => {
     setErr(null);
     try {
       const id = await confirmed();
-      location.href = `/api/v1/auth/github/start?intent=link&step_up=${encodeURIComponent(id)}&return_to=${encodeURIComponent(connectGithubPath())}`;
+      location.href = `/api/v1/auth/github/start?intent=link&step_up=${encodeURIComponent(id)}&return_to=${encodeURIComponent(connectGithubPath(into))}`;
     } catch (e) {
       if (!(e instanceof StepUpCancelled)) setErr("Couldn\u2019t confirm it\u2019s you. Try again.");
     }
@@ -41,19 +41,22 @@ export function LinkGithubButton() {
   );
 }
 
-export function GithubRepoRow({ repo, installation }: { repo: Repo; installation: number }) {
+/** `into`: the Lorx repository the person came from, to use instead of making one. */
+export function GithubRepoRow({ repo, installation, into: from }: { repo: Repo; installation: number; into?: string }) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
-  const [done, setDone] = useState<string | null>(null);
+  const [done, setDone] = useState<{ at: Repo; repo: string; paused: boolean } | null>(null);
   const [err, setErr] = useState<{ text: string; useExisting: boolean } | null>(null);
-  const on = done ?? (repo.access_lost ? null : (repo.lorx_repo ?? null));
+  // What a press answered holds until the server's next list, which may say access was lost since.
+  const now = done?.at === repo ? done : { repo: repo.access_lost ? null : (repo.lorx_repo ?? null), paused: repo.paused };
+  const on = now.repo;
 
-  const run = async (into?: string) => {
+  const run = async (into = from) => {
     setBusy(true);
     setErr(null);
     try {
       const out = unwrap(await api().POST("/api/v1/github/repos", { body: { installation_id: installation, owner: repo.owner, name: repo.name, into } }));
-      setDone(out.repo);
+      setDone({ at: repo, repo: out.repo, paused: !out.link.enabled });
       router.refresh();
     } catch (e) {
       setErr({ text: messageOf(e), useExisting: e instanceof LorxApiError && e.code === "name_taken" });
@@ -75,7 +78,9 @@ export function GithubRepoRow({ repo, installation }: { repo: Repo; installation
           {err
             ? err.text
             : on
-              ? "Pushes and pull requests run on Lorx."
+              ? now.paused
+                ? `Paused in ${on}\u2019s GitHub settings, so nothing runs.`
+                : "Pushes and pull requests run on Lorx."
               : repo.access_lost && repo.lorx_repo
                 ? `Runs stopped when the app lost access. Connect it to ${repo.lorx_repo} again.`
                 : repo.taken

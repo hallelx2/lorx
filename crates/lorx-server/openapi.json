@@ -1134,6 +1134,20 @@
         ],
         "summary": "Sends the browser to GitHub to install the App, or to change what it can read.",
         "operationId": "github_connect_start",
+        "parameters": [
+          {
+            "name": "into",
+            "in": "query",
+            "description": "The name of a Lorx repository of yours to connect. It is handed back to the page.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
         "responses": {
           "303": {
             "description": "To GitHub, or back to the app with `?error=`"
@@ -10318,7 +10332,7 @@
               "null"
             ],
             "format": "date-time",
-            "description": "Since when the GitHub App cannot reach the repository: it was removed or suspended\nthere. No runs start until access returns."
+            "description": "Since when the GitHub App cannot reach the repository: it was removed or suspended\nthere. Pushes and pull requests start no runs until access returns."
           },
           "created_at": {
             "type": "string",
@@ -10409,6 +10423,7 @@
           "private",
           "archived",
           "taken",
+          "paused",
           "access_lost"
         ],
         "properties": {
@@ -10433,6 +10448,10 @@
           },
           "owner": {
             "type": "string"
+          },
+          "paused": {
+            "type": "boolean",
+            "description": "The link is paused in your Lorx repository's settings, so nothing runs."
           },
           "private": {
             "type": "boolean"

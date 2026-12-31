@@ -2,7 +2,7 @@
 // trigger), so the server does the filtering and the address can be shared.
 import Link from "next/link";
 import { LiveRefresh } from "@/components/LiveRefresh";
-import { actionsPath, blobPath, connectGithubPath, repoPath, repoRunnersPath, workflowsPath } from "@/lib/paths";
+import { actionsPath, blobPath, repoGithubPath, repoPath, repoRunnersPath, workflowsPath } from "@/lib/paths";
 import { AppPage, PageHead } from "@/module/app/components/AppPage";
 import { RunsEmptyArt } from "@/module/app/components/Art";
 import { Ico, type Glyph } from "@/module/app/components/Ico";
@@ -185,7 +185,7 @@ function NoRuns({ repo, canPush, admin }: { repo: Repo; canPush: boolean; admin:
                 Add .lorx/actions/ci.yml
               </Link>
               {admin ? (
-                <Link className="btn ghost sm" href={connectGithubPath()}>
+                <Link className="btn ghost sm" href={repoGithubPath(owner, repo.name)}>
                   Connect GitHub
                 </Link>
               ) : null}

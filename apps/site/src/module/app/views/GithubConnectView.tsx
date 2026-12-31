@@ -2,7 +2,7 @@
 // app, then choose what runs on Lorx.
 import Link from "next/link";
 import type { Me } from "@/lib/session.server";
-import { connectGithubPath, GITHUB_INSTALL } from "@/lib/paths";
+import { connectGithubPath, githubInstallPath } from "@/lib/paths";
 import { StepUpProvider } from "../components/account/StepUp";
 import { AppPage, PageHead } from "../components/AppPage";
 import { GithubFlowArt } from "../components/Art";
@@ -22,9 +22,10 @@ const ERRORS: Record<string, string> = {
   github_session_changed: "You signed in again while GitHub was open. Try once more.",
 };
 
-const href = (installation: number, page?: number) => `${connectGithubPath()}?installation=${installation}${page && page > 1 ? `&page=${page}` : ""}`;
+const href = (installation: number, into?: string, page = 1) =>
+  `${connectGithubPath()}?${new URLSearchParams({ installation: String(installation), ...(into ? { into } : {}), ...(page > 1 ? { page: String(page) } : {}) })}`;
 
-export function GithubConnectView({ data, me, error, requested }: { data: GithubConnect; me: Me; error?: string; requested: boolean }) {
+export function GithubConnectView({ data, me, error, requested, checking, into }: { data: GithubConnect; me: Me; error?: string; requested: boolean; checking: boolean; into?: string }) {
   return (
     <AppPage page="integrations">
       <PageHead title="Connect GitHub" sub="Your code stays on GitHub. Pushes and pull requests run on Lorx and report back as checks." />
@@ -40,8 +41,20 @@ export function GithubConnectView({ data, me, error, requested }: { data: Github
             <b>Waiting for approval.</b> An owner of that organisation has to accept the app on GitHub. Then come back and press Connect GitHub again.
           </div>
         </div>
+      ) : checking ? (
+        <div className="note" role="status" style={{ marginBottom: 14 }}>
+          <Ico n="github" />
+          <div>
+            <b>Still checking with GitHub.</b> That account has many repositories. Reload in a minute; if it isn&apos;t listed then, press Connect GitHub again.
+          </div>
+        </div>
       ) : null}
-      <Body data={data} me={me} />
+      {into ? (
+        <p className="muted" style={{ marginBottom: 14 }}>
+          Choose the GitHub repository that <b>{into}</b> should run. <Link href={connectGithubPath()}>Make a new Lorx repository instead</Link>
+        </p>
+      ) : null}
+      <Body data={data} me={me} into={into} />
     </AppPage>
   );
 }
@@ -62,34 +75,37 @@ function Step({ title, text, children }: { title: string; text: string; children
 }
 
 /** GitHub's own page: a full navigation, so a plain link and not a prefetched one. */
-function InstallLink({ children, className }: { children: React.ReactNode; className: string }) {
+function InstallLink({ children, className, into }: { children: React.ReactNode; className: string; into?: string }) {
   return (
-    <a className={className} href={GITHUB_INSTALL}>
+    <a className={className} href={githubInstallPath(into)}>
       <Ico n="github" />
       {children}
     </a>
   );
 }
 
-function Body({ data, me }: { data: GithubConnect; me: Me }) {
+function Body({ data, me, into }: { data: GithubConnect; me: Me; into?: string }) {
   if (!data.on) return <Step title="Not set up on this server" text="This Lorx server has no GitHub App. Its administrator can add one." />;
-  const { installations, chosen, repos, page } = data;
+  const { providers, installations, chosen, repos, page } = data;
   if (!installations.ok) return <Step title="Couldn\u2019t load your GitHub connection" text={`${installations.message}${installations.requestId ? ` (reference ${installations.requestId})` : ""}`} />;
   const { github_login: login, items } = installations.data;
-  if (!login)
+  if (!login) {
+    if (!providers.ok) return <Step title="Couldn\u2019t load GitHub sign-in" text={`${providers.message}${providers.requestId ? ` (reference ${providers.requestId})` : ""}`} />;
+    const signIn = providers.data;
     return (
-      <Step title="First, link your GitHub account" text={data.signIn.github ? "Lorx uses it to check which repositories you administer. It never writes to your code." : "This server doesn\u2019t offer GitHub sign-in, so an account can\u2019t be linked. Ask its administrator."}>
-        {data.signIn.github ? (
-          <StepUpProvider githubSignIn={data.signIn.github} googleSignIn={data.signIn.google} identities={me.identities} hasPassword={me.has_password ?? false}>
-            <LinkGithubButton />
+      <Step title="First, link your GitHub account" text={signIn.github ? "Lorx uses it to check which repositories you administer. It never writes to your code." : "This server doesn\u2019t offer GitHub sign-in, so an account can\u2019t be linked. Ask its administrator."}>
+        {signIn.github ? (
+          <StepUpProvider githubSignIn={signIn.github} googleSignIn={signIn.google} identities={me.identities} hasPassword={me.has_password ?? false}>
+            <LinkGithubButton into={into} />
           </StepUpProvider>
         ) : null}
       </Step>
     );
+  }
   if (!chosen)
     return (
       <Step title="Choose repositories on GitHub" text={`GitHub asks which of @${login}\u2019s repositories Lorx may read, then brings you back here.`}>
-        <InstallLink className="btn pri">Connect GitHub</InstallLink>
+        <InstallLink className="btn pri" into={into}>Connect GitHub</InstallLink>
       </Step>
     );
   return (
@@ -98,13 +114,13 @@ function Body({ data, me }: { data: GithubConnect; me: Me }) {
         <Ico n="github" />
         <h2>{chosen.account}</h2>
         <div className="r">
-          <InstallLink className="btn ghost sm">Add account or repositories</InstallLink>
+          <InstallLink className="btn ghost sm" into={into}>Add account or repositories</InstallLink>
         </div>
       </div>
       {items.length > 1 ? (
         <nav className="seg" aria-label="GitHub account" style={{ margin: "14px 18px 4px", flexWrap: "wrap" }}>
           {items.map((i) => (
-            <Link key={i.installation_id} className={i === chosen ? "on" : undefined} aria-current={i === chosen ? "true" : undefined} href={href(i.installation_id)}>
+            <Link key={i.installation_id} className={i === chosen ? "on" : undefined} aria-current={i === chosen ? "true" : undefined} href={href(i.installation_id, into)}>
               {i.account}
             </Link>
           ))}
@@ -123,7 +139,7 @@ function Body({ data, me }: { data: GithubConnect; me: Me }) {
       ) : (
         <>
           {repos.data.items.map((r) => (
-            <GithubRepoRow key={r.full_name} repo={r} installation={chosen.installation_id} />
+            <GithubRepoRow key={r.full_name} repo={r} installation={chosen.installation_id} into={into} />
           ))}
           {repos.data.items.length ? null : (
             <div className="none">
@@ -134,12 +150,12 @@ function Body({ data, me }: { data: GithubConnect; me: Me }) {
           {page > 1 || repos.data.next_page ? (
             <div className="panel-f">
               {page > 1 ? (
-                <Link className="btn ghost sm" href={href(chosen.installation_id, page - 1)}>
+                <Link className="btn ghost sm" href={href(chosen.installation_id, into, page - 1)}>
                   Previous
                 </Link>
               ) : null}
               {repos.data.next_page ? (
-                <Link className="btn ghost sm" href={href(chosen.installation_id, repos.data.next_page)}>
+                <Link className="btn ghost sm" href={href(chosen.installation_id, into, repos.data.next_page)}>
                   Next
                 </Link>
               ) : null}

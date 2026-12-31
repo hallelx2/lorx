@@ -12,7 +12,7 @@ export type GithubConnect =
   | { on: false }
   | {
       on: true;
-      signIn: { github: boolean; google: boolean };
+      providers: Loaded<S["Providers"]>;
       installations: Loaded<S["GithubInstallations"]>;
       chosen: Installation | null;
       page: number;
@@ -34,5 +34,5 @@ export async function loadGithubConnect(installation: number | undefined, page: 
           .GET("/api/v1/github/installations/{installation_id}/repos", { params: { path: { installation_id: chosen.installation_id }, query: { page } } })
           .then((r) => settle(r, (d) => d), unreachable<GithubRepos>)
       : null;
-  return { on: true, signIn: { github: providers.ok && providers.data.github, google: providers.ok && providers.data.google }, installations, chosen, page, repos };
+  return { on: true, providers, installations, chosen, page, repos };
 }

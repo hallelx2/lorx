@@ -538,12 +538,30 @@ pub async fn refresh_installation(state: &AppState, installation_id: i64) -> any
                 .installation_for_repo(&state.http, &link.github_owner, &link.github_name)
                 .await?
                 == Some(installation_id);
-        if state
-            .store
-            .set_github_link_access(&link.id, installation_id, reachable)
-            .await?
-        {
+        if state.store.set_github_link_access(&link, reachable).await? {
             tracing::info!(repo = %link.repo_id, reachable, "GitHub access to a linked repository changed");
+        }
+    }
+    if active {
+        finish_checks(state, installation_id).await?;
+    }
+    Ok(())
+}
+
+/// Brings checks up to date whose runs moved on while the App could not write to GitHub.
+async fn finish_checks(state: &AppState, installation_id: i64) -> anyhow::Result<()> {
+    for check in state
+        .store
+        .unfinished_github_checks(installation_id, 200)
+        .await?
+    {
+        let Some(run) = state.store.run_by_id(&check.run_id).await? else {
+            continue;
+        };
+        if check_state(&run.status) != (check.status.as_str(), check.conclusion.as_deref())
+            && let Err(e) = sync_check(state, &run).await
+        {
+            tracing::warn!(error = %e, run = %run.id, "finishing a GitHub Check Run failed");
         }
     }
     Ok(())

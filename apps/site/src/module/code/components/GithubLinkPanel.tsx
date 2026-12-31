@@ -14,7 +14,8 @@ import { api, LorxApiError, messageOf, send } from "@/module/cr/client/mutate";
 
 type LinkOut = components["schemas"]["GithubLinkOut"];
 
-export function GithubLinkPanel({ owner, repo, link }: { owner: string; repo: string; link: LinkOut | null }) {
+/** `mine`: the reader owns this repository, so the Connect GitHub list can link into it. */
+export function GithubLinkPanel({ owner, repo, link, mine }: { owner: string; repo: string; link: LinkOut | null; mine: boolean }) {
   const router = useRouter();
   const [confirmNode, confirm] = useConfirm();
   const [full, setFull] = useState("");
@@ -109,7 +110,13 @@ export function GithubLinkPanel({ owner, repo, link }: { owner: string; repo: st
         <form className="stack" style={{ padding: 18 }} onSubmit={submit}>
           <p className="muted" style={{ fontSize: 13.5 }}>
             Run a GitHub repository&apos;s CI on Lorx.{" "}
-            <Link href={connectGithubPath()}>Connect GitHub and choose it from a list</Link>, or enter its details here.
+            {mine ? (
+              <>
+                <Link href={connectGithubPath(repo)}>Connect GitHub and choose it from a list</Link>, or enter its details here.
+              </>
+            ) : (
+              "Enter its details here."
+            )}
           </p>
           <div className="fld">
             <label htmlFor="gh-r">GitHub repository</label>

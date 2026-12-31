@@ -217,6 +217,7 @@ struct AppInner {
     repo_permissions: HashMap<(String, String), String>,
     reassigned: HashMap<String, u64>,
     down: bool,
+    slow: std::time::Duration,
     tokens: HashMap<String, i64>,
     checks: Vec<RecordedCheck>,
     permissions: HashMap<String, String>,
@@ -254,6 +255,7 @@ impl MockGitHubApp {
             repo_permissions: HashMap::new(),
             reassigned: HashMap::new(),
             down: false,
+            slow: std::time::Duration::ZERO,
             tokens: HashMap::new(),
             checks: Vec::new(),
             permissions: HashMap::new(),
@@ -445,6 +447,11 @@ impl MockGitHubApp {
         self.inner.lock().unwrap().down = down;
     }
 
+    /// How long GitHub takes to answer what a person may do in a repository.
+    pub fn set_slow(&self, by: std::time::Duration) {
+        self.inner.lock().unwrap().slow = by;
+    }
+
     /// The next `n` Check Run updates fail, so recovery can be tested.
     pub fn fail_check_updates(&self, n: u32) {
         self.inner.lock().unwrap().fail_updates = n;
@@ -499,6 +506,9 @@ async fn installation_token(
     }
     let mut inner = state.inner.lock().unwrap();
     inner.last_jwt = Some(jwt);
+    if inner.down {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    }
     match inner.installations.get(&id) {
         None => return StatusCode::NOT_FOUND.into_response(),
         Some(i) if i.suspended => return StatusCode::FORBIDDEN.into_response(),
@@ -609,6 +619,9 @@ async fn installation_repositories(
 ) -> Response {
     let found = {
         let inner = state.inner.lock().unwrap();
+        if inner.down {
+            return StatusCode::SERVICE_UNAVAILABLE.into_response();
+        }
         installation_of(&inner, &headers).and_then(|id| inner.installations.get(&id).cloned())
     };
     let Some(i) = found else {
@@ -650,6 +663,9 @@ async fn one_repo(
     headers: HeaderMap,
 ) -> Response {
     let inner = state.inner.lock().unwrap();
+    if inner.down {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    }
     let covered = installation_of(&inner, &headers)
         .and_then(|id| inner.installations.get(&id))
         .is_some_and(|i| covers(i, &owner, &repo));
@@ -688,7 +704,12 @@ async fn collaborator_permission(
     axum::extract::Path((owner, repo, username)): axum::extract::Path<(String, String, String)>,
     headers: HeaderMap,
 ) -> Response {
+    let slow = state.inner.lock().unwrap().slow;
+    tokio::time::sleep(slow).await;
     let inner = state.inner.lock().unwrap();
+    if inner.down {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    }
     if installation_of(&inner, &headers).is_none() {
         return StatusCode::UNAUTHORIZED.into_response();
     }

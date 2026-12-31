@@ -130,7 +130,7 @@ pub struct GithubLinkOut {
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
     /// Since when the GitHub App cannot reach the repository: it was removed or suspended
-    /// there. No runs start until access returns.
+    /// there. Pushes and pull requests start no runs until access returns.
     pub access_lost_at: Option<DateTime<Utc>>,
 }
 

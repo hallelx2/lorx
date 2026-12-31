@@ -18,6 +18,10 @@ struct Fixture {
 }
 
 async fn fixture() -> Fixture {
+    fixture_with(30_000).await
+}
+
+async fn fixture_with(request_timeout_ms: u64) -> Fixture {
     require_git();
     let app = MockGitHubApp::start().await;
     let out = std::process::Command::new("openssl")
@@ -28,6 +32,7 @@ async fn fixture() -> Fixture {
     let (api, git) = (app.api_base(), app.git_base());
     let server = TestServer::builder()
         .configure(move |c| {
+            c.request_timeout_ms = request_timeout_ms;
             c.github_app = Some(lorx_server::config::GitHubAppConfig {
                 app_id: APP_ID.into(),
                 private_key: Some(key),
@@ -263,6 +268,167 @@ async fn a_state_works_once_and_only_in_the_session_that_started_it() {
     let state = begin(&f.anna).await;
     f.anna.post("/api/v1/auth/signout", json!({})).await;
     assert_eq!(come_back(&f.anna, &state, &id).await, "error=github_state");
+    let again = json!({ "username_or_email": "anna", "password": lorx_testkit::TEST_PASSWORD });
+    let res = f.anna.post("/api/v1/auth/signin", again).await;
+    assert_eq!(res.status(), 200);
+    assert_eq!(come_back(&f.anna, &state, &id).await, "error=github_state");
+}
+
+#[tokio::test]
+async fn the_repository_started_from_survives_the_trip_to_github() {
+    let f = fixture().await;
+    let res = f.anna.get("/api/v1/github/connect/start?into=my-app").await;
+    let to = reqwest::Url::parse(res.headers()["location"].to_str().unwrap()).unwrap();
+    let (_, state) = to.query_pairs().find(|(k, _)| k == "state").unwrap();
+    assert_eq!(
+        come_back(&f.anna, &state, "99").await,
+        "installation=99&into=my-app"
+    );
+}
+
+#[tokio::test]
+async fn a_slow_proof_sends_the_person_on_and_still_finishes() {
+    let f = fixture_with(1000).await;
+    f.app.set_slow(Duration::from_millis(900));
+    assert_eq!(connect(&f.anna, INSTALLATION_ID).await, "checking=1");
+    for _ in 0..50 {
+        if installations(&f.anna).await["items"][0]["account"] == "acme" {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!("the proof was lost");
+}
+
+#[tokio::test]
+async fn reconnecting_keeps_a_pause() {
+    let f = fixture().await;
+    connect(&f.anna, INSTALLATION_ID).await;
+    body(run_on_lorx(&f.anna, wanted("app")).await, 200).await;
+    let mut pause = wanted("app");
+    pause["enabled"] = json!(false);
+    let path = "/api/v1/repos/anna/app/github";
+    body(f.anna.send(Method::PUT, path, Some(pause)).await, 200).await;
+    let list = body(repos(&f.anna, INSTALLATION_ID, 1).await, 200).await;
+    assert_eq!(list["items"][0]["paused"], true);
+    let again = body(run_on_lorx(&f.anna, wanted("app")).await, 200).await;
+    assert_eq!(again["link"]["enabled"], false);
+}
+
+#[tokio::test]
+async fn two_repositories_racing_for_one_cannot_replace_each_other() {
+    let f = fixture().await;
+    f.app.put_repo("acme", "other", &[("a", "a")]);
+    let own = json!({ "name": "ci", "visibility": "private" });
+    f.anna.post("/api/v1/repos", own).await;
+    let into = |name: &str| {
+        let mut w = wanted(name);
+        w["into"] = json!("ci");
+        w
+    };
+    let (a, b) = tokio::join!(
+        run_on_lorx(&f.anna, into("app")),
+        run_on_lorx(&f.anna, into("other"))
+    );
+    let mut got = [a.status().as_u16(), b.status().as_u16()];
+    got.sort_unstable();
+    assert_eq!(got, [200, 409]);
+    let lost = if a.status() == 409 { a } else { b };
+    assert_eq!(body(lost, 409).await["error"]["code"], "already_linked");
+}
+
+#[tokio::test]
+async fn a_repository_thrown_away_is_never_one_that_was_linked() {
+    let f = fixture().await;
+    let store = &f.server.state.store;
+    for name in ["one", "two"] {
+        let own = json!({ "name": name, "visibility": "private" });
+        f.anna.post("/api/v1/repos", own).await;
+    }
+    let link = |repo_id| lorx_db::NewGithubRepoLink {
+        repo_id,
+        github_owner: "acme",
+        github_name: "app",
+        installation_id: INSTALLATION_ID,
+        enabled: true,
+    };
+    let one = store.repo_by_slug("anna", "one").await.unwrap().unwrap();
+    store.connect_github_repo(link(&one.id)).await.unwrap();
+    assert!(!store.discard_unlinked_repo(&one.id).await.unwrap());
+    let two = store.repo_by_slug("anna", "two").await.unwrap().unwrap();
+    assert!(store.discard_unlinked_repo(&two.id).await.unwrap());
+    assert!(matches!(
+        store.connect_github_repo(link(&two.id)).await,
+        Err(lorx_db::Error::RepoGone)
+    ));
+}
+
+#[tokio::test]
+async fn an_answer_about_a_replaced_link_changes_nothing() {
+    let f = fixture().await;
+    f.app.put_repo("acme", "other", &[("a", "a")]);
+    body(run_on_lorx(&f.anna, wanted("app")).await, 200).await;
+    let store = &f.server.state.store;
+    let asked = store.github_link_by_github("acme", "app").await;
+    let asked = asked.unwrap().unwrap();
+    let path = "/api/v1/repos/anna/app/github";
+    let res = f.anna.send(Method::PUT, path, Some(wanted("other"))).await;
+    body(res, 200).await;
+    assert!(!store.set_github_link_access(&asked, false).await.unwrap());
+    assert!(!access_lost(&f).await);
+}
+
+#[tokio::test]
+async fn removed_installations_do_not_hide_the_one_still_there() {
+    let f = fixture().await;
+    let store = &f.server.state.store;
+    let anna = store.user_by_username("anna").await.unwrap().unwrap();
+    connect(&f.anna, INSTALLATION_ID).await;
+    for id in 1000..1101 {
+        let gone = lorx_db::NewGithubInstallation {
+            installation_id: id,
+            account_id: id,
+            account_login: format!("gone{id}"),
+            account_type: "Organization".into(),
+            suspended_at: None,
+        };
+        store.put_github_installation(&gone).await.unwrap();
+        store.prove_github_installation(&anna.id, id).await.unwrap();
+        store.remove_github_installation(id).await.unwrap();
+    }
+    let items = installations(&f.anna).await["items"].clone();
+    assert_eq!(items.as_array().unwrap().len(), 1);
+    body(repos(&f.anna, INSTALLATION_ID, 1).await, 200).await;
+}
+
+#[tokio::test]
+async fn checks_left_open_by_a_suspension_finish_when_it_ends() {
+    let f = fixture().await;
+    connect(&f.anna, INSTALLATION_ID).await;
+    body(run_on_lorx(&f.anna, wanted("app")).await, 200).await;
+    let ci = [(".lorx/actions/ci.yml", "lint: echo lint\n")];
+    let sha = f.app.put_repo("acme", "app", &ci);
+    webhook(&f, "push", "p1", &push(&sha)).await;
+    let check = |f: &Fixture| f.app.checks().first().map(|c| c.status.clone());
+    for _ in 0..80 {
+        if check(&f).is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(check(&f).as_deref(), Some("queued"));
+
+    f.app.suspend(INSTALLATION_ID, true);
+    webhook(&f, "installation", "i1", &about(INSTALLATION_ID, "suspend")).await;
+    let cancel = "/api/v1/repos/anna/app/runs/1/cancel";
+    body(f.anna.post(cancel, json!({})).await, 200).await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(check(&f).as_deref(), Some("queued"), "GitHub refuses it");
+
+    f.app.suspend(INSTALLATION_ID, false);
+    let back = about(INSTALLATION_ID, "unsuspend");
+    webhook(&f, "installation", "i2", &back).await;
+    assert_eq!(check(&f).as_deref(), Some("completed"));
 }
 
 #[tokio::test]

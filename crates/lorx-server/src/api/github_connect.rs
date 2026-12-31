@@ -56,6 +56,9 @@ const FLOW_TTL_SECS: i64 = 3600;
 const PER_PAGE: u32 = 30;
 /// GitHub is asked about this many repositories at a time.
 const CHECKS_AT_ONCE: usize = 8;
+/// How long the return from GitHub waits for the proof before it sends the person on. The proof
+/// itself goes on, so a large organisation is ready a moment later.
+const PROOF_WAIT: Duration = Duration::from_secs(15);
 /// How many repositories the return from GitHub looks through for one the person administers.
 const PROOF_PAGES: u32 = 3;
 const PROOF_PER_PAGE: u32 = 100;
@@ -72,6 +75,13 @@ fn signed_in(principal: &Principal) -> ApiResult<User> {
         .user()
         .cloned()
         .ok_or_else(ApiError::unauthenticated)
+}
+
+/// The page, still about the Lorx repository the person started from.
+fn page_with(state: &AppState, into: Option<&str>, key: &str, value: &str) -> Response {
+    let mut params = vec![(key, value)];
+    params.extend(into.map(|n| ("into", n)));
+    to_web(state, PAGE, &params)
 }
 
 fn not_linked() -> ApiError {
@@ -163,12 +173,19 @@ async fn prove(
     Ok(reached)
 }
 
+#[derive(Deserialize, IntoParams)]
+pub struct ConnectQuery {
+    /// The name of a Lorx repository of yours to connect. It is handed back to the page.
+    pub into: Option<String>,
+}
+
 /// Sends the browser to GitHub to install the App, or to change what it can read.
 #[utoipa::path(
     operation_id = "github_connect_start",
     get,
     path = "/github/connect/start",
     tag = "github",
+    params(ConnectQuery),
     responses(
         (status = 303, description = "To GitHub, or back to the app with `?error=`"),
         (status = 401, body = ErrorBody),
@@ -179,8 +196,11 @@ pub async fn start(
     State(state): State<AppState>,
     CookieSession(current): CookieSession,
     jar: CookieJar,
+    Query(q): Query<ConnectQuery>,
 ) -> ApiResult<(CookieJar, Response)> {
     let app = app_of(&state)?;
+    let into = q.into.as_deref().filter(|n| name_error(n).is_none());
+    let refused = |code: &str| page_with(&state, into, "error", code);
     let Some(me) = current else {
         return Err(ApiError::unauthenticated());
     };
@@ -191,19 +211,16 @@ pub async fn start(
         Duration::from_secs(600),
     );
     if pressed.is_err() {
-        return Ok((jar, to_web(&state, PAGE, &[("error", "github_too_many")])));
+        return Ok((jar, refused("github_too_many")));
     }
     if github_identity(&state, &me.user.id).await?.is_none() {
-        return Ok((jar, to_web(&state, PAGE, &[("error", "github_not_linked")])));
+        return Ok((jar, refused("github_not_linked")));
     }
     let page = match app.page(&state.http).await {
         Ok(p) => p,
         Err(e) => {
             tracing::warn!(error = %e, "reading the GitHub App's page failed");
-            return Ok((
-                jar,
-                to_web(&state, PAGE, &[("error", "github_unreachable")]),
-            ));
+            return Ok((jar, refused("github_unreachable")));
         }
     };
     let mut url =
@@ -219,7 +236,7 @@ pub async fn start(
             intent: FlowIntent::Install,
             user_id: Some(&me.user.id),
             session_id: Some(&me.session.id),
-            return_to: PAGE,
+            return_to: into.unwrap_or(""),
             code_verifier: "",
             oidc_nonce: None,
             ttl: chrono::Duration::seconds(FLOW_TTL_SECS),
@@ -281,28 +298,39 @@ pub async fn callback(
         }
         _ => return Ok(to_web(&state, PAGE, &[("error", "github_state")])),
     };
+    let into = flow.map(|f| f.return_to).filter(|n| !n.is_empty());
+    let back = |key: &str, value: &str| page_with(&state, into.as_deref(), key, value);
     if q.setup_action.as_deref() == Some("request") {
-        return Ok(to_web(&state, PAGE, &[("requested", "1")]));
+        return Ok(back("requested", "1"));
     }
     let Some(identity) = github_identity(&state, &me.id).await? else {
-        return Ok(to_web(&state, PAGE, &[("error", "github_not_linked")]));
+        return Ok(back("error", "github_not_linked"));
     };
     let id = q
         .installation_id
         .as_deref()
         .and_then(|v| v.parse::<i64>().ok())
         .filter(|id| *id > 0);
-    let proven = match id {
-        Some(id) => prove(&state, &app, &me, &identity, id).await,
-        None => Ok(false),
-    };
-    let (key, value) = match (proven, id) {
-        (Ok(true), Some(id)) => ("installation", id.to_string()),
-        (Ok(_), _) => ("error", "github_no_access".to_owned()),
-        (Err(e), _) => {
-            tracing::warn!(error = %e, "checking a GitHub installation failed");
-            ("error", "github_unreachable".to_owned())
+    let (key, value) = match id {
+        Some(id) => {
+            // Its own task: the request's time limit must not cut short a state already used.
+            let (st, me) = (state.clone(), me.clone());
+            let work = tokio::spawn(async move {
+                let proven = prove(&st, &app, &me, &identity, id).await;
+                if let Err(e) = &proven {
+                    tracing::warn!(error = %e, "checking a GitHub installation failed");
+                }
+                proven
+            });
+            let wait = PROOF_WAIT.min(Duration::from_millis(state.config.request_timeout_ms / 2));
+            match tokio::time::timeout(wait, work).await {
+                Err(_) => ("checking", "1".to_owned()),
+                Ok(Ok(Ok(true))) => ("installation", id.to_string()),
+                Ok(Ok(Ok(false))) => ("error", "github_no_access".to_owned()),
+                Ok(_) => ("error", "github_unreachable".to_owned()),
+            }
         }
+        None => ("error", "github_no_access".to_owned()),
     };
     audit::record_after(
         &state,
@@ -310,10 +338,10 @@ pub async fn callback(
         Actor::User { id: me.id.clone() },
         "github.connect",
         Some(&me.id),
-        json!({ "installation_id": id, "result": if key == "error" { value.as_str() } else { "connected" } }),
+        json!({ "installation_id": id, "result": match key { "error" => value.as_str(), "checking" => "checking", _ => "connected" } }),
     )
     .await;
-    Ok(to_web(&state, PAGE, &[(key, &value)]))
+    Ok(back(key, &value))
 }
 
 #[derive(Serialize, ToSchema)]
@@ -423,6 +451,8 @@ pub struct GithubRepoOut {
     pub lorx_repo: Option<String>,
     /// Another Lorx account already runs it.
     pub taken: bool,
+    /// The link is paused in your Lorx repository's settings, so nothing runs.
+    pub paused: bool,
     pub access_lost: bool,
 }
 
@@ -465,10 +495,8 @@ pub async fn installation_repos(
         .ok_or_else(not_linked)?;
     let installation = state
         .store
-        .github_installations_of(&me.id)
+        .github_installation_of(&me.id, installation_id)
         .await?
-        .into_iter()
-        .find(|i| i.installation_id == installation_id)
         .ok_or_else(|| ApiError::not_found("GitHub installation not found."))?;
     if installation.suspended_at.is_some() {
         return Err(ApiError::new(
@@ -485,7 +513,7 @@ pub async fn installation_repos(
             Duration::from_secs(600),
         )
         .map_err(ApiError::rate_limited)?;
-    let page = q.page.unwrap_or(1).clamp(1, 1000);
+    let page = q.page.unwrap_or(1).max(1);
     let (found, total) = app
         .installation_repos(&state.http, installation_id, page, PER_PAGE)
         .await
@@ -507,6 +535,7 @@ pub async fn installation_repos(
         items.push(GithubRepoOut {
             full_name: format!("{}/{}", r.owner, r.name),
             taken: link.is_some() && lorx_repo.is_none(),
+            paused: lorx_repo.is_some() && link.as_ref().is_some_and(|l| !l.enabled),
             access_lost: link.is_some_and(|l| l.access_lost_at.is_some()),
             lorx_repo,
             owner: r.owner,
@@ -616,7 +645,7 @@ pub async fn run_on_lorx(
     };
     let linked = state
         .store
-        .put_github_link(NewGithubRepoLink {
+        .connect_github_repo(NewGithubRepoLink {
             repo_id: &repo.id,
             github_owner: &gh.owner,
             github_name: &gh.name,
@@ -629,13 +658,12 @@ pub async fn run_on_lorx(
         Err(e) => {
             // Someone else linked it first: do not leave an empty repository behind.
             if created {
-                state
-                    .store
-                    .soft_delete_repo(&repo.id, chrono::Duration::zero())
-                    .await?;
+                state.store.discard_unlinked_repo(&repo.id).await?;
             }
             return Err(match e {
                 DbError::GithubRepoTaken => taken(),
+                DbError::RepoAlreadyLinked => already_linked(&repo.name, &gh),
+                DbError::RepoGone => ApiError::not_found("Repository not found."),
                 e => e.into(),
             });
         }
@@ -688,17 +716,21 @@ async fn existing(
     if repo.deleted_at.is_some() {
         return Err(ApiError::not_found("Repository not found."));
     }
-    if let Some(l) = state.store.github_link_by_repo(&repo.id).await? {
-        return Err(ApiError::new(
-            StatusCode::CONFLICT,
-            "already_linked",
-            format!(
-                "{} already runs {}/{}. Unlink it there first, or use another repository for {}/{}.",
-                repo.name, l.github_owner, l.github_name, gh.owner, gh.name
-            ),
-        ));
+    if state.store.github_link_by_repo(&repo.id).await?.is_some() {
+        return Err(already_linked(&repo.name, gh));
     }
     Ok(repo)
+}
+
+fn already_linked(name: &str, gh: &GithubRepo) -> ApiError {
+    ApiError::new(
+        StatusCode::CONFLICT,
+        "already_linked",
+        format!(
+            "{name} already runs another GitHub repository. Unlink it there first, or use another repository for {}/{}.",
+            gh.owner, gh.name
+        ),
+    )
 }
 
 async fn create(

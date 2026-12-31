@@ -45,6 +45,10 @@ pub enum Error {
     RunNumbering,
     #[error("that GitHub repository is already linked")]
     GithubRepoTaken,
+    #[error("the repository already runs another GitHub repository")]
+    RepoAlreadyLinked,
+    #[error("the repository no longer exists")]
+    RepoGone,
     #[error("this database has no migration named {0}")]
     UnknownMigration(String),
 }

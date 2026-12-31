@@ -93,7 +93,7 @@ const INSTALLATIONS = [
   { installation_id: 7, account: "hallelx2", account_type: "User", suspended: false },
   { installation_id: 8, account: "an-organisation-with-a-long-name", account_type: "Organization", suspended: false },
 ];
-const githubRepo = (name, over = {}) => ({ owner: "hallelx2", name, full_name: `hallelx2/${name}`, private: true, archived: false, lorx_repo: null, taken: false, access_lost: false, ...over });
+const githubRepo = (name, over = {}) => ({ owner: "hallelx2", name, full_name: `hallelx2/${name}`, private: true, archived: false, lorx_repo: null, taken: false, paused: false, access_lost: false, ...over });
 const GITHUB_REPOS = [
   githubRepo("storefront"),
   githubRepo("a-repository-whose-name-is-much-longer-than-a-phone-is-wide-1234567890"),
@@ -141,7 +141,7 @@ export function startStubApi(port) {
     if (route === "GET /auth/providers") return res.end(JSON.stringify({ github: false, google: false, github_app: true, ...mode.providers }));
 
     if (route === "GET /github/installations") return res.end(JSON.stringify({ github_login: ME.username, items: INSTALLATIONS }));
-    if (/^GET \/github\/installations\/\d+\/repos$/.test(route)) return res.end(JSON.stringify({ items: GITHUB_REPOS, next_page: 2 }));
+    if (/^GET \/github\/installations\/\d+\/repos$/.test(route)) return res.end(JSON.stringify(url.searchParams.get("page") === "2" ? { items: [githubRepo("last")], next_page: null } : { items: GITHUB_REPOS, next_page: 2 }));
 
     if (route === "POST /auth/signin") {
       const { username_or_email: who = "", password } = payload;
