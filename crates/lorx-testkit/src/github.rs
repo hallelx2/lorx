@@ -228,8 +228,8 @@ struct AppInner {
     last_jwt: Option<String>,
 }
 
-/// A stand-in for a GitHub App: installation tokens, Check Runs, and bare git repositories
-/// fetched over `file://`.
+/// A stand-in for a GitHub App: installation tokens, Check Runs, and git repositories
+/// fetched over HTTP with an installation token, as GitHub serves them.
 #[derive(Clone)]
 pub struct MockGitHubApp {
     addr: SocketAddr,
@@ -291,6 +291,8 @@ impl MockGitHubApp {
                 "/repos/{owner}/{repo}/check-runs/{id}",
                 axum::routing::patch(update_check),
             )
+            .route("/git/{owner}/{repo}/info/refs", get(git_refs))
+            .route("/git/{owner}/{repo}/git-upload-pack", post(git_upload_pack))
             .with_state(MockState {
                 inner: inner.clone(),
                 git_root: git_root.clone(),
@@ -313,9 +315,9 @@ impl MockGitHubApp {
         format!("http://{}", self.addr)
     }
 
-    /// `file:///…` directory that holds `<owner>/<name>.git`.
+    /// Where `<owner>/<name>.git` is fetched from.
     pub fn git_base(&self) -> String {
-        format!("file://{}", self.git_root.path().display())
+        format!("http://{}/git", self.addr)
     }
 
     /// Creates a bare GitHub repository with `files` committed on `main`, and `refs/pull/1/head`
@@ -843,4 +845,123 @@ async fn update_check(
         check.details_url = body.details_url;
     }
     Json(json!({ "id": id })).into_response()
+}
+
+/// The installation whose token came the way GitHub's git endpoint takes it: HTTP Basic, user
+/// `x-access-token`. Unlike the API, that endpoint refuses `Authorization: Bearer`.
+fn git_installation(inner: &AppInner, headers: &HeaderMap) -> Option<i64> {
+    let auth = headers.get(header::AUTHORIZATION)?.to_str().ok()?;
+    let (scheme, value) = auth.split_once(' ')?;
+    if !scheme.eq_ignore_ascii_case("basic") {
+        return None;
+    }
+    let decoded = base64::engine::general_purpose::STANDARD
+        .decode(value)
+        .ok()?;
+    let decoded = String::from_utf8(decoded).ok()?;
+    let token = decoded.strip_prefix("x-access-token:")?;
+    inner.tokens.get(token).copied()
+}
+
+/// The bare repository a git request may read, or the answer GitHub gives instead.
+fn git_repo(
+    state: &MockState,
+    headers: &HeaderMap,
+    owner: &str,
+    repo: &str,
+) -> Result<std::path::PathBuf, Box<Response>> {
+    let inner = state.inner.lock().unwrap();
+    let Some(id) = git_installation(&inner, headers) else {
+        return Err(Box::new(
+            (
+                StatusCode::UNAUTHORIZED,
+                [(header::WWW_AUTHENTICATE, "Basic realm=\"GitHub\"")],
+            )
+                .into_response(),
+        ));
+    };
+    let name = repo.strip_suffix(".git").unwrap_or(repo);
+    let covered = inner
+        .installations
+        .get(&id)
+        .is_some_and(|i| !i.suspended && covers(i, owner, name));
+    if !covered || !has_repo(state, owner, name) {
+        return Err(Box::new(StatusCode::NOT_FOUND.into_response()));
+    }
+    Ok(state
+        .git_root
+        .path()
+        .join(owner)
+        .join(format!("{name}.git")))
+}
+
+/// Runs `git upload-pack` on `dir` as an HTTP server does, and returns what it wrote.
+async fn upload_pack(
+    dir: &std::path::Path,
+    headers: &HeaderMap,
+    advertise: bool,
+    body: &[u8],
+) -> Vec<u8> {
+    use tokio::io::AsyncWriteExt as _;
+    let mut c = tokio::process::Command::new("git");
+    // GitHub serves any commit asked for by its id.
+    c.args(["-c", "uploadpack.allowAnySHA1InWant=true", "upload-pack"])
+        .arg("--stateless-rpc");
+    if advertise {
+        c.arg("--advertise-refs");
+    }
+    if let Some(v) = headers.get("git-protocol").and_then(|v| v.to_str().ok()) {
+        c.env("GIT_PROTOCOL", v);
+    }
+    let mut child = c
+        .arg(dir)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .expect("git upload-pack");
+    let mut stdin = child.stdin.take().expect("stdin");
+    // upload-pack may finish before reading everything; its output says what happened.
+    let _ = stdin.write_all(body).await;
+    drop(stdin);
+    child.wait_with_output().await.expect("upload-pack").stdout
+}
+
+async fn git_refs(
+    State(state): State<MockState>,
+    axum::extract::Path((owner, repo)): axum::extract::Path<(String, String)>,
+    headers: HeaderMap,
+) -> Response {
+    let dir = match git_repo(&state, &headers, &owner, &repo) {
+        Ok(dir) => dir,
+        Err(answer) => return *answer,
+    };
+    let mut out = b"001e# service=git-upload-pack\n0000".to_vec();
+    out.extend(upload_pack(&dir, &headers, true, &[]).await);
+    (
+        [(
+            header::CONTENT_TYPE,
+            "application/x-git-upload-pack-advertisement",
+        )],
+        out,
+    )
+        .into_response()
+}
+
+async fn git_upload_pack(
+    State(state): State<MockState>,
+    axum::extract::Path((owner, repo)): axum::extract::Path<(String, String)>,
+    headers: HeaderMap,
+    body: axum::body::Bytes,
+) -> Response {
+    let dir = match git_repo(&state, &headers, &owner, &repo) {
+        Ok(dir) => dir,
+        Err(answer) => return *answer,
+    };
+    let out = upload_pack(&dir, &headers, false, &body).await;
+    (
+        [(header::CONTENT_TYPE, "application/x-git-upload-pack-result")],
+        out,
+    )
+        .into_response()
 }
