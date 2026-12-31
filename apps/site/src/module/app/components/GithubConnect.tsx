@@ -83,9 +83,11 @@ export function GithubRepoRow({ repo, installation, into: from }: { repo: Repo; 
                 : "Pushes and pull requests run on Lorx."
               : repo.access_lost && repo.lorx_repo
                 ? `Runs stopped when the app lost access. Connect it to ${repo.lorx_repo} again.`
-                : repo.taken
-                  ? "Another Lorx repository already runs this one."
-                  : `${repo.private ? "Private" : "Public"}${repo.archived ? " \u00b7 archived on GitHub" : ""}`}
+                : repo.deleted_repo
+                  ? `${repo.deleted_repo}, which you deleted, still holds this link. Restore it to use it again.`
+                  : repo.taken
+                    ? "Another Lorx repository already runs this one."
+                    : `${repo.private ? "Private" : "Public"}${repo.archived ? " \u00b7 archived on GitHub" : ""}`}
         </p>
       </div>
       <span className="btns">

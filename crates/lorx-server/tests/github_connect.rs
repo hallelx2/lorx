@@ -269,6 +269,10 @@ async fn a_state_works_once_and_only_in_the_session_that_started_it() {
     f.anna.post("/api/v1/auth/signout", json!({})).await;
     assert_eq!(come_back(&f.anna, &state, &id).await, "error=github_state");
     let again = json!({ "username_or_email": "anna", "password": lorx_testkit::TEST_PASSWORD });
+    let res = f.anna.post("/api/v1/auth/signin", again.clone()).await;
+    assert_eq!(res.status(), 200);
+    let state = begin(&f.anna).await;
+    f.anna.post("/api/v1/auth/signout", json!({})).await;
     let res = f.anna.post("/api/v1/auth/signin", again).await;
     assert_eq!(res.status(), 200);
     assert_eq!(come_back(&f.anna, &state, &id).await, "error=github_state");
@@ -288,8 +292,8 @@ async fn the_repository_started_from_survives_the_trip_to_github() {
 
 #[tokio::test]
 async fn a_slow_proof_sends_the_person_on_and_still_finishes() {
-    let f = fixture_with(1000).await;
-    f.app.set_slow(Duration::from_millis(900));
+    let f = fixture_with(5000).await;
+    f.app.set_slow(Duration::from_secs(3));
     assert_eq!(connect(&f.anna, INSTALLATION_ID).await, "checking=1");
     for _ in 0..50 {
         if installations(&f.anna).await["items"][0]["account"] == "acme" {
@@ -298,6 +302,64 @@ async fn a_slow_proof_sends_the_person_on_and_still_finishes() {
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
     panic!("the proof was lost");
+}
+
+#[tokio::test]
+async fn a_token_that_creates_repositories_cannot_relink_one() {
+    let f = fixture().await;
+    connect(&f.anna, INSTALLATION_ID).await;
+    body(run_on_lorx(&f.anna, wanted("app")).await, 200).await;
+    // Told no more than any other request of its kind: one that cannot see it hears 404.
+    for (code, status) in [("none", 404), ("write", 403)] {
+        let ask = json!({
+            "name": "ci", "expires_in_days": 30, "repo_scope": "all_mine",
+            "permissions": { "create_repos": true, "code": code },
+        });
+        let made = body(f.anna.post("/api/v1/user/tokens", ask).await, 201).await;
+        let res = reqwest::Client::new()
+            .post(f.server.url("/api/v1/github/repos"))
+            .bearer_auth(made["secret"].as_str().unwrap())
+            .json(&wanted("app"))
+            .send()
+            .await
+            .unwrap();
+        body(res, status).await;
+    }
+}
+
+#[tokio::test]
+async fn a_deleted_repository_that_holds_the_link_is_named() {
+    let f = fixture().await;
+    connect(&f.anna, INSTALLATION_ID).await;
+    body(run_on_lorx(&f.anna, wanted("app")).await, 200).await;
+    let store = &f.server.state.store;
+    let repo = store.repo_by_slug("anna", "app").await.unwrap().unwrap();
+    let window = chrono::Duration::days(1);
+    store.soft_delete_repo(&repo.id, window).await.unwrap();
+    let list = body(repos(&f.anna, INSTALLATION_ID, 1).await, 200).await;
+    assert_eq!(list["items"][0]["deleted_repo"], "anna/app");
+    assert_eq!(list["items"][0]["taken"], true);
+    let res = body(run_on_lorx(&f.anna, wanted("app")).await, 409).await;
+    let said = res["error"]["message"].as_str().unwrap();
+    assert!(said.contains("deleted repository app"), "{said}");
+}
+
+#[tokio::test]
+async fn one_repository_github_cannot_answer_for_does_not_hold_back_the_rest() {
+    let f = fixture().await;
+    f.app.put_repo("acme", "other", &[("a", "a")]);
+    connect(&f.anna, INSTALLATION_ID).await;
+    body(run_on_lorx(&f.anna, wanted("other")).await, 200).await;
+    body(run_on_lorx(&f.anna, wanted("app")).await, 200).await;
+    let refresh =
+        || lorx_server::github_app::refresh_installation(&f.server.state, INSTALLATION_ID);
+    f.app.suspend(INSTALLATION_ID, true);
+    refresh().await.unwrap();
+    assert!(access_lost(&f).await);
+    f.app.suspend(INSTALLATION_ID, false);
+    f.app.set_broken(Some("acme/other"));
+    assert!(refresh().await.is_err(), "the delivery is retried");
+    assert!(!access_lost(&f).await);
 }
 
 #[tokio::test]

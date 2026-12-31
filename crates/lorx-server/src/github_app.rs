@@ -528,16 +528,28 @@ pub async fn refresh_installation(state: &AppState, installation_id: i64) -> any
         }
     }
     let active = found.is_some_and(|i| i.suspended_at.is_none());
+    // One repository GitHub does not answer for must not hold back the others. The error is
+    // still returned at the end, so the delivery is tried again.
+    let mut failed = None;
     for link in state
         .store
         .github_links_by_installation(installation_id)
         .await?
     {
-        let reachable = active
-            && app
+        let reachable = if active {
+            match app
                 .installation_for_repo(&state.http, &link.github_owner, &link.github_name)
-                .await?
-                == Some(installation_id);
+                .await
+            {
+                Ok(at) => at == Some(installation_id),
+                Err(e) => {
+                    failed = Some(e);
+                    continue;
+                }
+            }
+        } else {
+            false
+        };
         if state.store.set_github_link_access(&link, reachable).await? {
             tracing::info!(repo = %link.repo_id, reachable, "GitHub access to a linked repository changed");
         }
@@ -545,7 +557,7 @@ pub async fn refresh_installation(state: &AppState, installation_id: i64) -> any
     if active {
         finish_checks(state, installation_id).await?;
     }
-    Ok(())
+    failed.map_or(Ok(()), Err)
 }
 
 /// Brings checks up to date whose runs moved on while the App could not write to GitHub.

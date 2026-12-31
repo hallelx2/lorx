@@ -197,10 +197,15 @@ impl Store {
         {
             return Err(Error::GithubRepoTaken);
         }
+        let txn = self.begin_write().await?;
+        // The same hold as `connect_github_repo`, so the two never mix their halves of a row.
+        if !self.hold_repo(&txn, new.repo_id).await? {
+            return Err(Error::RepoGone);
+        }
         let now = Utc::now();
         if let Some(existing) = github_repo_links::Entity::find()
             .filter(github_repo_links::Column::RepoId.eq(new.repo_id))
-            .one(&self.db)
+            .one(&txn)
             .await?
         {
             let mut active: github_repo_links::ActiveModel = existing.into();
@@ -212,13 +217,11 @@ impl Store {
             active.enabled = Set(new.enabled);
             active.updated_at = Set(now);
             active.access_lost_at = Set(None);
-            let updated = active
-                .update(&self.db)
-                .await
-                .map_err(|e| match e.sql_err() {
-                    Some(SqlErr::UniqueConstraintViolation(_)) => Error::GithubRepoTaken,
-                    _ => e.into(),
-                })?;
+            let updated = active.update(&txn).await.map_err(|e| match e.sql_err() {
+                Some(SqlErr::UniqueConstraintViolation(_)) => Error::GithubRepoTaken,
+                _ => e.into(),
+            })?;
+            txn.commit().await?;
             return Ok(link(updated));
         }
         let inserted = github_repo_links::ActiveModel {
@@ -234,12 +237,13 @@ impl Store {
             updated_at: Set(now),
             access_lost_at: Set(None),
         }
-        .insert(&self.db)
+        .insert(&txn)
         .await
         .map_err(|e| match e.sql_err() {
             Some(SqlErr::UniqueConstraintViolation(_)) => Error::GithubRepoTaken,
             _ => e.into(),
         })?;
+        txn.commit().await?;
         Ok(link(inserted))
     }
 

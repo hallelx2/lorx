@@ -255,6 +255,9 @@ pub async fn put_link(
                 "That GitHub repository is already linked to another Lorx repository.",
             ));
         }
+        Err(lorx_db::Error::RepoGone) => {
+            return Err(ApiError::not_found("Repository not found."));
+        }
         Err(e) => return Err(e.into()),
     };
     if let Some(user) = principal.user() {

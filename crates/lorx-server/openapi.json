@@ -10433,6 +10433,13 @@
           "archived": {
             "type": "boolean"
           },
+          "deleted_repo": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`owner/name` of a repository of yours that you deleted and that still holds the link,\nuntil it is restored and unlinked, or gone for good."
+          },
           "full_name": {
             "type": "string"
           },
@@ -10458,7 +10465,7 @@
           },
           "taken": {
             "type": "boolean",
-            "description": "Another Lorx account already runs it."
+            "description": "Another Lorx repository already runs it: someone else's, or `deleted_repo`."
           }
         }
       },

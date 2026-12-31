@@ -153,7 +153,7 @@ export function StepUpProvider({ children, githubSignIn, googleSignIn, identitie
   };
 
   const viaProvider = (provider: "github" | "google") => {
-    const back = `${location.pathname}${location.hash}`;
+    const back = `${location.pathname}${location.search}${location.hash}`;
     location.href = `/api/v1/auth/${provider}/start?intent=step_up&return_to=${encodeURIComponent(back)}`;
   };
   const canGithub = githubSignIn && identities.includes("github");

@@ -2797,6 +2797,11 @@ export interface components {
         GithubRepoOut: {
             access_lost: boolean;
             archived: boolean;
+            /**
+             * @description `owner/name` of a repository of yours that you deleted and that still holds the link,
+             *     until it is restored and unlinked, or gone for good.
+             */
+            deleted_repo?: string | null;
             full_name: string;
             /** @description `owner/name` of your Lorx repository that runs it, if one does. */
             lorx_repo?: string | null;
@@ -2805,7 +2810,7 @@ export interface components {
             /** @description The link is paused in your Lorx repository's settings, so nothing runs. */
             paused: boolean;
             private: boolean;
-            /** @description Another Lorx account already runs it. */
+            /** @description Another Lorx repository already runs it: someone else's, or `deleted_repo`. */
             taken: boolean;
         };
         GoogleCompleteRequest: {

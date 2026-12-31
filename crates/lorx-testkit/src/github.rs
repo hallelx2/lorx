@@ -218,6 +218,7 @@ struct AppInner {
     reassigned: HashMap<String, u64>,
     down: bool,
     slow: std::time::Duration,
+    broken: Option<String>,
     tokens: HashMap<String, i64>,
     checks: Vec<RecordedCheck>,
     permissions: HashMap<String, String>,
@@ -256,6 +257,7 @@ impl MockGitHubApp {
             reassigned: HashMap::new(),
             down: false,
             slow: std::time::Duration::ZERO,
+            broken: None,
             tokens: HashMap::new(),
             checks: Vec::new(),
             permissions: HashMap::new(),
@@ -445,6 +447,11 @@ impl MockGitHubApp {
     /// While down, every call this mock covers for installations answers 503.
     pub fn set_down(&self, down: bool) {
         self.inner.lock().unwrap().down = down;
+    }
+
+    /// Looking up the installation of this one `owner/name` answers 503.
+    pub fn set_broken(&self, full_name: Option<&str>) {
+        self.inner.lock().unwrap().broken = full_name.map(str::to_owned);
     }
 
     /// How long GitHub takes to answer what a person may do in a repository.
@@ -685,7 +692,7 @@ async fn repo_installation(
     }
     let mut inner = state.inner.lock().unwrap();
     inner.last_jwt = bearer(&headers);
-    if inner.down {
+    if inner.down || inner.broken.as_deref() == Some(&format!("{owner}/{repo}")) {
         return StatusCode::SERVICE_UNAVAILABLE.into_response();
     }
     let id = inner

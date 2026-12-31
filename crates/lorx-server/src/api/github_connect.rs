@@ -39,7 +39,7 @@ use crate::{
         session::CookieSession,
         tokens::{random_token, sha256_hex},
     },
-    authz::{Action, Principal, Resource, permit},
+    authz::{Action, Denied, Principal, Resource, permit},
     error::{ApiError, ApiResult, ErrorBody},
     git,
     github_app::{GithubApp, GithubRepo},
@@ -449,8 +449,11 @@ pub struct GithubRepoOut {
     pub archived: bool,
     /// `owner/name` of your Lorx repository that runs it, if one does.
     pub lorx_repo: Option<String>,
-    /// Another Lorx account already runs it.
+    /// Another Lorx repository already runs it: someone else's, or `deleted_repo`.
     pub taken: bool,
+    /// `owner/name` of a repository of yours that you deleted and that still holds the link,
+    /// until it is restored and unlinked, or gone for good.
+    pub deleted_repo: Option<String>,
     /// The link is paused in your Lorx repository's settings, so nothing runs.
     pub paused: bool,
     pub access_lost: bool,
@@ -528,16 +531,24 @@ pub async fn installation_repos(
             Some(l) => state.store.repo_by_id(&l.repo_id).await?,
             None => None,
         };
-        let lorx_repo = repo
-            .as_ref()
-            .filter(|x| x.owner_id == me.id && x.deleted_at.is_none())
-            .map(|x| format!("{}/{}", x.owner_username, x.name));
+        let (deleted_repo, lorx_repo) = match repo.filter(|x| x.owner_id == me.id) {
+            Some(x) => {
+                let name = format!("{}/{}", x.owner_username, x.name);
+                if x.deleted_at.is_some() {
+                    (Some(name), None)
+                } else {
+                    (None, Some(name))
+                }
+            }
+            None => (None, None),
+        };
         items.push(GithubRepoOut {
             full_name: format!("{}/{}", r.owner, r.name),
             taken: link.is_some() && lorx_repo.is_none(),
             paused: lorx_repo.is_some() && link.as_ref().is_some_and(|l| !l.enabled),
             access_lost: link.is_some_and(|l| l.access_lost_at.is_some()),
             lorx_repo,
+            deleted_repo,
             owner: r.owner,
             name: r.name,
             private: r.private,
@@ -643,6 +654,13 @@ pub async fn run_on_lorx(
             None => create(&state, &ctx, &me, &gh).await?,
         },
     };
+    // Being allowed to create repositories is not being allowed to change this one.
+    if !created {
+        permit(&principal, Action::Admin, &Resource::Repo(&repo)).map_err(|d| match d {
+            Denied::NotFound => ApiError::not_found("Repository not found."),
+            d => d.into_error("this repository"),
+        })?;
+    }
     let linked = state
         .store
         .connect_github_repo(NewGithubRepoLink {
@@ -700,6 +718,14 @@ async fn linked_repo(state: &AppState, me: &User, gh: &GithubRepo) -> ApiResult<
     };
     match state.store.repo_by_id(&link.repo_id).await? {
         Some(r) if r.owner_id == me.id && r.deleted_at.is_none() => Ok(Some(r)),
+        Some(r) if r.owner_id == me.id => Err(ApiError::new(
+            StatusCode::CONFLICT,
+            "github_repo_taken",
+            format!(
+                "Your deleted repository {} still holds this link. Restore it to use it again.",
+                r.name
+            ),
+        )),
         _ => Err(taken()),
     }
 }

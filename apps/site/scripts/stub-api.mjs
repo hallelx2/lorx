@@ -93,7 +93,7 @@ const INSTALLATIONS = [
   { installation_id: 7, account: "hallelx2", account_type: "User", suspended: false },
   { installation_id: 8, account: "an-organisation-with-a-long-name", account_type: "Organization", suspended: false },
 ];
-const githubRepo = (name, over = {}) => ({ owner: "hallelx2", name, full_name: `hallelx2/${name}`, private: true, archived: false, lorx_repo: null, taken: false, paused: false, access_lost: false, ...over });
+const githubRepo = (name, over = {}) => ({ owner: "hallelx2", name, full_name: `hallelx2/${name}`, private: true, archived: false, lorx_repo: null, taken: false, deleted_repo: null, paused: false, access_lost: false, ...over });
 const GITHUB_REPOS = [
   githubRepo("storefront"),
   githubRepo("a-repository-whose-name-is-much-longer-than-a-phone-is-wide-1234567890"),

@@ -87,10 +87,10 @@ function InstallLink({ children, className, into }: { children: React.ReactNode;
 function Body({ data, me, into }: { data: GithubConnect; me: Me; into?: string }) {
   if (!data.on) return <Step title="Not set up on this server" text="This Lorx server has no GitHub App. Its administrator can add one." />;
   const { providers, installations, chosen, repos, page } = data;
-  if (!installations.ok) return <Step title="Couldn\u2019t load your GitHub connection" text={`${installations.message}${installations.requestId ? ` (reference ${installations.requestId})` : ""}`} />;
+  if (!installations.ok) return <Step title={"Couldn\u2019t load your GitHub connection"} text={`${installations.message}${installations.requestId ? ` (reference ${installations.requestId})` : ""}`} />;
   const { github_login: login, items } = installations.data;
   if (!login) {
-    if (!providers.ok) return <Step title="Couldn\u2019t load GitHub sign-in" text={`${providers.message}${providers.requestId ? ` (reference ${providers.requestId})` : ""}`} />;
+    if (!providers.ok) return <Step title={"Couldn\u2019t load GitHub sign-in"} text={`${providers.message}${providers.requestId ? ` (reference ${providers.requestId})` : ""}`} />;
     const signIn = providers.data;
     return (
       <Step title="First, link your GitHub account" text={signIn.github ? "Lorx uses it to check which repositories you administer. It never writes to your code." : "This server doesn\u2019t offer GitHub sign-in, so an account can\u2019t be linked. Ask its administrator."}>
