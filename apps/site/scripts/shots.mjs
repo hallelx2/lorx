@@ -52,9 +52,19 @@ async function worker() {
       const out = [...document.querySelectorAll("body *")].filter((e) => e.getBoundingClientRect().right > W + 0.5 && getComputedStyle(e).position !== "fixed");
       return `${document.documentElement.scrollWidth}px: ${out.filter((e) => !out.some((o) => o !== e && e.contains(o))).slice(0, 3).map((e) => `${e.parentElement.className} > ${e.tagName.toLowerCase()}.${e.className}`).join(" | ")}`;
     });
+    // The menus that scroll sideways on a phone open with the current entry in view.
+    const cut = await page.evaluate(() =>
+      [...document.querySelectorAll(".snav [aria-current='page'], .tabs [aria-current='page']")]
+        .filter((e) => {
+          const [t, n] = [e.getBoundingClientRect(), e.closest("nav").getBoundingClientRect()];
+          return t.width && (t.left < n.left - 1 || t.right > n.right + 1);
+        })
+        .map((e) => e.textContent.trim())
+        .join(", "),
+    );
     const want = name === "not-found" ? 404 : 200;
     const real = errors.filter((e) => !(want === 404 && /status of 404/.test(e)));
-    const problems = [res.status() !== want && `status ${res.status()}`, wide && `wider than the window (${wide})`, real.length && `console: ${real[0].slice(0, 300)}`].filter(Boolean);
+    const problems = [res.status() !== want && `status ${res.status()}`, wide && `wider than the window (${wide})`, cut && `current tab cut off (${cut})`, real.length && `console: ${real[0].slice(0, 300)}`].filter(Boolean);
     if (problems.length) failed++;
     console.log(`${problems.length ? "FAIL" : "ok  "} ${name} @${width}${problems.length ? ` ${problems.join("; ")}` : ""}`);
     await page.screenshot({ path: `${OUT}${name}-${width}.png`, fullPage: width !== 1440 });

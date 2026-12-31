@@ -2,6 +2,7 @@
 // General, Webhooks and Plan are not listed: the API has nothing behind them yet.
 import Link from "next/link";
 import { repoAccessPath, repoGithubPath, repoPath, repoRulesPath, repoRunnersPath, repoSecretsPath } from "@/lib/paths";
+import { ScrollNav } from "@/module/app/components/ScrollNav";
 import { AppPage, PageHead } from "@/module/app/components/AppPage";
 import { StepUpDialog } from "@/module/cr/client/StepUpDialog";
 import type { Repo } from "../data.server";
@@ -22,13 +23,13 @@ export function SettingsPage({ repo, tab, children }: { repo: Repo; tab: Setting
     <AppPage page="repo-settings">
       <PageHead eyebrow={<Link href={repoPath(owner, repo.name)}>{repo.name}</Link>} title="Settings" />
       <div className="setgrid">
-        <nav className="snav" aria-label="Repository settings" data-repo-settings-nav="">
+        <ScrollNav current={tab} className="snav" aria-label="Repository settings" data-repo-settings-nav="">
           {PAGES.map(([id, label, path]) => (
             <Link key={id} href={path(owner, repo.name)} className={id === tab ? "on" : undefined} aria-current={id === tab ? "page" : undefined}>
               {label}
             </Link>
           ))}
-        </nav>
+        </ScrollNav>
         <div className="stack">{children}</div>
       </div>
       {repo.viewer.can.includes("admin") ? <StepUpDialog /> : null}

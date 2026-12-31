@@ -1,5 +1,6 @@
 // The head every repository page shares: owner and name, how to clone it, and its tabs. Only
 // what the API knows: no stars, watchers, forks or issues, and no counts it does not return.
+import { ScrollNav } from "@/module/app/components/ScrollNav";
 import Link from "next/link";
 import { Suspense } from "react";
 import { actionsPath, crsPath, profilePath, repoPath, repoRulesPath, reviewRulesPath } from "@/lib/paths";
@@ -68,7 +69,7 @@ export function RepoHead({ repo, tab, openCrs }: { repo: Repo; tab: RepoTab; ope
           <Clone repo={repo} />
         </div>
       </div>
-      <nav className="tabs" aria-label="Repository">
+      <ScrollNav current={tab} className="tabs" aria-label="Repository">
         {tabs.map(([k, label, icon, href]) => (
           <Link key={k} href={href} className={k === tab ? "on" : undefined} aria-current={k === tab ? "page" : undefined} data-tab={k}>
             <Ico n={icon} />
@@ -84,7 +85,7 @@ export function RepoHead({ repo, tab, openCrs }: { repo: Repo; tab: RepoTab; ope
             )}
           </Link>
         ))}
-      </nav>
+      </ScrollNav>
     </>
   );
 }
