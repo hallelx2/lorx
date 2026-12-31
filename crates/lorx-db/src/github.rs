@@ -3,11 +3,15 @@
 use chrono::{DateTime, Utc};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect, Set, SqlErr,
+    sea_query::{Expr, OnConflict},
 };
 
 use crate::{
     Error, Store,
-    entity::{github_check_runs, github_deliveries, github_repo_links},
+    entity::{
+        github_check_runs, github_deliveries, github_installation_members, github_installations,
+        github_repo_links,
+    },
     new_id,
 };
 
@@ -22,6 +26,30 @@ pub struct GithubRepoLink {
     pub enabled: bool,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
+    /// Since when the App cannot reach the GitHub repository. No runs start while set.
+    pub access_lost_at: Option<DateTime<Utc>>,
+}
+
+/// An installation of the GitHub App on a GitHub account.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GithubInstallation {
+    pub installation_id: i64,
+    pub account_id: i64,
+    pub account_login: String,
+    /// `User` or `Organization`, as GitHub says.
+    pub account_type: String,
+    pub suspended_at: Option<DateTime<Utc>>,
+    pub removed_at: Option<DateTime<Utc>>,
+}
+
+/// What GitHub says about an installation that exists.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewGithubInstallation {
+    pub installation_id: i64,
+    pub account_id: i64,
+    pub account_login: String,
+    pub account_type: String,
+    pub suspended_at: Option<DateTime<Utc>>,
 }
 
 /// Fields for creating or replacing a link.
@@ -97,6 +125,18 @@ fn link(m: github_repo_links::Model) -> GithubRepoLink {
         enabled: m.enabled,
         created_at: m.created_at,
         updated_at: m.updated_at,
+        access_lost_at: m.access_lost_at,
+    }
+}
+
+fn installation(m: github_installations::Model) -> GithubInstallation {
+    GithubInstallation {
+        installation_id: m.installation_id,
+        account_id: m.account_id,
+        account_login: m.account_login,
+        account_type: m.account_type,
+        suspended_at: m.suspended_at,
+        removed_at: m.removed_at,
     }
 }
 
@@ -158,6 +198,7 @@ impl Store {
             active.installation_id = Set(new.installation_id);
             active.enabled = Set(new.enabled);
             active.updated_at = Set(now);
+            active.access_lost_at = Set(None);
             let updated = active
                 .update(&self.db)
                 .await
@@ -178,6 +219,7 @@ impl Store {
             enabled: Set(new.enabled),
             created_at: Set(now),
             updated_at: Set(now),
+            access_lost_at: Set(None),
         }
         .insert(&self.db)
         .await
@@ -221,6 +263,151 @@ impl Store {
     pub async fn delete_github_link(&self, repo_id: &str) -> Result<bool, Error> {
         let n = github_repo_links::Entity::delete_many()
             .filter(github_repo_links::Column::RepoId.eq(repo_id))
+            .exec(&self.db)
+            .await?
+            .rows_affected;
+        Ok(n > 0)
+    }
+
+    /// Records an installation GitHub says exists, clearing an earlier removal.
+    pub async fn put_github_installation(&self, new: &NewGithubInstallation) -> Result<(), Error> {
+        use github_installations::Column as C;
+        let now = Utc::now();
+        github_installations::Entity::insert(github_installations::ActiveModel {
+            installation_id: Set(new.installation_id),
+            account_id: Set(new.account_id),
+            account_login: Set(new.account_login.clone()),
+            account_type: Set(new.account_type.clone()),
+            suspended_at: Set(new.suspended_at),
+            removed_at: Set(None),
+            created_at: Set(now),
+            updated_at: Set(now),
+        })
+        .on_conflict(
+            OnConflict::column(C::InstallationId)
+                .update_columns([
+                    C::AccountId,
+                    C::AccountLogin,
+                    C::AccountType,
+                    C::SuspendedAt,
+                    C::RemovedAt,
+                    C::UpdatedAt,
+                ])
+                .to_owned(),
+        )
+        .exec_without_returning(&self.db)
+        .await?;
+        Ok(())
+    }
+
+    /// Marks an installation removed from GitHub. Unknown or already removed ones are left alone.
+    pub async fn remove_github_installation(&self, installation_id: i64) -> Result<(), Error> {
+        let now = Utc::now();
+        github_installations::Entity::update_many()
+            .col_expr(
+                github_installations::Column::RemovedAt,
+                Expr::value(Some(now)),
+            )
+            .col_expr(github_installations::Column::UpdatedAt, Expr::value(now))
+            .filter(github_installations::Column::InstallationId.eq(installation_id))
+            .filter(github_installations::Column::RemovedAt.is_null())
+            .exec(&self.db)
+            .await?;
+        Ok(())
+    }
+
+    /// An installation by its GitHub id, removed ones included.
+    pub async fn github_installation(
+        &self,
+        installation_id: i64,
+    ) -> Result<Option<GithubInstallation>, Error> {
+        Ok(github_installations::Entity::find_by_id(installation_id)
+            .one(&self.db)
+            .await?
+            .map(installation))
+    }
+
+    /// Records that a user proved they administer a repository in an installation.
+    pub async fn prove_github_installation(
+        &self,
+        user_id: &str,
+        installation_id: i64,
+    ) -> Result<(), Error> {
+        use github_installation_members::Column as C;
+        github_installation_members::Entity::insert(github_installation_members::ActiveModel {
+            user_id: Set(user_id.to_owned()),
+            installation_id: Set(installation_id),
+            proven_at: Set(Utc::now()),
+        })
+        .on_conflict(
+            OnConflict::columns([C::UserId, C::InstallationId])
+                .update_column(C::ProvenAt)
+                .to_owned(),
+        )
+        .exec_without_returning(&self.db)
+        .await?;
+        Ok(())
+    }
+
+    /// The installations a user has proved access to that are still installed, by account name.
+    pub async fn github_installations_of(
+        &self,
+        user_id: &str,
+    ) -> Result<Vec<GithubInstallation>, Error> {
+        let ids: Vec<i64> = github_installation_members::Entity::find()
+            .filter(github_installation_members::Column::UserId.eq(user_id))
+            .order_by_desc(github_installation_members::Column::ProvenAt)
+            .limit(100)
+            .all(&self.db)
+            .await?
+            .into_iter()
+            .map(|m| m.installation_id)
+            .collect();
+        Ok(github_installations::Entity::find()
+            .filter(github_installations::Column::InstallationId.is_in(ids))
+            .filter(github_installations::Column::RemovedAt.is_null())
+            .order_by_asc(github_installations::Column::AccountLogin)
+            .all(&self.db)
+            .await?
+            .into_iter()
+            .map(installation)
+            .collect())
+    }
+
+    /// The repository links that use an installation.
+    pub async fn github_links_by_installation(
+        &self,
+        installation_id: i64,
+    ) -> Result<Vec<GithubRepoLink>, Error> {
+        Ok(github_repo_links::Entity::find()
+            .filter(github_repo_links::Column::InstallationId.eq(installation_id))
+            .all(&self.db)
+            .await?
+            .into_iter()
+            .map(link)
+            .collect())
+    }
+
+    /// Records whether the App can reach a linked repository. Keeps the time access was first
+    /// lost, and does nothing if the link moved to another installation meanwhile. Whether it
+    /// changed.
+    pub async fn set_github_link_access(
+        &self,
+        link_id: &str,
+        installation_id: i64,
+        reachable: bool,
+    ) -> Result<bool, Error> {
+        use github_repo_links::Column as C;
+        let from = if reachable {
+            C::AccessLostAt.is_not_null()
+        } else {
+            C::AccessLostAt.is_null()
+        };
+        let n = github_repo_links::Entity::update_many()
+            .col_expr(C::AccessLostAt, Expr::value((!reachable).then(Utc::now)))
+            .filter(C::Id.eq(link_id))
+            .filter(C::InstallationId.eq(installation_id))
+            .filter(from)
             .exec(&self.db)
             .await?
             .rows_affected;

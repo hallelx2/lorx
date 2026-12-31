@@ -2,12 +2,14 @@
 // Links a Lorx repository to one on GitHub (PUT /api/v1/repos/{owner}/{repo}/github), pauses it,
 // or unlinks it. The server checks that the installation covers the repository and that the
 // owner's linked GitHub account administers it; its refusals show here in its own words.
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import type { components } from "@lorx/api";
 import { useConfirm } from "@/module/app/components/account/Confirm";
 import { Ico } from "@/module/app/components/Ico";
 import { exact } from "@/module/app/format";
+import { connectGithubPath } from "@/lib/paths";
 import { api, LorxApiError, messageOf, send } from "@/module/cr/client/mutate";
 
 type LinkOut = components["schemas"]["GithubLinkOut"];
@@ -56,12 +58,20 @@ export function GithubLinkPanel({ owner, repo, link }: { owner: string; repo: st
         <h2>GitHub link</h2>
         {link ? (
           <div className="r">
-            <span className={link.enabled ? "dot" : "dot off"} /> {link.enabled ? "on" : "paused"}
+            <span className={link.enabled && !link.access_lost_at ? "dot" : "dot off"} /> {link.access_lost_at ? "no access" : link.enabled ? "on" : "paused"}
           </div>
         ) : null}
       </div>
       {link ? (
         <>
+          {link.access_lost_at ? (
+            <div className="note bad" role="status">
+              <Ico n="warn" />
+              <div>
+                <b>Lorx can&apos;t reach {link.full_name}.</b> The app was removed or suspended on GitHub, so no runs start. <Link href={connectGithubPath()}>Connect it again</Link>
+              </div>
+            </div>
+          ) : null}
           <div className="srow">
             <div>
               <p className="st1">
@@ -98,7 +108,8 @@ export function GithubLinkPanel({ owner, repo, link }: { owner: string; repo: st
       ) : (
         <form className="stack" style={{ padding: 18 }} onSubmit={submit}>
           <p className="muted" style={{ fontSize: 13.5 }}>
-            Run a GitHub repository&apos;s CI on Lorx. Install this server&apos;s Lorx GitHub App on the repository first, and link your GitHub account here in your settings.
+            Run a GitHub repository&apos;s CI on Lorx.{" "}
+            <Link href={connectGithubPath()}>Connect GitHub and choose it from a list</Link>, or enter its details here.
           </p>
           <div className="fld">
             <label htmlFor="gh-r">GitHub repository</label>

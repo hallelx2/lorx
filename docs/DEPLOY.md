@@ -98,6 +98,12 @@ Setup also takes these precautions:
 - `--migrate-data` refuses a data directory that is not empty;
 - git's tarball is checked against checksums signed by kernel.org's autosigner, whose fingerprint `B8868C80BA62A1FFFAF5FDA9632D3A06589DA6B1` is pinned. HAL-1548 moves the secrets to Secret Manager.
 
+**Going back to an older server.** An older `lorx` refuses to start on a database with migrations it does not know, so undo those first, with the newer binary:
+
+1. Take a disk snapshot and copy the database, then stop `lorx`.
+2. As the `lorx` user, run `lorx migrate-down --config /etc/lorx/lorx.toml --keep <the newest migration the older server knows>`. It prints what it undid; what those migrations stored is lost.
+3. Install the older binary and start it.
+
 **Verified 2026-09-25** with the account `lorx-probe`, whose credentials are in `~/.config/lorx/probe.env`:
 - a 150 MB push over HTTPS (5 min 42 s, the laptop's upload speed);
 - an SSH clone of it (4 min 41 s, identical);

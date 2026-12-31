@@ -622,6 +622,8 @@ pub async fn callback(
                 to_web(&state, &flow.return_to, &[("linked", PROVIDER)]),
             ))
         }
+        // Only the GitHub App's own callback handles installs.
+        FlowIntent::Install => Ok((jar, fail(page, flow.user_id.clone(), "google_state").await)),
         FlowIntent::StepUp => {
             let user_id = flow.user_id.clone().unwrap_or_default();
             let still_linked = state

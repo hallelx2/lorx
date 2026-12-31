@@ -12,11 +12,13 @@ use hmac::{Hmac, KeyInit, Mac};
 use jsonwebtoken::{Algorithm, EncodingKey, Header};
 use lorx_actions::Trigger;
 use lorx_core::Event;
-use lorx_db::{DeliveryClaim, GithubRepoLink, NewGithubCheckRun, Run};
+use lorx_db::{
+    DeliveryClaim, GithubRepoLink, Identity, NewGithubCheckRun, NewGithubInstallation, Run,
+};
 use serde::Serialize;
 use serde_json::{Value, json};
 use sha2::Sha256;
-use tokio::sync::{Mutex, Notify};
+use tokio::sync::{Mutex, Notify, OnceCell};
 
 use crate::{actions, config::GitHubAppConfig, git, state::AppState};
 
@@ -32,7 +34,53 @@ pub struct GithubApp {
     app_id: String,
     key: EncodingKey,
     tokens: Mutex<HashMap<i64, CachedToken>>,
+    page: OnceCell<String>,
     wake: Notify,
+}
+
+/// A repository an installation can read, as GitHub describes it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GithubRepo {
+    pub owner: String,
+    pub name: String,
+    pub private: bool,
+    pub archived: bool,
+    pub default_branch: String,
+}
+
+fn github_repo(v: &Value) -> Option<GithubRepo> {
+    Some(GithubRepo {
+        owner: v.pointer("/owner/login")?.as_str()?.to_owned(),
+        name: v["name"].as_str()?.to_owned(),
+        private: v["private"].as_bool().unwrap_or(true),
+        archived: v["archived"].as_bool().unwrap_or(false),
+        default_branch: v["default_branch"].as_str().unwrap_or("main").to_owned(),
+    })
+}
+
+fn installation(v: &Value) -> anyhow::Result<NewGithubInstallation> {
+    let missing = || anyhow::anyhow!("GitHub installation is missing its id or account");
+    Ok(NewGithubInstallation {
+        installation_id: v["id"].as_i64().ok_or_else(missing)?,
+        account_id: v
+            .pointer("/account/id")
+            .and_then(Value::as_i64)
+            .ok_or_else(missing)?,
+        account_login: v
+            .pointer("/account/login")
+            .and_then(Value::as_str)
+            .ok_or_else(missing)?
+            .to_owned(),
+        account_type: v
+            .pointer("/account/type")
+            .and_then(Value::as_str)
+            .unwrap_or("User")
+            .to_owned(),
+        suspended_at: v["suspended_at"]
+            .as_str()
+            .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
+            .map(|t| t.with_timezone(&Utc)),
+    })
 }
 
 struct CachedToken {
@@ -71,6 +119,7 @@ impl GithubApp {
             app_id: cfg.app_id.clone(),
             key,
             tokens: Mutex::new(HashMap::new()),
+            page: OnceCell::new(),
             wake: Notify::new(),
         })
     }
@@ -87,6 +136,136 @@ impl GithubApp {
             &claims,
             &self.key,
         )?)
+    }
+
+    /// `GET` on GitHub's API. `None` when GitHub answers 404; any other failure is an error.
+    async fn get(
+        &self,
+        http: &reqwest::Client,
+        bearer: &str,
+        path: &str,
+    ) -> anyhow::Result<Option<Value>> {
+        let res = http
+            .get(format!("{}{path}", self.api_base))
+            .header("accept", "application/vnd.github+json")
+            .header("x-github-api-version", "2022-11-28")
+            .header("user-agent", USER_AGENT)
+            .timeout(Duration::from_secs(15))
+            .bearer_auth(bearer)
+            .send()
+            .await?;
+        let status = res.status();
+        if status == reqwest::StatusCode::NOT_FOUND {
+            return Ok(None);
+        }
+        let body: Value = res.json().await.unwrap_or(Value::Null);
+        anyhow::ensure!(status.is_success(), "GitHub {path} {status}: {body}");
+        Ok(Some(body))
+    }
+
+    /// The App's own page on GitHub, where people install it.
+    pub async fn page(&self, http: &reqwest::Client) -> anyhow::Result<&str> {
+        self.page
+            .get_or_try_init(|| async {
+                let app = self
+                    .get(http, &self.jwt()?, "/app")
+                    .await?
+                    .ok_or_else(|| anyhow::anyhow!("GitHub does not know this App"))?;
+                app["html_url"]
+                    .as_str()
+                    .map(|u| u.trim_end_matches('/').to_owned())
+                    .ok_or_else(|| anyhow::anyhow!("GitHub App page missing"))
+            })
+            .await
+            .map(String::as_str)
+    }
+
+    /// An installation, or `None` when it does not exist or was removed.
+    pub async fn installation(
+        &self,
+        http: &reqwest::Client,
+        installation_id: i64,
+    ) -> anyhow::Result<Option<NewGithubInstallation>> {
+        let path = format!("/app/installations/{installation_id}");
+        let found = self.get(http, &self.jwt()?, &path).await?;
+        found.as_ref().map(installation).transpose()
+    }
+
+    /// The installation on a person's own GitHub account, if there is one.
+    pub async fn installation_for_user(
+        &self,
+        http: &reqwest::Client,
+        login: &str,
+    ) -> anyhow::Result<Option<NewGithubInstallation>> {
+        let path = format!("/users/{}/installation", query_escape(login));
+        let found = self.get(http, &self.jwt()?, &path).await?;
+        found.as_ref().map(installation).transpose()
+    }
+
+    /// One page of the repositories an installation can read, and how many there are in all.
+    pub async fn installation_repos(
+        &self,
+        http: &reqwest::Client,
+        installation_id: i64,
+        page: u32,
+        per_page: u32,
+    ) -> anyhow::Result<(Vec<GithubRepo>, u64)> {
+        let token = self.installation_token(http, installation_id).await?;
+        let path = format!("/installation/repositories?per_page={per_page}&page={page}");
+        let body = self
+            .get(http, &token, &path)
+            .await?
+            .ok_or_else(|| anyhow::anyhow!("GitHub installation has no repository list"))?;
+        let repos = body["repositories"]
+            .as_array()
+            .map(|a| a.iter().filter_map(github_repo).collect())
+            .unwrap_or_default();
+        Ok((repos, body["total_count"].as_u64().unwrap_or(0)))
+    }
+
+    /// One repository, read through its installation.
+    pub async fn repo(
+        &self,
+        http: &reqwest::Client,
+        installation_id: i64,
+        owner: &str,
+        name: &str,
+    ) -> anyhow::Result<Option<GithubRepo>> {
+        let token = self.installation_token(http, installation_id).await?;
+        let found = self
+            .get(http, &token, &format!("/repos/{owner}/{name}"))
+            .await?;
+        Ok(found.as_ref().and_then(github_repo))
+    }
+
+    /// Whether the GitHub account behind `identity` administers `owner/name`. The answer must
+    /// be about the same numeric account: a login can be renamed and taken by someone else.
+    pub async fn is_admin(
+        &self,
+        http: &reqwest::Client,
+        installation_id: i64,
+        owner: &str,
+        name: &str,
+        identity: &Identity,
+    ) -> anyhow::Result<bool> {
+        let token = self.installation_token(http, installation_id).await?;
+        let path = format!(
+            "/repos/{owner}/{name}/collaborators/{}/permission",
+            query_escape(&identity.login)
+        );
+        let Some(body) = self.get(http, &token, &path).await? else {
+            return Ok(false);
+        };
+        let same = body
+            .pointer("/user/id")
+            .and_then(Value::as_u64)
+            .is_some_and(|id| id.to_string() == identity.provider_user_id);
+        Ok(same && body["permission"] == "admin")
+    }
+
+    /// Forgets the cached token of an installation whose access changed.
+    async fn drop_token(&self, installation_id: i64) {
+        self.tokens.lock().await.remove(&installation_id);
     }
 
     /// An installation access token, cached until a minute before it expires.
@@ -141,65 +320,22 @@ impl GithubApp {
         Ok(token)
     }
 
-    /// The installation of this App on `owner/name`, if GitHub says the App is installed there.
+    /// The installation of this App that covers `owner/name`, or `None` when none does.
     pub async fn installation_for_repo(
         &self,
         http: &reqwest::Client,
         owner: &str,
         name: &str,
-    ) -> anyhow::Result<i64> {
+    ) -> anyhow::Result<Option<i64>> {
         let jwt = self.jwt()?;
-        let url = format!("{}/repos/{owner}/{name}/installation", self.api_base);
-        let res = http
-            .get(&url)
-            .header("accept", "application/vnd.github+json")
-            .header("x-github-api-version", "2022-11-28")
-            .header("user-agent", USER_AGENT)
-            .bearer_auth(jwt)
-            .send()
-            .await?;
-        let status = res.status();
-        let body: Value = res.json().await.unwrap_or(Value::Null);
-        anyhow::ensure!(
-            status.is_success(),
-            "GitHub installation for {owner}/{name} {status}: {body}"
-        );
-        body["id"]
-            .as_i64()
-            .ok_or_else(|| anyhow::anyhow!("GitHub installation id missing"))
-    }
-
-    /// GitHub's permission for `login` on `owner/name`, using an installation token.
-    pub async fn collaborator_permission(
-        &self,
-        http: &reqwest::Client,
-        token: &str,
-        owner: &str,
-        name: &str,
-        login: &str,
-    ) -> anyhow::Result<String> {
-        let url = format!(
-            "{}/repos/{owner}/{name}/collaborators/{login}/permission",
-            self.api_base
-        );
-        let res = http
-            .get(&url)
-            .header("accept", "application/vnd.github+json")
-            .header("x-github-api-version", "2022-11-28")
-            .header("user-agent", USER_AGENT)
-            .bearer_auth(token)
-            .send()
-            .await?;
-        let status = res.status();
-        let body: Value = res.json().await.unwrap_or(Value::Null);
-        anyhow::ensure!(
-            status.is_success(),
-            "GitHub permission for {login} on {owner}/{name} {status}: {body}"
-        );
-        body["permission"]
-            .as_str()
-            .map(str::to_owned)
-            .ok_or_else(|| anyhow::anyhow!("GitHub permission missing"))
+        let path = format!("/repos/{owner}/{name}/installation");
+        match self.get(http, &jwt, &path).await? {
+            Some(body) => body["id"]
+                .as_i64()
+                .map(Some)
+                .ok_or_else(|| anyhow::anyhow!("GitHub installation id missing")),
+            None => Ok(None),
+        }
     }
 
     pub fn notify(&self) {
@@ -356,11 +492,61 @@ async fn handle_delivery(
     payload: &str,
 ) -> anyhow::Result<()> {
     match event {
-        "ping" | "installation" | "installation_repositories" => Ok(()),
+        "ping" => Ok(()),
+        "installation" | "installation_repositories" => handle_installation(state, payload).await,
         "push" => handle_push(state, delivery, payload).await,
         "pull_request" => handle_pull_request(state, delivery, payload).await,
         _ => Ok(()),
     }
+}
+
+/// The App was installed, removed, suspended, or given different repositories. Deliveries can
+/// arrive late or out of order, so the payload only says which installation to ask GitHub about.
+async fn handle_installation(state: &AppState, payload: &str) -> anyhow::Result<()> {
+    let payload: Value = serde_json::from_str(payload)?;
+    match payload.pointer("/installation/id").and_then(Value::as_i64) {
+        Some(id) => refresh_installation(state, id).await,
+        None => Ok(()),
+    }
+}
+
+/// Records what GitHub says now about an installation, and whether each repository linked
+/// through it can still be reached.
+pub async fn refresh_installation(state: &AppState, installation_id: i64) -> anyhow::Result<()> {
+    let Some(app) = state.github_app.as_ref() else {
+        return Ok(());
+    };
+    app.drop_token(installation_id).await;
+    let found = app.installation(&state.http, installation_id).await?;
+    match &found {
+        Some(i) => state.store.put_github_installation(i).await?,
+        None => {
+            state
+                .store
+                .remove_github_installation(installation_id)
+                .await?;
+        }
+    }
+    let active = found.is_some_and(|i| i.suspended_at.is_none());
+    for link in state
+        .store
+        .github_links_by_installation(installation_id)
+        .await?
+    {
+        let reachable = active
+            && app
+                .installation_for_repo(&state.http, &link.github_owner, &link.github_name)
+                .await?
+                == Some(installation_id);
+        if state
+            .store
+            .set_github_link_access(&link.id, installation_id, reachable)
+            .await?
+        {
+            tracing::info!(repo = %link.repo_id, reachable, "GitHub access to a linked repository changed");
+        }
+    }
+    Ok(())
 }
 
 fn repo_names(payload: &Value) -> Option<(String, String)> {
@@ -384,7 +570,7 @@ async fn linked(
     let Some(link) = state.store.github_link_by_github(&owner, &name).await? else {
         return Ok(None);
     };
-    if !link.enabled {
+    if !link.enabled || link.access_lost_at.is_some() {
         return Ok(None);
     }
     if let Some(id) = payload.pointer("/installation/id").and_then(|v| v.as_i64())
@@ -736,6 +922,16 @@ async fn sync_check(state: &AppState, run: &Run) -> anyhow::Result<()> {
     let Some(repo) = state.store.repo_by_id(&run.repo_id).await? else {
         return Ok(());
     };
+    // GitHub refuses checks from an App that is removed or suspended. A suspended one is
+    // brought up to date when it returns.
+    if let Some(i) = state
+        .store
+        .github_installation(target.installation_id)
+        .await?
+        && (i.removed_at.is_some() || i.suspended_at.is_some())
+    {
+        return Ok(());
+    }
     let token = app
         .installation_token(&state.http, target.installation_id)
         .await?;

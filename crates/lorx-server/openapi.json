@@ -1077,6 +1077,306 @@
         }
       }
     },
+    "/api/v1/github/connect/callback": {
+      "get": {
+        "tags": [
+          "github"
+        ],
+        "summary": "Where GitHub sends the browser after the App is installed (its Setup URL).",
+        "operationId": "github_connect_callback",
+        "parameters": [
+          {
+            "name": "state",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "installation_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "setup_action",
+            "in": "query",
+            "description": "`install`, `update`, or `request` when an organisation owner must approve it.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "303": {
+            "description": "Into the web app, with `?error=` on failure"
+          }
+        }
+      }
+    },
+    "/api/v1/github/connect/start": {
+      "get": {
+        "tags": [
+          "github"
+        ],
+        "summary": "Sends the browser to GitHub to install the App, or to change what it can read.",
+        "operationId": "github_connect_start",
+        "responses": {
+          "303": {
+            "description": "To GitHub, or back to the app with `?error=`"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not set up",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/github/installations": {
+      "get": {
+        "tags": [
+          "github"
+        ],
+        "summary": "Where the GitHub App is installed, among the accounts you showed you can reach.",
+        "operationId": "github_installations",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GithubInstallations"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not set up",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/github/installations/{installation_id}/repos": {
+      "get": {
+        "tags": [
+          "github"
+        ],
+        "summary": "The repositories in an installation that you administer on GitHub.",
+        "operationId": "github_installation_repos",
+        "parameters": [
+          {
+            "name": "installation_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "description": "From 1.",
+            "required": false,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int32",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GithubRepoList"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`github_not_linked` or `github_suspended`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "`github_unreachable`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/github/repos": {
+      "post": {
+        "tags": [
+          "github"
+        ],
+        "summary": "Runs a GitHub repository's CI on Lorx: creates or uses a Lorx repository and links the two.\nDoing it again gives the same answer.",
+        "operationId": "github_run_on_lorx",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RunOnLorxRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunOnLorxOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`github_not_linked`, `github_repo_taken`, `name_taken` or `already_linked`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "`github_unreachable`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/health": {
       "get": {
         "tags": [
@@ -9953,6 +10253,53 @@
           }
         }
       },
+      "GithubInstallationOut": {
+        "type": "object",
+        "required": [
+          "installation_id",
+          "account",
+          "account_type",
+          "suspended"
+        ],
+        "properties": {
+          "account": {
+            "type": "string",
+            "description": "The GitHub user or organisation it is installed on."
+          },
+          "account_type": {
+            "type": "string",
+            "description": "`User` or `Organization`."
+          },
+          "installation_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "suspended": {
+            "type": "boolean"
+          }
+        }
+      },
+      "GithubInstallations": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "github_login": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The login of the GitHub account linked to yours. Connecting needs one."
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GithubInstallationOut"
+            }
+          }
+        }
+      },
       "GithubLinkOut": {
         "type": "object",
         "required": [
@@ -9965,6 +10312,14 @@
           "updated_at"
         ],
         "properties": {
+          "access_lost_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Since when the GitHub App cannot reach the repository: it was removed or suspended\nthere. No runs start until access returns."
+          },
           "created_at": {
             "type": "string",
             "format": "date-time"
@@ -10019,6 +10374,72 @@
           "owner": {
             "type": "string",
             "description": "GitHub owner (user or organisation)."
+          }
+        }
+      },
+      "GithubRepoList": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GithubRepoOut"
+            }
+          },
+          "next_page": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The page to ask for next. A page can be empty and still have a next one, because\nrepositories you do not administer are left out.",
+            "minimum": 0
+          }
+        }
+      },
+      "GithubRepoOut": {
+        "type": "object",
+        "required": [
+          "owner",
+          "name",
+          "full_name",
+          "private",
+          "archived",
+          "taken",
+          "access_lost"
+        ],
+        "properties": {
+          "access_lost": {
+            "type": "boolean"
+          },
+          "archived": {
+            "type": "boolean"
+          },
+          "full_name": {
+            "type": "string"
+          },
+          "lorx_repo": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`owner/name` of your Lorx repository that runs it, if one does."
+          },
+          "name": {
+            "type": "string"
+          },
+          "owner": {
+            "type": "string"
+          },
+          "private": {
+            "type": "boolean"
+          },
+          "taken": {
+            "type": "boolean",
+            "description": "Another Lorx account already runs it."
           }
         }
       },
@@ -11409,12 +11830,17 @@
         "type": "object",
         "required": [
           "github",
-          "google"
+          "google",
+          "github_app"
         ],
         "properties": {
           "github": {
             "type": "boolean",
             "description": "Whether \"Continue with GitHub\" should be shown."
+          },
+          "github_app": {
+            "type": "boolean",
+            "description": "Whether GitHub repositories can be connected to run here."
           },
           "google": {
             "type": "boolean",
@@ -12356,6 +12782,56 @@
             ],
             "format": "int64",
             "description": "Pass as `before` for the next page."
+          }
+        }
+      },
+      "RunOnLorxOut": {
+        "type": "object",
+        "required": [
+          "repo",
+          "created",
+          "link"
+        ],
+        "properties": {
+          "created": {
+            "type": "boolean",
+            "description": "Whether it was created now."
+          },
+          "link": {
+            "$ref": "#/components/schemas/GithubLinkOut"
+          },
+          "repo": {
+            "type": "string",
+            "description": "The Lorx repository, as `owner/name`."
+          }
+        }
+      },
+      "RunOnLorxRequest": {
+        "type": "object",
+        "required": [
+          "installation_id",
+          "owner",
+          "name"
+        ],
+        "properties": {
+          "installation_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "into": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The name of a Lorx repository of yours to use. Without it a private one is created\nunder the GitHub repository's name."
+          },
+          "name": {
+            "type": "string",
+            "description": "GitHub repository name."
+          },
+          "owner": {
+            "type": "string",
+            "description": "GitHub owner."
           }
         }
       },

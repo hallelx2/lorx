@@ -120,7 +120,7 @@ export function Sidebar({ username, nav }: { username?: string; nav: NavData | n
           <p className="sb-h">Workspace</p>
           <Row href="/actions" icon="runs" label="All runs" on={pathname === "/actions"} />
           <Row href="/settings/runners" icon="runner" label="Runners" n={nav?.runners} on={pathname === "/settings/runners"} />
-          <Row href="/settings/integrations" icon="plug" label="Integrations" on={pathname === "/settings/integrations"} />
+          <Row href="/settings/integrations" icon="plug" label="Integrations" on={pathname.startsWith("/settings/integrations")} />
           <Row href="/settings/account" icon="gear" label="Settings" on={pathname === "/settings/account"} />
         </>
       ) : null}

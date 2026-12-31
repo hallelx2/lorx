@@ -1,0 +1,495 @@
+//! Connecting GitHub from Lorx: the install round trip, who is shown an installation, running
+//! a repository on Lorx, and what happens when GitHub takes the access away. Runs on SQLite,
+//! and on Postgres when LORX_TEST_PG_URL is set.
+
+use std::time::Duration;
+
+use lorx_testkit::{
+    APP_ID, INSTALLATION_ID, MockGitHubApp, TestServer, WEBHOOK_SECRET, WebClient, github_user_id,
+    require_git,
+};
+use reqwest::Method;
+use serde_json::{Value, json};
+
+struct Fixture {
+    server: TestServer,
+    anna: WebClient,
+    app: MockGitHubApp,
+}
+
+async fn fixture() -> Fixture {
+    require_git();
+    let app = MockGitHubApp::start().await;
+    let out = std::process::Command::new("openssl")
+        .args(["genrsa", "2048"])
+        .output()
+        .expect("openssl genrsa");
+    let key = String::from_utf8(out.stdout).unwrap();
+    let (api, git) = (app.api_base(), app.git_base());
+    let server = TestServer::builder()
+        .configure(move |c| {
+            c.github_app = Some(lorx_server::config::GitHubAppConfig {
+                app_id: APP_ID.into(),
+                private_key: Some(key),
+                private_key_file: None,
+                webhook_secret: WEBHOOK_SECRET.into(),
+                api_base: api,
+                git_base: git,
+            });
+        })
+        .start()
+        .await;
+    let anna = server.sign_up("anna").await;
+    link_github(&server, "anna").await;
+    app.put_repo("acme", "app", &[("README.md", "hi\n")]);
+    Fixture { server, anna, app }
+}
+
+/// Links a GitHub account with the same login.
+async fn link_github(server: &TestServer, username: &str) {
+    let store = &server.state.store;
+    let user = store.user_by_username(username).await.unwrap().unwrap();
+    store
+        .link_identity(
+            &user.id,
+            "github",
+            &lorx_db::ProviderProfile {
+                provider_user_id: github_user_id(username).to_string(),
+                login: username.to_owned(),
+                name: username.to_owned(),
+                verified_email: None,
+            },
+        )
+        .await
+        .unwrap();
+}
+
+/// Presses Connect GitHub and returns the `state` GitHub is given.
+async fn begin(who: &WebClient) -> String {
+    let res = who.get("/api/v1/github/connect/start").await;
+    let to = res.headers()["location"].to_str().unwrap().to_owned();
+    let url = reqwest::Url::parse(&to).unwrap();
+    assert!(
+        to.starts_with("https://github.example/apps/lorx-test/installations/new?"),
+        "{to}"
+    );
+    url.query_pairs()
+        .find(|(k, _)| k == "state")
+        .unwrap()
+        .1
+        .into_owned()
+}
+
+/// Comes back from GitHub. Returns the query of the Lorx page the browser lands on.
+async fn come_back(who: &WebClient, state: &str, installation: &str) -> String {
+    let res = who
+        .get(&format!(
+            "/api/v1/github/connect/callback?state={state}&installation_id={installation}&setup_action=install"
+        ))
+        .await;
+    assert_eq!(res.url().path(), "/settings/integrations/github");
+    res.url().query().unwrap_or("").to_owned()
+}
+
+async fn connect(who: &WebClient, installation: i64) -> String {
+    let state = begin(who).await;
+    come_back(who, &state, &installation.to_string()).await
+}
+
+async fn body(res: reqwest::Response, status: u16) -> Value {
+    let got = res.status().as_u16();
+    let text = res.text().await.unwrap();
+    assert_eq!(got, status, "{text}");
+    serde_json::from_str(&text).unwrap()
+}
+
+async fn installations(who: &WebClient) -> Value {
+    body(who.get("/api/v1/github/installations").await, 200).await
+}
+
+async fn repos(who: &WebClient, installation: i64, page: u32) -> reqwest::Response {
+    who.get(&format!(
+        "/api/v1/github/installations/{installation}/repos?page={page}"
+    ))
+    .await
+}
+
+fn wanted(name: &str) -> Value {
+    json!({ "installation_id": INSTALLATION_ID, "owner": "acme", "name": name })
+}
+
+async fn run_on_lorx(who: &WebClient, req: Value) -> reqwest::Response {
+    who.post("/api/v1/github/repos", req).await
+}
+
+async fn webhook(f: &Fixture, event: &str, delivery: &str, payload: &Value) {
+    let bytes = serde_json::to_vec(payload).unwrap();
+    let res = reqwest::Client::new()
+        .post(f.server.url("/api/v1/github/app/webhook"))
+        .header("x-github-event", event)
+        .header("x-github-delivery", delivery)
+        .header(
+            "x-hub-signature-256",
+            lorx_server::github_app::sign_body(WEBHOOK_SECRET, &bytes),
+        )
+        .body(bytes)
+        .send()
+        .await
+        .unwrap();
+    assert!(res.status().is_success());
+    for _ in 0..100 {
+        let d = f.server.state.store.github_delivery(delivery).await;
+        if d.unwrap().unwrap().status == "done" {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("delivery {delivery} was not handled");
+}
+
+fn about(installation: i64, action: &str) -> Value {
+    json!({ "action": action, "installation": { "id": installation } })
+}
+
+async fn access_lost(f: &Fixture) -> bool {
+    let link = body(f.anna.get("/api/v1/repos/anna/app/github").await, 200).await;
+    assert_eq!(link["enabled"], true, "the owner's own switch is untouched");
+    !link["access_lost_at"].is_null()
+}
+
+async fn run_count(f: &Fixture) -> usize {
+    let v = body(f.anna.get("/api/v1/repos/anna/app/runs").await, 200).await;
+    v["items"].as_array().unwrap().len()
+}
+
+fn push(sha: &str) -> Value {
+    json!({
+        "ref": "refs/heads/main",
+        "after": sha,
+        "deleted": false,
+        "repository": { "name": "app", "owner": { "login": "acme" } },
+        "installation": { "id": INSTALLATION_ID },
+    })
+}
+
+#[tokio::test]
+async fn connecting_shows_the_repositories_and_one_press_runs_one() {
+    let f = fixture().await;
+    let before = installations(&f.anna).await;
+    assert_eq!(before["github_login"], "anna");
+    assert_eq!(before["items"], json!([]));
+
+    let landed = connect(&f.anna, INSTALLATION_ID).await;
+    assert_eq!(landed, format!("installation={INSTALLATION_ID}"));
+    let after = installations(&f.anna).await;
+    assert_eq!(after["items"][0]["account"], "acme");
+    let list = body(repos(&f.anna, INSTALLATION_ID, 1).await, 200).await;
+    assert_eq!(list["items"][0]["full_name"], "acme/app");
+    assert_eq!(list["items"][0]["lorx_repo"], Value::Null);
+    assert_eq!(list["next_page"], Value::Null);
+
+    // Anna has no Lorx repository: one is made, private.
+    let made = body(run_on_lorx(&f.anna, wanted("app")).await, 200).await;
+    assert_eq!(made["repo"], "anna/app");
+    assert_eq!(made["created"], true);
+    let repo = body(f.anna.get("/api/v1/repos/anna/app").await, 200).await;
+    assert_eq!(repo["visibility"], "private");
+
+    // Again is the same answer, not a second repository.
+    let again = body(run_on_lorx(&f.anna, wanted("app")).await, 200).await;
+    assert_eq!(again["repo"], "anna/app");
+    assert_eq!(again["created"], false);
+    let list = body(repos(&f.anna, INSTALLATION_ID, 1).await, 200).await;
+    assert_eq!(list["items"][0]["lorx_repo"], "anna/app");
+
+    // And a push there runs here.
+    let ci = [(".lorx/actions/ci.yml", "lint: echo lint\n")];
+    let sha = f.app.put_repo("acme", "app", &ci);
+    webhook(&f, "push", "push-1", &push(&sha)).await;
+    assert_eq!(run_count(&f).await, 1);
+}
+
+#[tokio::test]
+async fn a_forged_installation_id_shows_nothing() {
+    let f = fixture().await;
+    // Someone else's installation, on an account anna has no part in.
+    f.app.install(500, "victim", "User", None);
+    f.app.put_repo("victim", "secret-plans", &[("a", "a")]);
+    f.app
+        .set_repo_permission("anna", "victim/secret-plans", "none");
+    assert_eq!(connect(&f.anna, 500).await, "error=github_no_access");
+    // The same words as for one that does not exist.
+    assert_eq!(connect(&f.anna, 501).await, "error=github_no_access");
+    assert_eq!(installations(&f.anna).await["items"], json!([]));
+    for id in [500, 501] {
+        assert_eq!(repos(&f.anna, id, 1).await.status(), 404);
+    }
+    for id in [500, INSTALLATION_ID] {
+        let req = json!({ "installation_id": id, "owner": "victim", "name": "secret-plans" });
+        assert_eq!(run_on_lorx(&f.anna, req).await.status(), 422);
+    }
+    assert_eq!(
+        f.anna.get("/api/v1/repos/anna/secret-plans").await.status(),
+        404
+    );
+
+    // Reading a repository, or writing to it, is not administering it.
+    f.app
+        .set_repo_permission("anna", "victim/secret-plans", "write");
+    assert_eq!(connect(&f.anna, 500).await, "error=github_no_access");
+}
+
+#[tokio::test]
+async fn a_state_works_once_and_only_in_the_session_that_started_it() {
+    let f = fixture().await;
+    let bob = f.server.sign_up("bob").await;
+    link_github(&f.server, "bob").await;
+    let id = INSTALLATION_ID.to_string();
+
+    let state = begin(&f.anna).await;
+    begin(&bob).await;
+    assert_eq!(come_back(&bob, &state, &id).await, "error=github_state");
+    assert_eq!(installations(&bob).await["items"], json!([]));
+
+    let ok = format!("installation={id}");
+    assert_eq!(come_back(&f.anna, &state, &id).await, ok);
+    assert_eq!(come_back(&f.anna, &state, &id).await, "error=github_state");
+    assert_eq!(
+        come_back(&f.anna, "made-up", &id).await,
+        "error=github_state"
+    );
+
+    // Signed out and in again in the same browser: a different session.
+    let state = begin(&f.anna).await;
+    f.anna.post("/api/v1/auth/signout", json!({})).await;
+    assert_eq!(come_back(&f.anna, &state, &id).await, "error=github_state");
+}
+
+#[tokio::test]
+async fn coming_back_without_a_state_ignores_the_id() {
+    let f = fixture().await;
+    let res = f
+        .anna
+        .get(&format!(
+            "/api/v1/github/connect/callback?installation_id={INSTALLATION_ID}&setup_action=update"
+        ))
+        .await;
+    assert_eq!(res.url().path(), "/settings/integrations/github");
+    assert_eq!(res.url().query(), None);
+    assert_eq!(installations(&f.anna).await["items"], json!([]));
+}
+
+#[tokio::test]
+async fn an_installation_on_your_own_account_needs_no_return_trip() {
+    let f = fixture().await;
+    f.app.install(77, "anna", "User", None);
+    f.app.put_repo("anna", "blog", &[("a", "a")]);
+    let found = installations(&f.anna).await;
+    assert_eq!(found["items"][0]["installation_id"], 77);
+
+    // Someone who took over the login is not the person the account was linked to.
+    let bob = f.server.sign_up("bob").await;
+    let store = &f.server.state.store;
+    let user = store.user_by_username("bob").await.unwrap().unwrap();
+    let old = lorx_db::ProviderProfile {
+        provider_user_id: "12345".into(),
+        login: "anna".into(),
+        name: "bob".into(),
+        verified_email: None,
+    };
+    store.link_identity(&user.id, "github", &old).await.unwrap();
+    assert_eq!(installations(&bob).await["items"], json!([]));
+}
+
+#[tokio::test]
+async fn a_login_taken_over_by_someone_else_proves_nothing() {
+    let f = fixture().await;
+    connect(&f.anna, INSTALLATION_ID).await;
+    f.app.reassign_login("anna");
+    let list = body(repos(&f.anna, INSTALLATION_ID, 1).await, 200).await;
+    assert_eq!(list["items"], json!([]));
+    assert_eq!(run_on_lorx(&f.anna, wanted("app")).await.status(), 422);
+    // The older way of linking checks it too.
+    let mine = json!({ "name": "mine", "visibility": "private" });
+    f.anna.post("/api/v1/repos", mine).await;
+    let res = f
+        .anna
+        .send(
+            Method::PUT,
+            "/api/v1/repos/anna/mine/github",
+            Some(wanted("app")),
+        )
+        .await;
+    assert_eq!(res.status(), 422);
+}
+
+#[tokio::test]
+async fn an_account_without_github_is_asked_to_link_it() {
+    let f = fixture().await;
+    let bob = f.server.sign_up("bob").await;
+    let res = bob.get("/api/v1/github/connect/start").await;
+    assert_eq!(res.url().path(), "/settings/integrations/github");
+    assert_eq!(res.url().query(), Some("error=github_not_linked"));
+    assert_eq!(installations(&bob).await["github_login"], Value::Null);
+    let res = body(run_on_lorx(&bob, wanted("app")).await, 409).await;
+    assert_eq!(res["error"]["code"], "github_not_linked");
+    let nobody = bob.fresh();
+    let res = nobody.get("/api/v1/github/connect/start").await;
+    assert_eq!(res.status(), 401);
+    assert_eq!(
+        nobody.get("/api/v1/github/installations").await.status(),
+        401
+    );
+}
+
+#[tokio::test]
+async fn an_existing_repository_can_be_used_but_never_silently_repointed() {
+    let f = fixture().await;
+    f.app.put_repo("acme", "other", &[("a", "a")]);
+    let own = json!({ "name": "app", "visibility": "private" });
+    f.anna.post("/api/v1/repos", own).await;
+    let res = body(run_on_lorx(&f.anna, wanted("app")).await, 409).await;
+    assert_eq!(res["error"]["code"], "name_taken");
+    let mut into = wanted("app");
+    into["into"] = json!("app");
+    let used = body(run_on_lorx(&f.anna, into).await, 200).await;
+    assert_eq!(used["created"], false);
+    let mut other = wanted("other");
+    other["into"] = json!("app");
+    let res = body(run_on_lorx(&f.anna, other).await, 409).await;
+    assert_eq!(res["error"]["code"], "already_linked");
+
+    // A second person who administers it on GitHub cannot take it either.
+    let bob = f.server.sign_up("bob").await;
+    link_github(&f.server, "bob").await;
+    connect(&bob, INSTALLATION_ID).await;
+    let res = body(run_on_lorx(&bob, wanted("app")).await, 409).await;
+    assert_eq!(res["error"]["code"], "github_repo_taken");
+    assert_eq!(bob.get("/api/v1/repos/bob/app").await.status(), 404);
+    let list = body(repos(&bob, INSTALLATION_ID, 1).await, 200).await;
+    assert_eq!(list["items"][0]["taken"], true);
+    assert_eq!(list["items"][0]["lorx_repo"], Value::Null, "nor see whose");
+}
+
+#[tokio::test]
+async fn pressing_twice_at_once_makes_one_repository() {
+    let f = fixture().await;
+    let (a, b) = tokio::join!(
+        run_on_lorx(&f.anna, wanted("app")),
+        run_on_lorx(&f.anna, wanted("app"))
+    );
+    assert!(a.status() == 200 || b.status() == 200);
+    for res in [a, b] {
+        let status = res.status().as_u16();
+        let v: Value = res.json().await.unwrap();
+        assert!(
+            status == 200 || (status == 409 && v["error"]["code"] == "name_taken"),
+            "{v}"
+        );
+    }
+    let list = body(f.anna.get("/api/v1/users/anna/repos").await, 200).await;
+    assert_eq!(list["items"].as_array().unwrap().len(), 1);
+    body(f.anna.get("/api/v1/repos/anna/app/github").await, 200).await;
+}
+
+#[tokio::test]
+async fn long_lists_are_paged_and_leave_out_what_you_do_not_administer() {
+    let f = fixture().await;
+    for n in 0..34 {
+        // Only what the listing reads: a directory named like a repository.
+        f.app.put_empty_repo("acme", &format!("r{n:02}"));
+    }
+    f.app.set_permission("anna", "read");
+    f.app.set_repo_permission("anna", "acme/r33", "admin");
+    connect(&f.anna, INSTALLATION_ID).await;
+    let first = body(repos(&f.anna, INSTALLATION_ID, 1).await, 200).await;
+    assert_eq!(first["items"], json!([]));
+    assert_eq!(first["next_page"], 2);
+    let second = body(repos(&f.anna, INSTALLATION_ID, 2).await, 200).await;
+    assert_eq!(second["items"].as_array().unwrap().len(), 1);
+    assert_eq!(second["items"][0]["name"], "r33");
+    assert_eq!(second["next_page"], Value::Null);
+}
+
+#[tokio::test]
+async fn removing_suspending_and_restoring_the_app_stops_and_resumes_runs() {
+    let f = fixture().await;
+    connect(&f.anna, INSTALLATION_ID).await;
+    body(run_on_lorx(&f.anna, wanted("app")).await, 200).await;
+    let ci = [(".lorx/actions/ci.yml", "lint: echo lint\n")];
+    let sha = f.app.put_repo("acme", "app", &ci);
+
+    f.app.suspend(INSTALLATION_ID, true);
+    webhook(&f, "installation", "i1", &about(INSTALLATION_ID, "suspend")).await;
+    assert!(access_lost(&f).await);
+    let res = body(repos(&f.anna, INSTALLATION_ID, 1).await, 409).await;
+    assert_eq!(res["error"]["code"], "github_suspended");
+    webhook(&f, "push", "p1", &push(&sha)).await;
+    assert_eq!(run_count(&f).await, 0, "no runs while suspended");
+
+    f.app.suspend(INSTALLATION_ID, false);
+    webhook(
+        &f,
+        "installation",
+        "i2",
+        &about(INSTALLATION_ID, "unsuspend"),
+    )
+    .await;
+    assert!(!access_lost(&f).await);
+    webhook(&f, "push", "p2", &push(&sha)).await;
+    assert_eq!(run_count(&f).await, 1);
+
+    // The repository is taken out of the installation, then put back.
+    f.app
+        .install(INSTALLATION_ID, "acme", "Organization", Some(&[]));
+    let event = "installation_repositories";
+    webhook(&f, event, "i3", &about(INSTALLATION_ID, "removed")).await;
+    assert!(access_lost(&f).await);
+    f.app.install(INSTALLATION_ID, "acme", "Organization", None);
+    webhook(&f, event, "i4", &about(INSTALLATION_ID, "added")).await;
+    assert!(!access_lost(&f).await);
+
+    // An old "suspend" arriving late does not undo what GitHub says now.
+    webhook(&f, "installation", "i5", &about(INSTALLATION_ID, "suspend")).await;
+    assert!(!access_lost(&f).await);
+
+    // Removed: gone from the list. Installed again it has a new id, and one press reconnects.
+    f.app.uninstall(INSTALLATION_ID);
+    webhook(&f, "installation", "i6", &about(INSTALLATION_ID, "deleted")).await;
+    assert!(access_lost(&f).await);
+    assert_eq!(installations(&f.anna).await["items"], json!([]));
+    f.app.install(100, "acme", "Organization", None);
+    webhook(&f, "installation", "i7", &about(100, "created")).await;
+    assert!(
+        access_lost(&f).await,
+        "a new installation is not trusted by name"
+    );
+    connect(&f.anna, 100).await;
+    let mut again = wanted("app");
+    again["installation_id"] = json!(100);
+    let back = body(run_on_lorx(&f.anna, again).await, 200).await;
+    assert_eq!(back["repo"], "anna/app");
+    assert!(!access_lost(&f).await);
+}
+
+#[tokio::test]
+async fn github_being_down_is_not_mistaken_for_lost_access() {
+    let f = fixture().await;
+    connect(&f.anna, INSTALLATION_ID).await;
+    body(run_on_lorx(&f.anna, wanted("app")).await, 200).await;
+    let state = begin(&f.anna).await;
+    f.app.set_down(true);
+    let landed = come_back(&f.anna, &state, "500").await;
+    assert_eq!(landed, "error=github_unreachable");
+    let res = body(run_on_lorx(&f.anna, wanted("app")).await, 502).await;
+    assert_eq!(res["error"]["code"], "github_unreachable");
+    assert!(
+        lorx_server::github_app::refresh_installation(&f.server.state, INSTALLATION_ID)
+            .await
+            .is_err(),
+        "the delivery is retried"
+    );
+    assert!(!access_lost(&f).await);
+    let shown = installations(&f.anna).await;
+    assert_eq!(shown["items"][0]["account"], "acme", "what is known stays");
+}

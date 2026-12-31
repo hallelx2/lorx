@@ -80,7 +80,7 @@ async fn link_github_account(f: &Fixture, username: &str, login: &str) {
             &user.id,
             "github",
             &lorx_db::ProviderProfile {
-                provider_user_id: format!("gh-{login}"),
+                provider_user_id: lorx_testkit::github_user_id(login).to_string(),
                 login: login.to_owned(),
                 name: login.to_owned(),
                 verified_email: None,

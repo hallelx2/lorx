@@ -14,10 +14,11 @@ Lorx can run a linked GitHub repository's CI and report the result as a native G
    - Metadata: Read
    - Pull requests: Read
 6. Subscribe to events: **Push** and **Pull request**.
-7. Generate a private key and download the PEM file.
-8. Note the App ID.
+7. Under **Post installation**, set Setup URL to `<web_url>/api/v1/github/connect/callback` and tick **Redirect on update**. This brings people back to Lorx after they install. Leave "Request user authorization (OAuth) during installation" off: it disables the Setup URL.
+8. Generate a private key and download the PEM file.
+9. Note the App ID.
 
-Install the app on the GitHub account or organisation that owns the repositories. The installation id is in the URL after you install (`/settings/installations/<id>`).
+`installation` and `installation_repositories` events reach every GitHub App; there is nothing to subscribe to.
 
 ## 2. Configure Lorx
 
@@ -49,7 +50,19 @@ To turn App CI on:
 
 The next `deploy/gcp/deploy.sh` (and `deploy.sh --release-22`) copies that table from the running config into the rewritten file on the VM, with `server-config.py --in-place --keep-running`. The webhook secret stays on the VM. A VM whose config has no `[github_app]` gets the generated file as written, so App CI stays off. If the running table is incomplete, or the merge cannot run, the deploy stops and leaves the running config in place.
 
-## 3. Link a repository
+## 3. Connect a repository
+
+In Lorx, open **Integrations** and press **Connect GitHub**:
+
+1. Link your GitHub account, if it isn't linked yet. Lorx uses it to check what you administer.
+2. Choose repositories on GitHub. It brings you back to Lorx.
+3. Press **Run on Lorx** beside a repository. That creates a private Lorx repository, or uses one you already have, and links it.
+
+Only repositories you administer on GitHub are listed, and linking checks again. The `installation_id` GitHub sends back can be forged, so Lorx never takes it as proof: it asks GitHub for your permission on the installation's repositories, by your numeric account id. The return is also bound to the browser session that started it, once, for an hour. In an organisation with more than 300 repositories in the installation, the return looks at the first 300 for one you administer; past that, link by hand.
+
+If the app is removed, suspended, or loses the repository on GitHub, runs stop and the link shows **no access**. They resume when a suspension ends or the repository is allowed again. An app that was removed and installed again is a new installation: press **Reconnect** once.
+
+### By hand
 
 The Lorx repository owner links it from a browser session. Tokens cannot administer a repository, and an `Authorization` header makes the server ignore session cookies. The owner must have a linked GitHub account that is an admin of the GitHub repository. The GitHub App must already be installed on that repository, and `installation_id` must match that installation.
 
@@ -81,4 +94,9 @@ The GitHub repository should contain Lorx workflows in `.lorx/actions/` (or `.lo
 | PUT | `/api/v1/repos/{owner}/{repo}/github` | Link or replace `{ owner, name, installation_id, enabled? }` |
 | GET | `/api/v1/repos/{owner}/{repo}/github` | The current link |
 | DELETE | `/api/v1/repos/{owner}/{repo}/github` | Unlink |
+| GET | `/api/v1/github/connect/start` | Sends the browser to GitHub to install the App |
+| GET | `/api/v1/github/connect/callback` | The App's Setup URL |
+| GET | `/api/v1/github/installations` | Installations you showed you can reach |
+| GET | `/api/v1/github/installations/{id}/repos?page=` | The repositories there that you administer |
+| POST | `/api/v1/github/repos` | Run one on Lorx: `{ installation_id, owner, name, into? }` |
 | POST | `/api/v1/github/app/webhook` | GitHub App webhook (HMAC, not a Lorx session) |

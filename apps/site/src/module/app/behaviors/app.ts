@@ -167,6 +167,7 @@ export function initApp(clientNavigate: Navigate) {
         { g: "Pages", t: "All change requests", h: "/change-requests", k: here ? undefined : "g c" },
         { g: "Pages", t: "Runners", h: "/settings/runners" },
         { g: "Pages", t: "Integrations", h: "/settings/integrations" },
+        { g: "Pages", t: "Connect GitHub", h: "/settings/integrations/github" },
         { g: "Pages", t: "Settings", h: "/settings/account" },
         { g: "Pages", t: "Access tokens", h: "/settings/account#tokens" },
         { g: "Pages", t: "Approve bit on a device", h: "/device" },

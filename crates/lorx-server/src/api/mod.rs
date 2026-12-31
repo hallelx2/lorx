@@ -14,6 +14,7 @@ mod cr_revert;
 mod device;
 mod github;
 mod github_app;
+mod github_connect;
 mod google;
 mod health;
 mod keys;
@@ -109,6 +110,11 @@ pub fn api_routes() -> OpenApiRouter<AppState> {
             github_app::delete_link
         ))
         .routes(routes!(github_app::webhook))
+        .routes(routes!(github_connect::start))
+        .routes(routes!(github_connect::callback))
+        .routes(routes!(github_connect::installations))
+        .routes(routes!(github_connect::installation_repos))
+        .routes(routes!(github_connect::run_on_lorx))
         .routes(routes!(repos::create))
         .routes(routes!(repos::get, repos::delete))
         .routes(routes!(repos::restore))

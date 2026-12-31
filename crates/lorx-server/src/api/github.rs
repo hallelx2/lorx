@@ -61,7 +61,7 @@ fn browser_cookie_name(state: &AppState) -> &'static str {
     }
 }
 
-fn browser_cookie(state: &AppState, nonce: String) -> Cookie<'static> {
+pub(crate) fn browser_cookie(state: &AppState, nonce: String) -> Cookie<'static> {
     // SameSite=Lax: sent on GitHub's top-level redirect back to the callback.
     let mut c = Cookie::build((browser_cookie_name(state), nonce))
         .http_only(true)
@@ -73,7 +73,7 @@ fn browser_cookie(state: &AppState, nonce: String) -> Cookie<'static> {
     c
 }
 
-fn browser_nonce(state: &AppState, jar: &CookieJar) -> Option<String> {
+pub(crate) fn browser_nonce(state: &AppState, jar: &CookieJar) -> Option<String> {
     jar.get(browser_cookie_name(state))
         .map(|c| c.value().to_owned())
         .filter(|v| !v.is_empty())
@@ -108,7 +108,8 @@ fn web_url(state: &AppState, path: &str, params: &[(&str, &str)]) -> String {
     let base = state.config.web_base();
     match reqwest::Url::parse(&format!("{base}{path}")) {
         Ok(mut url) => {
-            {
+            // `query_pairs_mut` leaves a bare `?` behind when it adds nothing.
+            if !params.is_empty() {
                 let mut q = url.query_pairs_mut();
                 for (k, v) in params {
                     q.append_pair(k, v);
@@ -120,7 +121,7 @@ fn web_url(state: &AppState, path: &str, params: &[(&str, &str)]) -> String {
     }
 }
 
-fn to_web(state: &AppState, path: &str, params: &[(&str, &str)]) -> Response {
+pub(crate) fn to_web(state: &AppState, path: &str, params: &[(&str, &str)]) -> Response {
     Redirect::to(&web_url(state, path, params)).into_response()
 }
 
@@ -133,6 +134,8 @@ pub struct Providers {
     pub github: bool,
     /// Whether "Continue with Google" should be shown.
     pub google: bool,
+    /// Whether GitHub repositories can be connected to run here.
+    pub github_app: bool,
 }
 
 /// Which sign-in providers this server offers.
@@ -141,6 +144,7 @@ pub async fn providers(State(state): State<AppState>) -> Json<Providers> {
     Json(Providers {
         github: state.config.github.is_some(),
         google: state.config.google.is_some(),
+        github_app: state.github_app.is_some(),
     })
 }
 
@@ -486,6 +490,8 @@ pub async fn callback(
                 to_web(&state, &flow.return_to, &[("linked", PROVIDER)]),
             ))
         }
+        // Installs carry their own provider name and come back to their own callback.
+        FlowIntent::Install => Ok((jar, fail(page, flow.user_id.clone(), "github_state").await)),
         FlowIntent::StepUp => {
             let user_id = flow.user_id.clone().unwrap_or_default();
             let (Some(identity), Some(session_id)) = (

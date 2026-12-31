@@ -43,6 +43,7 @@ const WORKSPACE: Record<string, Crumb[]> = {
   "/settings/runners": [{ text: "Runners" }],
   "/device": [{ text: "Sign in a device" }],
   "/settings/integrations": [{ text: "Integrations" }],
+  "/settings/integrations/github": [{ text: "Integrations", href: "/settings/integrations" }, { text: "GitHub" }],
 };
 
 /** The crumbs for a path. `branch` is the repository's default branch, when the sidebar knows it. */

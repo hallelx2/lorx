@@ -20,6 +20,9 @@ export const crsPath = (owner: string, repo: string) => `${repoPath(owner, repo)
 export const repoRulesPath = (owner: string, repo: string) => `${repoPath(owner, repo)}/settings/rules`;
 export const repoRunnersPath = (owner: string, repo: string) => `${repoPath(owner, repo)}/settings/runners`;
 export const repoSecretsPath = (owner: string, repo: string) => `${repoPath(owner, repo)}/settings/secrets`;
+/** Where GitHub repositories are connected, and the server route that sends the browser to GitHub. */
+export const connectGithubPath = () => "/settings/integrations/github";
+export const GITHUB_INSTALL = "/api/v1/github/connect/start";
 export const repoGithubPath = (owner: string, repo: string) => `${repoPath(owner, repo)}/settings/github`;
 export const repoAccessPath = (owner: string, repo: string) => `${repoPath(owner, repo)}/settings/access`;
 export const crPath = (owner: string, repo: string, n: number | string) => `${repoPath(owner, repo)}/cr/${seg(String(n))}`;

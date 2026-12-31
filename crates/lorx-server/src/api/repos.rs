@@ -26,7 +26,7 @@ use crate::{
     state::AppState,
 };
 
-const CREATES_PER_HOUR: u32 = 60;
+pub(crate) const CREATES_PER_HOUR: u32 = 60;
 
 #[derive(Serialize, ToSchema)]
 pub struct RepoOwner {
@@ -131,7 +131,7 @@ async fn repo_out(state: &AppState, principal: &Principal, r: Repo) -> RepoOut {
 }
 
 /// 1 to 100 of letters, digits, `.`, `-` and `_`; not `.` or `..`; not ending in `.git`.
-fn name_error(name: &str) -> Option<&'static str> {
+pub(crate) fn name_error(name: &str) -> Option<&'static str> {
     let ok = (1..=100).contains(&name.len())
         && name
             .chars()

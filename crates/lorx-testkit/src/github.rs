@@ -192,7 +192,31 @@ pub struct RecordedCheck {
     pub external_id: Option<String>,
 }
 
+/// GitHub's numeric id for `login`, in the mock. The same login always has the same id until
+/// [`MockGitHubApp::reassign_login`] gives it to someone else.
+pub fn github_user_id(login: &str) -> u64 {
+    login
+        .to_ascii_lowercase()
+        .bytes()
+        .fold(7, |n, b| (n * 31 + u64::from(b)) % 1_000_003)
+        + 1
+}
+
+/// An installation of the App, as the mock knows it.
+#[derive(Clone)]
+struct MockInstallation {
+    account: String,
+    account_type: String,
+    suspended: bool,
+    /// `None`: every repository of the account. Otherwise only these `owner/name`.
+    repos: Option<Vec<String>>,
+}
+
 struct AppInner {
+    installations: HashMap<i64, MockInstallation>,
+    repo_permissions: HashMap<(String, String), String>,
+    reassigned: HashMap<String, u64>,
+    down: bool,
     tokens: HashMap<String, i64>,
     checks: Vec<RecordedCheck>,
     permissions: HashMap<String, String>,
@@ -218,6 +242,18 @@ pub const INSTALLATION_ID: i64 = 99;
 impl MockGitHubApp {
     pub async fn start() -> Self {
         let inner = Arc::new(Mutex::new(AppInner {
+            installations: HashMap::from([(
+                INSTALLATION_ID,
+                MockInstallation {
+                    account: "acme".into(),
+                    account_type: "Organization".into(),
+                    suspended: false,
+                    repos: None,
+                },
+            )]),
+            repo_permissions: HashMap::new(),
+            reassigned: HashMap::new(),
+            down: false,
             tokens: HashMap::new(),
             checks: Vec::new(),
             permissions: HashMap::new(),
@@ -232,6 +268,11 @@ impl MockGitHubApp {
                 "/app/installations/{id}/access_tokens",
                 post(installation_token),
             )
+            .route("/app", get(the_app))
+            .route("/app/installations/{id}", get(one_installation))
+            .route("/users/{login}/installation", get(user_installation))
+            .route("/installation/repositories", get(installation_repositories))
+            .route("/repos/{owner}/{repo}", get(one_repo))
             .route("/repos/{owner}/{repo}/installation", get(repo_installation))
             .route(
                 "/repos/{owner}/{repo}/collaborators/{username}/permission",
@@ -249,7 +290,6 @@ impl MockGitHubApp {
             .with_state(MockState {
                 inner: inner.clone(),
                 git_root: git_root.clone(),
-                installation_id: INSTALLATION_ID,
             });
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
             .await
@@ -278,6 +318,12 @@ impl MockGitHubApp {
     /// pointing at that commit. Returns the commit sha.
     pub fn put_repo(&self, owner: &str, name: &str, files: &[(&str, &str)]) -> String {
         self.put_repo_on(owner, name, "main", files, Some(1))
+    }
+
+    /// A repository GitHub lists but nothing fetches: quick to make many of.
+    pub fn put_empty_repo(&self, owner: &str, name: &str) {
+        let dest = self.git_root.path().join(owner).join(format!("{name}.git"));
+        std::fs::create_dir_all(dest).expect("empty repo");
     }
 
     /// Like [`put_repo`], on `branch`, optionally updating `refs/pull/<n>/head`.
@@ -352,6 +398,53 @@ impl MockGitHubApp {
             .insert(login.to_ascii_lowercase(), permission.to_owned());
     }
 
+    /// GitHub permission for `login` on one repository, over the one set for all of them.
+    pub fn set_repo_permission(&self, login: &str, full_name: &str, permission: &str) {
+        self.inner.lock().unwrap().repo_permissions.insert(
+            (login.to_ascii_lowercase(), full_name.to_ascii_lowercase()),
+            permission.to_owned(),
+        );
+    }
+
+    /// Installs the App on `account` (`User` or `Organization`), on all its repositories or
+    /// only on `repos` (`owner/name`). Installing again under the same id replaces it.
+    pub fn install(&self, id: i64, account: &str, account_type: &str, repos: Option<&[&str]>) {
+        self.inner.lock().unwrap().installations.insert(
+            id,
+            MockInstallation {
+                account: account.to_owned(),
+                account_type: account_type.to_owned(),
+                suspended: false,
+                repos: repos.map(|r| r.iter().map(|s| (*s).to_owned()).collect()),
+            },
+        );
+    }
+
+    /// Removes the App from the account, as uninstalling does.
+    pub fn uninstall(&self, id: i64) {
+        self.inner.lock().unwrap().installations.remove(&id);
+    }
+
+    pub fn suspend(&self, id: i64, suspended: bool) {
+        if let Some(i) = self.inner.lock().unwrap().installations.get_mut(&id) {
+            i.suspended = suspended;
+        }
+    }
+
+    /// Someone renamed their account away from `login` and a different person took the name.
+    pub fn reassign_login(&self, login: &str) {
+        self.inner
+            .lock()
+            .unwrap()
+            .reassigned
+            .insert(login.to_ascii_lowercase(), 999_999_999);
+    }
+
+    /// While down, every call this mock covers for installations answers 503.
+    pub fn set_down(&self, down: bool) {
+        self.inner.lock().unwrap().down = down;
+    }
+
     /// The next `n` Check Run updates fail, so recovery can be tested.
     pub fn fail_check_updates(&self, n: u32) {
         self.inner.lock().unwrap().fail_updates = n;
@@ -384,7 +477,6 @@ impl MockGitHubApp {
 struct MockState {
     inner: Arc<Mutex<AppInner>>,
     git_root: Arc<tempfile::TempDir>,
-    installation_id: i64,
 }
 
 fn bearer(headers: &HeaderMap) -> Option<String> {
@@ -407,6 +499,11 @@ async fn installation_token(
     }
     let mut inner = state.inner.lock().unwrap();
     inner.last_jwt = Some(jwt);
+    match inner.installations.get(&id) {
+        None => return StatusCode::NOT_FOUND.into_response(),
+        Some(i) if i.suspended => return StatusCode::FORBIDDEN.into_response(),
+        Some(_) => {}
+    }
     inner.next_token += 1;
     let token = format!("ghs_mock{}", inner.next_token);
     inner.tokens.insert(token.clone(), id);
@@ -417,47 +514,201 @@ async fn installation_token(
     .into_response()
 }
 
+fn is_jwt(headers: &HeaderMap) -> bool {
+    bearer(headers).is_some_and(|t| t.split('.').count() == 3)
+}
+
+fn covers(i: &MockInstallation, owner: &str, repo: &str) -> bool {
+    i.account.eq_ignore_ascii_case(owner)
+        && i.repos.as_ref().is_none_or(|list| {
+            list.iter()
+                .any(|r| r.eq_ignore_ascii_case(&format!("{owner}/{repo}")))
+        })
+}
+
+fn installation_json(id: i64, i: &MockInstallation) -> serde_json::Value {
+    json!({
+        "id": id,
+        "account": { "id": github_user_id(&i.account), "login": i.account, "type": i.account_type },
+        "suspended_at": i.suspended.then_some("2026-12-31T00:00:00Z"),
+    })
+}
+
+fn repo_json(owner: &str, name: &str) -> serde_json::Value {
+    json!({
+        "name": name,
+        "full_name": format!("{owner}/{name}"),
+        "owner": { "login": owner },
+        "private": true,
+        "archived": false,
+        "default_branch": "main",
+    })
+}
+
+async fn the_app(State(state): State<MockState>, headers: HeaderMap) -> Response {
+    if !is_jwt(&headers) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    if state.inner.lock().unwrap().down {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    }
+    Json(json!({ "slug": "lorx-test", "html_url": "https://github.example/apps/lorx-test" }))
+        .into_response()
+}
+
+async fn one_installation(
+    State(state): State<MockState>,
+    axum::extract::Path(id): axum::extract::Path<i64>,
+    headers: HeaderMap,
+) -> Response {
+    if !is_jwt(&headers) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    let inner = state.inner.lock().unwrap();
+    if inner.down {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    }
+    match inner.installations.get(&id) {
+        Some(i) => Json(installation_json(id, i)).into_response(),
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+async fn user_installation(
+    State(state): State<MockState>,
+    axum::extract::Path(login): axum::extract::Path<String>,
+    headers: HeaderMap,
+) -> Response {
+    if !is_jwt(&headers) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    let inner = state.inner.lock().unwrap();
+    if inner.down {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    }
+    let found = inner
+        .installations
+        .iter()
+        .find(|(_, i)| i.account_type == "User" && i.account.eq_ignore_ascii_case(&login));
+    match found {
+        Some((id, i)) => Json(installation_json(*id, i)).into_response(),
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+struct PageQuery {
+    per_page: usize,
+    page: usize,
+}
+
+async fn installation_repositories(
+    State(state): State<MockState>,
+    Query(q): Query<PageQuery>,
+    headers: HeaderMap,
+) -> Response {
+    let found = {
+        let inner = state.inner.lock().unwrap();
+        installation_of(&inner, &headers).and_then(|id| inner.installations.get(&id).cloned())
+    };
+    let Some(i) = found else {
+        return StatusCode::UNAUTHORIZED.into_response();
+    };
+    let mut names: Vec<String> = std::fs::read_dir(state.git_root.path().join(&i.account))
+        .map(|d| {
+            d.flatten()
+                .filter_map(|e| {
+                    let name = e.file_name().into_string().ok()?;
+                    name.strip_suffix(".git").map(str::to_owned)
+                })
+                .filter(|n| covers(&i, &i.account, n))
+                .collect()
+        })
+        .unwrap_or_default();
+    names.sort();
+    let page: Vec<_> = names
+        .iter()
+        .skip((q.page - 1) * q.per_page)
+        .take(q.per_page)
+        .map(|n| repo_json(&i.account, n))
+        .collect();
+    Json(json!({ "total_count": names.len(), "repositories": page })).into_response()
+}
+
+fn has_repo(state: &MockState, owner: &str, repo: &str) -> bool {
+    state
+        .git_root
+        .path()
+        .join(owner)
+        .join(format!("{repo}.git"))
+        .exists()
+}
+
+async fn one_repo(
+    State(state): State<MockState>,
+    axum::extract::Path((owner, repo)): axum::extract::Path<(String, String)>,
+    headers: HeaderMap,
+) -> Response {
+    let inner = state.inner.lock().unwrap();
+    let covered = installation_of(&inner, &headers)
+        .and_then(|id| inner.installations.get(&id))
+        .is_some_and(|i| covers(i, &owner, &repo));
+    if !covered || !has_repo(&state, &owner, &repo) {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    Json(repo_json(&owner, &repo)).into_response()
+}
+
 async fn repo_installation(
     State(state): State<MockState>,
     axum::extract::Path((owner, repo)): axum::extract::Path<(String, String)>,
     headers: HeaderMap,
 ) -> Response {
-    let Some(jwt) = bearer(&headers) else {
-        return StatusCode::UNAUTHORIZED.into_response();
-    };
-    if jwt.split('.').count() != 3 {
+    if !is_jwt(&headers) {
         return StatusCode::UNAUTHORIZED.into_response();
     }
-    state.inner.lock().unwrap().last_jwt = Some(jwt);
-    let dest = state
-        .git_root
-        .path()
-        .join(&owner)
-        .join(format!("{repo}.git"));
-    if !dest.exists() {
-        return StatusCode::NOT_FOUND.into_response();
+    let mut inner = state.inner.lock().unwrap();
+    inner.last_jwt = bearer(&headers);
+    if inner.down {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
     }
-    Json(json!({ "id": state.installation_id })).into_response()
+    let id = inner
+        .installations
+        .iter()
+        .find(|(_, i)| covers(i, &owner, &repo))
+        .map(|(id, _)| *id);
+    match id.filter(|_| has_repo(&state, &owner, &repo)) {
+        Some(id) => Json(json!({ "id": id })).into_response(),
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
 }
 
 async fn collaborator_permission(
     State(state): State<MockState>,
-    axum::extract::Path((_owner, _repo, username)): axum::extract::Path<(String, String, String)>,
+    axum::extract::Path((owner, repo, username)): axum::extract::Path<(String, String, String)>,
     headers: HeaderMap,
 ) -> Response {
     let inner = state.inner.lock().unwrap();
     if installation_of(&inner, &headers).is_none() {
         return StatusCode::UNAUTHORIZED.into_response();
     }
+    let login = username.to_ascii_lowercase();
+    let full_name = format!("{owner}/{repo}").to_ascii_lowercase();
     let permission = inner
-        .permissions
-        .get(&username.to_ascii_lowercase())
+        .repo_permissions
+        .get(&(login.clone(), full_name))
+        .or_else(|| inner.permissions.get(&login))
         .cloned()
         .unwrap_or_else(|| "admin".into());
+    let id = inner
+        .reassigned
+        .get(&login)
+        .copied()
+        .unwrap_or_else(|| github_user_id(&login));
     Json(json!({
         "permission": permission,
         "role_name": permission,
-        "user": { "login": username },
+        "user": { "login": username, "id": id },
     }))
     .into_response()
 }

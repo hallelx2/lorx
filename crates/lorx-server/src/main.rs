@@ -35,6 +35,16 @@ enum Cmd {
         #[arg(long)]
         database_url: Option<String>,
     },
+    /// Undo database migrations applied after a named one, so an older server can start on
+    /// this database again. Stop the server and take a backup first. What the undone
+    /// migrations stored is lost.
+    MigrateDown {
+        /// The last migration to keep: the newest one the older server knows.
+        #[arg(long)]
+        keep: String,
+        #[arg(long, env = "LORX_CONFIG")]
+        config: Option<PathBuf>,
+    },
     /// Print the OpenAPI document for the API.
     Openapi,
     /// Run as one of git's receive hooks. The server installs and runs these; not for use by
@@ -63,6 +73,19 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
         Cmd::Hook { .. } => unreachable!("handled before the runtime starts"),
         Cmd::Openapi => {
             print!("{}", openapi::document_json());
+            Ok(())
+        }
+        Cmd::MigrateDown { keep, config } => {
+            let cfg = Config::load(config.as_deref()).map_err(|e| anyhow::anyhow!("{e}"))?;
+            let store = lorx_db::Store::connect(&cfg.database_url()).await?;
+            let undone = store.migrate_down_to(&keep).await?;
+            for name in &undone {
+                println!("undone {name}");
+            }
+            println!(
+                "{} migrations undone; the newest is now {keep}",
+                undone.len()
+            );
             Ok(())
         }
         Cmd::Serve {
