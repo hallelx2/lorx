@@ -332,6 +332,22 @@ class MergeTests(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("runner_pools.added-by-hand", result.stderr)
 
+    def test_control_characters_are_kept(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            generated = self.generated_file(directory)
+            existing = self.running(
+                directory,
+                generated,
+                '\n[github_app]\napp_id = "1"\nprivate_key_file = "/k"\n'
+                'webhook_secret = "a\\bb\\fc\\u001Fd\\u007Fe\\n"\n',
+            )
+            result = merge(existing, generated)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(
+                tomllib.loads(result.stdout)["github_app"]["webhook_secret"], "a\bb\fc\x1fd\x7fe\n"
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

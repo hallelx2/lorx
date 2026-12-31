@@ -21,6 +21,7 @@ dropping GitHub App CI.
 """
 
 import os
+import re
 import sys
 import tomllib
 from pathlib import Path
@@ -59,13 +60,9 @@ def value(v):
     if isinstance(v, Path):
         v = str(v)
     if isinstance(v, str):
-        escaped = (
-            v.replace("\\", "\\\\")
-            .replace('"', '\\"')
-            .replace("\n", "\\n")
-            .replace("\r", "\\r")
-            .replace("\t", "\\t")
-        )
+        escaped = v.replace("\\", "\\\\").replace('"', '\\"')
+        # TOML allows no raw control character in a string.
+        escaped = re.sub(r"[\x00-\x1f\x7f]", lambda m: f"\\u{ord(m[0]):04X}", escaped)
         return '"' + escaped + '"'
     if isinstance(v, list):
         return "[" + ", ".join(value(x) for x in v) + "]"
@@ -176,7 +173,10 @@ def merged_config(generated_text, existing_path):
     first = generated.splitlines()[0] if generated.splitlines() else ""
     if first.startswith("#"):
         header = first + "\n"
-    return header + "\n".join(emit(new)) + "\n"
+    merged = header + "\n".join(emit(new)) + "\n"
+    if load_toml_text(merged, "merged config") != new:
+        sys.exit("the merged config does not read back as it was written")
+    return merged
 
 
 def load_toml_text(text, label):

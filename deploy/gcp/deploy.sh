@@ -74,21 +74,23 @@ put() { VM_STDIN=1 vm "sudo install -m ${3:-0644} /dev/stdin $2 && sudo test -s 
 # stays as it is.
 install_lorx_config() {
   local ssh_flag="${1:-}"
-  local cfg
+  # Not local: the exit trap removes it however the deploy ends, since it holds the secrets.
   cfg=$(mktemp)
+  trap 'rm -f "$cfg"' EXIT
   chmod 600 "$cfg"
   python3 "$HERE/server-config.py" $ssh_flag "$CONF/lorx.toml" > "$cfg" \
-    || { rm -f "$cfg"; fail "server-config.py failed; nothing was installed"; }
-  grep -q '^public_url = ' "$cfg" || { rm -f "$cfg"; fail "the generated config is incomplete; nothing was installed"; }
+    || fail "server-config.py failed; nothing was installed"
+  grep -q '^public_url = ' "$cfg" || fail "the generated config is incomplete; nothing was installed"
   put "$cfg" /etc/lorx/lorx.toml.new 0640
   rm -f "$cfg"
   vm "command -v python3 >/dev/null" \
     || fail "python3 is required on $VM to keep the running config's settings"
   put "$HERE/server-config.py" /tmp/lorx-server-config.py 0700
   vm "sudo python3 /tmp/lorx-server-config.py --in-place --keep-running /etc/lorx/lorx.toml /etc/lorx/lorx.toml.new \
-    && sudo chown root:lorx /etc/lorx/lorx.toml.new && sudo chmod 0640 /etc/lorx/lorx.toml.new \
-    && sudo rm -f /tmp/lorx-server-config.py /etc/lorx/lorx.toml.new.merge" \
+    && sudo chown root:lorx /etc/lorx/lorx.toml.new && sudo chmod 0640 /etc/lorx/lorx.toml.new" \
     || fail "could not keep the running config's settings; nothing was installed"
+  # On its own: vm retries a dropped connection, and the merge needs the script still there.
+  vm "sudo rm -f /tmp/lorx-server-config.py /etc/lorx/lorx.toml.new.merge"
 }
 
 case "${1:-}" in
@@ -114,7 +116,8 @@ case "${1:-}" in
     [ -f "$CONF/lorx.toml" ] || fail "no $CONF/lorx.toml to carry settings over from"
     [ -f "$CONF/mail.env" ] || fail "no $CONF/mail.env with the mailbox to send from"
     install_lorx_config --ssh
-    vm "sudo mv /etc/lorx/lorx.toml.new /etc/lorx/lorx.toml && sudo systemctl restart lorx && sleep 3 && sudo ss -ltnp 'sport = :22'"
+    vm "if sudo test -f /etc/lorx/lorx.toml.new; then sudo mv /etc/lorx/lorx.toml.new /etc/lorx/lorx.toml; fi \
+      && sudo systemctl restart lorx && sleep 3 && sudo ss -ltnp 'sport = :22'"
     exit 0
     ;;
   --migrate-data)
