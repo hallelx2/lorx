@@ -66,8 +66,9 @@ export function IntegrationsView({ data, mcpUrl, now }: { data: IntegrationsData
                   </tr>
                 </thead>
                 <tbody>
-                  {linked.map(({ owner, name, link, run }) => {
-                    const [cls, word] = run ? (PILL[run.status] ?? ["pill", run.status]) : ["pill", "no run yet"];
+                  {linked.map(({ owner, name, link, run: last }) => {
+                    const run = last === "unread" ? null : last;
+                    const [cls, word] = run ? (PILL[run.status] ?? ["pill", run.status]) : ["pill", last ? "couldn't read its runs" : "no run yet"];
                     return (
                       <tr key={link.full_name}>
                         <td className="t">

@@ -148,10 +148,11 @@ export async function accountRuns(
         out[i] = { ...base, runs: [], failed: false };
         continue;
       }
-      const res = await client.GET("/api/v1/repos/{owner}/{repo}/runs", {
-        params: { path: { owner: base.owner, repo: base.name }, query: { limit: 100 } },
-      });
-      out[i] = { ...base, runs: res.response.ok && res.data ? res.data.items : [], failed: !res.response.ok };
+      // A dropped request is this repository's failure, not the whole page's.
+      const res = await client
+        .GET("/api/v1/repos/{owner}/{repo}/runs", { params: { path: { owner: base.owner, repo: base.name }, query: { limit: 100 } } })
+        .catch(() => null);
+      out[i] = { ...base, runs: res?.data?.items ?? [], failed: !res?.data };
     }
   };
   await Promise.all(Array.from({ length: Math.min(6, repos.length) }, worker));

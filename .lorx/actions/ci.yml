@@ -73,6 +73,8 @@ site:
       run: cd apps/site && bun install --frozen-lockfile
     - name: typecheck
       run: cd apps/site && npx tsc --noEmit -p .
+    - name: unit tests
+      run: cd apps/site && bun run test:unit
     - name: build
       run: cd apps/site && bun run build
   timeout: 20m

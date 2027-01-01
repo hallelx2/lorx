@@ -769,18 +769,13 @@ async fn fetch_and_start(
         app.git_base, link.github_owner, link.github_name
     );
     let dir = state.data.repo(&repo.id);
-    let auth = if url.starts_with("file://") {
-        None
-    } else {
-        Some(token.as_str())
-    };
-    git::fetch(&dir, &url, refspec, auth).await?;
+    git::fetch(&dir, &url, refspec, &token).await?;
     // Keep the commit reachable even if the remote ref moves, and confirm it arrived.
     git::fetch(
         &dir,
         &url,
         &format!("+{sha}:refs/github/commits/{sha}"),
-        auth,
+        &token,
     )
     .await
     .ok();

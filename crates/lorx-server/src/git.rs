@@ -522,46 +522,26 @@ pub async fn has_merge_commits(dir: &Path, upstream: &str, head: &str) -> Result
     Ok(!out.trim().is_empty())
 }
 
-/// Fetches `refspec` from `url` into the bare repository at `dir`. `token`, when given, is
-/// sent as a bearer credential and never written to the remote URL.
-pub async fn fetch(
-    dir: &Path,
-    url: &str,
-    refspec: &str,
-    token: Option<&str>,
-) -> Result<(), GitError> {
-    let mut args: Vec<String> = Vec::new();
-    if url.starts_with("file://") {
-        args.push("-c".into());
-        args.push("protocol.file.allow=always".into());
-    }
-    args.extend([
-        "fetch".into(),
-        "--quiet".into(),
-        "--no-tags".into(),
-        url.into(),
-        refspec.into(),
-    ]);
-    let args_ref: Vec<&str> = args.iter().map(String::as_str).collect();
+/// The header GitHub's git endpoint takes an installation token in: HTTP Basic, user
+/// `x-access-token`. `Bearer`, which GitHub's API takes, is refused there.
+fn github_auth_header(token: &str) -> String {
+    use base64::Engine as _;
+    let basic = base64::engine::general_purpose::STANDARD.encode(format!("x-access-token:{token}"));
+    format!("Authorization: Basic {basic}")
+}
+
+/// Fetches `refspec` from the GitHub repository at `url` into the bare repository at `dir`,
+/// with an installation `token`, which is never written to the remote URL.
+pub async fn fetch(dir: &Path, url: &str, refspec: &str, token: &str) -> Result<(), GitError> {
+    let args = ["fetch", "--quiet", "--no-tags", url, refspec];
     // The token goes in the environment, not argv: git errors log the command line.
-    let fetch = async {
-        if let Some(token) = token {
-            let header = format!("AUTHORIZATION: bearer {token}");
-            run(
-                Some(dir),
-                &args_ref,
-                &[
-                    ("GIT_CONFIG_COUNT", "1"),
-                    ("GIT_CONFIG_KEY_0", "http.extraHeader"),
-                    ("GIT_CONFIG_VALUE_0", &header),
-                ],
-                None,
-            )
-            .await
-        } else {
-            run(Some(dir), &args_ref, &[], None).await
-        }
-    };
+    let header = github_auth_header(token);
+    let envs = [
+        ("GIT_CONFIG_COUNT", "1"),
+        ("GIT_CONFIG_KEY_0", "http.extraHeader"),
+        ("GIT_CONFIG_VALUE_0", header.as_str()),
+    ];
+    let fetch = run(Some(dir), &args, &envs, None);
     match tokio::time::timeout(fetch_timeout(), fetch).await {
         Ok(result) => {
             result?;
@@ -1082,20 +1062,13 @@ mod tests {
             &bare,
             &format!("http://{addr}/acme/app.git"),
             "HEAD",
-            Some("token"),
+            "token",
         )
         .await
         .unwrap_err();
         assert!(
             matches!(err, GitError::Timeout { .. }),
             "expected timeout, got {err}"
-        );
-        let err = fetch(&bare, &format!("http://{addr}/acme/app.git"), "HEAD", None)
-            .await
-            .unwrap_err();
-        assert!(
-            matches!(err, GitError::Timeout { .. }),
-            "expected unauthenticated timeout, got {err}"
         );
     }
 

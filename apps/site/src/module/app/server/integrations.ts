@@ -6,7 +6,8 @@ import type { Run } from "@/module/actions/format";
 import { loadTokens } from "./home";
 import { accountRepos, byActivity } from "./nav";
 
-export type LinkedRepo = { owner: string; name: string; link: components["schemas"]["GithubLinkOut"]; run: Run | null };
+/** `run` is null when GitHub has started none, and "unread" when the runs could not be read. */
+export type LinkedRepo = { owner: string; name: string; link: components["schemas"]["GithubLinkOut"]; run: Run | "unread" | null };
 export type IntegrationsData = { linked: LinkedRepo[]; unread: string[]; repos: { owner: string; name: string }[]; tokens: Awaited<ReturnType<typeof loadTokens>> };
 
 export async function loadIntegrations(username: string): Promise<IntegrationsData> {
@@ -28,7 +29,7 @@ export async function loadIntegrations(username: string): Promise<IntegrationsDa
   // Only linked repositories need their runs: the newest one GitHub started is the last delivery seen.
   const names = new Set(linked.map((l) => l.name));
   const runs = names.size ? await accountRuns(repos.filter((r) => names.has(r.name))) : [];
-  const last = new Map(runs.map((r) => [`${r.owner}/${r.name}`, r.runs.find((x) => x.source.kind === "github") ?? null]));
+  const last = new Map(runs.map((r) => [`${r.owner}/${r.name}`, r.failed ? ("unread" as const) : (r.runs.find((x) => x.source.kind === "github") ?? null)]));
   linked.sort((a, b) => a.link.full_name.localeCompare(b.link.full_name));
   return { linked: linked.map((l) => ({ ...l, run: last.get(`${l.owner}/${l.name}`) ?? null })), unread, repos: repos.map((r) => ({ owner: r.owner.username, name: r.name })), tokens };
 }
