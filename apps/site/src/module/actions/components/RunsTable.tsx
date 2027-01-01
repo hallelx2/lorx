@@ -7,10 +7,11 @@ import { Ico, type Glyph } from "@/module/app/components/Ico";
 import { kindOf, runKind, St, Strip, type Kind } from "@/module/app/components/State";
 import { elapsed, finished, shortSha, statusWord, type Run } from "../format";
 
-/** `1m 18s`, `0m 06s`: the ledger's clock, so a column of times lines up. */
+/** `1m 18s`, `0m 06s`, `<1s`: the ledger's clock, so a column of times lines up. */
 export function clock(seconds: number | null | undefined): string {
   if (seconds == null || !Number.isFinite(seconds) || seconds < 0) return "";
   const s = Math.round(seconds);
+  if (s === 0 && seconds > 0) return "<1s";
   if (s >= 3600) return `${Math.floor(s / 3600)}h ${String(Math.floor((s % 3600) / 60)).padStart(2, "0")}m`;
   return `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, "0")}s`;
 }

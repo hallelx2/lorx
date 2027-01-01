@@ -133,4 +133,14 @@ check(
   "the failed step's outcome stays on that step",
 );
 
+// 5. The clock function: sub-second runs show "<1s" instead of "0m 00s".
+const { clock } = await import("@/module/actions/components/RunsTable");
+check(clock(0.3) === "<1s", "sub-second duration shows <1s");
+check(clock(0.5) === "0m 01s", "0.5s rounds to 1s");
+check(clock(65) === "1m 05s", "65s is 1m 05s");
+check(clock(3661) === "1h 01m", "3661s is 1h 01m");
+check(clock(null) === "", "null returns empty string");
+check(clock(undefined) === "", "undefined returns empty string");
+check(clock(-1) === "", "negative returns empty string");
+
 process.exit(bad ? 1 : 0);
