@@ -658,6 +658,9 @@ async fn handle_push(state: &AppState, delivery: &str, payload: &str) -> anyhow:
             "after": sha,
         }),
         Some(delivery),
+        Scope::Push {
+            branch: branch.to_owned(),
+        },
     )
     .await
 }
@@ -669,15 +672,21 @@ async fn handle_pull_request(
 ) -> anyhow::Result<()> {
     let payload: Value = serde_json::from_str(payload)?;
     let action = payload["action"].as_str().unwrap_or("");
-    if !matches!(action, "opened" | "synchronize" | "reopened") {
-        return Ok(());
-    }
     let Some(number) = payload["number"]
         .as_u64()
         .or_else(|| payload["pull_request"]["number"].as_u64())
     else {
         return Ok(());
     };
+    if action == "closed" {
+        let Some((repo, _)) = linked(state, &payload).await? else {
+            return Ok(());
+        };
+        return cancel_closed_pull(state, &repo, number).await;
+    }
+    if !matches!(action, "opened" | "synchronize" | "reopened") {
+        return Ok(());
+    }
     let Some(sha) = payload["pull_request"]["head"]["sha"].as_str() else {
         return Ok(());
     };
@@ -712,8 +721,50 @@ async fn handle_pull_request(
             "after": sha,
         }),
         Some(delivery),
+        Scope::Pull { number },
     )
     .await
+}
+
+/// Which GitHub runs belong together for cancellation: one branch, or one pull request.
+/// A fork's pull request is its number, never a branch of the same name.
+#[derive(Clone, Debug)]
+enum Scope {
+    Push { branch: String },
+    Pull { number: u64 },
+}
+
+impl Scope {
+    fn tip_ref(&self) -> String {
+        match self {
+            Scope::Push { branch } => format!("refs/heads/{branch}"),
+            Scope::Pull { number } => format!("refs/pull/{number}/head"),
+        }
+    }
+
+    fn local_tip_ref(&self) -> String {
+        match self {
+            Scope::Push { branch } => format!("refs/github/tips/heads/{branch}"),
+            Scope::Pull { number } => format!("refs/github/tips/pull/{number}"),
+        }
+    }
+
+    fn matches(&self, run: &Run) -> bool {
+        if run.trigger != "github" {
+            return false;
+        }
+        let detail: Value = serde_json::from_str(&run.trigger_detail).unwrap_or_default();
+        match self {
+            Scope::Push { branch } => {
+                detail.pointer("/github/event").and_then(Value::as_str) == Some("push")
+                    && run.branch.as_deref() == Some(branch.as_str())
+            }
+            Scope::Pull { number } => {
+                detail.pointer("/github/event").and_then(Value::as_str) == Some("pull_request")
+                    && detail.pointer("/github/number").and_then(Value::as_u64) == Some(*number)
+            }
+        }
+    }
 }
 
 fn is_zero(sha: &str) -> bool {
@@ -757,6 +808,7 @@ async fn fetch_and_start(
     trigger: Trigger,
     mut detail: Value,
     delivery: Option<&str>,
+    scope: Scope,
 ) -> anyhow::Result<()> {
     let app = state
         .github_app
@@ -782,8 +834,12 @@ async fn fetch_and_start(
     .ok();
     let got = git::rev_parse(&dir, &format!("{sha}^{{commit}}")).await?;
     anyhow::ensure!(got == sha, "fetched {got}, expected {sha}");
+    // The tip GitHub has now, not the SHA this webhook named: a late delivery must not
+    // move the trusted head back, and must not cancel the newest commit's run.
+    let tip = fetch_tip(&dir, &url, &token, &scope).await.ok();
     if let Some(trusted) = trusted_branch {
-        record_github_head(&dir, trusted, sha).await?;
+        let head = tip.as_deref().unwrap_or(sha);
+        record_github_head(&dir, trusted, head).await?;
     }
 
     if let Some(id) = delivery {
@@ -812,6 +868,117 @@ async fn fetch_and_start(
         &already,
     )
     .await?;
+    if let Some(tip) = tip {
+        cancel_superseded(state, repo, &scope, &tip).await?;
+    }
+    Ok(())
+}
+
+/// The commit GitHub currently has at this branch or pull request head.
+async fn fetch_tip(
+    dir: &std::path::Path,
+    url: &str,
+    token: &str,
+    scope: &Scope,
+) -> anyhow::Result<String> {
+    let local = scope.local_tip_ref();
+    git::fetch(dir, url, &format!("+{}:{local}", scope.tip_ref()), token).await?;
+    Ok(git::rev_parse(dir, &format!("{local}^{{commit}}")).await?)
+}
+
+/// Cancels queued and running GitHub runs of this branch or pull request whose commit is
+/// not `tip`. The run at `tip` is never cancelled, even if its webhook has not arrived.
+async fn cancel_superseded(
+    state: &AppState,
+    repo: &lorx_core::Repo,
+    scope: &Scope,
+    tip: &str,
+) -> anyhow::Result<()> {
+    let dir = state.data.repo(&repo.id);
+    let unfinished = state.store.unfinished_runs_of_repo(&repo.id).await?;
+    for run in unfinished {
+        if run.commit_sha == tip || !scope.matches(&run) {
+            continue;
+        }
+        if keeps_going(&dir, &run).await {
+            continue;
+        }
+        let replacement = replacement_run(state, repo, scope, tip, &run.workflow).await?;
+        mark_cancelled_because(
+            state,
+            &run,
+            json!({
+                "superseded_by": {
+                    "commit": tip,
+                    "number": replacement.as_ref().map(|r| r.number),
+                }
+            }),
+        )
+        .await?;
+    }
+    Ok(())
+}
+
+async fn cancel_closed_pull(
+    state: &AppState,
+    repo: &lorx_core::Repo,
+    number: u64,
+) -> anyhow::Result<()> {
+    let scope = Scope::Pull { number };
+    for run in state.store.unfinished_runs_of_repo(&repo.id).await? {
+        if !scope.matches(&run) {
+            continue;
+        }
+        mark_cancelled_because(state, &run, json!({ "closed_pr": number })).await?;
+    }
+    Ok(())
+}
+
+async fn replacement_run(
+    state: &AppState,
+    repo: &lorx_core::Repo,
+    scope: &Scope,
+    tip: &str,
+    workflow: &str,
+) -> anyhow::Result<Option<Run>> {
+    let runs = state
+        .store
+        .runs_of_repo(
+            &repo.id,
+            &lorx_db::RunFilter {
+                commit: Some(tip.to_owned()),
+                ..Default::default()
+            },
+            50,
+        )
+        .await?;
+    Ok(runs
+        .into_iter()
+        .find(|r| r.workflow == workflow && scope.matches(r)))
+}
+
+async fn keeps_going(dir: &std::path::Path, run: &Run) -> bool {
+    let Ok(set) = actions::workflows_at(dir, &run.commit_sha).await else {
+        return false;
+    };
+    set.workflows
+        .iter()
+        .find(|w| w.name == run.workflow)
+        .is_some_and(|w| !w.parsed.workflow.cancel_in_progress)
+}
+
+async fn mark_cancelled_because(state: &AppState, run: &Run, extra: Value) -> anyhow::Result<()> {
+    let mut detail: Value = serde_json::from_str(&run.trigger_detail).unwrap_or_else(|_| json!({}));
+    if let Some(obj) = extra.as_object() {
+        for (k, v) in obj {
+            detail[k] = v.clone();
+        }
+    }
+    state
+        .store
+        .set_run_trigger_detail(&run.id, &detail.to_string())
+        .await?;
+    state.store.cancel_run(&run.id).await?;
     Ok(())
 }
 
@@ -947,6 +1114,7 @@ fn check_summary(run: &Run, jobs: &[RunJob]) -> String {
             .iter()
             .map(workflow_problem)
             .collect(),
+        "cancelled" => cancelled_reason(run).into_iter().collect(),
         _ => Vec::new(),
     };
     if lines.is_empty() {
@@ -984,6 +1152,19 @@ fn failed_job(job: &RunJob) -> String {
     match result["error"].as_str() {
         Some(why) => format!("Job {key} could not run: {}", code(why)),
         None => format!("Job {key} failed."),
+    }
+}
+
+fn cancelled_reason(run: &Run) -> Option<String> {
+    let detail: Value = serde_json::from_str(&run.trigger_detail).ok()?;
+    if let Some(n) = detail["closed_pr"].as_u64() {
+        return Some(format!("Pull request {n} was closed."));
+    }
+    let by = &detail["superseded_by"];
+    let commit = by["commit"].as_str()?;
+    match by["number"].as_i64() {
+        Some(n) => Some(format!("Replaced by run #{n} for {}.", code(commit))),
+        None => Some(format!("Replaced by {}.", code(commit))),
     }
 }
 

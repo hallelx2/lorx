@@ -27,6 +27,8 @@ test:
 
 On a push, Lorx runs the jobs whose `paths` the push touched (every job without `paths`) on the branches they allow. Jobs start in levels: a job waits for everything in its `needs` to pass, and if one fails, the jobs that need it don't run.
 
+Two top-level keys are workflow settings, not jobs: `fail_fast: false` lets the rest of the run continue after a failure, and `cancel_in_progress: false` keeps this workflow's older runs when a newer commit arrives on the same branch or pull request. By default those older runs are cancelled.
+
 ## Job keys
 
 | Key | Takes | What it does |

@@ -687,6 +687,29 @@ impl Store {
             .map(run))
     }
 
+    /// Queued and running runs of a repository, newest first.
+    pub async fn unfinished_runs_of_repo(&self, repo_id: &str) -> Result<Vec<Run>, Error> {
+        Ok(runs::Entity::find()
+            .filter(runs::Column::RepoId.eq(repo_id))
+            .filter(runs::Column::Status.is_in(["queued", "running"]))
+            .order_by_desc(runs::Column::Number)
+            .all(&self.db)
+            .await?
+            .into_iter()
+            .map(run)
+            .collect())
+    }
+
+    /// Replaces a run's trigger detail. Used to record why a GitHub run was cancelled.
+    pub async fn set_run_trigger_detail(&self, run_id: &str, detail: &str) -> Result<(), Error> {
+        runs::Entity::update_many()
+            .col_expr(runs::Column::TriggerDetail, Expr::value(detail.to_owned()))
+            .filter(runs::Column::Id.eq(run_id))
+            .exec(&self.db)
+            .await?;
+        Ok(())
+    }
+
     /// GitHub-triggered runs, newest first, for reconciling Check Runs after a failed update.
     pub async fn github_triggered_runs(&self, limit: u64) -> Result<Vec<Run>, Error> {
         Ok(runs::Entity::find()
