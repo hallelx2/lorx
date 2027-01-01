@@ -13,7 +13,8 @@ use jsonwebtoken::{Algorithm, EncodingKey, Header};
 use lorx_actions::Trigger;
 use lorx_core::Event;
 use lorx_db::{
-    DeliveryClaim, GithubRepoLink, Identity, NewGithubCheckRun, NewGithubInstallation, Run,
+    DeliveryClaim, GithubRepoLink, Identity, JobStatus, NewGithubCheckRun, NewGithubInstallation,
+    Run, RunJob,
 };
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -919,6 +920,108 @@ struct CheckTarget {
     installation_id: i64,
 }
 
+/// Failures named in a check's summary. The Details link has the rest.
+const SUMMARY_ITEMS: usize = 10;
+/// Characters kept of each name or message. Workflow authors choose both, and GitHub refuses a
+/// summary over 65,535 characters.
+const SUMMARY_TEXT: usize = 300;
+
+/// What GitHub shows on the check's page: how the run went and, when it did not pass, each failed
+/// job with its step, or what is wrong with the workflow file and where.
+fn check_summary(run: &Run, jobs: &[RunJob]) -> String {
+    let mut out = format!(
+        "Lorx run {} #{} is `{}` for `{}`.",
+        code(&run.workflow),
+        run.number,
+        run.status,
+        run.commit_sha
+    );
+    let lines: Vec<String> = match run.status.as_str() {
+        "failed" => jobs
+            .iter()
+            .filter(|j| j.status == JobStatus::Failed)
+            .map(failed_job)
+            .collect(),
+        "error" => serde_json::from_str::<Vec<Value>>(&run.problems)
+            .unwrap_or_default()
+            .iter()
+            .map(workflow_problem)
+            .collect(),
+        _ => Vec::new(),
+    };
+    if lines.is_empty() {
+        return out;
+    }
+    out.push('\n');
+    for line in lines.iter().take(SUMMARY_ITEMS) {
+        out.push_str("\n- ");
+        out.push_str(line);
+    }
+    if lines.len() > SUMMARY_ITEMS {
+        out.push_str(&format!("\n- and {} more", lines.len() - SUMMARY_ITEMS));
+    }
+    out
+}
+
+fn failed_job(job: &RunJob) -> String {
+    let key = code(&job.key);
+    let result: Value = serde_json::from_str(&job.result).unwrap_or_default();
+    let step = result["steps"].as_array().and_then(|steps| {
+        steps
+            .iter()
+            .find(|s| matches!(s["outcome"].as_str(), Some("failed" | "timed_out")))
+    });
+    if let Some(step) = step {
+        let name = code(step["name"].as_str().unwrap_or("step"));
+        return if step["outcome"] == "timed_out" {
+            format!("Job {key} ran out of time at step {name}.")
+        } else if let Some(code) = step["code"].as_i64() {
+            format!("Job {key} failed at step {name} (exit code {code}).")
+        } else {
+            format!("Job {key} failed at step {name}.")
+        };
+    }
+    match result["error"].as_str() {
+        Some(why) => format!("Job {key} could not run: {}", code(why)),
+        None => format!("Job {key} failed."),
+    }
+}
+
+fn workflow_problem(p: &Value) -> String {
+    let message = code(
+        p["message"]
+            .as_str()
+            .unwrap_or("This workflow is not valid."),
+    );
+    match (p["file"].as_str(), p["line"].as_u64()) {
+        (Some(file), Some(line)) => format!("{} line {line}: {message}", code(file)),
+        (Some(file), None) => format!("{}: {message}", code(file)),
+        _ => message,
+    }
+}
+
+/// Text from a repository, as a code span: GitHub makes no link, image, HTML or mention of what is
+/// inside one. On one line and cut short.
+fn code(text: &str) -> String {
+    let mut out = String::from("`");
+    for (i, c) in text.trim().chars().enumerate() {
+        if i == SUMMARY_TEXT {
+            out.push('…');
+            break;
+        }
+        out.push(match c {
+            '`' => '\'',
+            c if c.is_control() => ' ',
+            c => c,
+        });
+    }
+    if out.len() == 1 {
+        out.push('?');
+    }
+    out.push('`');
+    out
+}
+
 async fn sync_check(state: &AppState, run: &Run) -> anyhow::Result<()> {
     let app = state
         .github_app
@@ -969,10 +1072,14 @@ async fn sync_check(state: &AppState, run: &Run) -> anyhow::Result<()> {
         repo.name,
         run.number
     );
-    let summary = format!(
-        "Lorx run **{}** #{} is `{}` for `{}`.",
-        run.workflow, run.number, run.status, run.commit_sha
-    );
+    // A failed read stops here, so the check is tried again rather than finished without saying
+    // what failed.
+    let jobs = if run.status == "failed" {
+        state.store.run_jobs(&run.id).await?
+    } else {
+        Vec::new()
+    };
+    let summary = check_summary(run, &jobs);
     let check_run_id = if let Some(existing) = stored {
         patch_check(
             state,
@@ -1208,6 +1315,113 @@ mod tests {
         bad.pop();
         bad.push(if good.ends_with('0') { '1' } else { '0' });
         assert!(!verify_signature(secret, body, Some(&bad)));
+    }
+
+    fn run(status: &str, problems: Value) -> Run {
+        Run {
+            id: "r1".into(),
+            repo_id: "p1".into(),
+            number: 8,
+            workflow: "ci".into(),
+            trigger: "github".into(),
+            trigger_detail: "{}".into(),
+            actor_id: None,
+            commit_sha: "abc123".into(),
+            branch: None,
+            status: status.into(),
+            attempt: 1,
+            problems: problems.to_string(),
+            created_at: Utc::now(),
+            started_at: None,
+            finished_at: None,
+            keep_going: false,
+        }
+    }
+
+    fn job(key: &str, status: JobStatus, result: Value) -> RunJob {
+        RunJob {
+            id: key.into(),
+            run_id: "r1".into(),
+            key: key.into(),
+            job: key.into(),
+            level: 1,
+            needs: vec![],
+            spec: "{}".into(),
+            labels: vec![],
+            status,
+            runner_id: None,
+            lease_until: None,
+            attempt: 1,
+            result: result.to_string(),
+            created_at: Utc::now(),
+            queued_at: None,
+            started_at: None,
+            finished_at: None,
+        }
+    }
+
+    #[test]
+    fn a_failed_check_names_every_failed_job_and_why() {
+        let jobs = [
+            job("lint", JobStatus::Passed, json!({})),
+            job(
+                "test",
+                JobStatus::Failed,
+                json!({ "steps": [
+                    { "name": "setup", "outcome": "passed", "seconds": 1.0 },
+                    { "name": "unit", "outcome": "failed", "seconds": 1.0, "code": 2 },
+                    { "name": "after", "outcome": "not_run" },
+                ]}),
+            ),
+            job(
+                "slow",
+                JobStatus::Failed,
+                json!({ "steps": [{ "name": "wait", "outcome": "timed_out", "seconds": 60.0 }] }),
+            ),
+            job(
+                "image",
+                JobStatus::Failed,
+                json!({ "steps": [], "error": "no such image" }),
+            ),
+            job("lost", JobStatus::Failed, json!({})),
+            job("deploy", JobStatus::NotRun, json!({})),
+        ];
+        assert_eq!(
+            check_summary(&run("failed", json!([])), &jobs),
+            "Lorx run `ci` #8 is `failed` for `abc123`.\n\
+             \n- Job `test` failed at step `unit` (exit code 2).\
+             \n- Job `slow` ran out of time at step `wait`.\
+             \n- Job `image` could not run: `no such image`\
+             \n- Job `lost` failed."
+        );
+        assert_eq!(
+            check_summary(&run("passed", json!([])), &[]),
+            "Lorx run `ci` #8 is `passed` for `abc123`."
+        );
+    }
+
+    #[test]
+    fn a_check_summary_shows_repository_text_as_text_and_stays_short() {
+        let trap = "`[log in](https://evil.example) @anna\n# <img src=x>";
+        let shown = code(trap);
+        assert_eq!(shown.matches('`').count(), 2, "{shown}");
+        assert!(!shown.contains('\n'), "{shown}");
+        assert_eq!(code(" "), "`?`");
+
+        let long = "é".repeat(100_000);
+        let jobs: Vec<_> = (0..200)
+            .map(|_| {
+                job(
+                    &long,
+                    JobStatus::Failed,
+                    json!({ "steps": [{ "name": long, "outcome": "failed" }] }),
+                )
+            })
+            .collect();
+        let summary = check_summary(&run("failed", json!([])), &jobs);
+        // GitHub's limit is 65,535 characters.
+        assert!(summary.len() < 20_000, "{}", summary.len());
+        assert!(summary.ends_with("- and 190 more"), "{summary}");
     }
 
     #[test]

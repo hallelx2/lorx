@@ -86,6 +86,7 @@ The GitHub repository should contain Lorx workflows in `.lorx/actions/` (or `.lo
 2. Lorx verifies `X-Hub-Signature-256` and ignores a repeated `X-GitHub-Delivery`.
 3. Lorx obtains an installation token, fetches the commit into the linked Lorx repository, and starts the usual CI pipeline.
 4. Lorx creates or updates a Check Run on that commit, with `details_url` pointing at the Lorx run page.
+5. When the run does not pass, the Check Run's summary names each failed job and its step (the first 10), or the workflow file, line and message when the workflow is not valid.
 
 ## API
 
