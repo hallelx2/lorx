@@ -17,15 +17,19 @@ function serverOrigin(): string {
 
 /**
  * fetch, trying a read once more when the connection drops before an answer. An answer of any
- * status is final, and a write is never sent twice.
+ * status is final, and a write is never sent twice. Cloudflare allows a page only so many requests
+ * (50 on its free plan) and throws for each one past that: trying those again cannot help.
  */
 export async function fetchRetryingReads(req: Request): Promise<Response> {
   if (req.method !== "GET") return fetch(req);
   try {
     return await fetch(req.clone());
   } catch (e) {
+    const why = e instanceof Error ? `${e.name}: ${e.message}` : String(e);
+    const spent = why.includes("Too many subrequests");
     // One line: the Workers log keeps a stack trace but can lose the message above it.
-    console.warn(`GET ${new URL(req.url).pathname} dropped, retrying: ${e instanceof Error ? `${e.name}: ${e.message}` : String(e)}`);
+    console.warn(`GET ${new URL(req.url).pathname} dropped, ${spent ? "not retried" : "retrying"}: ${why}`);
+    if (spent) throw e;
     return fetch(req);
   }
 }

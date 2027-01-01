@@ -259,7 +259,7 @@ function Needs({ username, data, main, now }: { username: string; data: HomeData
           Change requests from others, failures on a default branch and runners that drop off show here.
         </div>
       )}
-      {unread.length ? <p className="need-more">Couldn&apos;t read {unread.join(", ")} just now. Reload to try again.</p> : null}
+      {unread.length ? <p className="need-more">Couldn&apos;t read {unread.length > 5 ? `${unread.length} of your repositories` : unread.join(", ")}, so something there may be missing here.</p> : null}
     </section>
   );
 }
