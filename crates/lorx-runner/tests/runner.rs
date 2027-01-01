@@ -255,6 +255,55 @@ async fn a_failing_step_fails_the_run() {
     assert!(!log.lines().any(|l| l.trim() == "never"), "{log}");
 }
 
+/// Reproduction for #170: a failed step that printed, and one that printed nothing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_failed_step_keeps_what_it_printed() {
+    let f = Fixture::new().await;
+    let r = f.runner("laptop").await;
+    f.push(&[(
+        ".lorx/actions/ci.yml",
+        "printed:\n  steps:\n    - name: say then fail\n      run: echo printed-before-fail && exit 7\n",
+    )]);
+    f.wait_for(1, &["queued"], Duration::from_secs(10)).await;
+    let out = tokio::task::spawn_blocking(move || r.once()).await.unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let run = f.wait_for(1, &["failed"], Duration::from_secs(15)).await;
+    let job = only_job(&run);
+    let log = f.log(1, &job).await;
+    eprintln!("printed-then-fail log:\n{log}");
+    assert!(
+        log.contains("printed-before-fail"),
+        "the failed step printed, but the log does not have it:\n{log}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_failed_step_that_printed_nothing_still_has_its_markers() {
+    let f = Fixture::new().await;
+    let r = f.runner("laptop").await;
+    f.push(&[(
+        ".lorx/actions/ci.yml",
+        "fail_test:\n  steps:\n    - name: this step fails\n      run: exit 1\n",
+    )]);
+    f.wait_for(1, &["queued"], Duration::from_secs(10)).await;
+    let out = tokio::task::spawn_blocking(move || r.once()).await.unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let run = f.wait_for(1, &["failed"], Duration::from_secs(15)).await;
+    let job = only_job(&run);
+    let log = f.log(1, &job).await;
+    eprintln!("quiet-fail log:\n{log}");
+    assert!(log.contains("▶ this step fails"), "{log}");
+    assert!(log.contains("■ this step fails:"), "{log}");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn cancelling_a_run_stops_the_step_in_progress() {
     let f = Fixture::new().await;
