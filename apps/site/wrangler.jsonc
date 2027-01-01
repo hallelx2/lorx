@@ -1,11 +1,11 @@
-// The web app as a Cloudflare Worker, built by OpenNext (`bun run cf:build`), in the mbprep
-// Cloudflare account that also holds lorx.space's DNS (HAL-5745). Deploy with `bun run cf:deploy`.
+// The web app as a Cloudflare Worker, built by OpenNext (`bun run cf:build`), in the
+// Cloudflare account that also holds lorx.space's DNS (HAL-5745, #160). Deploy with `bun run cf:deploy`.
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "lorx-site",
-  // Halleluyah@mbprep.app's Account. Pinned so a wrangler login for another account can never
+  // Oludeledarasimi5@gmail.com's Account (Workers Paid). Pinned so a wrangler login for another account can never
   // deploy this somewhere else.
-  "account_id": "371049caf41b5851b05179ff3bef1d25",
+  "account_id": "3fb5987061a294a50573b492d4d7afdf",
   "main": ".open-next/worker.js",
   "compatibility_date": "2026-10-30",
   "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
