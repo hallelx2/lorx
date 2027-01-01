@@ -13,7 +13,8 @@ use jsonwebtoken::{Algorithm, EncodingKey, Header};
 use lorx_actions::Trigger;
 use lorx_core::Event;
 use lorx_db::{
-    DeliveryClaim, GithubRepoLink, Identity, NewGithubCheckRun, NewGithubInstallation, Run,
+    DeliveryClaim, GithubRepoLink, Identity, JobStatus, NewGithubCheckRun, NewGithubInstallation,
+    Run, RunJob,
 };
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -919,6 +920,25 @@ struct CheckTarget {
     installation_id: i64,
 }
 
+fn failure_detail(jobs: &[RunJob]) -> Option<String> {
+    let failed = jobs.iter().find(|j| j.status == JobStatus::Failed)?;
+    let result: serde_json::Value = serde_json::from_str(&failed.result).unwrap_or_default();
+    let failed_step = result
+        .get("steps")
+        .and_then(|s| s.as_array())
+        .and_then(|steps| {
+            steps
+                .iter()
+                .find(|s| s.get("outcome").and_then(|o| o.as_str()) == Some("failed"))
+        });
+    if let Some(step) = failed_step {
+        let step_name = step.get("name").and_then(|n| n.as_str()).unwrap_or("step");
+        Some(format!("{} / {}", failed.key, step_name))
+    } else {
+        Some(failed.key.clone())
+    }
+}
+
 async fn sync_check(state: &AppState, run: &Run) -> anyhow::Result<()> {
     let app = state
         .github_app
@@ -969,10 +989,23 @@ async fn sync_check(state: &AppState, run: &Run) -> anyhow::Result<()> {
         repo.name,
         run.number
     );
-    let summary = format!(
-        "Lorx run **{}** #{} is `{}` for `{}`.",
-        run.workflow, run.number, run.status, run.commit_sha
-    );
+    let failure_info = if run.status == "failed" {
+        let jobs = state.store.run_jobs(&run.id).await.unwrap_or_default();
+        failure_detail(&jobs)
+    } else {
+        None
+    };
+    let summary = if let Some(failed) = failure_info {
+        format!(
+            "Lorx run **{}** #{} is `{}` for `{}`: **{}** failed.",
+            run.workflow, run.number, run.status, run.commit_sha, failed
+        )
+    } else {
+        format!(
+            "Lorx run **{}** #{} is `{}` for `{}`.",
+            run.workflow, run.number, run.status, run.commit_sha
+        )
+    };
     let check_run_id = if let Some(existing) = stored {
         patch_check(
             state,
@@ -1208,6 +1241,51 @@ mod tests {
         bad.pop();
         bad.push(if good.ends_with('0') { '1' } else { '0' });
         assert!(!verify_signature(secret, body, Some(&bad)));
+    }
+
+    fn test_job(key: &str, status: JobStatus, result: &str) -> RunJob {
+        RunJob {
+            id: "j1".into(),
+            run_id: "r1".into(),
+            key: key.into(),
+            job: key.into(),
+            level: 1,
+            needs: vec![],
+            spec: "{}".into(),
+            labels: vec![],
+            status,
+            runner_id: None,
+            lease_until: None,
+            attempt: 1,
+            result: result.into(),
+            created_at: chrono::Utc::now(),
+            queued_at: None,
+            started_at: None,
+            finished_at: None,
+        }
+    }
+
+    #[test]
+    fn failure_detail_finds_failing_job_and_step() {
+        let passed = test_job("build", JobStatus::Passed, "{}");
+        let failed_with_step = test_job(
+            "test",
+            JobStatus::Failed,
+            r#"{"steps": [{"name": "setup", "outcome": "passed"}, {"name": "run tests", "outcome": "failed"}]}"#,
+        );
+        assert_eq!(
+            failure_detail(&[passed.clone(), failed_with_step]),
+            Some("test / run tests".into())
+        );
+
+        let failed_no_step = test_job("deploy", JobStatus::Failed, "{}");
+        assert_eq!(
+            failure_detail(&[passed.clone(), failed_no_step]),
+            Some("deploy".into())
+        );
+
+        assert_eq!(failure_detail(&[passed]), None);
+        assert_eq!(failure_detail(&[]), None);
     }
 
     #[test]
