@@ -5,10 +5,12 @@
 //   bunx opennextjs-cloudflare build && bun run test:worker-query
 import { spawn } from "node:child_process";
 import http from "node:http";
+import { needFreePorts } from "./free-port.mjs";
 
 const ROOT = new URL("..", import.meta.url).pathname;
 const PORT = Number(process.env.SITE_PORT ?? 8797);
 const BASE = `http://127.0.0.1:${PORT}`;
+await needFreePorts(PORT);
 
 // Stands in for lorx-server: answers with the address it was asked for.
 const api = http.createServer((req, res) => {
