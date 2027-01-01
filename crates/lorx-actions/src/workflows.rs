@@ -156,10 +156,7 @@ impl Set {
         if let [only] = self.workflows.as_slice() {
             return only.parsed.workflow.clone();
         }
-        let mut out = Workflow {
-            cancel_in_progress: true,
-            ..Workflow::default()
-        };
+        let mut out = Workflow::default();
         for w in &self.workflows {
             if !w.parsed.workflow.cancel_in_progress {
                 out.cancel_in_progress = false;

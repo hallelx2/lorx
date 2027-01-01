@@ -129,7 +129,7 @@ impl Job {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Default, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Workflow {
     pub jobs: IndexMap<String, Job>,
     /// `fail_fast: false`. By default (fail fast) the first job to fail ends its run: jobs not
@@ -139,6 +139,16 @@ pub struct Workflow {
     /// `cancel_in_progress: false` keeps older runs of this workflow when a newer commit
     /// arrives. By default those runs are cancelled.
     pub cancel_in_progress: bool,
+}
+
+impl Default for Workflow {
+    fn default() -> Self {
+        Self {
+            jobs: IndexMap::new(),
+            keep_going: false,
+            cancel_in_progress: true,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -186,10 +196,7 @@ pub fn parse(text: &str) -> Parsed {
     let mut cx = Ctx {
         problems: Vec::new(),
     };
-    let mut workflow = Workflow {
-        cancel_in_progress: true,
-        ..Workflow::default()
-    };
+    let mut workflow = Workflow::default();
     let root = match yaml::parse(text) {
         Ok(Some(root)) => root,
         Ok(None) => return finish(workflow, cx),

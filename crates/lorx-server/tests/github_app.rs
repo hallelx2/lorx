@@ -1034,7 +1034,7 @@ async fn a_newer_push_cancels_the_older_queued_run() {
         {
             let summary = check.summary.clone().unwrap_or_default();
             assert!(
-                summary.contains(&format!("Replaced by run #{newer_n}")),
+                summary.contains(&format!("Replaced by run #{newer_n} for ")),
                 "{summary}"
             );
             assert_eq!(older_n + 1, newer_n);
@@ -1421,6 +1421,7 @@ async fn a_pull_request_synchronize_cancels_the_older_head_and_close_cancels_the
     wait_run_status(&f, &first, "cancelled").await;
     wait_run_status(&f, &second, "queued").await;
 
+    f.app.set_pull_state("acme", "app", 1, "closed");
     let res = post_webhook(
         &f.server,
         "pull_request",
@@ -1431,4 +1432,89 @@ async fn a_pull_request_synchronize_cancels_the_older_head_and_close_cancels_the
     .await;
     assert_eq!(res.status(), 202);
     wait_run_status(&f, &second, "cancelled").await;
+}
+
+#[tokio::test]
+async fn a_newer_push_cancels_a_running_run() {
+    let f = fixture().await;
+    link(&f).await;
+    let first = f.app.put_repo(
+        "acme",
+        "app",
+        &[(".lorx/actions/ci.yml", CI), ("README.md", "run1\n")],
+    );
+    post_webhook(
+        &f.server,
+        "push",
+        "del-running-1",
+        &push_payload(&first),
+        WEBHOOK_SECRET,
+    )
+    .await;
+    wait_run_status(&f, &first, "queued").await;
+
+    let token_res = f
+        .anna
+        .post("/api/v1/user/runners/registration-token", json!({}))
+        .await;
+    let token = token_res.json::<Value>().await.unwrap()["token"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let registered: Value = reqwest::Client::new()
+        .post(f.server.url("/api/v1/runner/register"))
+        .json(&json!({
+            "token": token,
+            "name": "github-ci",
+            "labels": ["fast"],
+            "os": "linux",
+            "arch": "x64",
+            "version": "t"
+        }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let credential = registered["credential"].as_str().unwrap();
+    let mut leased = false;
+    for _ in 0..40 {
+        let res = reqwest::Client::new()
+            .post(f.server.url("/api/v1/runner/lease"))
+            .bearer_auth(credential)
+            .json(&json!({
+                "labels": [],
+                "os": "linux",
+                "arch": "x64",
+                "version": "t",
+                "wait_secs": 1
+            }))
+            .send()
+            .await
+            .unwrap();
+        if res.status() == 200 {
+            leased = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(leased, "the first run never started");
+    wait_run_status(&f, &first, "running").await;
+
+    let second = f.app.put_repo(
+        "acme",
+        "app",
+        &[(".lorx/actions/ci.yml", CI), ("README.md", "run2\n")],
+    );
+    post_webhook(
+        &f.server,
+        "push",
+        "del-running-2",
+        &push_payload(&second),
+        WEBHOOK_SECRET,
+    )
+    .await;
+    wait_run_status(&f, &first, "cancelled").await;
+    wait_run_status(&f, &second, "queued").await;
 }

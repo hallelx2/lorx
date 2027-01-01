@@ -659,6 +659,8 @@ async fn handle_push(state: &AppState, delivery: &str, payload: &str) -> anyhow:
         }),
         Some(delivery),
         Scope::Push {
+            owner: link.github_owner.clone(),
+            name: link.github_name.clone(),
             branch: branch.to_owned(),
         },
     )
@@ -679,10 +681,14 @@ async fn handle_pull_request(
         return Ok(());
     };
     if action == "closed" {
-        let Some((repo, _)) = linked(state, &payload).await? else {
+        let Some((repo, link)) = linked(state, &payload).await? else {
             return Ok(());
         };
-        return cancel_closed_pull(state, &repo, number).await;
+        // A late close after the pull request was reopened must not cancel the new runs.
+        if pull_is_open(state, &link, number).await? {
+            return Ok(());
+        }
+        return cancel_closed_pull(state, &repo, &link, number).await;
     }
     if !matches!(action, "opened" | "synchronize" | "reopened") {
         return Ok(());
@@ -696,6 +702,10 @@ async fn handle_pull_request(
     let Some((repo, link)) = linked(state, &payload).await? else {
         return Ok(());
     };
+    // A late opened/synchronize after the pull request was closed must not start runs.
+    if !pull_is_open(state, &link, number).await? {
+        return Ok(());
+    }
     let trusted_branch = same_repo_head(&payload, &link).then_some(branch);
     fetch_and_start(
         state,
@@ -721,7 +731,11 @@ async fn handle_pull_request(
             "after": sha,
         }),
         Some(delivery),
-        Scope::Pull { number },
+        Scope::Pull {
+            owner: link.github_owner.clone(),
+            name: link.github_name.clone(),
+            number,
+        },
     )
     .await
 }
@@ -730,22 +744,30 @@ async fn handle_pull_request(
 /// A fork's pull request is its number, never a branch of the same name.
 #[derive(Clone, Debug)]
 enum Scope {
-    Push { branch: String },
-    Pull { number: u64 },
+    Push {
+        owner: String,
+        name: String,
+        branch: String,
+    },
+    Pull {
+        owner: String,
+        name: String,
+        number: u64,
+    },
 }
 
 impl Scope {
     fn tip_ref(&self) -> String {
         match self {
-            Scope::Push { branch } => format!("refs/heads/{branch}"),
-            Scope::Pull { number } => format!("refs/pull/{number}/head"),
+            Scope::Push { branch, .. } => format!("refs/heads/{branch}"),
+            Scope::Pull { number, .. } => format!("refs/pull/{number}/head"),
         }
     }
 
     fn local_tip_ref(&self) -> String {
         match self {
-            Scope::Push { branch } => format!("refs/github/tips/heads/{branch}"),
-            Scope::Pull { number } => format!("refs/github/tips/pull/{number}"),
+            Scope::Push { branch, .. } => format!("refs/github/tips/heads/{branch}"),
+            Scope::Pull { number, .. } => format!("refs/github/tips/pull/{number}"),
         }
     }
 
@@ -754,13 +776,28 @@ impl Scope {
             return false;
         }
         let detail: Value = serde_json::from_str(&run.trigger_detail).unwrap_or_default();
+        let same_github = |owner: &str, name: &str| {
+            detail.pointer("/github/owner").and_then(Value::as_str) == Some(owner)
+                && detail.pointer("/github/name").and_then(Value::as_str) == Some(name)
+        };
         match self {
-            Scope::Push { branch } => {
-                detail.pointer("/github/event").and_then(Value::as_str) == Some("push")
+            Scope::Push {
+                owner,
+                name,
+                branch,
+            } => {
+                same_github(owner, name)
+                    && detail.pointer("/github/event").and_then(Value::as_str) == Some("push")
                     && run.branch.as_deref() == Some(branch.as_str())
             }
-            Scope::Pull { number } => {
-                detail.pointer("/github/event").and_then(Value::as_str) == Some("pull_request")
+            Scope::Pull {
+                owner,
+                name,
+                number,
+            } => {
+                same_github(owner, name)
+                    && detail.pointer("/github/event").and_then(Value::as_str)
+                        == Some("pull_request")
                     && detail.pointer("/github/number").and_then(Value::as_u64) == Some(*number)
             }
         }
@@ -836,10 +873,10 @@ async fn fetch_and_start(
     anyhow::ensure!(got == sha, "fetched {got}, expected {sha}");
     // The tip GitHub has now, not the SHA this webhook named: a late delivery must not
     // move the trusted head back, and must not cancel the newest commit's run.
-    let tip = fetch_tip(&dir, &url, &token, &scope).await.ok();
+    // A failed tip fetch fails the delivery so it is retried.
     if let Some(trusted) = trusted_branch {
-        let head = tip.as_deref().unwrap_or(sha);
-        record_github_head(&dir, trusted, head).await?;
+        let tip = fetch_tip(&dir, &url, &token, &scope).await?;
+        record_github_head(&dir, trusted, &tip).await?;
     }
 
     if let Some(id) = delivery {
@@ -868,9 +905,10 @@ async fn fetch_and_start(
         &already,
     )
     .await?;
-    if let Some(tip) = tip {
-        cancel_superseded(state, repo, &scope, &tip).await?;
-    }
+    // Read the tip again immediately before cancelling, so a newer commit that arrived
+    // while this delivery ran is not cancelled.
+    let tip = fetch_tip(&dir, &url, &token, &scope).await?;
+    cancel_superseded(state, repo, &scope, &tip).await?;
     Ok(())
 }
 
@@ -900,8 +938,13 @@ async fn cancel_superseded(
         if run.commit_sha == tip || !scope.matches(&run) {
             continue;
         }
-        if keeps_going(&dir, &run).await {
-            continue;
+        match keeps_going(&dir, &run).await {
+            Ok(true) => continue,
+            Ok(false) => {}
+            Err(e) => {
+                tracing::warn!(error = %e, run = %run.id, "could not read whether a run opts out of cancellation");
+                continue;
+            }
         }
         let replacement = replacement_run(state, repo, scope, tip, &run.workflow).await?;
         mark_cancelled_because(
@@ -919,12 +962,39 @@ async fn cancel_superseded(
     Ok(())
 }
 
+async fn pull_is_open(
+    state: &AppState,
+    link: &GithubRepoLink,
+    number: u64,
+) -> anyhow::Result<bool> {
+    let app = state
+        .github_app
+        .as_ref()
+        .ok_or_else(|| anyhow::anyhow!("GitHub App is not configured"))?;
+    let token = app
+        .installation_token(&state.http, link.installation_id)
+        .await?;
+    let path = format!(
+        "/repos/{}/{}/pulls/{number}",
+        link.github_owner, link.github_name
+    );
+    let Some(body) = app.get(&state.http, &token, &path).await? else {
+        return Ok(false);
+    };
+    Ok(body["state"].as_str() == Some("open"))
+}
+
 async fn cancel_closed_pull(
     state: &AppState,
     repo: &lorx_core::Repo,
+    link: &GithubRepoLink,
     number: u64,
 ) -> anyhow::Result<()> {
-    let scope = Scope::Pull { number };
+    let scope = Scope::Pull {
+        owner: link.github_owner.clone(),
+        name: link.github_name.clone(),
+        number,
+    };
     for run in state.store.unfinished_runs_of_repo(&repo.id).await? {
         if !scope.matches(&run) {
             continue;
@@ -949,7 +1019,7 @@ async fn replacement_run(
                 commit: Some(tip.to_owned()),
                 ..Default::default()
             },
-            50,
+            200,
         )
         .await?;
     Ok(runs
@@ -957,14 +1027,13 @@ async fn replacement_run(
         .find(|r| r.workflow == workflow && scope.matches(r)))
 }
 
-async fn keeps_going(dir: &std::path::Path, run: &Run) -> bool {
-    let Ok(set) = actions::workflows_at(dir, &run.commit_sha).await else {
-        return false;
-    };
-    set.workflows
+async fn keeps_going(dir: &std::path::Path, run: &Run) -> anyhow::Result<bool> {
+    let set = actions::workflows_at(dir, &run.commit_sha).await?;
+    Ok(set
+        .workflows
         .iter()
         .find(|w| w.name == run.workflow)
-        .is_some_and(|w| !w.parsed.workflow.cancel_in_progress)
+        .is_some_and(|w| !w.parsed.workflow.cancel_in_progress))
 }
 
 async fn mark_cancelled_because(state: &AppState, run: &Run, extra: Value) -> anyhow::Result<()> {
