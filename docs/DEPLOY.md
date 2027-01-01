@@ -59,7 +59,7 @@ Between steps 2 and 3, web requests carry a key Caddy does not know yet, so they
 - Pages rendered at build time (marketing, docs, `llms.txt`) are served from the Worker's static assets. The docs read their Markdown from disk only at build time; a Worker has no disk.
 - `public/` is served by Cloudflare before the Worker runs, so headers for files in it go in `public/_headers`, not only in `next.config.ts`.
 - `LORX_API_ORIGIN` and `LORX_CLIENT_ADDRESS_HEADER` are in `wrangler.jsonc`. `LORX_RELAY_KEY` is the Worker's one secret.
-- OpenNext is pinned to 1.20.7, the newest release that accepts Next 16.3.6. Upgrade the two together.
+- OpenNext is pinned to 1.20.11, the newest release that accepts Next 16.3.8. Upgrade the two together, then run `bun run test:worker-query` on the built Worker: OpenNext before 1.20.10 cut query values at `#` and `&` (#169).
 
 **Identity.** The VM runs as `lorx-vm@mbprep-selfhosted.iam.gserviceaccount.com`, which has no roles in its own project; in `vectorless-prod` it holds only `lorxRunnerStarter`, on `lorx-runner-*` machines. Anything on the VM can get that account's token, so it gets exactly what it needs; HAL-1548 grants it its own secrets. It is not the default compute account, which holds Editor on the project.
 

@@ -51,6 +51,7 @@ bun run test:unit              # Markdown, routes, client addresses, no sample d
 bun run test:actions-view      # the run screens' logic
 bun run test:interactions      # sign-in pages and the app shell, on a stub API
 bun run test:mobile            # no page is wider than a phone or tablet, on a stub API
+bun run test:worker-query      # queries reach the API unchanged, on the built Cloudflare Worker (after cf:build)
 bun run test:design            # the public site against its design (BASE=…)
 node scripts/e2e-<name>.mjs    # auth, rules, readme, review, live-log: each starts its own server
 ```
