@@ -190,6 +190,8 @@ pub struct RecordedCheck {
     pub conclusion: Option<String>,
     pub details_url: Option<String>,
     pub external_id: Option<String>,
+    /// `output.summary`: the text GitHub shows on the check's page.
+    pub summary: Option<String>,
 }
 
 /// GitHub's numeric id for `login`, in the mock. The same login always has the same id until
@@ -756,6 +758,12 @@ struct CheckBody {
     conclusion: Option<String>,
     details_url: Option<String>,
     external_id: Option<String>,
+    output: Option<CheckOutput>,
+}
+
+#[derive(Deserialize)]
+struct CheckOutput {
+    summary: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -785,6 +793,7 @@ async fn create_check(
         conclusion: body.conclusion,
         details_url: body.details_url,
         external_id: body.external_id,
+        summary: body.output.and_then(|o| o.summary),
     });
     Json(json!({ "id": id })).into_response()
 }
@@ -843,6 +852,9 @@ async fn update_check(
     }
     if body.details_url.is_some() {
         check.details_url = body.details_url;
+    }
+    if let Some(summary) = body.output.and_then(|o| o.summary) {
+        check.summary = Some(summary);
     }
     Json(json!({ "id": id })).into_response()
 }

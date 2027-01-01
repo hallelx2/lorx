@@ -427,6 +427,17 @@ async fn a_push_starts_ci_and_creates_a_check_run() {
 }
 
 async fn finish_queued_job(f: &Fixture) {
+    finish_queued_job_with(
+        f,
+        json!({
+            "outcome": "passed",
+            "result": { "steps": [{ "name": "lint", "outcome": "passed", "seconds": 0.1 }] }
+        }),
+    )
+    .await;
+}
+
+async fn finish_queued_job_with(f: &Fixture, report: Value) {
     let res = f
         .anna
         .post("/api/v1/user/runners/registration-token", json!({}))
@@ -485,10 +496,7 @@ async fn finish_queued_job(f: &Fixture) {
     let res = http
         .post(f.server.url(&format!("/api/v1/runner/jobs/{id}/finish")))
         .bearer_auth(credential)
-        .json(&json!({
-            "outcome": "passed",
-            "result": { "steps": [{ "name": "lint", "outcome": "passed", "seconds": 0.1 }] }
-        }))
+        .json(&report)
         .send()
         .await
         .unwrap();
@@ -499,6 +507,66 @@ async fn finish_queued_job(f: &Fixture) {
         res.text().await.unwrap_or_default()
     );
     let _ = &f.pem;
+}
+
+/// The check, once it has finished as a failure.
+async fn failed_check(f: &Fixture) -> lorx_testkit::RecordedCheck {
+    for _ in 0..80 {
+        let done = f
+            .app
+            .checks()
+            .into_iter()
+            .find(|c| c.status == "completed" && c.conclusion.as_deref() == Some("failure"));
+        if let Some(check) = done {
+            return check;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!("no failed Check Run: {:?}", f.app.checks());
+}
+
+#[tokio::test]
+async fn a_failed_run_says_on_github_which_step_failed() {
+    let f = fixture().await;
+    link(&f).await;
+    let sha = f
+        .app
+        .put_repo("acme", "app", &[(".lorx/actions/ci.yml", CI)]);
+    let body = push_payload(&sha);
+    let res = post_webhook(&f.server, "push", "del-fails", &body, WEBHOOK_SECRET).await;
+    assert_eq!(res.status(), 202);
+    wait_runs(&f).await;
+    finish_queued_job_with(
+        &f,
+        json!({
+            "outcome": "failed",
+            "result": { "steps": [{ "name": "run", "outcome": "failed", "seconds": 0.1, "code": 3 }] }
+        }),
+    )
+    .await;
+    let summary = failed_check(&f).await.summary.unwrap_or_default();
+    assert!(
+        summary.contains("Job `lint` failed at step `run` (exit code 3)."),
+        "{summary}"
+    );
+}
+
+#[tokio::test]
+async fn an_invalid_workflow_says_on_github_what_is_wrong_and_where() {
+    let f = fixture().await;
+    link(&f).await;
+    let broken = "lint: echo lint\ntest:\n  needs: [nobody]\n  run: echo test\n";
+    let sha = f
+        .app
+        .put_repo("acme", "app", &[(".lorx/actions/ci.yml", broken)]);
+    let body = push_payload(&sha);
+    let res = post_webhook(&f.server, "push", "del-broken", &body, WEBHOOK_SECRET).await;
+    assert_eq!(res.status(), 202);
+    let summary = failed_check(&f).await.summary.unwrap_or_default();
+    assert!(
+        summary.contains("`.lorx/actions/ci.yml` line 3: ") && summary.contains("nobody"),
+        "{summary}"
+    );
 }
 
 #[tokio::test]
