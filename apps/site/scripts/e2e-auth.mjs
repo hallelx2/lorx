@@ -40,6 +40,12 @@ const stop = () => {
   site.kill();
   writeFileSync(apiLog, logText);
 };
+// A failed step throws: stop the servers then too, or the next run talks to this one's.
+process.on("uncaughtException", (e) => {
+  console.error(e);
+  stop();
+  process.exit(1);
+});
 const fail = (msg) => {
   console.error(`FAIL ${msg}\n  (server log: ${apiLog})`);
   stop();
@@ -94,6 +100,8 @@ await page.waitForURL(`${SITE}/dashboard`, { timeout: 10000 }).catch(() => fail(
 step("sign up, verify with the emailed code, land on the dashboard");
 
 // 3. Sign out; sign in through the gate and come back to where you were going.
+// React keeps a hidden copy of the page for a moment while it streams in.
+await page.waitForFunction(() => document.querySelectorAll("#m-me").length === 1);
 await page.click('[data-dd="m-me"]');
 await page.locator("#m-me").getByText("Sign out").click();
 await page.waitForURL((u) => !u.pathname.startsWith("/dashboard"), { timeout: 10000 });
