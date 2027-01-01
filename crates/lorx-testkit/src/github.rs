@@ -905,7 +905,10 @@ async fn update_check(
         return StatusCode::NOT_FOUND.into_response();
     };
     if let Some(s) = body.status {
-        check.status = s;
+        check.status = s.clone();
+        if s != "completed" {
+            check.conclusion = None;
+        }
     }
     if body.conclusion.is_some() {
         check.conclusion = body.conclusion;

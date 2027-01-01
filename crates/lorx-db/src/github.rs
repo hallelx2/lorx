@@ -686,6 +686,18 @@ impl Store {
             .map(check_run))
     }
 
+    /// The stored Check Run GitHub knows by this id, if Lorx created it.
+    pub async fn github_check_by_github_id(
+        &self,
+        check_run_id: i64,
+    ) -> Result<Option<GithubCheckRun>, Error> {
+        Ok(github_check_runs::Entity::find()
+            .filter(github_check_runs::Column::CheckRunId.eq(check_run_id))
+            .one(&self.db)
+            .await?
+            .map(check_run))
+    }
+
     /// Check Runs GitHub still shows as unfinished in an installation, newest first.
     pub async fn unfinished_github_checks(
         &self,
