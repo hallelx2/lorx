@@ -4837,7 +4837,7 @@ export interface operations {
             header: {
                 /** @description GitHub's delivery id. A repeated id is ignored once the delivery is done. */
                 "X-GitHub-Delivery": string;
-                /** @description GitHub event name (`push`, `pull_request`, `ping`, ...). */
+                /** @description GitHub event name (`push`, `pull_request`, `check_run`, `check_suite`, `ping`, ...). */
                 "X-GitHub-Event"?: string | null;
                 /** @description HMAC-SHA256 of the raw body, as `sha256=` plus lowercase hex. */
                 "X-Hub-Signature-256": string;

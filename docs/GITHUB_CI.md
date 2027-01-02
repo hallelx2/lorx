@@ -13,7 +13,7 @@ Lorx can run a linked GitHub repository's CI and report the result as a native G
    - Checks: Read and write
    - Metadata: Read
    - Pull requests: Read
-6. Subscribe to events: **Push** and **Pull request**.
+6. Subscribe to events: **Push** and **Pull request**. **Checks: Read and write** already delivers `check_run` and `check_suite` (including **Re-run**); GitHub Apps with that permission are subscribed automatically. If Re-run on a Lorx check does nothing after this server is deployed, open the App → **Permissions & events** → **Subscribe to events**, tick **Check run** and **Check suite**, save, and accept the update on the installation if GitHub asks.
 7. Under **Post installation**, set Setup URL to `<web_url>/api/v1/github/connect/callback` and tick **Redirect on update**. This brings people back to Lorx after they install. Leave "Request user authorization (OAuth) during installation" off: it disables the Setup URL.
 8. Generate a private key and download the PEM file.
 9. Note the App ID.
@@ -88,6 +88,7 @@ The GitHub repository should contain Lorx workflows in `.lorx/actions/` (or `.lo
 4. A newer commit on the same branch, or on the same pull request, cancels that workflow's older queued and running runs. The commit GitHub has now is what counts, not which webhook arrived last, so a late or repeated delivery never cancels the newest commit's run. Runs on another branch, another workflow, another repository, or a fork's pull request of the same branch name are left alone. The default branch is treated like any other. A workflow can keep its older runs with `cancel_in_progress: false` (for a deploy, say). Closing a pull request cancels its remaining runs. The older Check Run ends as cancelled and names the run that replaced it, or says the pull request was closed.
 5. Lorx creates or updates a Check Run on that commit, with `details_url` pointing at the Lorx run page.
 6. When the run does not pass, the Check Run's summary names each failed job and its step (the first 10), or the workflow file, line and message when the workflow is not valid.
+7. **Re-run** on one Lorx check sends `check_run` `rerequested` and runs that Lorx run again. **Re-run all checks** sends `check_suite` `rerequested` and runs every Lorx run on the commit again. The check goes back to queued, then shows the new result. A repeated delivery starts one re-run. A disabled link, a removed or suspended installation, and a fork's pull request keep the same rules as a push, including no secrets for forks.
 
 ## API
 

@@ -1018,7 +1018,7 @@
           {
             "name": "X-GitHub-Event",
             "in": "header",
-            "description": "GitHub event name (`push`, `pull_request`, `ping`, ...).",
+            "description": "GitHub event name (`push`, `pull_request`, `check_run`, `check_suite`, `ping`, ...).",
             "required": false,
             "schema": {
               "type": [

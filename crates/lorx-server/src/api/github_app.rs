@@ -444,7 +444,7 @@ pub struct WebhookHeaders {
     /// GitHub's delivery id. A repeated id is ignored once the delivery is done.
     #[param(rename = "X-GitHub-Delivery")]
     pub x_github_delivery: String,
-    /// GitHub event name (`push`, `pull_request`, `ping`, ...).
+    /// GitHub event name (`push`, `pull_request`, `check_run`, `check_suite`, `ping`, ...).
     #[param(rename = "X-GitHub-Event")]
     pub x_github_event: Option<String>,
 }

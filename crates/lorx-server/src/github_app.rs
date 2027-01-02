@@ -213,7 +213,7 @@ pub struct GithubApp {
     pub api_base: String,
     pub git_base: String,
     pub webhook_secret: String,
-    app_id: String,
+    pub app_id: String,
     key: EncodingKey,
     tokens: Mutex<HashMap<i64, CachedToken>>,
     page: OnceCell<String>,
@@ -801,6 +801,8 @@ async fn handle_delivery(
         "installation" | "installation_repositories" => handle_installation(state, payload).await,
         "push" => handle_push(state, delivery, payload).await,
         "pull_request" => handle_pull_request(state, delivery, payload).await,
+        "check_run" => handle_check_run(state, payload).await,
+        "check_suite" => handle_check_suite(state, payload).await,
         _ => Ok(()),
     }
 }
@@ -908,6 +910,14 @@ async fn linked(
     if !link.enabled || link.access_lost_at.is_some() {
         return Ok(None);
     }
+    if let Some(installation) = state
+        .store
+        .github_installation(link.installation_id)
+        .await?
+        && (installation.suspended_at.is_some() || installation.removed_at.is_some())
+    {
+        return Ok(None);
+    }
     if let Some(id) = payload.pointer("/installation/id").and_then(|v| v.as_i64())
         && id != link.installation_id
     {
@@ -920,6 +930,109 @@ async fn linked(
         return Ok(None);
     }
     Ok(Some((repo, link)))
+}
+
+/// Re-run of one check: GitHub asks the App that created it. Anything Lorx did not create
+/// for this linked repository and installation is ignored.
+async fn handle_check_run(state: &AppState, payload: &str) -> anyhow::Result<()> {
+    let payload: Value = serde_json::from_str(payload)?;
+    if payload["action"].as_str() != Some("rerequested") {
+        return Ok(());
+    }
+    let Some((repo, link)) = linked(state, &payload).await? else {
+        return Ok(());
+    };
+    if !our_app(state, &payload["check_run"]) {
+        return Ok(());
+    }
+    let Some(check_id) = payload["check_run"]["id"].as_i64() else {
+        return Ok(());
+    };
+    let Some(stored) = state.store.github_check_by_github_id(check_id).await? else {
+        return Ok(());
+    };
+    if stored.installation_id != link.installation_id
+        || !same_github(&stored.github_owner, &link.github_owner)
+        || !same_github(&stored.github_name, &link.github_name)
+    {
+        return Ok(());
+    }
+    let Some(run) = state.store.run_by_id(&stored.run_id).await? else {
+        return Ok(());
+    };
+    if run.repo_id != repo.id || run.trigger != "github" {
+        return Ok(());
+    }
+    rerun_github_run(state, &run).await
+}
+
+/// Re-run all checks: every Lorx run on that commit of the linked repository.
+async fn handle_check_suite(state: &AppState, payload: &str) -> anyhow::Result<()> {
+    let payload: Value = serde_json::from_str(payload)?;
+    if payload["action"].as_str() != Some("rerequested") {
+        return Ok(());
+    }
+    let Some((repo, link)) = linked(state, &payload).await? else {
+        return Ok(());
+    };
+    if !our_app(state, &payload["check_suite"]) {
+        return Ok(());
+    }
+    let Some(sha) = payload["check_suite"]["head_sha"].as_str() else {
+        return Ok(());
+    };
+    let runs = state
+        .store
+        .runs_of_repo(
+            &repo.id,
+            &lorx_db::RunFilter {
+                commit: Some(sha.to_owned()),
+                ..Default::default()
+            },
+            1000,
+        )
+        .await?;
+    for run in runs {
+        if run.trigger != "github" {
+            continue;
+        }
+        let Some(stored) = state.store.github_check_run(&run.id).await? else {
+            continue;
+        };
+        if stored.installation_id != link.installation_id
+            || !same_github(&stored.github_owner, &link.github_owner)
+            || !same_github(&stored.github_name, &link.github_name)
+        {
+            continue;
+        }
+        rerun_github_run(state, &run).await?;
+    }
+    Ok(())
+}
+
+fn same_github(a: &str, b: &str) -> bool {
+    a.eq_ignore_ascii_case(b)
+}
+
+fn our_app(state: &AppState, node: &Value) -> bool {
+    let Some(app) = state.github_app.as_ref() else {
+        return false;
+    };
+    match node["app"]["id"].as_i64() {
+        Some(id) => app.app_id.parse::<i64>().ok() == Some(id),
+        None => true,
+    }
+}
+
+async fn rerun_github_run(state: &AppState, run: &Run) -> anyhow::Result<()> {
+    if run.status == "error" {
+        return Ok(());
+    }
+    match state.store.rerun(&run.id, false).await {
+        Ok(_) => Ok(()),
+        Err(lorx_db::Error::RunStillGoing) => Ok(()),
+        Err(e) => Err(e.into()),
+    }
 }
 
 async fn handle_push(state: &AppState, delivery: &str, payload: &str) -> anyhow::Result<()> {
