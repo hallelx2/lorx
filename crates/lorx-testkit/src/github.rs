@@ -222,6 +222,10 @@ struct AppInner {
     slow: std::time::Duration,
     broken: Option<String>,
     public_repos: std::collections::HashSet<String>,
+    /// When set, the next repository lookup waits here and then answers with the
+    /// visibility it saw when it started.
+    hold_repo: Option<std::sync::Arc<tokio::sync::Notify>>,
+    repo_waiting: std::sync::Arc<tokio::sync::Notify>,
     tokens: HashMap<String, i64>,
     checks: Vec<RecordedCheck>,
     permissions: HashMap<String, String>,
@@ -264,6 +268,8 @@ impl MockGitHubApp {
             slow: std::time::Duration::ZERO,
             broken: None,
             public_repos: std::collections::HashSet::new(),
+            hold_repo: None,
+            repo_waiting: std::sync::Arc::new(tokio::sync::Notify::new()),
             tokens: HashMap::new(),
             checks: Vec::new(),
             permissions: HashMap::new(),
@@ -457,6 +463,23 @@ impl MockGitHubApp {
     /// While down, every call this mock covers for installations answers 503.
     pub fn set_down(&self, down: bool) {
         self.inner.lock().unwrap().down = down;
+    }
+
+    /// Hold the next repository lookup and answer with the visibility seen when it started.
+    pub fn hold_repo_lookup(&self) {
+        self.inner.lock().unwrap().hold_repo =
+            Some(std::sync::Arc::new(tokio::sync::Notify::new()));
+    }
+
+    pub async fn wait_repo_lookup(&self) {
+        let waiting = self.inner.lock().unwrap().repo_waiting.clone();
+        waiting.notified().await;
+    }
+
+    pub fn release_repo_lookup(&self) {
+        if let Some(hold) = self.inner.lock().unwrap().hold_repo.take() {
+            hold.notify_waiters();
+        }
     }
 
     /// Marks a mock repository public or private. The default is private.
@@ -712,17 +735,30 @@ async fn one_repo(
     axum::extract::Path((owner, repo)): axum::extract::Path<(String, String)>,
     headers: HeaderMap,
 ) -> Response {
-    let inner = state.inner.lock().unwrap();
-    if inner.down {
+    let (down, covered, private, hold, waiting) = {
+        let inner = state.inner.lock().unwrap();
+        let covered = installation_of(&inner, &headers)
+            .and_then(|id| inner.installations.get(&id))
+            .is_some_and(|i| covers(i, &owner, &repo));
+        (
+            inner.down,
+            covered,
+            repo_is_private(&inner, &owner, &repo),
+            inner.hold_repo.clone(),
+            inner.repo_waiting.clone(),
+        )
+    };
+    if down {
         return StatusCode::SERVICE_UNAVAILABLE.into_response();
     }
-    let covered = installation_of(&inner, &headers)
-        .and_then(|id| inner.installations.get(&id))
-        .is_some_and(|i| covers(i, &owner, &repo));
     if !covered || !has_repo(&state, &owner, &repo) {
         return StatusCode::NOT_FOUND.into_response();
     }
-    let private = repo_is_private(&inner, &owner, &repo);
+    if let Some(hold) = hold {
+        let notified = hold.notified();
+        waiting.notify_waiters();
+        notified.await;
+    }
     Json(repo_json(&owner, &repo, private)).into_response()
 }
 

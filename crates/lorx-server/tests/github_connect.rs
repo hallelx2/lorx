@@ -167,6 +167,23 @@ async fn run_count(f: &Fixture) -> usize {
     v["items"].as_array().unwrap().len()
 }
 
+async fn post_push(base: &str, delivery: &str, payload: &Value) {
+    let bytes = serde_json::to_vec(payload).unwrap();
+    let res = reqwest::Client::new()
+        .post(format!("{base}/api/v1/github/app/webhook"))
+        .header("x-github-event", "push")
+        .header("x-github-delivery", delivery)
+        .header(
+            "x-hub-signature-256",
+            lorx_server::github_app::sign_body(WEBHOOK_SECRET, &bytes),
+        )
+        .body(bytes)
+        .send()
+        .await
+        .unwrap();
+    assert!(res.status().is_success());
+}
+
 fn push(sha: &str) -> Value {
     json!({
         "ref": "refs/heads/main",
@@ -266,6 +283,115 @@ async fn a_public_github_repository_is_visible_signed_out() {
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
     assert!(hidden, "a repository made private on GitHub stayed public");
+}
+
+/// A visibility lookup that fails while linking must not leave the repository public.
+#[tokio::test]
+async fn a_failed_visibility_lookup_while_linking_makes_the_repository_private() {
+    let f = fixture().await;
+    f.app.put_repo("acme", "app", &[("README.md", "public\n")]);
+    f.app.set_repo_private("acme", "app", false);
+    connect(&f.anna, INSTALLATION_ID).await;
+    body(run_on_lorx(&f.anna, wanted("app")).await, 200).await;
+    let res = reqwest::Client::new()
+        .get(f.server.url("/api/v1/repos/anna/app"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200);
+
+    f.app.set_down(true);
+    let res = f
+        .anna
+        .send(
+            reqwest::Method::PUT,
+            "/api/v1/repos/anna/app/github",
+            Some(json!({
+                "owner": "acme",
+                "name": "app",
+                "installation_id": INSTALLATION_ID,
+            })),
+        )
+        .await;
+    assert_ne!(res.status(), 200, "a failed lookup must not report success");
+    let res = reqwest::Client::new()
+        .get(f.server.url("/api/v1/repos/anna/app"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(
+        res.status(),
+        404,
+        "a repository whose visibility could not be confirmed stayed public"
+    );
+}
+
+/// An older public lookup must not overwrite a newer private one.
+#[tokio::test]
+async fn an_older_visibility_lookup_does_not_reopen_a_private_repository() {
+    let f = fixture().await;
+    f.app.put_repo("acme", "app", &[("README.md", "race\n")]);
+    f.app.set_repo_private("acme", "app", false);
+    connect(&f.anna, INSTALLATION_ID).await;
+    body(run_on_lorx(&f.anna, wanted("app")).await, 200).await;
+
+    f.app.hold_repo_lookup();
+    let sha = f.app.put_repo("acme", "app", &[("README.md", "held\n")]);
+    let server_url = f.server.base_url();
+    let body_json = push(&sha);
+    let stale = tokio::spawn({
+        let body_json = body_json.clone();
+        async move {
+            post_push(&server_url, "held-public", &body_json).await;
+        }
+    });
+    f.app.wait_repo_lookup().await;
+    f.app.set_repo_private("acme", "app", true);
+    let sha2 = f
+        .app
+        .put_repo("acme", "app", &[("README.md", "private now\n")]);
+    let fresh = tokio::spawn({
+        let url = f.server.base_url();
+        let body_json = push(&sha2);
+        async move {
+            post_push(&url, "fresh-private", &body_json).await;
+        }
+    });
+    // Give the newer lookup time to finish or to wait on the older one.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    f.app.release_repo_lookup();
+    let _ = stale.await;
+    let _ = fresh.await;
+    for delivery in ["held-public", "fresh-private"] {
+        let mut done = false;
+        for _ in 0..100 {
+            if f.server
+                .state
+                .store
+                .github_delivery(delivery)
+                .await
+                .unwrap()
+                .is_some_and(|d| {
+                    d.status == "done" || d.status == "failed" || d.status == "exhausted"
+                })
+            {
+                done = true;
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert!(done, "{delivery} was not handled");
+    }
+    let res = reqwest::Client::new()
+        .get(f.server.url("/api/v1/repos/anna/app"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(
+        res.status(),
+        404,
+        "an older public lookup reopened a private repository"
+    );
 }
 
 #[tokio::test]

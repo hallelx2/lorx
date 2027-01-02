@@ -226,7 +226,7 @@ pub async fn put_link(
             "Link a GitHub account before linking a repository.",
         ));
     };
-    prove_admin(
+    if let Err(e) = prove_admin(
         &state,
         app,
         &identity,
@@ -234,7 +234,17 @@ pub async fn put_link(
         gh_owner,
         gh_name,
     )
-    .await?;
+    .await
+    {
+        // GitHub could not confirm this repository. Do not leave it readable signed-out.
+        if state.store.github_link_by_repo(&repo.id).await?.is_some() {
+            let _ = state
+                .store
+                .set_repo_visibility(&repo.id, lorx_core::Visibility::Private)
+                .await;
+        }
+        return Err(e);
+    }
     let enabled = req.enabled.unwrap_or(true);
     let link = match state
         .store
@@ -278,9 +288,13 @@ pub async fn put_link(
         )
         .await;
     }
-    github_app::copy_visibility(&state, app, &link)
-        .await
-        .map_err(ApiError::internal)?;
+    if let Err(e) = github_app::copy_visibility(&state, app, &link).await {
+        let _ = state
+            .store
+            .set_repo_visibility(&repo.id, lorx_core::Visibility::Private)
+            .await;
+        return Err(ApiError::internal(e));
+    }
     Ok(Json(link_out(link)))
 }
 
