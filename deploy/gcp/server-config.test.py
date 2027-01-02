@@ -18,6 +18,8 @@ SCRIPT = HERE / "server-config.py"
 MAIL_PASSWORD = "mail-password-not-for-logs"
 WEBHOOK_SECRET = "webhook-secret-not-for-logs"
 PRIVATE_KEY = "-----BEGIN TEST KEY-----\nnot-a-real-key\n-----END TEST KEY-----"
+SECRETS_KEY_FILE = "/etc/lorx/secrets.master.key"
+PREVIOUS_KEY_FILE = "/etc/lorx/secrets.previous.key"
 
 
 GITHUB_SIGN_IN = (
@@ -281,17 +283,70 @@ class MergeTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(tomllib.loads(result.stdout)["github"]["client_id"], "laptop-client")
 
+    def test_existing_secrets_are_kept(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            generated = self.generated_file(directory)
+            existing = self.running(
+                directory,
+                generated,
+                "\n[secrets]\n"
+                + f'master_key_file = "{SECRETS_KEY_FILE}"\n'
+                + f'previous_key_files = ["{PREVIOUS_KEY_FILE}"]\n',
+            )
+            result = merge(existing, generated)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            parsed = tomllib.loads(result.stdout)
+            self.assertEqual(parsed["secrets"]["master_key_file"], SECRETS_KEY_FILE)
+            self.assertEqual(parsed["secrets"]["previous_key_files"], [PREVIOUS_KEY_FILE])
+            self.assertNotIn(SECRETS_KEY_FILE, result.stderr)
+            self.assertNotIn(PREVIOUS_KEY_FILE, result.stderr)
+
+    def test_in_place_merge_keeps_secrets_without_printing_them(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            generated = self.generated_file(directory)
+            existing = self.running(
+                directory,
+                generated,
+                "\n[secrets]\n"
+                + f'master_key_file = "{SECRETS_KEY_FILE}"\n'
+                + f'previous_key_files = ["{PREVIOUS_KEY_FILE}"]\n',
+            )
+            result = merge(existing, generated, in_place=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout, "")
+            self.assertEqual(result.stderr, "")
+            parsed = tomllib.loads(generated.read_text())
+            self.assertEqual(parsed["secrets"]["master_key_file"], SECRETS_KEY_FILE)
+            self.assertEqual(parsed["secrets"]["previous_key_files"], [PREVIOUS_KEY_FILE])
+            self.assertNotIn(SECRETS_KEY_FILE, result.stdout + result.stderr)
+            self.assertNotIn(PREVIOUS_KEY_FILE, result.stdout + result.stderr)
+
+    def test_secrets_that_are_not_a_table_fail_without_printing_them(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            generated = self.generated_file(directory)
+            before = generated.read_text()
+            existing = directory / "lorx.toml"
+            existing.write_text(f'secrets = "{SECRETS_KEY_FILE}"\n' + generated.read_text())
+            result = merge(existing, generated, in_place=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("[secrets] is not a table", result.stderr)
+            self.assertNotIn(SECRETS_KEY_FILE, result.stdout + result.stderr)
+            self.assertEqual(generated.read_text(), before)
+
     def test_a_section_the_deploy_would_drop_stops_it(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             directory = Path(tmp)
             generated = self.generated_file(directory)
             before = generated.read_text()
             existing = self.running(
-                directory, generated, f'\n[secrets]\nkey = "{WEBHOOK_SECRET}"\n'
+                directory, generated, f'\n[metrics]\nkey = "{WEBHOOK_SECRET}"\n'
             )
             result = merge(existing, generated, in_place=True)
             self.assertNotEqual(result.returncode, 0)
-            self.assertIn("secrets", result.stderr)
+            self.assertIn("metrics", result.stderr)
             self.assertNotIn(WEBHOOK_SECRET, result.stdout + result.stderr)
             self.assertEqual(generated.read_text(), before)
 
