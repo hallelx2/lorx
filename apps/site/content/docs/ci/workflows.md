@@ -76,6 +76,8 @@ deploy:
 | `LORX_WORKFLOW` | The workflow's name |
 | `MATRIX_<AXIS>` | Each matrix value |
 
+GitHub's `${{ matrix.os }}` is not expanded. Lorx reports it as a workflow error and names the Lorx form, `$MATRIX_OS`. The same check covers other `${{ ... }}` expressions. Text inside single quotes is left alone, so a script can mention that syntax as a literal.
+
 Your own `env` comes last, and wins.
 
 ## The step cache

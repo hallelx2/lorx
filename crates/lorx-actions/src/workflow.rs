@@ -246,6 +246,17 @@ pub fn parse(text: &str) -> Parsed {
     for j in workflow.jobs.values_mut() {
         j.keep_going = workflow.keep_going;
     }
+    for j in workflow.jobs.values() {
+        for step in &j.steps {
+            check_github_expr(&mut cx, &step.run, step.line, &j.name);
+        }
+        for (name, value) in &j.env {
+            check_github_expr(&mut cx, value, j.line, &format!("{}.{name}", j.name));
+        }
+        if let Some(cond) = &j.condition {
+            check_github_expr(&mut cx, cond, j.line, &j.name);
+        }
+    }
     // Across jobs: what each needs must exist.
     let names: Vec<String> = workflow.jobs.keys().cloned().collect();
     for j in workflow.jobs.values() {
@@ -296,6 +307,50 @@ fn tab_indented(text: &str, line: usize) -> Option<Pos> {
                 column: c + 1,
             })
         })
+}
+
+/// GitHub Actions writes `${{ matrix.os }}`. Lorx passes that text to the shell, which treats
+/// `${{` as a command substitution. Report it, unless it sits in single quotes as a literal.
+fn check_github_expr(cx: &mut Ctx, text: &str, line: usize, job: &str) {
+    let mut i = 0;
+    let bytes = text.as_bytes();
+    let mut single = false;
+    while i < bytes.len() {
+        let c = bytes[i];
+        if c == b'\'' {
+            single = !single;
+            i += 1;
+            continue;
+        }
+        if !single && text[i..].starts_with("${{") {
+            let rest = &text[i + 3..];
+            let end = rest.find("}}").unwrap_or(rest.len());
+            let expr = rest[..end].trim();
+            let hint = lorx_form(expr);
+            cx.err(
+                Pos { line, column: 1 },
+                format!(
+                    "{job} uses the GitHub expression “${{{{ {expr} }}}}”. Lorx does not expand those: {hint}"
+                ),
+            );
+            i += 3 + end + 2.min(rest.len().saturating_sub(end));
+            continue;
+        }
+        i += 1;
+    }
+}
+
+fn lorx_form(expr: &str) -> String {
+    if let Some(axis) = expr.strip_prefix("matrix.") {
+        let axis = axis
+            .chars()
+            .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+            .collect::<String>();
+        if !axis.is_empty() {
+            return format!("use $MATRIX_{} instead.", axis.to_ascii_uppercase());
+        }
+    }
+    "use Lorx environment variables instead, such as $MATRIX_OS for a matrix axis.".into()
 }
 
 fn finish(workflow: Workflow, mut cx: Ctx) -> Parsed {
@@ -862,6 +917,23 @@ nightly:
         assert!(p.workflow.jobs["a"].keep_going);
         let p = parse("fail_fast: true\na: echo\n");
         assert!(!p.workflow.keep_going);
+
+        let p = parse(
+            "matrix_test:\n  matrix:\n    os: [linux]\n  run: echo \"OS is ${{ matrix.os }}\"\n",
+        );
+        assert!(
+            p.problems
+                .iter()
+                .any(|p| p.severity == Error && p.line == 4 && p.message.contains("$MATRIX_OS")),
+            "{:?}",
+            p.problems
+        );
+        let p = parse("a:\n  run: echo '${{ matrix.os }}'\n");
+        assert!(
+            p.problems.is_empty(),
+            "a single-quoted literal must stay allowed: {:?}",
+            p.problems
+        );
 
         let p = problems("a:\n  run: echo\n  env:\n    BAD-NAME: x\n");
         assert!(
