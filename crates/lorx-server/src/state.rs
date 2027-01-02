@@ -52,6 +52,9 @@ pub struct AppState {
     /// Serializes visibility copies for one repository.
     visibility_locks:
         Arc<tokio::sync::Mutex<std::collections::HashMap<String, Arc<tokio::sync::Mutex<()>>>>>,
+    /// Serializes GitHub Check Run updates for one Lorx run.
+    check_locks:
+        Arc<tokio::sync::Mutex<std::collections::HashMap<String, Arc<tokio::sync::Mutex<()>>>>>,
     /// What running jobs' log lines are masked with (HAL-2343).
     pub job_masks: Arc<crate::secrets::JobMasks>,
 }
@@ -61,6 +64,14 @@ impl AppState {
         let mut locks = self.visibility_locks.lock().await;
         locks
             .entry(repo_id.to_owned())
+            .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(())))
+            .clone()
+    }
+
+    pub async fn check_lock(&self, run_id: &str) -> Arc<tokio::sync::Mutex<()>> {
+        let mut locks = self.check_locks.lock().await;
+        locks
+            .entry(run_id.to_owned())
             .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(())))
             .clone()
     }
@@ -87,6 +98,7 @@ impl AppState {
             secret_keys: None,
             github_app: None,
             visibility_locks: Arc::new(tokio::sync::Mutex::new(std::collections::HashMap::new())),
+            check_locks: Arc::new(tokio::sync::Mutex::new(std::collections::HashMap::new())),
             job_masks: Default::default(),
             live: Arc::new(crate::live::Fanout::new(&config.live)),
             config: Arc::new(config),
