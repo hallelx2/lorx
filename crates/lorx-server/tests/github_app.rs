@@ -1533,7 +1533,6 @@ async fn a_newer_push_cancels_a_running_run() {
     wait_run_status(&f, &second, "queued").await;
 }
 
-
 async fn wait_run_attempt(f: &Fixture, attempt: i64) -> Value {
     for _ in 0..80 {
         let runs = f
