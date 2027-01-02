@@ -327,6 +327,62 @@ async fn a_failed_visibility_lookup_while_linking_makes_the_repository_private()
     );
 }
 
+/// A public row whose private write did not land stays hidden from signed-out visitors.
+#[tokio::test]
+async fn an_unconfirmed_visibility_write_hides_a_public_repository() {
+    let f = fixture().await;
+    f.app.put_repo("acme", "app", &[("README.md", "public\n")]);
+    f.app.set_repo_private("acme", "app", false);
+    connect(&f.anna, INSTALLATION_ID).await;
+    body(run_on_lorx(&f.anna, wanted("app")).await, 200).await;
+    let repo = f
+        .server
+        .state
+        .store
+        .repo_by_slug("anna", "app")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(repo.visibility, lorx_core::Visibility::Public);
+    f.server.state.hold_visibility_unconfirmed(&repo.id);
+    let res = reqwest::Client::new()
+        .get(f.server.url("/api/v1/repos/anna/app"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(
+        res.status(),
+        404,
+        "an unconfirmed public repository stayed readable"
+    );
+}
+
+/// A rejected link must not leave the existing public repository hidden.
+#[tokio::test]
+async fn a_failed_link_restores_a_public_repository() {
+    let f = fixture().await;
+    f.app.put_repo("acme", "app", &[("README.md", "public\n")]);
+    f.app.put_repo("acme", "other", &[("README.md", "other\n")]);
+    f.app.set_repo_private("acme", "app", false);
+    f.app.set_repo_private("acme", "other", false);
+    connect(&f.anna, INSTALLATION_ID).await;
+    body(run_on_lorx(&f.anna, wanted("app")).await, 200).await;
+    let mut other = wanted("other");
+    other["into"] = json!("app");
+    let res = body(run_on_lorx(&f.anna, other).await, 409).await;
+    assert_eq!(res["error"]["code"], "already_linked");
+    let res = reqwest::Client::new()
+        .get(f.server.url("/api/v1/repos/anna/app"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(
+        res.status(),
+        200,
+        "a rejected link left the public repository hidden"
+    );
+}
+
 /// An older public lookup must not overwrite a newer private one.
 #[tokio::test]
 async fn an_older_visibility_lookup_does_not_reopen_a_private_repository() {

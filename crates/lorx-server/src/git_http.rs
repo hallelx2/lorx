@@ -149,11 +149,12 @@ async fn authorize(
         Principal::Anonymous
     };
     let anonymous = matches!(principal, Principal::Anonymous);
-    let repo = match state.store.repo_by_slug(owner, name).await {
+    let mut repo = match state.store.repo_by_slug(owner, name).await {
         Ok(Some(r)) => r,
         Ok(None) => return Err(if anonymous { challenge() } else { not_found() }),
         Err(e) => return Err(crate::error::ApiError::from(e).into_response()),
     };
+    state.conceal_unconfirmed(&mut repo);
     match permit(&principal, service.action(), &Resource::Repo(&repo)) {
         Ok(()) => Ok((repo, principal)),
         Err(Denied::NotFound | Denied::Unauthenticated) if anonymous => Err(challenge()),

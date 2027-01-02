@@ -441,7 +441,7 @@ impl Connection {
                 }
             )
         };
-        let repo = match self.state.store.repo_by_slug(&owner, &name).await {
+        let mut repo = match self.state.store.repo_by_slug(&owner, &name).await {
             Ok(Some(r)) => r,
             Ok(None) => return Err(not_found()),
             Err(e) => {
@@ -449,6 +449,7 @@ impl Connection {
                 return Err("Lorx could not look that repository up. Try again.".into());
             }
         };
+        self.state.conceal_unconfirmed(&mut repo);
         let action = match service {
             Service::UploadPack => Action::Read(Area::Code),
             Service::ReceivePack => Action::Write(Area::Code),

@@ -663,6 +663,7 @@ pub async fn run_on_lorx(
     }
     // Hide an existing public repository before the new link is stored, so a private
     // GitHub repository is not readable while the link is being written.
+    let previous = repo.visibility;
     if !created {
         crate::github_app::hide_repo(&state, &repo.id)
             .await
@@ -684,6 +685,8 @@ pub async fn run_on_lorx(
             // Someone else linked it first: do not leave an empty repository behind.
             if created {
                 state.store.discard_unlinked_repo(&repo.id).await?;
+            } else {
+                restore_after_failed_link(&state, &repo.id, previous).await?;
             }
             return Err(match e {
                 DbError::GithubRepoTaken => taken(),
@@ -714,13 +717,14 @@ pub async fn run_on_lorx(
         match state.store.github_link_by_repo(&repo.id).await {
             Ok(Some(link)) => {
                 if let Err(e) = crate::github_app::copy_visibility(&state, app, &link).await {
-                    crate::github_app::hide_repo(&state, &repo.id)
-                        .await
-                        .map_err(ApiError::internal)?;
                     return Err(ApiError::internal(e));
                 }
             }
-            Ok(None) => {}
+            Ok(None) => {
+                // Unlinked while this request was finishing. Do not leave it private only
+                // because this request hid it.
+                restore_after_failed_link(&state, &repo.id, previous).await?;
+            }
             Err(e) => return Err(e.into()),
         }
     }
@@ -729,6 +733,27 @@ pub async fn run_on_lorx(
         created,
         link: link_out(link),
     }))
+}
+
+/// Puts back the visibility this request hid, when the link it was writing is not stored.
+async fn restore_after_failed_link(
+    state: &AppState,
+    repo_id: &str,
+    previous: Visibility,
+) -> ApiResult<()> {
+    if let Some(app) = state.github_app.as_ref()
+        && let Some(link) = state.store.github_link_by_repo(repo_id).await?
+    {
+        if let Err(e) = crate::github_app::copy_visibility(state, app, &link).await {
+            tracing::warn!(error = %e, repo = %repo_id, "restoring visibility after a failed link failed");
+        }
+        return Ok(());
+    }
+    if state.store.github_link_by_repo(repo_id).await?.is_none() {
+        state.store.set_repo_visibility(repo_id, previous).await?;
+        state.clear_visibility_unconfirmed(repo_id);
+    }
+    Ok(())
 }
 
 /// The person's own repository already linked to `gh`. An error when it is someone else's.

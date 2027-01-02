@@ -226,6 +226,7 @@ pub async fn put_link(
             "Link a GitHub account before linking a repository.",
         ));
     };
+    let seen = state.visibility_epoch(&repo.id);
     if let Err(e) = prove_admin(
         &state,
         app,
@@ -236,20 +237,20 @@ pub async fn put_link(
     )
     .await
     {
-        // Hide only when this request is about the repository already linked. A mistyped
-        // name must not hide a public repository whose link was not in question.
+        // Hide only when this request is about the repository already linked, and no newer
+        // copy has confirmed that link since this request started.
         match state.store.github_link_by_repo(&repo.id).await {
             Ok(Some(link))
                 if link.github_owner.eq_ignore_ascii_case(gh_owner)
                     && link.github_name.eq_ignore_ascii_case(gh_name) =>
             {
-                github_app::hide_repo(&state, &repo.id)
+                github_app::hide_if_current(&state, &repo.id, gh_owner, gh_name, seen)
                     .await
                     .map_err(ApiError::internal)?;
             }
             Ok(_) => {}
             Err(read) => {
-                github_app::hide_repo(&state, &repo.id)
+                github_app::hide_if_current(&state, &repo.id, gh_owner, gh_name, seen)
                     .await
                     .map_err(ApiError::internal)?;
                 return Err(read.into());
@@ -311,9 +312,8 @@ pub async fn put_link(
         .await;
     }
     if let Err(e) = github_app::copy_visibility(&state, app, &link).await {
-        github_app::hide_repo(&state, &repo.id)
-            .await
-            .map_err(ApiError::internal)?;
+        // copy_visibility hides this link under the same lock, unless a newer copy already
+        // confirmed a replacement.
         return Err(ApiError::internal(e));
     }
     Ok(Json(link_out(link)))
