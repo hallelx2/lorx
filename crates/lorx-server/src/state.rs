@@ -58,6 +58,8 @@ pub struct AppState {
     /// Repositories whose visibility could not be written private, and the copy generation
     /// used to ignore a failure that a newer confirmation has already replaced.
     visibility_hold: Arc<std::sync::Mutex<VisibilityHold>>,
+    /// Test hook: the next private visibility write fails after the repository is held.
+    fail_visibility_write: Arc<std::sync::atomic::AtomicBool>,
     /// What running jobs' log lines are masked with (HAL-2343).
     pub job_masks: Arc<crate::secrets::JobMasks>,
 }
@@ -132,6 +134,17 @@ impl AppState {
         }
     }
 
+    /// Makes the next private visibility write fail, for the fail-closed reader test.
+    pub fn fail_next_visibility_write(&self) {
+        self.fail_visibility_write
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    pub(crate) fn take_visibility_write_failure(&self) -> bool {
+        self.fail_visibility_write
+            .swap(false, std::sync::atomic::Ordering::SeqCst)
+    }
+
     pub fn new(
         config: Config,
         store: Store,
@@ -156,6 +169,7 @@ impl AppState {
             visibility_locks: Arc::new(tokio::sync::Mutex::new(std::collections::HashMap::new())),
             check_locks: Arc::new(tokio::sync::Mutex::new(std::collections::HashMap::new())),
             visibility_hold: Arc::new(std::sync::Mutex::new(VisibilityHold::default())),
+            fail_visibility_write: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             job_masks: Default::default(),
             live: Arc::new(crate::live::Fanout::new(&config.live)),
             config: Arc::new(config),

@@ -639,8 +639,11 @@ pub(crate) async fn hide_if_current(
 }
 
 /// Marks the repository unconfirmed before the write, so a failed write still hides it.
-async fn write_private(state: &AppState, repo_id: &str) -> anyhow::Result<()> {
+pub(crate) async fn write_private(state: &AppState, repo_id: &str) -> anyhow::Result<()> {
     state.hold_visibility_unconfirmed(repo_id);
+    if state.take_visibility_write_failure() {
+        anyhow::bail!("visibility write failed");
+    }
     state
         .store
         .set_repo_visibility(repo_id, lorx_core::Visibility::Private)
@@ -720,21 +723,28 @@ pub(crate) async fn copy_visibility(
     {
         Ok(found) => found,
         Err(e) => {
-            // Hide under this lock, and only while this link is still current, so a newer
-            // confirmation cannot be overwritten after we release it.
-            if state
-                .store
-                .github_link_by_repo(&link.repo_id)
-                .await?
-                .is_some_and(|current| same_link(&current, link))
-            {
-                write_private(state, &link.repo_id).await?;
+            // Conceal before the link read. If that read fails too, readers still hide the
+            // public row.
+            state.hold_visibility_unconfirmed(&link.repo_id);
+            match state.store.github_link_by_repo(&link.repo_id).await {
+                Ok(Some(current)) if same_link(&current, link) => {
+                    write_private(state, &link.repo_id).await?;
+                }
+                Ok(_) => state.clear_visibility_unconfirmed(&link.repo_id),
+                Err(read) => return Err(read.into()),
             }
             return Err(e);
         }
     };
     // A later link or sync may have replaced this one while GitHub was answering.
-    let Some(current) = state.store.github_link_by_repo(&link.repo_id).await? else {
+    let current = match state.store.github_link_by_repo(&link.repo_id).await {
+        Ok(current) => current,
+        Err(e) => {
+            state.hold_visibility_unconfirmed(&link.repo_id);
+            return Err(e.into());
+        }
+    };
+    let Some(current) = current else {
         return Ok(());
     };
     if !same_link(&current, link) {
@@ -745,8 +755,13 @@ pub(crate) async fn copy_visibility(
         // Missing or private: signed-out visitors must not read it.
         _ => lorx_core::Visibility::Private,
     };
-    let Some(repo) = state.store.repo_by_id(&link.repo_id).await? else {
-        return Ok(());
+    let repo = match state.store.repo_by_id(&link.repo_id).await {
+        Ok(Some(repo)) => repo,
+        Ok(None) => return Ok(()),
+        Err(e) => {
+            state.hold_visibility_unconfirmed(&link.repo_id);
+            return Err(e.into());
+        }
     };
     if repo.visibility != want {
         if want == lorx_core::Visibility::Private {

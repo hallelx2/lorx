@@ -490,10 +490,11 @@ pub async fn restore(
         json!({ "repo": repo.id }),
     )
     .await;
-    let repo = state
+    let mut repo = state
         .store
         .repo_by_id(&repo.id)
         .await?
         .ok_or_else(repo_not_found)?;
+    state.conceal_unconfirmed(&mut repo);
     Ok(Json(repo_out(&state, &principal, repo).await))
 }

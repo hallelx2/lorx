@@ -664,8 +664,12 @@ pub async fn run_on_lorx(
     // Hide an existing public repository before the new link is stored, so a private
     // GitHub repository is not readable while the link is being written.
     let previous = repo.visibility;
+    // Hold the visibility lock across the hide and the link write, so a copy of the old
+    // link cannot make the repository public again before the replacement is stored.
+    let lock = state.visibility_lock(&repo.id).await;
+    let guard = lock.lock().await;
     if !created {
-        crate::github_app::hide_repo(&state, &repo.id)
+        crate::github_app::write_private(&state, &repo.id)
             .await
             .map_err(ApiError::internal)?;
     }
@@ -682,6 +686,7 @@ pub async fn run_on_lorx(
     let link = match linked {
         Ok(link) => link,
         Err(e) => {
+            drop(guard);
             // Someone else linked it first: do not leave an empty repository behind.
             if created {
                 state.store.discard_unlinked_repo(&repo.id).await?;
@@ -696,6 +701,7 @@ pub async fn run_on_lorx(
             });
         }
     };
+    drop(guard);
     audit::record_after(
         &state,
         &ctx,
@@ -749,6 +755,8 @@ async fn restore_after_failed_link(
         }
         return Ok(());
     }
+    let lock = state.visibility_lock(repo_id).await;
+    let _guard = lock.lock().await;
     if state.store.github_link_by_repo(repo_id).await?.is_none() {
         state.store.set_repo_visibility(repo_id, previous).await?;
         state.clear_visibility_unconfirmed(repo_id);

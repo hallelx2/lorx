@@ -325,8 +325,8 @@ async fn restore_link_visibility(state: &crate::state::AppState, app: &GithubApp
         return;
     };
     if let Err(e) = github_app::copy_visibility(state, app, &link).await {
+        // copy_visibility already hid this link if it is still current.
         tracing::warn!(error = %e, repo = %repo_id, "restoring visibility after a failed relink failed");
-        let _ = github_app::hide_repo(state, repo_id).await;
     }
 }
 
