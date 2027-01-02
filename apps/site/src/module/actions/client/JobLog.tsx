@@ -8,7 +8,8 @@
 // itself with the last line's seq, so nothing is lost or repeated. The newest line stays in view
 // unless the reader has scrolled up. Without EventSource it reads again every 30 s. The runner marks a step's start with
 // `▶ <step>` and, at the end, each step's outcome with `■ <step>: <outcome>`; those markers
-// structure the panel (the outcome lines stay in the download).
+// structure the panel. The outcome line stays in the step so a failure that printed nothing
+// still shows its exit.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, unwrap } from "@/lib/api";
 import { messageOf } from "@/module/cr/client/mutate";
@@ -159,7 +160,7 @@ export function JobLog({ owner, repo, run, runAttempt, job, head, nav }: Props) 
     // Again when the job moves on (queued -> running -> finished), for the last lines.
   }, [fetchMore, append, owner, repo, run, job.id, job.status, job.started_at, key]);
 
-  const groups = useMemo(() => group(lines, job), [lines, job]);
+  const groups = useMemo(() => groupLog(lines, job), [lines, job]);
 
   // Keep the newest line in view while following.
   useEffect(() => {
@@ -271,7 +272,7 @@ function emptyNote(job: Job, done: boolean): string {
 }
 
 /** Splits the flat log into the runner's steps; lines before the first step are set-up. */
-function group(lines: LogLine[], job: Job): Group[] {
+export function groupLog(lines: LogLine[], job: Job): Group[] {
   const out: Group[] = [];
   const outcomes = new Map<string, string>();
   let cur: Group | null = null;
@@ -280,6 +281,13 @@ function group(lines: LogLine[], job: Job): Group[] {
     if (text.startsWith(END)) {
       const m = /^■ (.*): (\w+)/.exec(text);
       if (m) outcomes.set(m[1], m[2]);
+      // The runner writes every outcome at the end of the job, after the last step.
+      // Put a non-passing outcome on the step it names. A command that prints nothing
+      // (`exit 1`) would otherwise open an empty panel. Passing steps stay as they were.
+      if (m && m[2] !== "passed" && m[2] !== "cached") {
+        const group = out.find((g) => g.name === m[1]);
+        if (group) group.lines.push({ n: i + 1, text });
+      }
       return;
     }
     if (text.startsWith(START)) {

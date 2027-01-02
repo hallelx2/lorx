@@ -18,6 +18,7 @@ mock.module("next/navigation", () => ({
 }));
 const { ActionsHomeView } = await import("@/module/actions/views/ActionsHomeView");
 const { pickJob } = await import("@/module/actions/views/RunView");
+const { groupLog } = await import("@/module/actions/client/JobLog");
 const { weekStats } = await import("@/module/actions/stats");
 const { Strip, runKind } = await import("@/module/app/components/State");
 import type { Job, Run } from "@/module/actions/format";
@@ -88,5 +89,48 @@ const failedFast = [job("lint", "passed"), job("test (os=linux)", "cancelled"), 
 check(pickJob(failedFast, null)?.key === "test (os=macos)", "a run that failed fast opens on the job that failed");
 check(pickJob(failedFast, "lint")?.key === "lint", "the job asked for still wins");
 check(pickJob([job("a", "passed"), job("b", "cancelled"), job("c", "running")], null)?.key === "b", "with nothing failed, a cancelled job comes first");
+
+// #170: a failed step that printed nothing still has to show why it failed.
+const quietFail = {
+  status: "failed",
+  steps: [{ name: "this step fails", outcome: "failed", seconds: 0 }],
+} as Job;
+const quietGroups = groupLog(
+  [
+    { seq: 1, line: "▶ this step fails", at: "" },
+    { seq: 2, line: "■ this step fails: failed (exit 1) after 0.0s", at: "" },
+  ],
+  quietFail,
+);
+check(
+  quietGroups.find((g) => g.name === "this step fails")?.lines.some((l) => l.text.includes("exit 1")) === true,
+  "a failed step that printed nothing still shows its exit",
+);
+
+const twoSteps = {
+  status: "failed",
+  steps: [
+    { name: "first", outcome: "passed", seconds: 0 },
+    { name: "second", outcome: "failed", seconds: 0 },
+  ],
+} as Job;
+const twoGroups = groupLog(
+  [
+    { seq: 1, line: "▶ first", at: "" },
+    { seq: 2, line: "ok", at: "" },
+    { seq: 3, line: "▶ second", at: "" },
+    { seq: 4, line: "■ first: passed after 0.0s", at: "" },
+    { seq: 5, line: "■ second: failed (exit 1) after 0.0s", at: "" },
+  ],
+  twoSteps,
+);
+check(
+  twoGroups.find((g) => g.name === "first")?.lines.every((l) => !l.text.startsWith("■")) === true,
+  "a passing step does not gain an outcome line",
+);
+check(
+  twoGroups.find((g) => g.name === "second")?.lines.some((l) => l.text.includes("exit 1")) === true,
+  "the failed step's outcome stays on that step",
+);
 
 process.exit(bad ? 1 : 0);
