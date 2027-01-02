@@ -1661,6 +1661,131 @@ async fn a_pull_request_synchronize_cancels_the_older_head_and_close_cancels_the
     wait_run_status(&f, &second, "cancelled").await;
 }
 
+/// A cancelled run can keep both a pending replacement name and a closed-pull-request
+/// reason when the name was written before the cancel finished. After the closed-PR
+/// summary is on the check, reconciliation must stop updating GitHub.
+#[tokio::test]
+async fn a_closed_pull_request_stops_retrying_a_pending_replacement_name() {
+    let f = fixture().await;
+    link(&f).await;
+    let sha = f.app.put_repo(
+        "acme",
+        "app",
+        &[(".lorx/actions/ci.yml", CI), ("README.md", "pr-close\n")],
+    );
+    let res = post_webhook(
+        &f.server,
+        "pull_request",
+        "del-pr-pending-open",
+        &pr_payload("opened", 1, &sha, "feature", "acme/app"),
+        WEBHOOK_SECRET,
+    )
+    .await;
+    assert_eq!(res.status(), 202);
+    wait_run_status(&f, &sha, "queued").await;
+    wait_checks(&f.app).await;
+
+    let repo = f
+        .server
+        .state
+        .store
+        .repo_by_slug("anna", "app")
+        .await
+        .unwrap()
+        .unwrap();
+    let run = f
+        .server
+        .state
+        .store
+        .runs_of_repo(
+            &repo.id,
+            &lorx_db::RunFilter {
+                commit: Some(sha.clone()),
+                ..Default::default()
+            },
+            10,
+        )
+        .await
+        .unwrap()
+        .into_iter()
+        .next()
+        .expect("pull request run");
+    // The replacement name landed, and the cancel that should have followed did not.
+    f.server
+        .state
+        .store
+        .revise_run_trigger_detail(&run.id, |raw| {
+            let mut detail: Value = serde_json::from_str(raw).unwrap_or_else(|_| json!({}));
+            detail["superseded_by"] = json!({
+                "commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                "number": 99,
+                "named": false,
+            });
+            detail.to_string()
+        })
+        .await
+        .unwrap();
+
+    f.app.set_pull_state("acme", "app", 1, "closed");
+    let res = post_webhook(
+        &f.server,
+        "pull_request",
+        "del-pr-pending-close",
+        &pr_payload("closed", 1, &sha, "feature", "acme/app"),
+        WEBHOOK_SECRET,
+    )
+    .await;
+    assert_eq!(res.status(), 202);
+    wait_run_status(&f, &sha, "cancelled").await;
+
+    let mut closed = false;
+    for _ in 0..80 {
+        let checks = f.app.checks();
+        if let Some(check) = checks.iter().find(|c| c.head_sha == sha)
+            && check.conclusion.as_deref() == Some("cancelled")
+            && check
+                .summary
+                .as_deref()
+                .is_some_and(|s| s.contains("Pull request 1 was closed."))
+        {
+            closed = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(closed, "closed check: {:?}", f.app.checks());
+
+    // One reconciliation pass may still finish the pending name. A later pass must not.
+    tokio::time::sleep(Duration::from_secs(6)).await;
+    let updates = f.app.check_updates();
+    tokio::time::sleep(Duration::from_secs(12)).await;
+    assert_eq!(
+        f.app.check_updates(),
+        updates,
+        "a closed pull request kept updating its cancelled check: {:?}",
+        f.app.checks()
+    );
+    let stored = f
+        .server
+        .state
+        .store
+        .run_by_id(&run.id)
+        .await
+        .unwrap()
+        .unwrap();
+    let detail: Value = serde_json::from_str(&stored.trigger_detail).unwrap();
+    assert_eq!(detail["closed_pr"], 1);
+    assert_eq!(detail["superseded_by"]["named"], true);
+    let summary = f
+        .app
+        .checks()
+        .into_iter()
+        .find(|c| c.head_sha == sha)
+        .and_then(|c| c.summary)
+        .unwrap_or_default();
+    assert!(summary.contains("Pull request 1 was closed."), "{summary}");
+}
+
 #[tokio::test]
 async fn a_newer_push_cancels_a_running_run() {
     let f = fixture().await;

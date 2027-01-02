@@ -229,6 +229,7 @@ struct AppInner {
     repo_lookup_started: bool,
     tokens: HashMap<String, i64>,
     checks: Vec<RecordedCheck>,
+    check_updates: u64,
     permissions: HashMap<String, String>,
     fail_updates: u32,
     next_token: u64,
@@ -274,6 +275,7 @@ impl MockGitHubApp {
             repo_lookup_started: false,
             tokens: HashMap::new(),
             checks: Vec::new(),
+            check_updates: 0,
             permissions: HashMap::new(),
             fail_updates: 0,
             next_token: 0,
@@ -405,6 +407,11 @@ impl MockGitHubApp {
 
     pub fn checks(&self) -> Vec<RecordedCheck> {
         self.inner.lock().unwrap().checks.clone()
+    }
+
+    /// Successful Check Run updates recorded by the mock.
+    pub fn check_updates(&self) -> u64 {
+        self.inner.lock().unwrap().check_updates
     }
 
     pub fn last_jwt(&self) -> Option<String> {
@@ -972,6 +979,7 @@ async fn update_check(
     if let Some(summary) = body.output.and_then(|o| o.summary) {
         check.summary = Some(summary);
     }
+    inner.check_updates += 1;
     Json(json!({ "id": id })).into_response()
 }
 

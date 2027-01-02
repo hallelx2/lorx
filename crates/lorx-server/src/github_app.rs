@@ -1512,7 +1512,11 @@ async fn name_replacements(
                     serde_json::from_str(&latest.trigger_detail).unwrap_or_default();
                 if latest_detail["closed_pr"].as_u64().is_some() {
                     // The pull request closed after the replacement summary was written.
-                    let _ = sync_check(state, &latest).await;
+                    // A successful closed-PR update finishes the pending name, so the
+                    // check loop does not keep sending the same summary.
+                    if sync_check(state, &latest).await.unwrap_or(false) {
+                        finish_replacement_name(state, &run.id, number).await?;
+                    }
                     continue;
                 }
                 state
@@ -1656,6 +1660,25 @@ async fn keeps_going(dir: &std::path::Path, run: &Run) -> anyhow::Result<bool> {
         .iter()
         .find(|w| w.name == run.workflow)
         .is_some_and(|w| !w.parsed.workflow.cancel_in_progress))
+}
+
+/// Marks a replacement name finished when the stored detail still names that run.
+async fn finish_replacement_name(
+    state: &AppState,
+    run_id: &str,
+    number: i64,
+) -> anyhow::Result<()> {
+    state
+        .store
+        .revise_run_trigger_detail(run_id, |raw| {
+            let mut detail: Value = serde_json::from_str(raw).unwrap_or_default();
+            if detail["superseded_by"]["number"].as_i64() == Some(number) {
+                detail["superseded_by"]["named"] = json!(true);
+            }
+            detail.to_string()
+        })
+        .await?;
+    Ok(())
 }
 
 async fn mark_cancelled_because(state: &AppState, run: &Run, extra: Value) -> anyhow::Result<()> {
@@ -1806,7 +1829,11 @@ async fn reconcile_checks(state: &AppState) -> anyhow::Result<()> {
                         let latest_detail: Value =
                             serde_json::from_str(&latest.trigger_detail).unwrap_or_default();
                         if latest_detail["closed_pr"].as_u64().is_some() {
-                            let _ = sync_check(state, &latest).await;
+                            // The closed-PR summary is what the check must keep. Once that
+                            // update succeeds, the pending replacement name is finished.
+                            if sync_check(state, &latest).await.unwrap_or(false) {
+                                finish_replacement_name(state, &run.id, number).await?;
+                            }
                             continue;
                         }
                         let _ = state
