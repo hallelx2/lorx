@@ -623,8 +623,12 @@ pub async fn lease(
     if runner.draining || state.draining.is_cancelled() {
         return Ok(StatusCode::NO_CONTENT.into_response());
     }
-    let deadline =
-        tokio::time::Instant::now() + StdDuration::from_secs(req.wait_secs.min(MAX_WAIT_SECS));
+    // End well before the request timeout, whatever that limit is. A wait of the same
+    // length as the timeout races it and the cancel often wins with 504.
+    let limit_ms = state.config.request_timeout_ms.max(1);
+    let max_wait = StdDuration::from_millis(limit_ms.saturating_sub((limit_ms / 5).max(200)).max(1));
+    let asked = StdDuration::from_secs(req.wait_secs.min(MAX_WAIT_SECS));
+    let deadline = tokio::time::Instant::now() + asked.min(max_wait);
     let backstop = StdDuration::from_secs(state.config.actions.lease_backstop_secs.max(1));
     // Subscribed before the first look, so a job queued between that look and the wait still
     // wakes it (HAL-2179).

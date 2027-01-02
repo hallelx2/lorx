@@ -132,6 +132,45 @@ impl RunnerClient {
 
 const CI: &str = "hello: echo hi\n";
 
+/// Reproduction for #153: an idle lease wait races the request timeout and can 504.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_idle_lease_ends_before_the_request_timeout() {
+    require_git();
+    let server = TestServer::builder().request_timeout_ms(2_000).start().await;
+    let anna = account(&server, "anna").await;
+    let token = anna
+        .registration_token("/api/v1/user/runners/registration-token")
+        .await;
+    let (s, body) = RunnerClient::register(&server, &token, "idle").await;
+    assert_eq!(s, StatusCode::CREATED, "{body}");
+    let credential = body["credential"].as_str().unwrap();
+    let started = std::time::Instant::now();
+    let res = reqwest::Client::new()
+        .post(server.url("/api/v1/runner/lease"))
+        .bearer_auth(credential)
+        .json(&json!({
+            "labels": [],
+            "os": "linux",
+            "arch": "x64",
+            "version": "t",
+            "wait_secs": 30
+        }))
+        .send()
+        .await
+        .unwrap();
+    let elapsed = started.elapsed();
+    assert_eq!(
+        res.status(),
+        StatusCode::NO_CONTENT,
+        "idle lease answered {} after {elapsed:?}",
+        res.status()
+    );
+    assert!(
+        elapsed < Duration::from_millis(1_800),
+        "lease waited {elapsed:?}, not well before the 2s request limit"
+    );
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_registration_token_registers_one_runner_once() {
     require_git();
