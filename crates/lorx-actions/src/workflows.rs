@@ -158,6 +158,9 @@ impl Set {
         }
         let mut out = Workflow::default();
         for w in &self.workflows {
+            if !w.parsed.workflow.cancel_in_progress {
+                out.cancel_in_progress = false;
+            }
             for (name, job) in &w.parsed.workflow.jobs {
                 let mut j = job.clone();
                 j.name = qualify(&w.name, name);

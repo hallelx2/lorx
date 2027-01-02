@@ -179,8 +179,12 @@ async fn wait_checks(app: &MockGitHubApp) -> Vec<lorx_testkit::RecordedCheck> {
 }
 
 fn push_payload(sha: &str) -> Value {
+    push_payload_on("main", sha)
+}
+
+fn push_payload_on(branch: &str, sha: &str) -> Value {
     json!({
-        "ref": "refs/heads/main",
+        "ref": format!("refs/heads/{branch}"),
         "before": "0000000000000000000000000000000000000000",
         "after": sha,
         "deleted": false,
@@ -191,6 +195,46 @@ fn push_payload(sha: &str) -> Value {
         },
         "installation": { "id": INSTALLATION_ID }
     })
+}
+
+async fn list_runs(f: &Fixture) -> Vec<Value> {
+    f.anna
+        .get("/api/v1/repos/anna/app/runs")
+        .await
+        .json::<Value>()
+        .await
+        .unwrap()["items"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+}
+
+async fn wait_run_count(f: &Fixture, n: usize) -> Vec<Value> {
+    for _ in 0..80 {
+        let items = list_runs(f).await;
+        if items.len() >= n {
+            return items;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!("wanted {n} runs, got {:?}", list_runs(f).await);
+}
+
+async fn wait_run_status(f: &Fixture, commit: &str, status: &str) -> Value {
+    for _ in 0..80 {
+        if let Some(run) = list_runs(f)
+            .await
+            .into_iter()
+            .find(|r| r["commit"] == commit && r["status"] == status)
+        {
+            return run;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!(
+        "no run for {commit} with status {status}: {:?}",
+        list_runs(f).await
+    );
 }
 
 #[tokio::test]
@@ -339,9 +383,15 @@ async fn webhook_rejects_a_bad_signature_and_deduplicates_deliveries() {
     assert_eq!(runs["items"][0]["trigger"], "github");
     assert_eq!(runs["items"][0]["commit"], sha);
 
-    let res = post_webhook(&f.server, "push", "del-1", &body, WEBHOOK_SECRET).await;
-    assert_eq!(res.status(), 200);
-    let again: Value = res.json().await.unwrap();
+    let mut again = Value::Null;
+    for _ in 0..40 {
+        let res = post_webhook(&f.server, "push", "del-1", &body, WEBHOOK_SECRET).await;
+        if res.status() == 200 {
+            again = res.json().await.unwrap();
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
     assert_eq!(again["status"], "duplicate");
 
     tokio::time::sleep(Duration::from_millis(300)).await;
@@ -936,4 +986,549 @@ async fn a_failed_terminal_check_update_is_reconciled() {
         "Check Run {check_id} was not reconciled: {:?}",
         f.app.checks()
     );
+}
+
+/// Reproduction for #175: a second push to the same branch must cancel the first run
+/// while it is still queued. Jobs stay queued because no runner is registered.
+#[tokio::test]
+async fn a_newer_push_cancels_the_older_queued_run() {
+    let f = fixture().await;
+    link(&f).await;
+    let first = f.app.put_repo(
+        "acme",
+        "app",
+        &[(".lorx/actions/ci.yml", CI), ("README.md", "one\n")],
+    );
+    let res = post_webhook(
+        &f.server,
+        "push",
+        "del-old",
+        &push_payload(&first),
+        WEBHOOK_SECRET,
+    )
+    .await;
+    assert_eq!(res.status(), 202);
+    wait_run_count(&f, 1).await;
+
+    let second = f.app.put_repo(
+        "acme",
+        "app",
+        &[(".lorx/actions/ci.yml", CI), ("README.md", "two\n")],
+    );
+    let res = post_webhook(
+        &f.server,
+        "push",
+        "del-new",
+        &push_payload(&second),
+        WEBHOOK_SECRET,
+    )
+    .await;
+    assert_eq!(res.status(), 202);
+    wait_run_count(&f, 2).await;
+    let older = wait_run_status(&f, &first, "cancelled").await;
+    let newer = wait_run_status(&f, &second, "queued").await;
+    assert_eq!(older["workflow"], "ci");
+    assert_eq!(newer["workflow"], "ci");
+
+    let older_n = older["number"].as_i64().unwrap();
+    let newer_n = newer["number"].as_i64().unwrap();
+    for _ in 0..80 {
+        let checks = f.app.checks();
+        if let Some(check) = checks.iter().find(|c| c.head_sha == first)
+            && check.status == "completed"
+            && check.conclusion.as_deref() == Some("cancelled")
+        {
+            let summary = check.summary.clone().unwrap_or_default();
+            assert!(
+                summary.contains(&format!("Replaced by run #{newer_n} for ")),
+                "{summary}"
+            );
+            assert_eq!(older_n + 1, newer_n);
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!("older check was not cancelled: {:?}", f.app.checks());
+}
+
+fn pr_payload(action: &str, number: u64, sha: &str, branch: &str, head_repo: &str) -> Value {
+    json!({
+        "action": action,
+        "number": number,
+        "pull_request": {
+            "number": number,
+            "head": {
+                "sha": sha,
+                "ref": branch,
+                "repo": { "full_name": head_repo }
+            },
+            "base": { "ref": "main" }
+        },
+        "repository": {
+            "name": "app",
+            "owner": { "login": "acme" }
+        },
+        "installation": { "id": INSTALLATION_ID }
+    })
+}
+
+#[tokio::test]
+async fn a_late_webhook_never_cancels_the_newest_commit() {
+    let f = fixture().await;
+    link(&f).await;
+    let first = f.app.put_repo(
+        "acme",
+        "app",
+        &[(".lorx/actions/ci.yml", CI), ("README.md", "one\n")],
+    );
+    let second = f.app.put_repo(
+        "acme",
+        "app",
+        &[(".lorx/actions/ci.yml", CI), ("README.md", "two\n")],
+    );
+    // Newer commit first, then the older webhook: GitHub already has `second` as the tip.
+    let res = post_webhook(
+        &f.server,
+        "push",
+        "del-newer-first",
+        &push_payload(&second),
+        WEBHOOK_SECRET,
+    )
+    .await;
+    assert_eq!(res.status(), 202);
+    wait_run_status(&f, &second, "queued").await;
+
+    let res = post_webhook(
+        &f.server,
+        "push",
+        "del-older-late",
+        &push_payload(&first),
+        WEBHOOK_SECRET,
+    )
+    .await;
+    assert_eq!(res.status(), 202);
+    wait_run_count(&f, 2).await;
+    wait_run_status(&f, &second, "queued").await;
+    let newest = list_runs(&f)
+        .await
+        .into_iter()
+        .find(|r| r["commit"] == second)
+        .unwrap();
+    assert_ne!(newest["status"], "cancelled", "{newest}");
+}
+
+#[tokio::test]
+async fn a_repeated_delivery_does_not_cancel_the_newest_run() {
+    let f = fixture().await;
+    link(&f).await;
+    let sha = f.app.put_repo(
+        "acme",
+        "app",
+        &[(".lorx/actions/ci.yml", CI), ("README.md", "once\n")],
+    );
+    let body = push_payload(&sha);
+    let res = post_webhook(&f.server, "push", "del-same", &body, WEBHOOK_SECRET).await;
+    assert_eq!(res.status(), 202);
+    wait_run_status(&f, &sha, "queued").await;
+    let mut duplicate = false;
+    for _ in 0..40 {
+        let res = post_webhook(&f.server, "push", "del-same", &body, WEBHOOK_SECRET).await;
+        if res.status() == 200 {
+            duplicate = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(duplicate, "the repeated delivery was not treated as done");
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    let runs = list_runs(&f).await;
+    assert_eq!(runs.len(), 1, "{runs:?}");
+    assert_eq!(runs[0]["status"], "queued");
+}
+
+#[tokio::test]
+async fn two_pushes_at_once_leave_the_newest_run() {
+    let f = fixture().await;
+    link(&f).await;
+    let first = f.app.put_repo(
+        "acme",
+        "app",
+        &[(".lorx/actions/ci.yml", CI), ("README.md", "one\n")],
+    );
+    let second = f.app.put_repo(
+        "acme",
+        "app",
+        &[(".lorx/actions/ci.yml", CI), ("README.md", "two\n")],
+    );
+    let first_body = push_payload(&first);
+    let second_body = push_payload(&second);
+    let a = post_webhook(&f.server, "push", "del-once-a", &first_body, WEBHOOK_SECRET);
+    let b = post_webhook(
+        &f.server,
+        "push",
+        "del-once-b",
+        &second_body,
+        WEBHOOK_SECRET,
+    );
+    let (ra, rb) = tokio::join!(a, b);
+    assert_eq!(ra.status(), 202);
+    assert_eq!(rb.status(), 202);
+    wait_run_count(&f, 2).await;
+    wait_run_status(&f, &second, "queued").await;
+    let newest = list_runs(&f)
+        .await
+        .into_iter()
+        .find(|r| r["commit"] == second)
+        .unwrap();
+    assert_eq!(newest["status"], "queued", "{newest}");
+}
+
+#[tokio::test]
+async fn cancellation_stays_on_the_same_branch_workflow_and_pull_request() {
+    let f = fixture().await;
+    link(&f).await;
+    let main = f.app.put_repo(
+        "acme",
+        "app",
+        &[
+            (".lorx/actions/ci.yml", CI),
+            (".lorx/actions/lint.yml", "lint: echo lint\n"),
+            ("README.md", "main\n"),
+        ],
+    );
+    let res = post_webhook(
+        &f.server,
+        "push",
+        "del-main",
+        &push_payload(&main),
+        WEBHOOK_SECRET,
+    )
+    .await;
+    assert_eq!(res.status(), 202);
+    wait_run_count(&f, 2).await;
+
+    let feature = f.app.put_repo_on(
+        "acme",
+        "app",
+        "feature",
+        &[
+            (".lorx/actions/ci.yml", CI),
+            (".lorx/actions/lint.yml", "lint: echo lint\n"),
+            ("README.md", "feature\n"),
+        ],
+        Some(1),
+    );
+    let res = post_webhook(
+        &f.server,
+        "push",
+        "del-feature",
+        &push_payload_on("feature", &feature),
+        WEBHOOK_SECRET,
+    )
+    .await;
+    assert_eq!(res.status(), 202);
+    wait_run_count(&f, 4).await;
+
+    let main2 = f.app.put_repo(
+        "acme",
+        "app",
+        &[
+            (".lorx/actions/ci.yml", CI),
+            (".lorx/actions/lint.yml", "lint: echo lint\n"),
+            ("README.md", "main2\n"),
+        ],
+    );
+    let res = post_webhook(
+        &f.server,
+        "push",
+        "del-main2",
+        &push_payload(&main2),
+        WEBHOOK_SECRET,
+    )
+    .await;
+    assert_eq!(res.status(), 202);
+    wait_run_count(&f, 6).await;
+    wait_run_status(&f, &main, "cancelled").await;
+    // The other workflow on main is cancelled too, each against its own newer run.
+    let lint_old = list_runs(&f)
+        .await
+        .into_iter()
+        .find(|r| r["commit"] == main && r["workflow"] == "lint")
+        .unwrap();
+    assert_eq!(lint_old["status"], "cancelled", "{lint_old}");
+    // The feature branch is untouched.
+    for run in list_runs(&f).await {
+        if run["commit"] == feature {
+            assert_eq!(run["status"], "queued", "{run}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_fork_pull_request_does_not_cancel_a_branch_of_the_same_name() {
+    let f = fixture().await;
+    link(&f).await;
+    let branch = f.app.put_repo_on(
+        "acme",
+        "app",
+        "feature",
+        &[(".lorx/actions/ci.yml", CI), ("README.md", "feature\n")],
+        Some(2),
+    );
+    let res = post_webhook(
+        &f.server,
+        "push",
+        "del-feature-branch",
+        &push_payload_on("feature", &branch),
+        WEBHOOK_SECRET,
+    )
+    .await;
+    assert_eq!(res.status(), 202);
+    wait_run_status(&f, &branch, "queued").await;
+
+    let fork = f.app.put_repo_on(
+        "acme",
+        "app",
+        "fork-head",
+        &[(".lorx/actions/ci.yml", CI), ("README.md", "fork\n")],
+        Some(2),
+    );
+    let res = post_webhook(
+        &f.server,
+        "pull_request",
+        "del-fork-feature",
+        &pr_payload("opened", 2, &fork, "feature", "contributor/app"),
+        WEBHOOK_SECRET,
+    )
+    .await;
+    assert_eq!(res.status(), 202);
+    wait_run_count(&f, 2).await;
+    wait_run_status(&f, &branch, "queued").await;
+    wait_run_status(&f, &fork, "queued").await;
+}
+
+#[tokio::test]
+async fn a_disabled_link_does_not_cancel_running_work() {
+    let f = fixture().await;
+    link(&f).await;
+    let first = f.app.put_repo(
+        "acme",
+        "app",
+        &[(".lorx/actions/ci.yml", CI), ("README.md", "one\n")],
+    );
+    let res = post_webhook(
+        &f.server,
+        "push",
+        "del-before-off",
+        &push_payload(&first),
+        WEBHOOK_SECRET,
+    )
+    .await;
+    assert_eq!(res.status(), 202);
+    wait_run_status(&f, &first, "queued").await;
+
+    let res = f
+        .anna
+        .send(
+            reqwest::Method::PUT,
+            "/api/v1/repos/anna/app/github",
+            Some(json!({
+                "owner": "acme",
+                "name": "app",
+                "installation_id": INSTALLATION_ID,
+                "enabled": false
+            })),
+        )
+        .await;
+    assert_eq!(res.status(), 200);
+
+    let second = f.app.put_repo(
+        "acme",
+        "app",
+        &[(".lorx/actions/ci.yml", CI), ("README.md", "two\n")],
+    );
+    let res = post_webhook(
+        &f.server,
+        "push",
+        "del-while-off",
+        &push_payload(&second),
+        WEBHOOK_SECRET,
+    )
+    .await;
+    assert_eq!(res.status(), 202);
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    wait_run_status(&f, &first, "queued").await;
+    assert_eq!(list_runs(&f).await.len(), 1);
+}
+
+#[tokio::test]
+async fn cancel_in_progress_false_keeps_the_older_run() {
+    let f = fixture().await;
+    link(&f).await;
+    let yaml = "cancel_in_progress: false\nlint: echo lint\n";
+    let first = f
+        .app
+        .put_repo("acme", "app", &[(".lorx/actions/ci.yml", yaml)]);
+    let res = post_webhook(
+        &f.server,
+        "push",
+        "del-keep-1",
+        &push_payload(&first),
+        WEBHOOK_SECRET,
+    )
+    .await;
+    assert_eq!(res.status(), 202);
+    wait_run_status(&f, &first, "queued").await;
+    let second = f.app.put_repo(
+        "acme",
+        "app",
+        &[(".lorx/actions/ci.yml", yaml), ("README.md", "two\n")],
+    );
+    let res = post_webhook(
+        &f.server,
+        "push",
+        "del-keep-2",
+        &push_payload(&second),
+        WEBHOOK_SECRET,
+    )
+    .await;
+    assert_eq!(res.status(), 202);
+    wait_run_count(&f, 2).await;
+    wait_run_status(&f, &first, "queued").await;
+    wait_run_status(&f, &second, "queued").await;
+}
+
+#[tokio::test]
+async fn a_pull_request_synchronize_cancels_the_older_head_and_close_cancels_the_rest() {
+    let f = fixture().await;
+    link(&f).await;
+    let first = f.app.put_repo(
+        "acme",
+        "app",
+        &[(".lorx/actions/ci.yml", CI), ("README.md", "pr1\n")],
+    );
+    let res = post_webhook(
+        &f.server,
+        "pull_request",
+        "del-pr-1",
+        &pr_payload("opened", 1, &first, "feature", "acme/app"),
+        WEBHOOK_SECRET,
+    )
+    .await;
+    assert_eq!(res.status(), 202);
+    wait_run_status(&f, &first, "queued").await;
+
+    let second = f.app.put_repo(
+        "acme",
+        "app",
+        &[(".lorx/actions/ci.yml", CI), ("README.md", "pr2\n")],
+    );
+    let res = post_webhook(
+        &f.server,
+        "pull_request",
+        "del-pr-2",
+        &pr_payload("synchronize", 1, &second, "feature", "acme/app"),
+        WEBHOOK_SECRET,
+    )
+    .await;
+    assert_eq!(res.status(), 202);
+    wait_run_status(&f, &first, "cancelled").await;
+    wait_run_status(&f, &second, "queued").await;
+
+    f.app.set_pull_state("acme", "app", 1, "closed");
+    let res = post_webhook(
+        &f.server,
+        "pull_request",
+        "del-pr-close",
+        &pr_payload("closed", 1, &second, "feature", "acme/app"),
+        WEBHOOK_SECRET,
+    )
+    .await;
+    assert_eq!(res.status(), 202);
+    wait_run_status(&f, &second, "cancelled").await;
+}
+
+#[tokio::test]
+async fn a_newer_push_cancels_a_running_run() {
+    let f = fixture().await;
+    link(&f).await;
+    let first = f.app.put_repo(
+        "acme",
+        "app",
+        &[(".lorx/actions/ci.yml", CI), ("README.md", "run1\n")],
+    );
+    post_webhook(
+        &f.server,
+        "push",
+        "del-running-1",
+        &push_payload(&first),
+        WEBHOOK_SECRET,
+    )
+    .await;
+    wait_run_status(&f, &first, "queued").await;
+
+    let token_res = f
+        .anna
+        .post("/api/v1/user/runners/registration-token", json!({}))
+        .await;
+    let token = token_res.json::<Value>().await.unwrap()["token"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let registered: Value = reqwest::Client::new()
+        .post(f.server.url("/api/v1/runner/register"))
+        .json(&json!({
+            "token": token,
+            "name": "github-ci",
+            "labels": ["fast"],
+            "os": "linux",
+            "arch": "x64",
+            "version": "t"
+        }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let credential = registered["credential"].as_str().unwrap();
+    let mut leased = false;
+    for _ in 0..40 {
+        let res = reqwest::Client::new()
+            .post(f.server.url("/api/v1/runner/lease"))
+            .bearer_auth(credential)
+            .json(&json!({
+                "labels": [],
+                "os": "linux",
+                "arch": "x64",
+                "version": "t",
+                "wait_secs": 1
+            }))
+            .send()
+            .await
+            .unwrap();
+        if res.status() == 200 {
+            leased = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(leased, "the first run never started");
+    wait_run_status(&f, &first, "running").await;
+
+    let second = f.app.put_repo(
+        "acme",
+        "app",
+        &[(".lorx/actions/ci.yml", CI), ("README.md", "run2\n")],
+    );
+    post_webhook(
+        &f.server,
+        "push",
+        "del-running-2",
+        &push_payload(&second),
+        WEBHOOK_SECRET,
+    )
+    .await;
+    wait_run_status(&f, &first, "cancelled").await;
+    wait_run_status(&f, &second, "queued").await;
 }

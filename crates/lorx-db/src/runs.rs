@@ -687,6 +687,29 @@ impl Store {
             .map(run))
     }
 
+    /// Queued and running runs of a repository, newest first.
+    pub async fn unfinished_runs_of_repo(&self, repo_id: &str) -> Result<Vec<Run>, Error> {
+        Ok(runs::Entity::find()
+            .filter(runs::Column::RepoId.eq(repo_id))
+            .filter(runs::Column::Status.is_in(["queued", "running"]))
+            .order_by_desc(runs::Column::Number)
+            .all(&self.db)
+            .await?
+            .into_iter()
+            .map(run)
+            .collect())
+    }
+
+    /// Replaces a run's trigger detail. Used to record why a GitHub run was cancelled.
+    pub async fn set_run_trigger_detail(&self, run_id: &str, detail: &str) -> Result<(), Error> {
+        runs::Entity::update_many()
+            .col_expr(runs::Column::TriggerDetail, Expr::value(detail.to_owned()))
+            .filter(runs::Column::Id.eq(run_id))
+            .exec(&self.db)
+            .await?;
+        Ok(())
+    }
+
     /// GitHub-triggered runs, newest first, for reconciling Check Runs after a failed update.
     pub async fn github_triggered_runs(&self, limit: u64) -> Result<Vec<Run>, Error> {
         Ok(runs::Entity::find()
@@ -1139,6 +1162,23 @@ impl Store {
         Ok(status)
     }
 
+    /// Marks a run cancelled even if an earlier job had already failed. Used when a newer
+    /// GitHub commit or a closed pull request replaces the run.
+    pub async fn mark_run_cancelled(&self, run_id: &str) -> Result<(), Error> {
+        let now = Utc::now();
+        let txn = self.begin_write().await?;
+        self.lock(&txn, &format!("run:{run_id}")).await?;
+        let before = Before::of(&txn, run_id).await?;
+        runs::Entity::update_many()
+            .col_expr(runs::Column::Status, Expr::value("cancelled"))
+            .col_expr(runs::Column::FinishedAt, Expr::value(now))
+            .filter(runs::Column::Id.eq(run_id))
+            .exec(&txn)
+            .await?;
+        self.commit_run(txn, run_id, &before).await?;
+        Ok(())
+    }
+
     /// Runs a finished run again as its next attempt: every job, or (`failed_only`) the ones
     /// that did not pass and those that depend on them.
     pub async fn rerun(&self, run_id: &str, failed_only: bool) -> Result<Run, Error> {
@@ -1199,6 +1239,12 @@ impl Store {
                 .exec(&txn)
                 .await?;
         }
+        let mut detail: serde_json::Value =
+            serde_json::from_str(&r.trigger_detail).unwrap_or_else(|_| serde_json::json!({}));
+        if let Some(obj) = detail.as_object_mut() {
+            obj.remove("closed_pr");
+            obj.remove("superseded_by");
+        }
         runs::Entity::update_many()
             .col_expr(runs::Column::Attempt, Expr::value(r.attempt + 1))
             .col_expr(
@@ -1210,6 +1256,7 @@ impl Store {
                 Expr::value(Option::<DateTime<Utc>>::None),
             )
             .col_expr(runs::Column::Status, Expr::value("queued"))
+            .col_expr(runs::Column::TriggerDetail, Expr::value(detail.to_string()))
             .filter(runs::Column::Id.eq(run_id))
             .exec(&txn)
             .await?;

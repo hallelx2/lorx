@@ -10,8 +10,11 @@ use serde::Serialize;
 
 use crate::yaml::{self, Key, Node, Pos};
 
-/// The one top-level key that is not a job: a workflow setting (HAL-2145).
+/// Top-level keys that are workflow settings, not jobs.
 pub const FAIL_FAST: &str = "fail_fast";
+/// When false, a newer commit on the same branch or pull request leaves this workflow's
+/// older runs alone. The default is to cancel them.
+pub const CANCEL_IN_PROGRESS: &str = "cancel_in_progress";
 
 /// The keys a job may have.
 pub const JOB_KEYS: &[&str] = &[
@@ -126,13 +129,26 @@ impl Job {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Default, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Workflow {
     pub jobs: IndexMap<String, Job>,
     /// `fail_fast: false`. By default (fail fast) the first job to fail ends its run: jobs not
     /// started don't run and running ones are stopped. Kept going, a failure stops only the jobs
     /// that need it.
     pub keep_going: bool,
+    /// `cancel_in_progress: false` keeps older runs of this workflow when a newer commit
+    /// arrives. By default those runs are cancelled.
+    pub cancel_in_progress: bool,
+}
+
+impl Default for Workflow {
+    fn default() -> Self {
+        Self {
+            jobs: IndexMap::new(),
+            keep_going: false,
+            cancel_in_progress: true,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -222,6 +238,18 @@ pub fn parse(text: &str) -> Parsed {
                 other => cx.err(
                     other.pos(),
                     "“fail_fast” is a workflow setting, not a job: write “fail_fast: true” (the default: the first failure stops the run) or “fail_fast: false” (a failure stops only what needs it).",
+                ),
+            }
+            continue;
+        }
+        if key.name == CANCEL_IN_PROGRESS {
+            match &value {
+                Node::Scalar { value: v, quoted: false, .. } if v == "true" || v == "false" => {
+                    workflow.cancel_in_progress = v == "true";
+                }
+                other => cx.err(
+                    other.pos(),
+                    "“cancel_in_progress” is a workflow setting, not a job: write “cancel_in_progress: true” (the default: a newer commit cancels this workflow's older runs) or “cancel_in_progress: false” (older runs keep going).",
                 ),
             }
             continue;
@@ -862,6 +890,13 @@ nightly:
         assert!(p.workflow.jobs["a"].keep_going);
         let p = parse("fail_fast: true\na: echo\n");
         assert!(!p.workflow.keep_going);
+        let p = parse("a: echo\n");
+        assert!(p.workflow.cancel_in_progress);
+        let p = parse("cancel_in_progress: false\na: echo\n");
+        assert!(p.problems.is_empty(), "{:?}", p.problems);
+        assert!(!p.workflow.cancel_in_progress);
+        let p = parse("cancel_in_progress: true\na: echo\n");
+        assert!(p.workflow.cancel_in_progress);
 
         let p = problems("a:\n  run: echo\n  env:\n    BAD-NAME: x\n");
         assert!(

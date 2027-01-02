@@ -228,6 +228,8 @@ struct AppInner {
     next_token: u64,
     next_check: i64,
     last_jwt: Option<String>,
+    /// Pull request state by `owner/name#n`. Missing means open.
+    pulls: HashMap<(String, String, u64), String>,
 }
 
 /// A stand-in for a GitHub App: installation tokens, Check Runs, and git repositories
@@ -267,6 +269,7 @@ impl MockGitHubApp {
             next_token: 0,
             next_check: 1000,
             last_jwt: None,
+            pulls: HashMap::new(),
         }));
         let git_root = Arc::new(tempfile::tempdir().expect("git root"));
         let app = Router::new()
@@ -279,6 +282,7 @@ impl MockGitHubApp {
             .route("/users/{login}/installation", get(user_installation))
             .route("/installation/repositories", get(installation_repositories))
             .route("/repos/{owner}/{repo}", get(one_repo))
+            .route("/repos/{owner}/{repo}/pulls/{number}", get(one_pull))
             .route("/repos/{owner}/{repo}/installation", get(repo_installation))
             .route(
                 "/repos/{owner}/{repo}/collaborators/{username}/permission",
@@ -461,6 +465,14 @@ impl MockGitHubApp {
     /// How long GitHub takes to answer what a person may do in a repository.
     pub fn set_slow(&self, by: std::time::Duration) {
         self.inner.lock().unwrap().slow = by;
+    }
+
+    /// Sets a pull request's state (`open` or `closed`) as GitHub would report it now.
+    pub fn set_pull_state(&self, owner: &str, name: &str, number: u64, state: &str) {
+        self.inner.lock().unwrap().pulls.insert(
+            (owner.to_owned(), name.to_owned(), number),
+            state.to_owned(),
+        );
     }
 
     /// The next `n` Check Run updates fail, so recovery can be tested.
@@ -684,6 +696,26 @@ async fn one_repo(
         return StatusCode::NOT_FOUND.into_response();
     }
     Json(repo_json(&owner, &repo)).into_response()
+}
+
+async fn one_pull(
+    State(state): State<MockState>,
+    axum::extract::Path((owner, repo, number)): axum::extract::Path<(String, String, u64)>,
+    headers: HeaderMap,
+) -> Response {
+    let inner = state.inner.lock().unwrap();
+    if inner.down {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    }
+    if installation_of(&inner, &headers).is_none() {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    let state_name = inner
+        .pulls
+        .get(&(owner.clone(), repo.clone(), number))
+        .cloned()
+        .unwrap_or_else(|| "open".into());
+    Json(json!({ "number": number, "state": state_name })).into_response()
 }
 
 async fn repo_installation(
