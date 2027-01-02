@@ -710,11 +710,53 @@ impl Store {
         Ok(())
     }
 
+    /// Reads a run's trigger detail, applies `revise`, and writes it back in one transaction,
+    /// so a concurrent cancellation reason is not replaced by a stale snapshot.
+    pub async fn revise_run_trigger_detail(
+        &self,
+        run_id: &str,
+        revise: impl FnOnce(&str) -> String,
+    ) -> Result<(), Error> {
+        let txn = self.db.begin().await?;
+        let Some(row) = runs::Entity::find_by_id(run_id.to_owned())
+            .one(&txn)
+            .await?
+        else {
+            txn.commit().await?;
+            return Ok(());
+        };
+        let detail = revise(&row.trigger_detail);
+        runs::Entity::update_many()
+            .col_expr(runs::Column::TriggerDetail, Expr::value(detail))
+            .filter(runs::Column::Id.eq(run_id))
+            .exec(&txn)
+            .await?;
+        txn.commit().await?;
+        Ok(())
+    }
+
     /// GitHub-triggered runs, newest first, for reconciling Check Runs after a failed update.
-    pub async fn github_triggered_runs(&self, limit: u64) -> Result<Vec<Run>, Error> {
-        Ok(runs::Entity::find()
-            .filter(runs::Column::Trigger.eq("github"))
+    /// `before` is the `(created_at, id)` of the last run from the previous page.
+    pub async fn github_triggered_runs(
+        &self,
+        limit: u64,
+        before: Option<(DateTime<Utc>, String)>,
+    ) -> Result<Vec<Run>, Error> {
+        let mut query = runs::Entity::find().filter(runs::Column::Trigger.eq("github"));
+        if let Some((created, id)) = before {
+            query = query.filter(
+                sea_orm::Condition::any()
+                    .add(runs::Column::CreatedAt.lt(created))
+                    .add(
+                        sea_orm::Condition::all()
+                            .add(runs::Column::CreatedAt.eq(created))
+                            .add(runs::Column::Id.lt(id)),
+                    ),
+            );
+        }
+        Ok(query
             .order_by_desc(runs::Column::CreatedAt)
+            .order_by_desc(runs::Column::Id)
             .limit(limit)
             .all(&self.db)
             .await?
