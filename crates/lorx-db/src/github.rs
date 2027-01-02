@@ -111,6 +111,7 @@ pub struct GithubPrComment {
     pub installation_id: i64,
     pub comment_id: Option<i64>,
     pub head_sha: String,
+    pub body: Option<String>,
     pub updated_at: DateTime<Utc>,
 }
 
@@ -186,6 +187,7 @@ fn pr_comment(m: github_pr_comments::Model) -> GithubPrComment {
         installation_id: m.installation_id,
         comment_id: m.comment_id,
         head_sha: m.head_sha,
+        body: m.body,
         updated_at: m.updated_at,
     }
 }
@@ -956,6 +958,7 @@ impl Store {
             installation_id: Set(installation_id),
             comment_id: Set(None),
             head_sha: Set(head_sha.to_owned()),
+            body: Set(None),
             updated_at: Set(now),
         }
         .insert(&self.db)
@@ -978,6 +981,7 @@ impl Store {
         pull_number: i64,
         comment_id: i64,
         head_sha: &str,
+        body: &str,
     ) -> Result<(), Error> {
         let Some(owner_key) = ascii_key(owner) else {
             return Ok(());
@@ -995,12 +999,62 @@ impl Store {
                 Expr::value(head_sha.to_owned()),
             )
             .col_expr(
+                github_pr_comments::Column::Body,
+                Expr::value(Some(body.to_owned())),
+            )
+            .col_expr(
                 github_pr_comments::Column::UpdatedAt,
                 Expr::value(Utc::now()),
             )
             .filter(github_pr_comments::Column::GithubOwnerKey.eq(owner_key))
             .filter(github_pr_comments::Column::GithubNameKey.eq(name_key))
             .filter(github_pr_comments::Column::PullNumber.eq(pull_number))
+            .exec(&self.db)
+            .await?;
+        Ok(())
+    }
+
+    /// Forgets a stored GitHub comment id after GitHub says that comment is gone.
+    pub async fn clear_github_pr_comment_id(
+        &self,
+        owner: &str,
+        name: &str,
+        pull_number: i64,
+    ) -> Result<(), Error> {
+        let Some(owner_key) = ascii_key(owner) else {
+            return Ok(());
+        };
+        let Some(name_key) = ascii_key(name) else {
+            return Ok(());
+        };
+        github_pr_comments::Entity::update_many()
+            .col_expr(
+                github_pr_comments::Column::CommentId,
+                Expr::value(Option::<i64>::None),
+            )
+            .col_expr(
+                github_pr_comments::Column::Body,
+                Expr::value(Option::<String>::None),
+            )
+            .filter(github_pr_comments::Column::GithubOwnerKey.eq(owner_key))
+            .filter(github_pr_comments::Column::GithubNameKey.eq(name_key))
+            .filter(github_pr_comments::Column::PullNumber.eq(pull_number))
+            .exec(&self.db)
+            .await?;
+        Ok(())
+    }
+
+    /// Drops stored pull request comments for a GitHub repository.
+    pub async fn delete_github_pr_comments(&self, owner: &str, name: &str) -> Result<(), Error> {
+        let Some(owner_key) = ascii_key(owner) else {
+            return Ok(());
+        };
+        let Some(name_key) = ascii_key(name) else {
+            return Ok(());
+        };
+        github_pr_comments::Entity::delete_many()
+            .filter(github_pr_comments::Column::GithubOwnerKey.eq(owner_key))
+            .filter(github_pr_comments::Column::GithubNameKey.eq(name_key))
             .exec(&self.db)
             .await?;
         Ok(())
@@ -1173,6 +1227,44 @@ mod tests {
                 .is_none()
         );
         assert!(store.github_check_run(&run.id).await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn purging_a_repository_drops_its_pull_request_comment_rows() {
+        let (_dir, store) = store().await;
+        let repo_id = "01DDDDDDDDDDDDDDDDDDDDDDDD";
+        seed_repo(&store, repo_id, "purgec").await;
+        store
+            .put_github_link(NewGithubRepoLink {
+                repo_id,
+                github_owner: "acme",
+                github_name: "app",
+                installation_id: 9,
+                enabled: true,
+            })
+            .await
+            .unwrap();
+        store
+            .claim_github_pr_comment("Acme", "App", 4, 9, "eee")
+            .await
+            .unwrap();
+        store
+            .soft_delete_repo(repo_id, chrono::Duration::seconds(0))
+            .await
+            .unwrap();
+        assert!(
+            store
+                .claim_repo_purge(repo_id, Utc::now() + chrono::Duration::seconds(1))
+                .await
+                .unwrap()
+        );
+        assert!(
+            store
+                .github_pr_comment("acme", "app", 4)
+                .await
+                .unwrap()
+                .is_none()
+        );
     }
 
     #[tokio::test]
@@ -1355,7 +1447,7 @@ mod tests {
             .unwrap();
         assert_eq!(first.id, second.id);
         store
-            .set_github_pr_comment("acme", "app", 7, 42, "bbb")
+            .set_github_pr_comment("acme", "app", 7, 42, "bbb", "body")
             .await
             .unwrap();
         let stored = store

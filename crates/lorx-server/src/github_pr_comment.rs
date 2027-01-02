@@ -98,9 +98,11 @@ async fn sync_pull(
     let failed = runs
         .iter()
         .any(|r| matches!(r.status.as_str(), "failed" | "error" | "timed_out"));
+    let cancelled = runs.iter().any(|r| r.status == "cancelled");
     let findings = review.as_ref().is_some_and(|r| r.findings > 0);
-    let should_have = failed || preview.is_some() || findings || existing.is_some();
-    if !should_have {
+    let posted = existing.as_ref().is_some_and(|c| c.comment_id.is_some());
+    let should_have = failed || cancelled || preview.is_some() || findings || posted;
+    if !should_have && existing.is_some() {
         return Ok(());
     }
 
@@ -132,6 +134,32 @@ async fn sync_pull(
         }
     };
 
+    if !should_have {
+        match find_marked(state, app, &token, owner, name, number).await {
+            Ok(Some(_)) => {}
+            Ok(None) => return Ok(()),
+            Err(e) if is_forbidden(&e) => {
+                tracing::warn!(
+                    github_owner = owner,
+                    github_repo = name,
+                    pull = number,
+                    "GitHub refused to write a pull request comment: the Lorx CI App needs Pull requests: Read and write, and existing installations must approve that permission"
+                );
+                return Ok(());
+            }
+            Err(e) => return Err(e),
+        }
+    }
+
+    // Re-read the tip immediately before writing so an older run cannot publish after a newer one.
+    if latest_commit(state, &run.repo_id, owner, name, number)
+        .await?
+        .as_deref()
+        != Some(sha.as_str())
+    {
+        return Ok(());
+    }
+
     match upsert_comment(
         state,
         app,
@@ -142,7 +170,9 @@ async fn sync_pull(
         link.installation_id,
         &sha,
         &body,
-        existing.and_then(|c| c.comment_id),
+        existing.as_ref().and_then(|c| c.comment_id),
+        existing.as_ref().and_then(|c| c.body.as_deref()),
+        existing.as_ref().map(|c| c.head_sha.as_str()),
     )
     .await
     {
@@ -218,8 +248,14 @@ fn pr_match(run: &Run, owner: &str, name: &str, number: u64) -> bool {
     }
     let detail: Value = serde_json::from_str(&run.trigger_detail).unwrap_or_default();
     detail.pointer("/github/event").and_then(Value::as_str) == Some("pull_request")
-        && detail.pointer("/github/owner").and_then(Value::as_str) == Some(owner)
-        && detail.pointer("/github/name").and_then(Value::as_str) == Some(name)
+        && detail
+            .pointer("/github/owner")
+            .and_then(Value::as_str)
+            .is_some_and(|v| v.eq_ignore_ascii_case(owner))
+        && detail
+            .pointer("/github/name")
+            .and_then(Value::as_str)
+            .is_some_and(|v| v.eq_ignore_ascii_case(name))
         && detail.pointer("/github/number").and_then(Value::as_u64) == Some(number)
 }
 
@@ -244,7 +280,13 @@ fn safe_http_url(url: &str) -> Option<String> {
     if !parsed.username().is_empty() || parsed.password().is_some() {
         return None;
     }
-    Some(parsed.to_string())
+    let host = parsed.host_str()?;
+    let mut clean = format!("{}://{host}", parsed.scheme());
+    if let Some(port) = parsed.port() {
+        clean.push_str(&format!(":{port}"));
+    }
+    clean.push_str(parsed.path());
+    Some(clean)
 }
 
 struct ReviewSummary {
@@ -359,7 +401,19 @@ fn render(view: &CommentView<'_>) -> String {
         .filter(|r| matches!(r.status.as_str(), "failed" | "error" | "timed_out"))
         .count();
     let failed = failed_jobs.len().max(failed_runs);
-    let headline = if failed == 0 {
+    let cancelled = view.runs.iter().any(|r| r.status == "cancelled")
+        || view.jobs.iter().any(|j| j.status == JobStatus::Cancelled);
+    let passed_jobs = view
+        .jobs
+        .iter()
+        .filter(|j| matches!(j.status, JobStatus::Passed | JobStatus::Cached))
+        .count();
+    let headline = if cancelled && failed == 0 {
+        format!("Lorx · {short} · cancelled")
+    } else if failed == 0
+        && (view.runs.iter().all(|r| r.status == "passed")
+            || (passed_jobs == view.jobs.len() && !view.jobs.is_empty()))
+    {
         format!("Lorx · {short} · {total} of {total} passed")
     } else {
         format!("Lorx · {short} · {failed} of {total} failed")
@@ -468,19 +522,24 @@ fn failed_line(job: &RunJob, view: &CommentView<'_>) -> String {
 }
 
 fn code(text: &str) -> String {
-    let mut out = String::new();
+    let mut out = String::from("`");
     for (i, c) in text.trim().chars().enumerate() {
         if i == SUMMARY_TEXT {
             out.push('…');
             break;
         }
         out.push(match c {
-            '`' | '[' | ']' | '(' | ')' => ' ',
+            '`' => '\'',
+            '[' | ']' | '(' | ')' => ' ',
             c if c.is_control() => ' ',
             c => c,
         });
     }
-    if out.is_empty() { "?".into() } else { out }
+    if out.len() == 1 {
+        out.push('?');
+    }
+    out.push('`');
+    out
 }
 
 fn redact(text: &str) -> String {
@@ -513,8 +572,25 @@ async fn upsert_comment(
     installation_id: i64,
     sha: &str,
     body: &str,
-    stored_id: Option<i64>,
+    mut stored_id: Option<i64>,
+    stored_body: Option<&str>,
+    stored_sha: Option<&str>,
 ) -> anyhow::Result<()> {
+    if stored_body == Some(body)
+        && stored_sha == Some(sha)
+        && let Some(id) = stored_id
+    {
+        match get_comment(state, app, token, owner, name, id).await? {
+            CommentLookup::Present => return Ok(()),
+            CommentLookup::Missing => {
+                state
+                    .store
+                    .clear_github_pr_comment_id(owner, name, number as i64)
+                    .await?;
+                stored_id = None;
+            }
+        }
+    }
     let claimed = state
         .store
         .claim_github_pr_comment(owner, name, number as i64, installation_id, sha)
@@ -524,10 +600,28 @@ async fn upsert_comment(
         comment_id = find_marked(state, app, token, owner, name, number).await?;
     }
     if let Some(id) = comment_id {
-        patch_comment(state, app, token, owner, name, id, body).await?;
+        match patch_comment(state, app, token, owner, name, id, body).await {
+            Ok(()) => {
+                state
+                    .store
+                    .set_github_pr_comment(owner, name, number as i64, id, sha, body)
+                    .await?;
+                return Ok(());
+            }
+            Err(e) if is_missing(&e) => {
+                state
+                    .store
+                    .clear_github_pr_comment_id(owner, name, number as i64)
+                    .await?;
+            }
+            Err(e) => return Err(e),
+        }
+    }
+    if let Some(found) = find_marked(state, app, token, owner, name, number).await? {
+        patch_comment(state, app, token, owner, name, found, body).await?;
         state
             .store
-            .set_github_pr_comment(owner, name, number as i64, id, sha)
+            .set_github_pr_comment(owner, name, number as i64, found, sha, body)
             .await?;
         return Ok(());
     }
@@ -539,13 +633,13 @@ async fn upsert_comment(
         patch_comment(state, app, token, owner, name, found, body).await?;
         state
             .store
-            .set_github_pr_comment(owner, name, number as i64, found, sha)
+            .set_github_pr_comment(owner, name, number as i64, found, sha, body)
             .await?;
         return Ok(());
     }
     state
         .store
-        .set_github_pr_comment(owner, name, number as i64, id, sha)
+        .set_github_pr_comment(owner, name, number as i64, id, sha, body)
         .await?;
     Ok(())
 }
@@ -584,13 +678,58 @@ async fn find_marked(
     let Some(comments) = value.as_array() else {
         return Ok(None);
     };
+    let slug = app.slug(&state.http).await.unwrap_or("");
+    let bot = format!("{slug}[bot]");
     Ok(comments.iter().find_map(|c| {
-        c["body"]
-            .as_str()
-            .is_some_and(|b| b.contains(MARKER))
-            .then(|| c["id"].as_i64())
-            .flatten()
+        let marked = c["body"].as_str().is_some_and(|b| b.contains(MARKER));
+        let login = c
+            .pointer("/user/login")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        let ours = login.eq_ignore_ascii_case(&bot)
+            || c.pointer("/performed_via_github_app/slug")
+                .and_then(Value::as_str)
+                .is_some_and(|s| s.eq_ignore_ascii_case(slug));
+        (marked && ours).then(|| c["id"].as_i64()).flatten()
     }))
+}
+
+enum CommentLookup {
+    Present,
+    Missing,
+}
+
+async fn get_comment(
+    state: &AppState,
+    app: &GithubApp,
+    token: &str,
+    owner: &str,
+    name: &str,
+    id: i64,
+) -> anyhow::Result<CommentLookup> {
+    let url = format!("{}/repos/{owner}/{name}/issues/comments/{id}", app.api_base);
+    let res = state
+        .http
+        .get(&url)
+        .header("accept", "application/vnd.github+json")
+        .header("x-github-api-version", "2022-11-28")
+        .header("user-agent", USER_AGENT)
+        .timeout(Duration::from_secs(15))
+        .bearer_auth(token)
+        .send()
+        .await?;
+    let status = res.status();
+    if status.as_u16() == 403 {
+        anyhow::bail!("reading a pull request comment 403");
+    }
+    if status.as_u16() == 404 {
+        return Ok(CommentLookup::Missing);
+    }
+    anyhow::ensure!(
+        status.is_success(),
+        "reading a pull request comment {status}"
+    );
+    Ok(CommentLookup::Present)
 }
 
 async fn create_comment(
@@ -656,11 +795,18 @@ async fn patch_comment(
     if status.as_u16() == 403 {
         anyhow::bail!("updating a pull request comment 403");
     }
+    if status.as_u16() == 404 {
+        anyhow::bail!("updating a pull request comment 404");
+    }
     anyhow::ensure!(
         status.is_success(),
         "updating a pull request comment {status}"
     );
     Ok(())
+}
+
+fn is_missing(err: &anyhow::Error) -> bool {
+    format!("{err:#}").contains("404")
 }
 
 #[cfg(test)]
@@ -767,5 +913,49 @@ mod tests {
         assert!(safe_http_url("https://my-app-pr-42.example.dev").is_some());
         assert!(safe_http_url("javascript:alert(1)").is_none());
         assert!(safe_http_url("https://user:pass@evil.example").is_none());
+        let cleaned = safe_http_url(
+            "https://my-app-pr-42.example.dev/ok?token=ghs_thisisnotarealtokenvalue#secret",
+        )
+        .unwrap();
+        assert_eq!(cleaned, "https://my-app-pr-42.example.dev/ok");
+    }
+
+    #[test]
+    fn a_cancelled_comment_is_not_rendered_as_passed() {
+        let jobs = [job("lint", JobStatus::Cancelled, json!({}))];
+        let body = render(&CommentView {
+            sha: "a1b2c3dffff",
+            runs: &[run("cancelled")],
+            jobs: &jobs,
+            preview: None,
+            review: None,
+            main_secs: None,
+            web: "https://lorx.example",
+            lorx_owner: "anna",
+            lorx_repo: "app",
+        });
+        assert!(body.contains("cancelled"), "{body}");
+        assert!(!body.contains("passed"), "{body}");
+    }
+
+    #[test]
+    fn step_names_cannot_mention_github_users() {
+        let jobs = [job(
+            "test",
+            JobStatus::Failed,
+            json!({ "steps": [{ "name": "@victim", "outcome": "failed", "code": 1 }] }),
+        )];
+        let body = render(&CommentView {
+            sha: "a1b2c3dffff",
+            runs: &[run("failed")],
+            jobs: &jobs,
+            preview: None,
+            review: None,
+            main_secs: None,
+            web: "https://lorx.example",
+            lorx_owner: "anna",
+            lorx_repo: "app",
+        });
+        assert!(body.contains("`@victim`"), "{body}");
     }
 }

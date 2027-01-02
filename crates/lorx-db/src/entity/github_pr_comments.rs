@@ -15,6 +15,8 @@ pub struct Model {
     /// GitHub's comment id, once the comment has been posted.
     pub comment_id: Option<i64>,
     pub head_sha: String,
+    /// Last body successfully written to GitHub, so an unchanged comment is not patched again.
+    pub body: Option<String>,
     pub updated_at: DateTimeUtc,
 }
 

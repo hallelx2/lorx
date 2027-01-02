@@ -217,6 +217,7 @@ pub struct GithubApp {
     key: EncodingKey,
     tokens: Mutex<HashMap<i64, CachedToken>>,
     page: OnceCell<String>,
+    slug: OnceCell<String>,
     wake: Notify,
 }
 
@@ -302,6 +303,7 @@ impl GithubApp {
             key,
             tokens: Mutex::new(HashMap::new()),
             page: OnceCell::new(),
+            slug: OnceCell::new(),
             wake: Notify::new(),
         })
     }
@@ -357,6 +359,23 @@ impl GithubApp {
                     .as_str()
                     .map(|u| u.trim_end_matches('/').to_owned())
                     .ok_or_else(|| anyhow::anyhow!("GitHub App page missing"))
+            })
+            .await
+            .map(String::as_str)
+    }
+
+    /// The App's slug, used to recognise comments this App wrote (`slug[bot]`).
+    pub async fn slug(&self, http: &reqwest::Client) -> anyhow::Result<&str> {
+        self.slug
+            .get_or_try_init(|| async {
+                let app = self
+                    .get(http, &self.jwt()?, "/app")
+                    .await?
+                    .ok_or_else(|| anyhow::anyhow!("GitHub does not know this App"))?;
+                app["slug"]
+                    .as_str()
+                    .map(str::to_owned)
+                    .ok_or_else(|| anyhow::anyhow!("GitHub App slug missing"))
             })
             .await
             .map(String::as_str)
@@ -1439,13 +1458,16 @@ async fn fetch_and_start(
         record_github_head(&dir, trusted, &tip).await?;
     }
     if let Scope::Pull { number, .. } = &scope {
-        let _ = git::fetch(
-            &dir,
-            &url,
-            &format!("+refs/heads/main:refs/github/bases/{number}"),
-            &token,
-        )
-        .await;
+        let base = detail["base_ref"].as_str().unwrap_or("main");
+        if git::valid_branch_name(base).await {
+            let _ = git::fetch(
+                &dir,
+                &url,
+                &format!("+refs/heads/{base}:refs/github/bases/{number}"),
+                &token,
+            )
+            .await;
+        }
     }
 
     if let Some(id) = delivery {

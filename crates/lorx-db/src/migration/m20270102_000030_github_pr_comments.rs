@@ -18,6 +18,7 @@ enum GithubPrComments {
     InstallationId,
     CommentId,
     HeadSha,
+    Body,
     UpdatedAt,
 }
 
@@ -74,6 +75,7 @@ impl MigrationTrait for Migration {
                             .string_len(64)
                             .not_null(),
                     )
+                    .col(ColumnDef::new(GithubPrComments::Body).text().null())
                     .col(
                         ColumnDef::new(GithubPrComments::UpdatedAt)
                             .timestamp_with_time_zone()
