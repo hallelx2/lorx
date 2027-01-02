@@ -661,6 +661,13 @@ pub async fn run_on_lorx(
             d => d.into_error("this repository"),
         })?;
     }
+    // Hide an existing public repository before the new link is stored, so a private
+    // GitHub repository is not readable while the link is being written.
+    if !created {
+        crate::github_app::hide_repo(&state, &repo.id)
+            .await
+            .map_err(ApiError::internal)?;
+    }
     let linked = state
         .store
         .connect_github_repo(NewGithubRepoLink {

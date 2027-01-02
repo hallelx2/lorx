@@ -483,7 +483,11 @@ impl MockGitHubApp {
             if started {
                 return;
             }
-            waiting.notified().await;
+            let notified = waiting.notified();
+            if self.inner.lock().unwrap().repo_lookup_started {
+                return;
+            }
+            notified.await;
         }
     }
 

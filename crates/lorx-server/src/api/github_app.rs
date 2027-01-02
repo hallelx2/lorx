@@ -278,6 +278,8 @@ pub async fn put_link(
     {
         Ok(link) => link,
         Err(lorx_db::Error::GithubRepoTaken) => {
+            drop(guard);
+            restore_link_visibility(&state, app, &repo.id).await;
             return Err(ApiError::new(
                 StatusCode::CONFLICT,
                 "github_repo_taken",
@@ -315,6 +317,17 @@ pub async fn put_link(
         return Err(ApiError::internal(e));
     }
     Ok(Json(link_out(link)))
+}
+
+/// Puts visibility back from the link that is still stored, after a failed replacement.
+async fn restore_link_visibility(state: &crate::state::AppState, app: &GithubApp, repo_id: &str) {
+    let Ok(Some(link)) = state.store.github_link_by_repo(repo_id).await else {
+        return;
+    };
+    if let Err(e) = github_app::copy_visibility(state, app, &link).await {
+        tracing::warn!(error = %e, repo = %repo_id, "restoring visibility after a failed relink failed");
+        let _ = github_app::hide_repo(state, repo_id).await;
+    }
 }
 
 /// Unlinks GitHub from this Lorx repository. Webhooks for it are ignored afterwards.

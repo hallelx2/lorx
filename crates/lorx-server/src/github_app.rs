@@ -636,13 +636,20 @@ async fn sync_linked_visibility(state: &AppState) -> anyhow::Result<()> {
         return Ok(());
     };
     let links = state.store.github_links().await?;
+    let mut failed = None;
     for link in links {
         if let Err(e) = copy_visibility(state, &app, &link).await {
             tracing::warn!(error = %e, repo = %link.repo_id, "copying GitHub visibility failed");
-            hide_repo(state, &link.repo_id).await?;
+            if let Err(hide) = hide_repo(state, &link.repo_id).await {
+                tracing::error!(error = %hide, repo = %link.repo_id, "hiding a linked repository failed");
+                failed = Some(hide);
+            }
         }
     }
-    Ok(())
+    match failed {
+        Some(e) => Err(e),
+        None => Ok(()),
+    }
 }
 
 async fn refresh_visibility(state: &AppState, link: &GithubRepoLink) -> anyhow::Result<()> {

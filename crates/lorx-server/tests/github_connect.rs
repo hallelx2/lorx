@@ -372,6 +372,7 @@ async fn an_older_visibility_lookup_does_not_reopen_a_private_repository() {
         "{}",
         fresh.text().await.unwrap_or_default()
     );
+    let mut handled = false;
     for _ in 0..100 {
         if f.server
             .state
@@ -381,10 +382,12 @@ async fn an_older_visibility_lookup_does_not_reopen_a_private_repository() {
             .unwrap()
             .is_some_and(|d| d.status == "done" || d.status == "failed" || d.status == "exhausted")
         {
+            handled = true;
             break;
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
+    assert!(handled, "the held visibility lookup never finished");
     let res = reqwest::Client::new()
         .get(f.server.url("/api/v1/repos/anna/app"))
         .send()
