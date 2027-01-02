@@ -278,7 +278,9 @@ pub async fn put_link(
         )
         .await;
     }
-    let _ = github_app::copy_visibility(&state, app, &link).await;
+    github_app::copy_visibility(&state, app, &link)
+        .await
+        .map_err(ApiError::internal)?;
     Ok(Json(link_out(link)))
 }
 

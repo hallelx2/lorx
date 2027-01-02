@@ -12849,7 +12849,7 @@
               "string",
               "null"
             ],
-            "description": "The name of a Lorx repository of yours to use. Without it a private one is created\nunder the GitHub repository's name."
+            "description": "The name of a Lorx repository of yours to use. Without it one is created under the\nGitHub repository's name, with the same visibility."
           },
           "name": {
             "type": "string",

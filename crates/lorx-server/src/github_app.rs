@@ -402,29 +402,68 @@ fn query_escape(s: &str) -> String {
 
 /// Starts webhook processing and the Check Run consumer. Does nothing when the App is off,
 /// so an unconfigured deployment runs the same background work as before.
-pub fn spawn(state: AppState) {
+pub async fn spawn(state: AppState) {
     if state.github_app.is_none() {
         return;
     }
+    // Finish the first copy before the server answers, so a repository that became
+    // private while Lorx was down is not readable signed-out.
+    sync_linked_visibility(&state).await;
     tokio::spawn(delivery_loop(state.clone()));
     tokio::spawn(check_loop(state.clone()));
-    tokio::spawn(sync_linked_visibility(state));
+    tokio::spawn(visibility_loop(state));
+}
+
+async fn visibility_loop(state: AppState) {
+    loop {
+        tokio::select! {
+            () = state.shutdown.cancelled() => return,
+            () = tokio::time::sleep(Duration::from_secs(60)) => {}
+        }
+        sync_linked_visibility(&state).await;
+    }
 }
 
 /// Copies each linked GitHub repository's visibility onto Lorx, so a public GitHub
 /// repository's runs are readable signed-out and a private one stays hidden.
-async fn sync_linked_visibility(state: AppState) {
+async fn sync_linked_visibility(state: &AppState) {
     let Some(app) = state.github_app.clone() else {
         return;
     };
-    let Ok(links) = state.store.github_links().await else {
-        return;
+    let links = match state.store.github_links().await {
+        Ok(links) => links,
+        Err(e) => {
+            tracing::error!(error = %e, "reading GitHub links for visibility sync failed");
+            return;
+        }
     };
     for link in links {
-        if let Err(e) = copy_visibility(&state, &app, &link).await {
+        if let Err(e) = copy_visibility(state, &app, &link).await {
             tracing::warn!(error = %e, repo = %link.repo_id, "copying GitHub visibility failed");
+            // Unconfirmed visibility must not stay public.
+            if let Err(hide) = state
+                .store
+                .set_repo_visibility(&link.repo_id, lorx_core::Visibility::Private)
+                .await
+            {
+                tracing::error!(error = %hide, repo = %link.repo_id, "hiding a linked repository failed");
+            }
         }
     }
+}
+
+async fn refresh_visibility(state: &AppState, link: &GithubRepoLink) -> anyhow::Result<()> {
+    let Some(app) = state.github_app.as_ref() else {
+        return Ok(());
+    };
+    if let Err(e) = copy_visibility(state, app, link).await {
+        let _ = state
+            .store
+            .set_repo_visibility(&link.repo_id, lorx_core::Visibility::Private)
+            .await;
+        return Err(e);
+    }
+    Ok(())
 }
 
 pub(crate) async fn copy_visibility(
@@ -432,21 +471,30 @@ pub(crate) async fn copy_visibility(
     app: &GithubApp,
     link: &GithubRepoLink,
 ) -> anyhow::Result<()> {
-    let Some(gh) = app
+    let found = app
         .repo(
             &state.http,
             link.installation_id,
             &link.github_owner,
             &link.github_name,
         )
-        .await?
-    else {
+        .await?;
+    // A later link or sync may have replaced this one while GitHub was answering.
+    let Some(current) = state.store.github_link_by_repo(&link.repo_id).await? else {
         return Ok(());
     };
-    let want = if gh.private {
-        lorx_core::Visibility::Private
-    } else {
-        lorx_core::Visibility::Public
+    if current.installation_id != link.installation_id
+        || !current
+            .github_owner
+            .eq_ignore_ascii_case(&link.github_owner)
+        || !current.github_name.eq_ignore_ascii_case(&link.github_name)
+    {
+        return Ok(());
+    }
+    let want = match found {
+        Some(gh) if !gh.private => lorx_core::Visibility::Public,
+        // Missing or private: signed-out visitors must not read it.
+        _ => lorx_core::Visibility::Private,
     };
     let Some(repo) = state.store.repo_by_id(&link.repo_id).await? else {
         return Ok(());
@@ -682,6 +730,7 @@ async fn handle_push(state: &AppState, delivery: &str, payload: &str) -> anyhow:
     let Some((repo, link)) = linked(state, &payload).await? else {
         return Ok(());
     };
+    refresh_visibility(state, &link).await?;
     fetch_and_start(
         state,
         &repo,
@@ -749,6 +798,7 @@ async fn handle_pull_request(
     let Some((repo, link)) = linked(state, &payload).await? else {
         return Ok(());
     };
+    refresh_visibility(state, &link).await?;
     // A late opened/synchronize after the pull request was closed must not start runs.
     if !pull_is_open(state, &link, number).await? {
         return Ok(());

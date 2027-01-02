@@ -568,8 +568,8 @@ pub struct RunOnLorxRequest {
     pub owner: String,
     /// GitHub repository name.
     pub name: String,
-    /// The name of a Lorx repository of yours to use. Without it a private one is created
-    /// under the GitHub repository's name.
+    /// The name of a Lorx repository of yours to use. Without it one is created under the
+    /// GitHub repository's name, with the same visibility.
     pub into: Option<String>,
 }
 
@@ -703,7 +703,9 @@ pub async fn run_on_lorx(
     if let Some(app) = state.github_app.as_ref()
         && let Ok(Some(link)) = state.store.github_link_by_repo(&repo.id).await
     {
-        let _ = crate::github_app::copy_visibility(&state, app, &link).await;
+        crate::github_app::copy_visibility(&state, app, &link)
+            .await
+            .map_err(ApiError::internal)?;
     }
     Ok(Json(RunOnLorxOut {
         repo: format!("{}/{}", repo.owner_username, repo.name),
@@ -816,7 +818,7 @@ async fn create(
         Actor::User { id: me.id.clone() },
         "repo.create",
         Some(&me.id),
-        json!({ "repo": repo.id, "full_name": format!("{}/{}", repo.owner_username, repo.name), "visibility": "private", "from": "github" }),
+        json!({ "repo": repo.id, "full_name": format!("{}/{}", repo.owner_username, repo.name), "visibility": repo.visibility.as_str(), "from": "github" }),
     )
     .await;
     Ok((repo, true))

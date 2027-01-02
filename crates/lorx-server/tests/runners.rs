@@ -136,7 +136,10 @@ const CI: &str = "hello: echo hi\n";
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn an_idle_lease_ends_before_the_request_timeout() {
     require_git();
-    let server = TestServer::builder().request_timeout_ms(2_000).start().await;
+    let server = TestServer::builder()
+        .request_timeout_ms(2_000)
+        .start()
+        .await;
     let anna = account(&server, "anna").await;
     let token = anna
         .registration_token("/api/v1/user/runners/registration-token")

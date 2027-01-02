@@ -163,7 +163,7 @@ pub async fn build(config: Config, opts: BuildOptions) -> anyhow::Result<App> {
     change_requests::spawn(state.clone());
     contributions::spawn(state.clone());
     actions::spawn(state.clone());
-    github_app::spawn(state.clone());
+    github_app::spawn(state.clone()).await;
     // Cloud runner machines started when jobs wait (HAL-1707).
     runner_pools::spawn(state.clone());
     // Armed change requests whose moment came while the server was down (HAL-1499).
