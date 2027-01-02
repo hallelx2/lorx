@@ -681,19 +681,34 @@ impl Store {
         owner: &str,
         name: &str,
     ) -> Result<Vec<GithubDelivery>, Error> {
-        let rows = github_deliveries::Entity::find()
-            .filter(github_deliveries::Column::Status.eq("exhausted"))
-            .order_by_desc(github_deliveries::Column::ReceivedAt)
-            .limit(50)
-            .all(&self.db)
-            .await?;
         let owner = owner.to_ascii_lowercase();
         let name = name.to_ascii_lowercase();
-        Ok(rows
-            .into_iter()
-            .map(delivery)
-            .filter(|d| payload_repo(&d.payload).is_some_and(|(o, n)| o == owner && n == name))
-            .collect())
+        let mut found = Vec::new();
+        let mut offset = 0;
+        loop {
+            let rows = github_deliveries::Entity::find()
+                .filter(github_deliveries::Column::Status.eq("exhausted"))
+                .filter(github_deliveries::Column::Event.is_in(["push", "pull_request"]))
+                .order_by_desc(github_deliveries::Column::ReceivedAt)
+                .offset(offset)
+                .limit(50)
+                .all(&self.db)
+                .await?;
+            if rows.is_empty() {
+                break;
+            }
+            offset += rows.len() as u64;
+            for row in rows {
+                let d = delivery(row);
+                if payload_repo(&d.payload).is_some_and(|(o, n)| o == owner && n == name) {
+                    found.push(d);
+                    if found.len() == 50 {
+                        return Ok(found);
+                    }
+                }
+            }
+        }
+        Ok(found)
     }
 
     /// Puts an exhausted delivery back in the queue.
@@ -707,13 +722,28 @@ impl Store {
         if row.status != "exhausted" {
             return Ok(false);
         }
-        let mut active: github_deliveries::ActiveModel = row.into();
-        active.status = Set("pending".into());
-        active.attempts = Set(0);
-        active.processed_at = Set(None);
-        active.next_attempt_at = Set(None);
-        active.update(&self.db).await?;
-        Ok(true)
+        let updated = github_deliveries::Entity::update_many()
+            .col_expr(
+                github_deliveries::Column::Status,
+                sea_orm::sea_query::Expr::value("pending"),
+            )
+            .col_expr(
+                github_deliveries::Column::Attempts,
+                sea_orm::sea_query::Expr::value(0),
+            )
+            .col_expr(
+                github_deliveries::Column::ProcessedAt,
+                sea_orm::sea_query::Expr::value(Option::<chrono::DateTime<Utc>>::None),
+            )
+            .col_expr(
+                github_deliveries::Column::NextAttemptAt,
+                sea_orm::sea_query::Expr::value(Option::<chrono::DateTime<Utc>>::None),
+            )
+            .filter(github_deliveries::Column::Id.eq(id))
+            .filter(github_deliveries::Column::Status.eq("exhausted"))
+            .exec(&self.db)
+            .await?;
+        Ok(updated.rows_affected == 1)
     }
 
     /// Records or updates the GitHub Check Run for a Lorx run. The GitHub repository

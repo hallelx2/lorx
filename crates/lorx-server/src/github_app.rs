@@ -129,6 +129,85 @@ async fn notice_failed_start(
     Ok(())
 }
 
+/// A retry that starts CI must not leave the "could not start" check failing the commit.
+async fn clear_failed_start(state: &AppState, event: &str, payload: &str) -> anyhow::Result<()> {
+    if event != "push" && event != "pull_request" {
+        return Ok(());
+    }
+    let payload: Value = serde_json::from_str(payload)?;
+    let Some((_, link)) = linked(state, &payload).await? else {
+        return Ok(());
+    };
+    let sha = payload["after"]
+        .as_str()
+        .or_else(|| payload["pull_request"]["head"]["sha"].as_str())
+        .filter(|s| !is_zero(s));
+    let Some(sha) = sha else {
+        return Ok(());
+    };
+    let app = state
+        .github_app
+        .as_ref()
+        .ok_or_else(|| anyhow::anyhow!("GitHub App is not configured"))?;
+    let token = app
+        .installation_token(&state.http, link.installation_id)
+        .await?;
+    let url = format!(
+        "{}/repos/{}/{}/commits/{sha}/check-runs?check_name=Lorx",
+        app.api_base, link.github_owner, link.github_name
+    );
+    let res = state
+        .http
+        .get(&url)
+        .header("accept", "application/vnd.github+json")
+        .header("x-github-api-version", "2022-11-28")
+        .header("user-agent", USER_AGENT)
+        .bearer_auth(&token)
+        .send()
+        .await?;
+    anyhow::ensure!(res.status().is_success(), "GitHub refused to list checks");
+    let body: Value = res.json().await?;
+    let Some(checks) = body["check_runs"].as_array() else {
+        return Ok(());
+    };
+    for check in checks {
+        let summary = check["output"]["summary"].as_str().unwrap_or("");
+        if !summary.contains("Lorx could not start") {
+            continue;
+        }
+        let Some(id) = check["id"].as_i64() else {
+            continue;
+        };
+        let patch = format!(
+            "{}/repos/{}/{}/check-runs/{id}",
+            app.api_base, link.github_owner, link.github_name
+        );
+        let res = state
+            .http
+            .patch(&patch)
+            .header("accept", "application/vnd.github+json")
+            .header("x-github-api-version", "2022-11-28")
+            .header("user-agent", USER_AGENT)
+            .bearer_auth(&token)
+            .json(&json!({
+                "status": "completed",
+                "conclusion": "success",
+                "completed_at": Utc::now().to_rfc3339(),
+                "output": {
+                    "title": "Lorx started",
+                    "summary": "A retry started CI for this commit.",
+                }
+            }))
+            .send()
+            .await?;
+        anyhow::ensure!(
+            res.status().is_success(),
+            "GitHub refused to clear the failed check"
+        );
+    }
+    Ok(())
+}
+
 /// Loaded GitHub App credentials. Absent when the feature is off.
 pub struct GithubApp {
     pub api_base: String,
@@ -640,6 +719,11 @@ async fn drain_deliveries(state: &AppState) -> anyhow::Result<()> {
                     .store
                     .finish_github_delivery(&d.id, "done", attempts)
                     .await?;
+                if d.error.is_some()
+                    && let Err(e) = clear_failed_start(state, &d.event, &d.payload).await
+                {
+                    tracing::warn!(error = %e, delivery = %d.id, "could not clear a failed-start check");
+                }
             }
             Err(e) => {
                 let reason = safe_reason(&e);

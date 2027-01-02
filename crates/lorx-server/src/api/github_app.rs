@@ -401,7 +401,11 @@ pub async fn retry_failed_delivery(
             )
         })
         .unwrap_or(false);
-    if !belongs || !state.store.retry_github_delivery(&id).await? {
+    if !belongs
+        || !link.enabled
+        || link.access_lost_at.is_some()
+        || !state.store.retry_github_delivery(&id).await?
+    {
         return Err(ApiError::not_found("No such delivery."));
     }
     if let Some(app) = &state.github_app {

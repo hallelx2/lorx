@@ -881,6 +881,7 @@ async fn list_checks(
                 "status": c.status,
                 "conclusion": c.conclusion,
                 "external_id": c.external_id,
+                "output": { "summary": c.summary },
             })
         })
         .collect();

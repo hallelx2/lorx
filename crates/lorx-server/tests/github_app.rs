@@ -928,6 +928,26 @@ async fn a_lost_push_shows_on_github_settings_and_can_be_retried() {
     assert_eq!(res.status(), 204);
     let runs = wait_runs(&f).await;
     assert_eq!(runs["items"][0]["commit"], sha);
+    let mut cleared = false;
+    for _ in 0..80 {
+        let checks = f.app.checks();
+        if checks.iter().any(|c| {
+            c.head_sha == sha
+                && c.summary.as_deref().is_some_and(|s| {
+                    s.contains("Lorx could not start") || s.contains("A retry started")
+                })
+                && c.conclusion.as_deref() == Some("success")
+        }) {
+            cleared = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(
+        cleared,
+        "a successful retry left the failed-start check on the commit: {:?}",
+        f.app.checks()
+    );
 }
 
 #[tokio::test]
