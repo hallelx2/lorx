@@ -1472,8 +1472,7 @@ async fn name_replacements(
                 let Some(run) = state.store.run_by_id(&run.id).await? else {
                     continue;
                 };
-                let mut detail: Value =
-                    serde_json::from_str(&run.trigger_detail).unwrap_or_default();
+                let detail: Value = serde_json::from_str(&run.trigger_detail).unwrap_or_default();
                 let by = &detail["superseded_by"];
                 if by["commit"].as_str() != Some(commit) || by["named"].as_bool() == Some(true) {
                     continue;
@@ -1486,11 +1485,19 @@ async fn name_replacements(
                 else {
                     continue;
                 };
-                detail["superseded_by"]["number"] = json!(replacement.number);
-                detail["superseded_by"]["named"] = json!(false);
+                let number = replacement.number;
                 state
                     .store
-                    .set_run_trigger_detail(&run.id, &detail.to_string())
+                    .revise_run_trigger_detail(&run.id, |raw| {
+                        let mut detail: Value = serde_json::from_str(raw).unwrap_or_default();
+                        if detail["superseded_by"]["commit"].as_str() == Some(commit)
+                            && detail["superseded_by"]["named"].as_bool() != Some(true)
+                        {
+                            detail["superseded_by"]["number"] = json!(number);
+                            detail["superseded_by"]["named"] = json!(false);
+                        }
+                        detail.to_string()
+                    })
                     .await?;
                 let Some(updated) = state.store.run_by_id(&run.id).await? else {
                     continue;
@@ -1501,17 +1508,26 @@ async fn name_replacements(
                 let Some(latest) = state.store.run_by_id(&run.id).await? else {
                     continue;
                 };
-                let mut detail: Value =
+                let latest_detail: Value =
                     serde_json::from_str(&latest.trigger_detail).unwrap_or_default();
-                if detail["superseded_by"]["commit"].as_str() == Some(commit)
-                    && detail["superseded_by"]["number"].as_i64() == Some(replacement.number)
-                {
-                    detail["superseded_by"]["named"] = json!(true);
-                    state
-                        .store
-                        .set_run_trigger_detail(&run.id, &detail.to_string())
-                        .await?;
+                if latest_detail["closed_pr"].as_u64().is_some() {
+                    // The pull request closed after the replacement summary was written.
+                    let _ = sync_check(state, &latest).await;
+                    continue;
                 }
+                state
+                    .store
+                    .revise_run_trigger_detail(&run.id, |raw| {
+                        let mut detail: Value = serde_json::from_str(raw).unwrap_or_default();
+                        if detail["closed_pr"].as_u64().is_none()
+                            && detail["superseded_by"]["commit"].as_str() == Some(commit)
+                            && detail["superseded_by"]["number"].as_i64() == Some(number)
+                        {
+                            detail["superseded_by"]["named"] = json!(true);
+                        }
+                        detail.to_string()
+                    })
+                    .await?;
             }
         }
     }
@@ -1643,15 +1659,17 @@ async fn keeps_going(dir: &std::path::Path, run: &Run) -> anyhow::Result<bool> {
 }
 
 async fn mark_cancelled_because(state: &AppState, run: &Run, extra: Value) -> anyhow::Result<()> {
-    let mut detail: Value = serde_json::from_str(&run.trigger_detail).unwrap_or_else(|_| json!({}));
-    if let Some(obj) = extra.as_object() {
-        for (k, v) in obj {
-            detail[k] = v.clone();
-        }
-    }
     state
         .store
-        .set_run_trigger_detail(&run.id, &detail.to_string())
+        .revise_run_trigger_detail(&run.id, |raw| {
+            let mut detail: Value = serde_json::from_str(raw).unwrap_or_else(|_| json!({}));
+            if let Some(obj) = extra.as_object() {
+                for (k, v) in obj {
+                    detail[k] = v.clone();
+                }
+            }
+            detail.to_string()
+        })
         .await?;
     let status = state.store.cancel_run(&run.id).await?;
     if status != "cancelled" {
@@ -1750,41 +1768,65 @@ async fn reconcile_checks(state: &AppState) -> anyhow::Result<()> {
     if state.github_app.is_none() {
         return Ok(());
     }
-    let runs = state.store.github_triggered_runs(1000).await?;
-    for run in runs {
-        let (status, conclusion) = check_state(&run.status);
-        let stored = state.store.github_check_run(&run.id).await?;
-        let pending_name = run.status == "cancelled"
-            && serde_json::from_str::<Value>(&run.trigger_detail)
-                .ok()
-                .is_some_and(|detail| {
-                    detail["superseded_by"]["number"].as_i64().is_some()
-                        && detail["superseded_by"]["named"].as_bool() != Some(true)
+    let mut before = None;
+    loop {
+        let runs = state
+            .store
+            .github_triggered_runs(200, before.clone())
+            .await?;
+        if runs.is_empty() {
+            break;
+        }
+        before = runs.last().map(|run| (run.created_at, run.id.clone()));
+        for run in runs {
+            let (status, conclusion) = check_state(&run.status);
+            let stored = state.store.github_check_run(&run.id).await?;
+            let pending_number = (run.status == "cancelled")
+                .then(|| serde_json::from_str::<Value>(&run.trigger_detail).ok())
+                .flatten()
+                .and_then(|detail| {
+                    let number = detail["superseded_by"]["number"].as_i64()?;
+                    (detail["superseded_by"]["named"].as_bool() != Some(true)).then_some(number)
                 });
-        let stale = match &stored {
-            None => true,
-            Some(check) => {
-                check.status != status || check.conclusion.as_deref() != conclusion || pending_name
-            }
-        };
-        if stale {
-            match sync_check(state, &run).await {
-                Ok(true) if pending_name => {
-                    if let Some(latest) = state.store.run_by_id(&run.id).await? {
-                        let mut detail: Value =
-                            serde_json::from_str(&latest.trigger_detail).unwrap_or_default();
-                        if detail["superseded_by"]["number"].as_i64().is_some() {
-                            detail["superseded_by"]["named"] = json!(true);
-                            let _ = state
-                                .store
-                                .set_run_trigger_detail(&run.id, &detail.to_string())
-                                .await;
-                        }
-                    }
+            let stale = match &stored {
+                None => true,
+                Some(check) => {
+                    check.status != status
+                        || check.conclusion.as_deref() != conclusion
+                        || pending_number.is_some()
                 }
-                Ok(_) => {}
-                Err(e) => {
-                    tracing::warn!(error = %e, run = %run.id, "reconciling a GitHub Check Run failed");
+            };
+            if stale {
+                match sync_check(state, &run).await {
+                    Ok(true) if pending_number.is_some() => {
+                        let number = pending_number.expect("pending name");
+                        let Some(latest) = state.store.run_by_id(&run.id).await? else {
+                            continue;
+                        };
+                        let latest_detail: Value =
+                            serde_json::from_str(&latest.trigger_detail).unwrap_or_default();
+                        if latest_detail["closed_pr"].as_u64().is_some() {
+                            let _ = sync_check(state, &latest).await;
+                            continue;
+                        }
+                        let _ = state
+                            .store
+                            .revise_run_trigger_detail(&run.id, |raw| {
+                                let mut detail: Value =
+                                    serde_json::from_str(raw).unwrap_or_default();
+                                if detail["closed_pr"].as_u64().is_none()
+                                    && detail["superseded_by"]["number"].as_i64() == Some(number)
+                                {
+                                    detail["superseded_by"]["named"] = json!(true);
+                                }
+                                detail.to_string()
+                            })
+                            .await;
+                    }
+                    Ok(_) => {}
+                    Err(e) => {
+                        tracing::warn!(error = %e, run = %run.id, "reconciling a GitHub Check Run failed");
+                    }
                 }
             }
         }
