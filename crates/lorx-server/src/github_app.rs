@@ -799,12 +799,17 @@ async fn drain_deliveries(state: &AppState) -> anyhow::Result<()> {
     if state.github_app.is_none() {
         return Ok(());
     }
-    let pending = state
-        .store
-        .claim_due_github_deliveries(20, chrono::Duration::minutes(30))
-        .await?;
-    for d in pending {
-        let attempts = d.attempts + 1;
+    // One at a time: a claimed row is handled before the next is taken, so a slow
+    // fetch cannot leave later rows sitting in `processing` until the stale window.
+    for _ in 0..20 {
+        let mut claimed = state
+            .store
+            .claim_due_github_deliveries(1, chrono::Duration::minutes(30))
+            .await?;
+        let Some(d) = claimed.pop() else {
+            break;
+        };
+        let attempts = d.attempts;
         match handle_delivery(state, &d.id, &d.event, &d.payload).await {
             Ok(()) => {
                 state

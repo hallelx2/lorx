@@ -660,9 +660,11 @@ impl Store {
             .await?;
         let mut claimed = Vec::new();
         for row in due {
+            let attempts = row.attempts + 1;
             let n = github_deliveries::Entity::update_many()
                 .col_expr(github_deliveries::Column::Status, Expr::value("processing"))
                 .col_expr(github_deliveries::Column::ProcessedAt, Expr::value(now))
+                .col_expr(github_deliveries::Column::Attempts, Expr::value(attempts))
                 .filter(github_deliveries::Column::Id.eq(row.id.as_str()))
                 .filter(github_deliveries::Column::Status.is_in(["pending", "failed"]))
                 .exec(&txn)
@@ -672,6 +674,7 @@ impl Store {
                 let mut taken = delivery(row);
                 taken.status = "processing".into();
                 taken.processed_at = Some(now);
+                taken.attempts = attempts;
                 claimed.push(taken);
             }
         }
@@ -1132,6 +1135,7 @@ mod tests {
         );
         let held = store.github_delivery("race-1").await.unwrap().unwrap();
         assert_eq!(held.status, "processing");
+        assert_eq!(held.attempts, 1);
         assert!(
             store
                 .pending_github_deliveries(10)
@@ -1154,6 +1158,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(claimed.len(), 1);
+        assert_eq!(claimed[0].attempts, 1);
         // Still held: a second claim gets nothing.
         assert!(
             store
@@ -1170,6 +1175,7 @@ mod tests {
             .unwrap();
         assert_eq!(again.len(), 1);
         assert_eq!(again[0].id, "stale-1");
+        assert_eq!(again[0].attempts, 2);
     }
 
     #[tokio::test]
