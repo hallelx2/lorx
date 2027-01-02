@@ -1361,42 +1361,56 @@ async fn name_replacements(
     repo: &lorx_core::Repo,
     commit: &str,
 ) -> anyhow::Result<()> {
-    let runs = state
-        .store
-        .runs_of_repo(
-            &repo.id,
-            &lorx_db::RunFilter {
-                commit: None,
-                ..Default::default()
-            },
-            1000,
-        )
-        .await?;
-    for run in runs {
-        if run.status != "cancelled" {
-            continue;
-        }
-        let mut detail: Value = serde_json::from_str(&run.trigger_detail).unwrap_or_default();
-        let by = &detail["superseded_by"];
-        if by["commit"].as_str() != Some(commit) || by["number"].as_i64().is_some() {
-            continue;
-        }
-        let Some(scope) = scope_of(&detail, run.branch.as_deref()) else {
-            continue;
-        };
-        let Some(replacement) = replacement_run(state, repo, &scope, commit, &run.workflow).await?
-        else {
-            continue;
-        };
-        detail["superseded_by"]["number"] = json!(replacement.number);
-        state
+    let mut before = None;
+    loop {
+        let runs = state
             .store
-            .set_run_trigger_detail(&run.id, &detail.to_string())
+            .runs_of_repo(
+                &repo.id,
+                &lorx_db::RunFilter {
+                    status: Some("cancelled".into()),
+                    before,
+                    ..Default::default()
+                },
+                200,
+            )
             .await?;
-        let Some(updated) = state.store.run_by_id(&run.id).await? else {
-            continue;
-        };
-        sync_check(state, &updated).await?;
+        if runs.is_empty() {
+            break;
+        }
+        before = runs.last().map(|r| r.number);
+        for run in runs {
+            let mut detail: Value = serde_json::from_str(&run.trigger_detail).unwrap_or_default();
+            let by = &detail["superseded_by"];
+            if by["commit"].as_str() != Some(commit) || by["number"].as_i64().is_some() {
+                continue;
+            }
+            let Some(scope) = scope_of(&detail, run.branch.as_deref()) else {
+                continue;
+            };
+            let Some(replacement) =
+                replacement_run(state, repo, &scope, commit, &run.workflow).await?
+            else {
+                continue;
+            };
+            detail["superseded_by"]["number"] = json!(replacement.number);
+            state
+                .store
+                .set_run_trigger_detail(&run.id, &detail.to_string())
+                .await?;
+            let Some(updated) = state.store.run_by_id(&run.id).await? else {
+                continue;
+            };
+            if let Err(e) = sync_check(state, &updated).await {
+                // Leave the number unset so a later attempt updates the check again.
+                detail["superseded_by"]["number"] = Value::Null;
+                let _ = state
+                    .store
+                    .set_run_trigger_detail(&run.id, &detail.to_string())
+                    .await;
+                return Err(e);
+            }
+        }
     }
     Ok(())
 }
@@ -1620,6 +1634,11 @@ async fn handle_run_event(
     if run.trigger != "github" {
         return Ok(());
     }
+    // Reload immediately before the GitHub update so a replacement name written
+    // while this event was queued is not overwritten by the older summary.
+    let Some(run) = state.store.run_by_id(&run_id).await? else {
+        return Ok(());
+    };
     sync_check(state, &run).await
 }
 
