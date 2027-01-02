@@ -1650,6 +1650,7 @@ async fn a_repeated_rerequest_starts_one_rerun() {
     let res = post_webhook(&f.server, "check_run", "del-rr-once", &body, WEBHOOK_SECRET).await;
     assert_eq!(res.status(), 202);
     wait_run_attempt(&f, 2).await;
+    finish_queued_job(&f).await;
     let res = post_webhook(&f.server, "check_run", "del-rr-once", &body, WEBHOOK_SECRET).await;
     assert_eq!(res.status(), 200);
     tokio::time::sleep(Duration::from_millis(400)).await;
@@ -1909,6 +1910,102 @@ async fn a_suspended_installation_ignores_a_check_rerequest() {
         "check_run",
         "del-sus-rr",
         &check_run_rerequest(check_id, &sha),
+        WEBHOOK_SECRET,
+    )
+    .await;
+    assert_eq!(res.status(), 202);
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    let runs = f
+        .anna
+        .get("/api/v1/repos/anna/app/runs")
+        .await
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert_eq!(runs["items"][0]["attempt"], 1);
+}
+
+#[tokio::test]
+async fn a_removed_installation_ignores_a_check_rerequest() {
+    let f = fixture().await;
+    link(&f).await;
+    let sha = f
+        .app
+        .put_repo("acme", "app", &[(".lorx/actions/ci.yml", CI)]);
+    post_webhook(
+        &f.server,
+        "push",
+        "del-rm-push",
+        &push_payload(&sha),
+        WEBHOOK_SECRET,
+    )
+    .await;
+    wait_runs(&f).await;
+    finish_queued_job(&f).await;
+    let check_id = wait_checks(&f.app).await[0].id;
+    f.app.uninstall(INSTALLATION_ID);
+    let removed = json!({
+        "action": "deleted",
+        "installation": { "id": INSTALLATION_ID }
+    });
+    let res = post_webhook(
+        &f.server,
+        "installation",
+        "del-rm",
+        &removed,
+        WEBHOOK_SECRET,
+    )
+    .await;
+    assert_eq!(res.status(), 202);
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    let res = post_webhook(
+        &f.server,
+        "check_run",
+        "del-rm-rr",
+        &check_run_rerequest(check_id, &sha),
+        WEBHOOK_SECRET,
+    )
+    .await;
+    assert_eq!(res.status(), 202);
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    let runs = f
+        .anna
+        .get("/api/v1/repos/anna/app/runs")
+        .await
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert_eq!(runs["items"][0]["attempt"], 1);
+}
+
+#[tokio::test]
+async fn another_apps_suite_rerequest_is_ignored() {
+    let f = fixture().await;
+    link(&f).await;
+    let sha = f
+        .app
+        .put_repo("acme", "app", &[(".lorx/actions/ci.yml", CI)]);
+    post_webhook(
+        &f.server,
+        "push",
+        "del-other-push",
+        &push_payload(&sha),
+        WEBHOOK_SECRET,
+    )
+    .await;
+    wait_runs(&f).await;
+    finish_queued_job(&f).await;
+    let body = json!({
+        "action": "rerequested",
+        "check_suite": { "head_sha": sha, "app": { "id": 99 } },
+        "repository": { "name": "app", "owner": { "login": "acme" } },
+        "installation": { "id": INSTALLATION_ID }
+    });
+    let res = post_webhook(
+        &f.server,
+        "check_suite",
+        "del-other-suite",
+        &body,
         WEBHOOK_SECRET,
     )
     .await;

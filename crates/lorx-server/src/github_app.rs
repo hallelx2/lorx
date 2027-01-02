@@ -32,7 +32,7 @@ pub struct GithubApp {
     pub api_base: String,
     pub git_base: String,
     pub webhook_secret: String,
-    app_id: String,
+    pub app_id: String,
     key: EncodingKey,
     tokens: Mutex<HashMap<i64, CachedToken>>,
     page: OnceCell<String>,
@@ -701,6 +701,14 @@ async fn linked(
     if !link.enabled || link.access_lost_at.is_some() {
         return Ok(None);
     }
+    if let Some(installation) = state
+        .store
+        .github_installation(link.installation_id)
+        .await?
+        && (installation.suspended_at.is_some() || installation.removed_at.is_some())
+    {
+        return Ok(None);
+    }
     if let Some(id) = payload.pointer("/installation/id").and_then(|v| v.as_i64())
         && id != link.installation_id
     {
@@ -725,6 +733,9 @@ async fn handle_check_run(state: &AppState, payload: &str) -> anyhow::Result<()>
     let Some((repo, link)) = linked(state, &payload).await? else {
         return Ok(());
     };
+    if !our_app(state, &payload["check_run"]) {
+        return Ok(());
+    }
     let Some(check_id) = payload["check_run"]["id"].as_i64() else {
         return Ok(());
     };
@@ -732,8 +743,8 @@ async fn handle_check_run(state: &AppState, payload: &str) -> anyhow::Result<()>
         return Ok(());
     };
     if stored.installation_id != link.installation_id
-        || stored.github_owner != link.github_owner
-        || stored.github_name != link.github_name
+        || !same_github(&stored.github_owner, &link.github_owner)
+        || !same_github(&stored.github_name, &link.github_name)
     {
         return Ok(());
     }
@@ -752,9 +763,12 @@ async fn handle_check_suite(state: &AppState, payload: &str) -> anyhow::Result<(
     if payload["action"].as_str() != Some("rerequested") {
         return Ok(());
     }
-    let Some((repo, _)) = linked(state, &payload).await? else {
+    let Some((repo, link)) = linked(state, &payload).await? else {
         return Ok(());
     };
+    if !our_app(state, &payload["check_suite"]) {
+        return Ok(());
+    }
     let Some(sha) = payload["check_suite"]["head_sha"].as_str() else {
         return Ok(());
     };
@@ -766,15 +780,39 @@ async fn handle_check_suite(state: &AppState, payload: &str) -> anyhow::Result<(
                 commit: Some(sha.to_owned()),
                 ..Default::default()
             },
-            50,
+            1000,
         )
         .await?;
     for run in runs {
-        if run.trigger == "github" {
-            rerun_github_run(state, &run).await?;
+        if run.trigger != "github" {
+            continue;
         }
+        let Some(stored) = state.store.github_check_run(&run.id).await? else {
+            continue;
+        };
+        if stored.installation_id != link.installation_id
+            || !same_github(&stored.github_owner, &link.github_owner)
+            || !same_github(&stored.github_name, &link.github_name)
+        {
+            continue;
+        }
+        rerun_github_run(state, &run).await?;
     }
     Ok(())
+}
+
+fn same_github(a: &str, b: &str) -> bool {
+    a.eq_ignore_ascii_case(b)
+}
+
+fn our_app(state: &AppState, node: &Value) -> bool {
+    let Some(app) = state.github_app.as_ref() else {
+        return false;
+    };
+    match node["app"]["id"].as_i64() {
+        Some(id) => app.app_id.parse::<i64>().ok() == Some(id),
+        None => true,
+    }
 }
 
 async fn rerun_github_run(state: &AppState, run: &Run) -> anyhow::Result<()> {
