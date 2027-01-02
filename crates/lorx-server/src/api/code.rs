@@ -587,6 +587,8 @@ pub struct CommitDetail {
     pub files: Vec<DiffFile>,
     /// More files changed than are listed (over 3,000).
     pub files_truncated: bool,
+    /// Checks and deployments other GitHub Apps reported for this commit.
+    pub checks: crate::github_external::CommitChecksOut,
 }
 
 /// One commit and its diff against its first parent.
@@ -622,12 +624,14 @@ pub async fn commit(
     .await?;
     let mut commit = commit;
     resolve_commits(&state, [&mut commit]).await?;
+    let checks = crate::github_external::report(&state, &repo.id, &commit.sha).await;
     Ok(Json(CommitDetail {
         additions: files.iter().map(|f| f.additions).sum(),
         deletions: files.iter().map(|f| f.deletions).sum(),
         commit,
         files,
         files_truncated,
+        checks,
     }))
 }
 

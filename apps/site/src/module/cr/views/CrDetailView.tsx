@@ -25,6 +25,7 @@ import { RevisionPicker } from "../client/RevisionPicker";
 import { StepUpDialog } from "../client/StepUpDialog";
 import { Tabs } from "../client/Tabs";
 import crCss from "../styles";
+import { ExternalChecks, LinearIssues } from "@/module/code/components/ExternalChecks";
 import { CrReview } from "@/module/review/components/CrReview";
 import { SevIcons } from "@/module/review/components/SevIcons";
 import type { ReviewResult } from "@/module/review/data.server";
@@ -208,6 +209,8 @@ at={at}
   const conversation = (
     <div className="split-r">
       <div style={{ minWidth: 0 }}>
+        <LinearIssues issues={cr.linear_issues} />
+        <ExternalChecks checks={cr.checks} />
         {threads.error ? (
           <p className="cr-err" role="alert" style={{ marginBottom: "12px" }}>
             <Icon id="d-fail" />

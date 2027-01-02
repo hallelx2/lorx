@@ -321,7 +321,7 @@ impl GithubApp {
     }
 
     /// `GET` on GitHub's API. `None` when GitHub answers 404; any other failure is an error.
-    async fn get(
+    pub(crate) async fn get(
         &self,
         http: &reqwest::Client,
         bearer: &str,
@@ -894,8 +894,16 @@ async fn handle_delivery(
         "installation" | "installation_repositories" => handle_installation(state, payload).await,
         "push" => handle_push(state, delivery, payload).await,
         "pull_request" => handle_pull_request(state, delivery, payload).await,
-        "check_run" => handle_check_run(state, payload).await,
+        "check_run" => {
+            crate::github_external::handle_check_run(state, payload).await?;
+            handle_check_run(state, payload).await
+        }
         "check_suite" => handle_check_suite(state, payload).await,
+        "status" => crate::github_external::handle_status(state, payload).await,
+        "deployment" => crate::github_external::handle_deployment(state, payload).await,
+        "deployment_status" => {
+            crate::github_external::handle_deployment_status(state, payload).await
+        }
         _ => Ok(()),
     }
 }
@@ -988,6 +996,13 @@ fn repo_names(payload: &Value) -> Option<(String, String)> {
         .and_then(|v| v.as_str())?
         .to_owned();
     Some((owner, name))
+}
+
+pub(crate) async fn linked_repo(
+    state: &AppState,
+    payload: &Value,
+) -> anyhow::Result<Option<(lorx_core::Repo, GithubRepoLink)>> {
+    linked(state, payload).await
 }
 
 async fn linked(
@@ -1146,6 +1161,7 @@ async fn handle_push(state: &AppState, delivery: &str, payload: &str) -> anyhow:
         return Ok(());
     };
     refresh_visibility(state, &link).await?;
+    crate::github_external::refresh_commit(state, &repo, &link, sha).await;
     fetch_and_start(
         state,
         &repo,
@@ -1214,6 +1230,10 @@ async fn handle_pull_request(
         return Ok(());
     };
     refresh_visibility(state, &link).await?;
+    if let Err(e) = crate::github_external::remember_pull(state, &repo, &payload).await {
+        tracing::warn!(error = %e, "storing a GitHub pull request for Linear links failed");
+    }
+    crate::github_external::refresh_commit(state, &repo, &link, sha).await;
     // A late opened/synchronize after the pull request was closed must not start runs.
     if !pull_is_open(state, &link, number).await? {
         return Ok(());

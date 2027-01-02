@@ -2055,6 +2055,61 @@
         }
       }
     },
+    "/api/v1/repos/{owner}/{repo}/commits/{sha}/checks": {
+      "get": {
+        "tags": [
+          "code"
+        ],
+        "summary": "External checks and deployments of one commit, beside Lorx's own runs.",
+        "operationId": "get",
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "repo",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sha",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommitChecksOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/repos/{owner}/{repo}/community": {
       "get": {
         "tags": [
@@ -8617,6 +8672,28 @@
           }
         }
       },
+      "CommitChecksOut": {
+        "type": "object",
+        "description": "External checks and deployments of one commit.",
+        "required": [
+          "checks",
+          "deployments"
+        ],
+        "properties": {
+          "checks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ExternalCheckOut"
+            }
+          },
+          "deployments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DeploymentOut"
+            }
+          }
+        }
+      },
       "CommitDetail": {
         "type": "object",
         "required": [
@@ -8624,13 +8701,18 @@
           "additions",
           "deletions",
           "files",
-          "files_truncated"
+          "files_truncated",
+          "checks"
         ],
         "properties": {
           "additions": {
             "type": "integer",
             "format": "int32",
             "minimum": 0
+          },
+          "checks": {
+            "$ref": "#/components/schemas/CommitChecksOut",
+            "description": "Checks and deployments other GitHub Apps reported for this commit."
           },
           "commit": {
             "$ref": "#/components/schemas/CommitOut"
@@ -9162,7 +9244,9 @@
               "revisions",
               "timeline",
               "merge_blockers",
-              "viewer"
+              "viewer",
+              "checks",
+              "linear_issues"
             ],
             "properties": {
               "auto_merge": {
@@ -9178,6 +9262,17 @@
               },
               "body": {
                 "type": "string"
+              },
+              "checks": {
+                "$ref": "#/components/schemas/CommitChecksOut",
+                "description": "Checks and deployments other GitHub Apps reported for the head commit."
+              },
+              "linear_issues": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/LinearIssueOut"
+                },
+                "description": "Linear issues named in the title, body or head branch."
               },
               "merge_base": {
                 "type": [
@@ -9467,6 +9562,38 @@
           "sha": {
             "type": "string",
             "description": "The blob being removed: refused if the file has changed since."
+          }
+        }
+      },
+      "DeploymentOut": {
+        "type": "object",
+        "description": "One deployment of the commit.",
+        "required": [
+          "environment",
+          "provider",
+          "status"
+        ],
+        "properties": {
+          "environment": {
+            "type": "string"
+          },
+          "environment_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "log_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "provider": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
           }
         }
       },
@@ -10118,6 +10245,56 @@
           }
         ],
         "description": "Why a finding is true, in a form that can be checked."
+      },
+      "ExternalCheckOut": {
+        "type": "object",
+        "description": "One check or commit status from another GitHub App.",
+        "required": [
+          "kind",
+          "name",
+          "provider",
+          "status"
+        ],
+        "properties": {
+          "conclusion": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "details_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "html_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "kind": {
+            "type": "string",
+            "description": "`check_run` or `status`."
+          },
+          "name": {
+            "type": "string"
+          },
+          "provider": {
+            "type": "string",
+            "description": "The GitHub App or status context that reported it."
+          },
+          "status": {
+            "type": "string"
+          }
+        }
       },
       "Fact": {
         "type": "object",
@@ -11485,6 +11662,24 @@
               "null"
             ],
             "description": "The SPDX identifier (`MIT`, `Apache-2.0`, ...); `null` for a licence we cannot name."
+          }
+        }
+      },
+      "LinearIssueOut": {
+        "type": "object",
+        "description": "One Linear issue mentioned in a title, body or branch.",
+        "required": [
+          "key",
+          "url"
+        ],
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "`HAL-1234`"
+          },
+          "url": {
+            "type": "string",
+            "description": "`https://linear.app/issue/HAL-1234`"
           }
         }
       },
@@ -12908,14 +13103,27 @@
           {
             "type": "object",
             "required": [
-              "jobs"
+              "jobs",
+              "checks",
+              "linear_issues"
             ],
             "properties": {
+              "checks": {
+                "$ref": "#/components/schemas/CommitChecksOut",
+                "description": "Checks and deployments other GitHub Apps reported for this run's commit."
+              },
               "jobs": {
                 "type": "array",
                 "items": {
                   "$ref": "#/components/schemas/JobOut"
                 }
+              },
+              "linear_issues": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/LinearIssueOut"
+                },
+                "description": "Linear issues named on the GitHub pull request this run came from."
               }
             }
           }

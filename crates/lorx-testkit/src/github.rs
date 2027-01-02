@@ -237,6 +237,54 @@ struct AppInner {
     last_jwt: Option<String>,
     /// Pull request state by `owner/name#n`. Missing means open.
     pulls: HashMap<(String, String, u64), String>,
+    extra_checks: Vec<ValueCheck>,
+    statuses: Vec<ValueStatus>,
+    deployments: Vec<ValueDeployment>,
+    fail_external: bool,
+}
+
+/// A check run another GitHub App reported, as the mock lists it.
+#[derive(Clone)]
+pub struct ValueCheck {
+    pub id: i64,
+    pub owner: String,
+    pub repo: String,
+    pub name: String,
+    pub head_sha: String,
+    pub status: String,
+    pub conclusion: Option<String>,
+    pub details_url: Option<String>,
+    pub html_url: Option<String>,
+    pub app_id: i64,
+    pub app_slug: String,
+    pub app_name: String,
+}
+
+/// A commit status another integration reported.
+#[derive(Clone)]
+pub struct ValueStatus {
+    pub id: i64,
+    pub owner: String,
+    pub repo: String,
+    pub sha: String,
+    pub context: String,
+    pub state: String,
+    pub target_url: Option<String>,
+    pub description: Option<String>,
+}
+
+/// A deployment and its latest status.
+#[derive(Clone)]
+pub struct ValueDeployment {
+    pub id: i64,
+    pub owner: String,
+    pub repo: String,
+    pub sha: String,
+    pub environment: String,
+    pub creator: String,
+    pub status: String,
+    pub environment_url: Option<String>,
+    pub log_url: Option<String>,
 }
 
 /// A stand-in for a GitHub App: installation tokens, Check Runs, and git repositories
@@ -282,6 +330,10 @@ impl MockGitHubApp {
             next_check: 1000,
             last_jwt: None,
             pulls: HashMap::new(),
+            extra_checks: Vec::new(),
+            statuses: Vec::new(),
+            deployments: Vec::new(),
+            fail_external: false,
         }));
         let git_root = Arc::new(tempfile::tempdir().expect("git root"));
         let app = Router::new()
@@ -304,6 +356,15 @@ impl MockGitHubApp {
             .route(
                 "/repos/{owner}/{repo}/commits/{sha}/check-runs",
                 get(list_checks),
+            )
+            .route(
+                "/repos/{owner}/{repo}/commits/{sha}/statuses",
+                get(list_statuses),
+            )
+            .route("/repos/{owner}/{repo}/deployments", get(list_deployments))
+            .route(
+                "/repos/{owner}/{repo}/deployments/{id}/statuses",
+                get(list_deployment_statuses),
             )
             .route(
                 "/repos/{owner}/{repo}/check-runs/{id}",
@@ -407,6 +468,26 @@ impl MockGitHubApp {
 
     pub fn checks(&self) -> Vec<RecordedCheck> {
         self.inner.lock().unwrap().checks.clone()
+    }
+
+    /// A check run from another GitHub App, listed beside Lorx's own.
+    pub fn put_external_check(&self, check: ValueCheck) {
+        self.inner.lock().unwrap().extra_checks.push(check);
+    }
+
+    /// A commit status on a sha.
+    pub fn put_status(&self, status: ValueStatus) {
+        self.inner.lock().unwrap().statuses.push(status);
+    }
+
+    /// A deployment of a sha, with its latest status.
+    pub fn put_deployment(&self, deployment: ValueDeployment) {
+        self.inner.lock().unwrap().deployments.push(deployment);
+    }
+
+    /// Check runs, statuses and deployments answer 403, as a missing App permission does.
+    pub fn fail_external_reads(&self, fail: bool) {
+        self.inner.lock().unwrap().fail_external = fail;
     }
 
     /// Successful Check Run updates recorded by the mock.
@@ -927,7 +1008,10 @@ async fn list_checks(
     if installation_of(&inner, &headers).is_none() {
         return StatusCode::UNAUTHORIZED.into_response();
     }
-    let checks: Vec<_> = inner
+    if inner.fail_external {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    let mut checks: Vec<_> = inner
         .checks
         .iter()
         .filter(|c| c.owner == owner && c.repo == repo && c.head_sha == sha)
@@ -939,12 +1023,127 @@ async fn list_checks(
                 "head_sha": c.head_sha,
                 "status": c.status,
                 "conclusion": c.conclusion,
+                "details_url": c.details_url,
+                "html_url": format!("https://github.example/{owner}/{repo}/runs/{}", c.id),
                 "external_id": c.external_id,
+                "app": { "id": 42, "slug": "lorx-test", "name": "Lorx CI" },
                 "output": { "summary": c.summary },
             })
         })
         .collect();
+    checks.extend(
+        inner
+            .extra_checks
+            .iter()
+            .filter(|c| c.owner == owner && c.repo == repo && c.head_sha == sha)
+            .filter(|c| q.check_name.as_ref().is_none_or(|n| c.name == *n))
+            .map(|c| {
+                json!({
+                    "id": c.id,
+                    "name": c.name,
+                    "head_sha": c.head_sha,
+                    "status": c.status,
+                    "conclusion": c.conclusion,
+                    "details_url": c.details_url,
+                    "html_url": c.html_url,
+                    "app": { "id": c.app_id, "slug": c.app_slug, "name": c.app_name },
+                })
+            }),
+    );
     Json(json!({ "total_count": checks.len(), "check_runs": checks })).into_response()
+}
+
+async fn list_statuses(
+    State(state): State<MockState>,
+    axum::extract::Path((owner, repo, sha)): axum::extract::Path<(String, String, String)>,
+    headers: HeaderMap,
+) -> Response {
+    let inner = state.inner.lock().unwrap();
+    if installation_of(&inner, &headers).is_none() {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    if inner.fail_external {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    let statuses: Vec<_> = inner
+        .statuses
+        .iter()
+        .filter(|s| s.owner == owner && s.repo == repo && s.sha == sha)
+        .map(|s| {
+            json!({
+                "id": s.id,
+                "context": s.context,
+                "state": s.state,
+                "target_url": s.target_url,
+                "description": s.description,
+            })
+        })
+        .collect();
+    Json(statuses).into_response()
+}
+
+#[derive(Deserialize)]
+struct DeployQuery {
+    sha: Option<String>,
+}
+
+async fn list_deployments(
+    State(state): State<MockState>,
+    axum::extract::Path((owner, repo)): axum::extract::Path<(String, String)>,
+    Query(q): Query<DeployQuery>,
+    headers: HeaderMap,
+) -> Response {
+    let inner = state.inner.lock().unwrap();
+    if installation_of(&inner, &headers).is_none() {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    if inner.fail_external {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    let deployments: Vec<_> = inner
+        .deployments
+        .iter()
+        .filter(|d| d.owner == owner && d.repo == repo)
+        .filter(|d| q.sha.as_ref().is_none_or(|s| d.sha == *s))
+        .map(|d| {
+            json!({
+                "id": d.id,
+                "sha": d.sha,
+                "environment": d.environment,
+                "creator": { "login": d.creator },
+            })
+        })
+        .collect();
+    Json(deployments).into_response()
+}
+
+async fn list_deployment_statuses(
+    State(state): State<MockState>,
+    axum::extract::Path((owner, repo, id)): axum::extract::Path<(String, String, i64)>,
+    headers: HeaderMap,
+) -> Response {
+    let inner = state.inner.lock().unwrap();
+    if installation_of(&inner, &headers).is_none() {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    if inner.fail_external {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    let Some(d) = inner
+        .deployments
+        .iter()
+        .find(|d| d.owner == owner && d.repo == repo && d.id == id)
+    else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    Json(json!([{
+        "id": d.id,
+        "state": d.status,
+        "environment_url": d.environment_url,
+        "log_url": d.log_url,
+        "target_url": d.environment_url,
+    }]))
+    .into_response()
 }
 
 async fn update_check(
