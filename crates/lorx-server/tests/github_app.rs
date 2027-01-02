@@ -1051,6 +1051,78 @@ async fn a_newer_push_cancels_the_older_queued_run() {
     panic!("older check was not cancelled: {:?}", f.app.checks());
 }
 
+/// When the replacing run does not exist yet, the cancelled check must still name it
+/// once that run is created.
+#[tokio::test]
+async fn a_cancelled_check_names_the_replacing_run_once_it_exists() {
+    let f = fixture().await;
+    link(&f).await;
+    let first = f.app.put_repo(
+        "acme",
+        "app",
+        &[(".lorx/actions/ci.yml", CI), ("README.md", "one\n")],
+    );
+    let res = post_webhook(
+        &f.server,
+        "push",
+        "del-name-1",
+        &push_payload(&first),
+        WEBHOOK_SECRET,
+    )
+    .await;
+    assert_eq!(res.status(), 202);
+    wait_run_count(&f, 1).await;
+
+    let second = f.app.put_repo(
+        "acme",
+        "app",
+        &[(".lorx/actions/ci.yml", CI), ("README.md", "two\n")],
+    );
+    let third = f.app.put_repo(
+        "acme",
+        "app",
+        &[(".lorx/actions/ci.yml", CI), ("README.md", "three\n")],
+    );
+    let res = post_webhook(
+        &f.server,
+        "push",
+        "del-name-2",
+        &push_payload(&second),
+        WEBHOOK_SECRET,
+    )
+    .await;
+    assert_eq!(res.status(), 202);
+    wait_run_status(&f, &first, "cancelled").await;
+
+    let res = post_webhook(
+        &f.server,
+        "push",
+        "del-name-3",
+        &push_payload(&third),
+        WEBHOOK_SECRET,
+    )
+    .await;
+    assert_eq!(res.status(), 202);
+    let newer = wait_run_status(&f, &third, "queued").await;
+    let newer_n = newer["number"].as_i64().unwrap();
+    for _ in 0..80 {
+        let checks = f.app.checks();
+        if let Some(check) = checks.iter().find(|c| c.head_sha == first)
+            && check.conclusion.as_deref() == Some("cancelled")
+        {
+            let summary = check.summary.clone().unwrap_or_default();
+            if summary.contains(&format!("Replaced by run #{newer_n} for ")) {
+                return;
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!(
+        "cancelled check did not name the replacing run: {:?}",
+        f.app.checks()
+    );
+}
+
 fn pr_payload(action: &str, number: u64, sha: &str, branch: &str, head_repo: &str) -> Value {
     json!({
         "action": action,
