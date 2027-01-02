@@ -28,7 +28,7 @@ use tokio::{net::TcpListener, sync::oneshot, task::JoinHandle};
 pub use git::{Git, require_git};
 pub use github::{
     APP_ID, GitHubUser, INSTALLATION_ID, MockGitHub, MockGitHubApp, RecordedCheck, RecordedComment,
-    WEBHOOK_SECRET, github_user_id,
+    ValueCheck, ValueDeployment, ValueStatus, WEBHOOK_SECRET, github_user_id,
 };
 pub use google::{GoogleUser, MockGoogle};
 pub use web::WebClient;

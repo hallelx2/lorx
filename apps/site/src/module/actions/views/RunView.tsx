@@ -14,6 +14,7 @@ import { SevIcons } from "@/module/review/components/SevIcons";
 import type { ReviewResult } from "@/module/review/data.server";
 import { isReviewJob } from "@/module/review/format";
 import reviewCss from "@/module/review/styles";
+import { ExternalChecks, LinearIssues } from "@/module/code/components/ExternalChecks";
 import { JobLog } from "../client/JobLog";
 import { RunControls } from "../client/RunActions";
 import { JobGraph, jobTime } from "../components/JobGraph";
@@ -151,6 +152,9 @@ export function RunView({ repo, run, job: asked, now, log = false, review = null
           </>
         }
       />
+
+      <LinearIssues issues={run.linear_issues} />
+      <ExternalChecks checks={run.checks} />
 
       <div className={`sumrow ${reviewJob ? "n5" : "n4"}`} data-od-id="run-summary">
         <div>

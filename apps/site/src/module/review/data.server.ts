@@ -48,5 +48,5 @@ export async function runsOnCommit(owner: string, repo: string, branch: string, 
     runs.map((r) => client.GET("/api/v1/repos/{owner}/{repo}/runs/{number}", { params: { path: { owner, repo, number: r.number } } })),
   );
   // A run whose detail didn't load still shows, without its jobs.
-  return runs.map((r, i) => details[i].data ?? { ...r, jobs: [] });
+  return runs.map((r, i) => details[i].data ?? { ...r, jobs: [], checks: { checks: [], deployments: [] }, linear_issues: [] });
 }

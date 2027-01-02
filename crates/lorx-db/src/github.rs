@@ -10,8 +10,9 @@ use sea_orm::{
 use crate::{
     Error, Store,
     entity::{
-        github_check_runs, github_deliveries, github_installation_members, github_installations,
-        github_pr_comments, github_repo_links, repos,
+        github_check_runs, github_deliveries, github_deployments, github_external_checks,
+        github_installation_members, github_installations, github_pr_comments, github_pulls,
+        github_repo_links, repos,
     },
     new_id,
 };
@@ -128,6 +129,89 @@ pub struct NewGithubCheckRun<'a> {
     pub conclusion: Option<&'a str>,
 }
 
+/// A check run or commit status from another GitHub App.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GithubExternalCheck {
+    pub id: String,
+    pub repo_id: String,
+    pub head_sha: String,
+    pub kind: String,
+    pub external_id: i64,
+    pub name: String,
+    pub provider: String,
+    pub status: String,
+    pub conclusion: Option<String>,
+    pub details_url: Option<String>,
+    pub html_url: Option<String>,
+    pub description: Option<String>,
+    pub updated_at: DateTime<Utc>,
+}
+
+/// Fields for recording or updating an external check.
+pub struct NewGithubExternalCheck<'a> {
+    pub repo_id: &'a str,
+    pub head_sha: &'a str,
+    pub kind: &'a str,
+    pub external_id: i64,
+    pub name: &'a str,
+    pub provider: &'a str,
+    pub status: &'a str,
+    pub conclusion: Option<&'a str>,
+    pub details_url: Option<&'a str>,
+    pub html_url: Option<&'a str>,
+    pub description: Option<&'a str>,
+}
+
+/// A deployment GitHub reported for a commit.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GithubDeployment {
+    pub id: String,
+    pub repo_id: String,
+    pub head_sha: String,
+    pub deployment_id: i64,
+    pub environment: String,
+    pub provider: String,
+    pub status: String,
+    pub environment_url: Option<String>,
+    pub log_url: Option<String>,
+    pub updated_at: DateTime<Utc>,
+}
+
+/// Fields for recording or updating a deployment.
+pub struct NewGithubDeployment<'a> {
+    pub repo_id: &'a str,
+    pub head_sha: &'a str,
+    pub deployment_id: i64,
+    pub environment: &'a str,
+    pub provider: &'a str,
+    pub status: &'a str,
+    pub environment_url: Option<&'a str>,
+    pub log_url: Option<&'a str>,
+}
+
+/// Title, body and branch of a GitHub pull request.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GithubPull {
+    pub id: String,
+    pub repo_id: String,
+    pub number: i64,
+    pub title: String,
+    pub body: String,
+    pub head_ref: String,
+    pub head_sha: String,
+    pub updated_at: DateTime<Utc>,
+}
+
+/// Fields for recording a GitHub pull request's text.
+pub struct NewGithubPull<'a> {
+    pub repo_id: &'a str,
+    pub number: i64,
+    pub title: &'a str,
+    pub body: &'a str,
+    pub head_ref: &'a str,
+    pub head_sha: &'a str,
+}
+
 fn ascii_key(s: &str) -> Option<String> {
     s.is_ascii().then(|| s.to_ascii_lowercase())
 }
@@ -188,6 +272,60 @@ fn pr_comment(m: github_pr_comments::Model) -> GithubPrComment {
         comment_id: m.comment_id,
         head_sha: m.head_sha,
         body: m.body,
+        updated_at: m.updated_at,
+    }
+}
+
+fn status_rank(status: &str) -> u8 {
+    match status {
+        "queued" | "pending" | "requested" | "waiting" => 0,
+        "in_progress" | "in_progressing" => 1,
+        _ => 2,
+    }
+}
+
+fn external_check(m: github_external_checks::Model) -> GithubExternalCheck {
+    GithubExternalCheck {
+        id: m.id,
+        repo_id: m.repo_id,
+        head_sha: m.head_sha,
+        kind: m.kind,
+        external_id: m.external_id,
+        name: m.name,
+        provider: m.provider,
+        status: m.status,
+        conclusion: m.conclusion,
+        details_url: m.details_url,
+        html_url: m.html_url,
+        description: m.description,
+        updated_at: m.updated_at,
+    }
+}
+
+fn deployment(m: github_deployments::Model) -> GithubDeployment {
+    GithubDeployment {
+        id: m.id,
+        repo_id: m.repo_id,
+        head_sha: m.head_sha,
+        deployment_id: m.deployment_id,
+        environment: m.environment,
+        provider: m.provider,
+        status: m.status,
+        environment_url: m.environment_url,
+        log_url: m.log_url,
+        updated_at: m.updated_at,
+    }
+}
+
+fn pull(m: github_pulls::Model) -> GithubPull {
+    GithubPull {
+        id: m.id,
+        repo_id: m.repo_id,
+        number: m.number,
+        title: m.title,
+        body: m.body,
+        head_ref: m.head_ref,
+        head_sha: m.head_sha,
         updated_at: m.updated_at,
     }
 }
@@ -1059,6 +1197,177 @@ impl Store {
             .await?;
         Ok(())
     }
+
+    /// Records an external check. A later event that would rewind a finished check to queued
+    /// is ignored, so out-of-order deliveries do not duplicate or undo a result.
+    pub async fn put_github_external_check(
+        &self,
+        new: NewGithubExternalCheck<'_>,
+    ) -> Result<GithubExternalCheck, Error> {
+        let now = Utc::now();
+        if let Some(existing) = github_external_checks::Entity::find()
+            .filter(github_external_checks::Column::RepoId.eq(new.repo_id))
+            .filter(github_external_checks::Column::Kind.eq(new.kind))
+            .filter(github_external_checks::Column::ExternalId.eq(new.external_id))
+            .one(&self.db)
+            .await?
+        {
+            if status_rank(new.status) < status_rank(&existing.status) {
+                return Ok(external_check(existing));
+            }
+            let mut active: github_external_checks::ActiveModel = existing.into();
+            active.head_sha = Set(new.head_sha.to_owned());
+            active.name = Set(new.name.to_owned());
+            active.provider = Set(new.provider.to_owned());
+            active.status = Set(new.status.to_owned());
+            active.conclusion = Set(new.conclusion.map(str::to_owned));
+            active.details_url = Set(new.details_url.map(str::to_owned));
+            active.html_url = Set(new.html_url.map(str::to_owned));
+            active.description = Set(new.description.map(str::to_owned));
+            active.updated_at = Set(now);
+            return Ok(external_check(active.update(&self.db).await?));
+        }
+        let inserted = github_external_checks::ActiveModel {
+            id: Set(new_id()),
+            repo_id: Set(new.repo_id.to_owned()),
+            head_sha: Set(new.head_sha.to_owned()),
+            kind: Set(new.kind.to_owned()),
+            external_id: Set(new.external_id),
+            name: Set(new.name.to_owned()),
+            provider: Set(new.provider.to_owned()),
+            status: Set(new.status.to_owned()),
+            conclusion: Set(new.conclusion.map(str::to_owned)),
+            details_url: Set(new.details_url.map(str::to_owned)),
+            html_url: Set(new.html_url.map(str::to_owned)),
+            description: Set(new.description.map(str::to_owned)),
+            updated_at: Set(now),
+        }
+        .insert(&self.db)
+        .await?;
+        Ok(external_check(inserted))
+    }
+
+    /// External checks on one commit, oldest first.
+    pub async fn github_external_checks(
+        &self,
+        repo_id: &str,
+        head_sha: &str,
+    ) -> Result<Vec<GithubExternalCheck>, Error> {
+        Ok(github_external_checks::Entity::find()
+            .filter(github_external_checks::Column::RepoId.eq(repo_id))
+            .filter(github_external_checks::Column::HeadSha.eq(head_sha))
+            .order_by_asc(github_external_checks::Column::Name)
+            .all(&self.db)
+            .await?
+            .into_iter()
+            .map(external_check)
+            .collect())
+    }
+
+    /// Records a deployment. A finished deployment is not rewound by a stale earlier status.
+    pub async fn put_github_deployment(
+        &self,
+        new: NewGithubDeployment<'_>,
+    ) -> Result<GithubDeployment, Error> {
+        let now = Utc::now();
+        if let Some(existing) = github_deployments::Entity::find()
+            .filter(github_deployments::Column::RepoId.eq(new.repo_id))
+            .filter(github_deployments::Column::DeploymentId.eq(new.deployment_id))
+            .one(&self.db)
+            .await?
+        {
+            if status_rank(new.status) < status_rank(&existing.status) {
+                return Ok(deployment(existing));
+            }
+            let mut active: github_deployments::ActiveModel = existing.into();
+            active.head_sha = Set(new.head_sha.to_owned());
+            active.environment = Set(new.environment.to_owned());
+            active.provider = Set(new.provider.to_owned());
+            active.status = Set(new.status.to_owned());
+            active.environment_url = Set(new.environment_url.map(str::to_owned));
+            active.log_url = Set(new.log_url.map(str::to_owned));
+            active.updated_at = Set(now);
+            return Ok(deployment(active.update(&self.db).await?));
+        }
+        let inserted = github_deployments::ActiveModel {
+            id: Set(new_id()),
+            repo_id: Set(new.repo_id.to_owned()),
+            head_sha: Set(new.head_sha.to_owned()),
+            deployment_id: Set(new.deployment_id),
+            environment: Set(new.environment.to_owned()),
+            provider: Set(new.provider.to_owned()),
+            status: Set(new.status.to_owned()),
+            environment_url: Set(new.environment_url.map(str::to_owned)),
+            log_url: Set(new.log_url.map(str::to_owned)),
+            updated_at: Set(now),
+        }
+        .insert(&self.db)
+        .await?;
+        Ok(deployment(inserted))
+    }
+
+    /// Deployments of one commit.
+    pub async fn github_deployments(
+        &self,
+        repo_id: &str,
+        head_sha: &str,
+    ) -> Result<Vec<GithubDeployment>, Error> {
+        Ok(github_deployments::Entity::find()
+            .filter(github_deployments::Column::RepoId.eq(repo_id))
+            .filter(github_deployments::Column::HeadSha.eq(head_sha))
+            .order_by_asc(github_deployments::Column::Environment)
+            .all(&self.db)
+            .await?
+            .into_iter()
+            .map(deployment)
+            .collect())
+    }
+
+    /// Records the title, body and branch of a GitHub pull request.
+    pub async fn put_github_pull(&self, new: NewGithubPull<'_>) -> Result<GithubPull, Error> {
+        let now = Utc::now();
+        if let Some(existing) = github_pulls::Entity::find()
+            .filter(github_pulls::Column::RepoId.eq(new.repo_id))
+            .filter(github_pulls::Column::Number.eq(new.number))
+            .one(&self.db)
+            .await?
+        {
+            let mut active: github_pulls::ActiveModel = existing.into();
+            active.title = Set(new.title.to_owned());
+            active.body = Set(new.body.to_owned());
+            active.head_ref = Set(new.head_ref.to_owned());
+            active.head_sha = Set(new.head_sha.to_owned());
+            active.updated_at = Set(now);
+            return Ok(pull(active.update(&self.db).await?));
+        }
+        let inserted = github_pulls::ActiveModel {
+            id: Set(new_id()),
+            repo_id: Set(new.repo_id.to_owned()),
+            number: Set(new.number),
+            title: Set(new.title.to_owned()),
+            body: Set(new.body.to_owned()),
+            head_ref: Set(new.head_ref.to_owned()),
+            head_sha: Set(new.head_sha.to_owned()),
+            updated_at: Set(now),
+        }
+        .insert(&self.db)
+        .await?;
+        Ok(pull(inserted))
+    }
+
+    /// A stored GitHub pull request, if one was seen.
+    pub async fn github_pull(
+        &self,
+        repo_id: &str,
+        number: i64,
+    ) -> Result<Option<GithubPull>, Error> {
+        Ok(github_pulls::Entity::find()
+            .filter(github_pulls::Column::RepoId.eq(repo_id))
+            .filter(github_pulls::Column::Number.eq(number))
+            .one(&self.db)
+            .await?
+            .map(pull))
+    }
 }
 
 #[cfg(test)]
@@ -1462,5 +1771,65 @@ mod tests {
             .await
             .unwrap();
         assert_ne!(other.id, first.id);
+    }
+
+    #[tokio::test]
+    async fn external_checks_upsert_and_ignore_a_stale_rewind() {
+        let (_dir, store) = store().await;
+        let repo_id = "01EEEEEEEEEEEEEEEEEEEEEEEE";
+        seed_repo(&store, repo_id, "ext").await;
+        let sha = "c".repeat(40);
+        store
+            .put_github_external_check(NewGithubExternalCheck {
+                repo_id,
+                head_sha: &sha,
+                kind: "check_run",
+                external_id: 501,
+                name: "Cloudflare Pages",
+                provider: "Cloudflare Pages",
+                status: "in_progress",
+                conclusion: None,
+                details_url: Some("https://dash.cloudflare.example/pages/app"),
+                html_url: None,
+                description: None,
+            })
+            .await
+            .unwrap();
+        store
+            .put_github_external_check(NewGithubExternalCheck {
+                repo_id,
+                head_sha: &sha,
+                kind: "check_run",
+                external_id: 501,
+                name: "Cloudflare Pages",
+                provider: "Cloudflare Pages",
+                status: "completed",
+                conclusion: Some("success"),
+                details_url: Some("https://dash.cloudflare.example/pages/app"),
+                html_url: None,
+                description: None,
+            })
+            .await
+            .unwrap();
+        let stale = store
+            .put_github_external_check(NewGithubExternalCheck {
+                repo_id,
+                head_sha: &sha,
+                kind: "check_run",
+                external_id: 501,
+                name: "Cloudflare Pages",
+                provider: "Cloudflare Pages",
+                status: "queued",
+                conclusion: None,
+                details_url: None,
+                html_url: None,
+                description: None,
+            })
+            .await
+            .unwrap();
+        assert_eq!(stale.status, "completed");
+        assert_eq!(stale.conclusion.as_deref(), Some("success"));
+        let listed = store.github_external_checks(repo_id, &sha).await.unwrap();
+        assert_eq!(listed.len(), 1);
     }
 }

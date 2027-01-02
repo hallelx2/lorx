@@ -685,6 +685,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/repos/{owner}/{repo}/commits/{sha}/checks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** External checks and deployments of one commit, beside Lorx's own runs. */
+        get: operations["get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/repos/{owner}/{repo}/community": {
         parameters: {
             query?: never;
@@ -2243,9 +2260,16 @@ export interface components {
             /** @description Written as part of this review. */
             review?: string | null;
         };
+        /** @description External checks and deployments of one commit. */
+        CommitChecksOut: {
+            checks: components["schemas"]["ExternalCheckOut"][];
+            deployments: components["schemas"]["DeploymentOut"][];
+        };
         CommitDetail: {
             /** Format: int32 */
             additions: number;
+            /** @description Checks and deployments other GitHub Apps reported for this commit. */
+            checks: components["schemas"]["CommitChecksOut"];
             commit: components["schemas"]["CommitOut"];
             /** Format: int32 */
             deletions: number;
@@ -2411,6 +2435,10 @@ export interface components {
         CrDetail: components["schemas"]["CrSummary"] & {
             auto_merge?: components["schemas"]["AutoMergeOut"] | null;
             body: string;
+            /** @description Checks and deployments other GitHub Apps reported for the head commit. */
+            checks: components["schemas"]["CommitChecksOut"];
+            /** @description Linear issues named in the title, body or head branch. */
+            linear_issues: components["schemas"]["LinearIssueOut"][];
             /** @description `None` when the head and base share no history. */
             merge_base?: string | null;
             /**
@@ -2495,6 +2523,14 @@ export interface components {
             path: string;
             /** @description The blob being removed: refused if the file has changed since. */
             sha: string;
+        };
+        /** @description One deployment of the commit. */
+        DeploymentOut: {
+            environment: string;
+            environment_url?: string | null;
+            log_url?: string | null;
+            provider: string;
+            status: string;
         };
         DeviceClientOut: {
             arch: string;
@@ -2701,6 +2737,19 @@ export interface components {
             note: string;
             /** @enum {string} */
             type: "history";
+        };
+        /** @description One check or commit status from another GitHub App. */
+        ExternalCheckOut: {
+            conclusion?: string | null;
+            description?: string | null;
+            details_url?: string | null;
+            html_url?: string | null;
+            /** @description `check_run` or `status`. */
+            kind: string;
+            name: string;
+            /** @description The GitHub App or status context that reported it. */
+            provider: string;
+            status: string;
         };
         /** @description One thing known about a file. */
         Fact: {
@@ -3154,6 +3203,13 @@ export interface components {
             path: string;
             /** @description The SPDX identifier (`MIT`, `Apache-2.0`, ...); `null` for a licence we cannot name. */
             spdx_id?: string | null;
+        };
+        /** @description One Linear issue mentioned in a title, body or branch. */
+        LinearIssueOut: {
+            /** @description `HAL-1234` */
+            key: string;
+            /** @description `https://linear.app/issue/HAL-1234` */
+            url: string;
         };
         /** @description What each event's `data` is. */
         LiveOut: {
@@ -3629,7 +3685,11 @@ export interface components {
             summary: string;
         };
         RunDetail: components["schemas"]["RunOut"] & {
+            /** @description Checks and deployments other GitHub Apps reported for this run's commit. */
+            checks: components["schemas"]["CommitChecksOut"];
             jobs: components["schemas"]["JobOut"][];
+            /** @description Linear issues named on the GitHub pull request this run came from. */
+            linear_issues: components["schemas"]["LinearIssueOut"][];
         };
         RunList: {
             items: components["schemas"]["RunOut"][];
@@ -5564,6 +5624,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CommitDetail"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                owner: string;
+                repo: string;
+                sha: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CommitChecksOut"];
                 };
             };
             404: {

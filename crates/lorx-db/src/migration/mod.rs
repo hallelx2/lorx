@@ -33,6 +33,7 @@ mod m20261230_000027_google_signin;
 mod m20261231_000028_github_installations;
 mod m20270102_000029_github_delivery_retry;
 mod m20270102_000030_github_pr_comments;
+mod m20270102_000031_github_external;
 
 pub struct Migrator;
 
@@ -70,6 +71,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261231_000028_github_installations::Migration),
             Box::new(m20270102_000029_github_delivery_retry::Migration),
             Box::new(m20270102_000030_github_pr_comments::Migration),
+            Box::new(m20270102_000031_github_external::Migration),
         ]
     }
 }

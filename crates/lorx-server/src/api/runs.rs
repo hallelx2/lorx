@@ -129,6 +129,10 @@ pub struct RunDetail {
     #[serde(flatten)]
     pub run: RunOut,
     pub jobs: Vec<JobOut>,
+    /// Checks and deployments other GitHub Apps reported for this run's commit.
+    pub checks: crate::github_external::CommitChecksOut,
+    /// Linear issues named on the GitHub pull request this run came from.
+    pub linear_issues: Vec<crate::github_external::LinearIssueOut>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -296,6 +300,11 @@ async fn detail(
         .await?
         .pop()
         .expect("one run in, one out");
+    let checks = crate::github_external::report(state, &repo.id, &run.commit).await;
+    let linear_issues = match run.source.github_pull_request {
+        Some(n) => crate::github_external::pull_linear_issues(state, &repo.id, n as i64).await,
+        None => Vec::new(),
+    };
     Ok(RunDetail {
         run,
         jobs: jobs
@@ -308,6 +317,8 @@ async fn detail(
                 job_out(j, ran_on)
             })
             .collect(),
+        checks,
+        linear_issues,
     })
 }
 
