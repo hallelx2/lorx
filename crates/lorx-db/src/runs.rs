@@ -717,7 +717,16 @@ impl Store {
         run_id: &str,
         revise: impl FnOnce(&str) -> String,
     ) -> Result<(), Error> {
-        let txn = self.db.begin().await?;
+        let txn = self.begin_write().await?;
+        // Lock the row before reading it, so a concurrent revision cannot write a stale copy.
+        runs::Entity::update_many()
+            .col_expr(
+                runs::Column::TriggerDetail,
+                Expr::col(runs::Column::TriggerDetail),
+            )
+            .filter(runs::Column::Id.eq(run_id))
+            .exec(&txn)
+            .await?;
         let Some(row) = runs::Entity::find_by_id(run_id.to_owned())
             .one(&txn)
             .await?

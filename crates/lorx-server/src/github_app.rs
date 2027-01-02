@@ -1505,11 +1505,22 @@ async fn name_replacements(
                 if !sync_check(state, &updated).await? {
                     continue;
                 }
+                let Some(latest) = state.store.run_by_id(&run.id).await? else {
+                    continue;
+                };
+                let latest_detail: Value =
+                    serde_json::from_str(&latest.trigger_detail).unwrap_or_default();
+                if latest_detail["closed_pr"].as_u64().is_some() {
+                    // The pull request closed after the replacement summary was written.
+                    let _ = sync_check(state, &latest).await;
+                    continue;
+                }
                 state
                     .store
                     .revise_run_trigger_detail(&run.id, |raw| {
                         let mut detail: Value = serde_json::from_str(raw).unwrap_or_default();
-                        if detail["superseded_by"]["commit"].as_str() == Some(commit)
+                        if detail["closed_pr"].as_u64().is_none()
+                            && detail["superseded_by"]["commit"].as_str() == Some(commit)
                             && detail["superseded_by"]["number"].as_i64() == Some(number)
                         {
                             detail["superseded_by"]["named"] = json!(true);
@@ -1789,12 +1800,23 @@ async fn reconcile_checks(state: &AppState) -> anyhow::Result<()> {
                 match sync_check(state, &run).await {
                     Ok(true) if pending_number.is_some() => {
                         let number = pending_number.expect("pending name");
+                        let Some(latest) = state.store.run_by_id(&run.id).await? else {
+                            continue;
+                        };
+                        let latest_detail: Value =
+                            serde_json::from_str(&latest.trigger_detail).unwrap_or_default();
+                        if latest_detail["closed_pr"].as_u64().is_some() {
+                            let _ = sync_check(state, &latest).await;
+                            continue;
+                        }
                         let _ = state
                             .store
                             .revise_run_trigger_detail(&run.id, |raw| {
                                 let mut detail: Value =
                                     serde_json::from_str(raw).unwrap_or_default();
-                                if detail["superseded_by"]["number"].as_i64() == Some(number) {
+                                if detail["closed_pr"].as_u64().is_none()
+                                    && detail["superseded_by"]["number"].as_i64() == Some(number)
+                                {
                                     detail["superseded_by"]["named"] = json!(true);
                                 }
                                 detail.to_string()
