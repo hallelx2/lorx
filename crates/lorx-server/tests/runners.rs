@@ -120,7 +120,7 @@ impl RunnerClient {
     /// Leases a job, waiting a little for the push's run to be planned.
     async fn lease(&self, wait: u64) -> Option<Value> {
         let (s, body) = self
-            .post("/runner/lease", json!({ "labels": [], "os": "linux", "arch": "x64", "version": "t", "wait_secs": wait }))
+            .post("/runner/lease", json!({ "labels": [], "os": "linux", "arch": "x64", "version": "t", "wait_secs": wait, "secrets": true }))
             .await;
         match s {
             StatusCode::OK => Some(body),
@@ -2258,6 +2258,66 @@ async fn a_job_naming_a_secret_that_is_not_set_fails_without_being_run() {
         .map(|(_, l, _)| l)
         .collect();
     assert!(lines[0].contains("not set: MISSING_TOKEN"), "{lines:?}");
+}
+
+/// Prod (`bit 0.1.7`) leased a job that named `FAKE_TOKEN`, the audit log recorded
+/// `secret.deliver`, and the step saw an empty variable. That runner never reads the lease's
+/// `secrets` map. A runner that does not say it takes secrets must not be given the values,
+/// and the job must fail rather than run with an empty environment.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_runner_that_does_not_take_secrets_is_not_given_them() {
+    require_git();
+    let (server, _key) = keeps_secrets().await;
+    let anna = account(&server, "anna").await;
+    let value = "fake-token-len-20!!!";
+    assert_eq!(value.len(), 20);
+    set_secret(&anna, "/api/v1/repos/anna/app/secrets/FAKE_TOKEN", value).await;
+    let runner = RunnerClient::new(
+        &server,
+        &anna
+            .registration_token("/api/v1/user/runners/registration-token")
+            .await,
+        "old-bit",
+    )
+    .await;
+    anna.push(&[(
+        ".lorx/actions/ci.yml",
+        "deploy:\n  secrets: [FAKE_TOKEN]\n  run: echo \"len=${#FAKE_TOKEN}\" && echo \"val=$FAKE_TOKEN\"\n",
+    )]);
+    let _ = runs_once(&server, 1).await;
+    let (s, body) = runner
+        .post(
+            "/runner/lease",
+            json!({
+                "labels": [],
+                "os": "linux",
+                "arch": "x64",
+                "version": "bit 0.1.7",
+                "wait_secs": 10
+            }),
+        )
+        .await;
+    assert_ne!(
+        s,
+        StatusCode::OK,
+        "an old runner was given the job (and its secrets): {body}"
+    );
+    assert_eq!(s, StatusCode::NO_CONTENT, "{body}");
+    assert!(
+        body.get("secrets").is_none() || body["secrets"].is_null(),
+        "secret values reached a runner that cannot take them: {body}"
+    );
+    let runs = runs_once(&server, 1).await;
+    let (status, lines) = only_job_log(&server, &runs[0]).await;
+    assert_eq!(status, lorx_db::JobStatus::Failed, "{lines:?}");
+    assert!(
+        lines.iter().any(|l| l.contains("cannot take secrets")),
+        "{lines:?}"
+    );
+    assert!(
+        !lines.iter().any(|l| l.contains(value)),
+        "the value reached the log: {lines:?}"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

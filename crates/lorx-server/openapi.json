@@ -11330,6 +11330,10 @@
           "os": {
             "type": "string"
           },
+          "secrets": {
+            "type": "boolean",
+            "description": "Whether this runner puts a lease's `secrets` in the job's steps. Older runners\nomit it: they are given no secret values, and a job that names secrets fails\nrather than running with an empty environment."
+          },
           "version": {
             "type": "string"
           },

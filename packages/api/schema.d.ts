@@ -3129,6 +3129,12 @@ export interface components {
             /** @description Its labels now (its os and arch are always among them). */
             labels?: string[];
             os: string;
+            /**
+             * @description Whether this runner puts a lease's `secrets` in the job's steps. Older runners
+             *     omit it: they are given no secret values, and a job that names secrets fails
+             *     rather than running with an empty environment.
+             */
+            secrets?: boolean;
             version: string;
             /**
              * Format: int64
