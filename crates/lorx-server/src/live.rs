@@ -347,7 +347,7 @@ impl Access {
         let mut topics = Vec::with_capacity(self.topics.len());
         let mut readable = Vec::with_capacity(self.topics.len());
         for t in &self.topics {
-            let repo = match state.store.repo_by_id(&t.repo().id).await {
+            let mut repo = match state.store.repo_by_id(&t.repo().id).await {
                 Ok(Some(r)) => r,
                 Ok(None) => return Check::Revoked,
                 Err(e) => {
@@ -355,6 +355,7 @@ impl Access {
                     return Check::Unknown;
                 }
             };
+            state.conceal_unconfirmed(&mut repo);
             if crate::authz::permit(&fresh, t.action(), &crate::authz::Resource::Repo(&repo))
                 .is_err()
             {

@@ -158,11 +158,12 @@ pub(crate) async fn load(
     name: &str,
     action: Action,
 ) -> ApiResult<Repo> {
-    let repo = state
+    let mut repo = state
         .store
         .repo_by_slug(owner, name)
         .await?
         .ok_or_else(repo_not_found)?;
+    state.conceal_unconfirmed(&mut repo);
     permit(principal, action, &Resource::Repo(&repo)).map_err(|d| match d {
         authz::Denied::NotFound => repo_not_found(),
         d => d.into_error("this repository"),
@@ -368,10 +369,12 @@ pub async fn list_for_user(
             .await?;
         let exhausted = (rows.len() as u64) <= limit;
         scan = rows.last().map(|r| r.id.clone());
-        shown.extend(
-            rows.into_iter()
-                .filter(|r| permit(&principal, Action::View, &Resource::Repo(r)).is_ok()),
-        );
+        shown.extend(rows.into_iter().filter_map(|mut repo| {
+            state.conceal_unconfirmed(&mut repo);
+            permit(&principal, Action::View, &Resource::Repo(&repo))
+                .is_ok()
+                .then_some(repo)
+        }));
         if shown.len() as u64 > limit || exhausted {
             break;
         }

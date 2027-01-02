@@ -610,11 +610,51 @@ async fn hide_linked(state: &AppState) -> anyhow::Result<()> {
 pub(crate) async fn hide_repo(state: &AppState, repo_id: &str) -> anyhow::Result<()> {
     let lock = state.visibility_lock(repo_id).await;
     let _guard = lock.lock().await;
+    write_private(state, repo_id).await
+}
+
+/// Hides the repository only when the failed link is still the one stored, and no newer
+/// visibility copy has confirmed it since `seen`.
+pub(crate) async fn hide_if_current(
+    state: &AppState,
+    repo_id: &str,
+    owner: &str,
+    name: &str,
+    seen: u64,
+) -> anyhow::Result<()> {
+    let lock = state.visibility_lock(repo_id).await;
+    let _guard = lock.lock().await;
+    if state.visibility_epoch(repo_id) != seen {
+        return Ok(());
+    }
+    let Some(current) = state.store.github_link_by_repo(repo_id).await? else {
+        return Ok(());
+    };
+    if !current.github_owner.eq_ignore_ascii_case(owner)
+        || !current.github_name.eq_ignore_ascii_case(name)
+    {
+        return Ok(());
+    }
+    write_private(state, repo_id).await
+}
+
+/// Marks the repository unconfirmed before the write, so a failed write still hides it.
+async fn write_private(state: &AppState, repo_id: &str) -> anyhow::Result<()> {
+    state.hold_visibility_unconfirmed(repo_id);
     state
         .store
         .set_repo_visibility(repo_id, lorx_core::Visibility::Private)
         .await?;
+    state.clear_visibility_unconfirmed(repo_id);
     Ok(())
+}
+
+fn same_link(current: &GithubRepoLink, link: &GithubRepoLink) -> bool {
+    current.installation_id == link.installation_id
+        && current
+            .github_owner
+            .eq_ignore_ascii_case(&link.github_owner)
+        && current.github_name.eq_ignore_ascii_case(&link.github_name)
 }
 
 async fn visibility_loop(state: AppState) {
@@ -640,9 +680,10 @@ async fn sync_linked_visibility(state: &AppState) -> anyhow::Result<()> {
     for link in links {
         if let Err(e) = copy_visibility(state, &app, &link).await {
             tracing::warn!(error = %e, repo = %link.repo_id, "copying GitHub visibility failed");
-            if let Err(hide) = hide_repo(state, &link.repo_id).await {
-                tracing::error!(error = %hide, repo = %link.repo_id, "hiding a linked repository failed");
-                failed = Some(hide);
+            // copy_visibility already tried to hide this link. A failed write leaves the
+            // repository unconfirmed, and readers treat that as private.
+            if state.visibility_unconfirmed(&link.repo_id) {
+                failed = Some(e);
             }
         }
     }
@@ -656,11 +697,7 @@ async fn refresh_visibility(state: &AppState, link: &GithubRepoLink) -> anyhow::
     let Some(app) = state.github_app.as_ref() else {
         return Ok(());
     };
-    if let Err(e) = copy_visibility(state, app, link).await {
-        hide_repo(state, &link.repo_id).await?;
-        return Err(e);
-    }
-    Ok(())
+    copy_visibility(state, app, link).await
 }
 
 pub(crate) async fn copy_visibility(
@@ -672,24 +709,35 @@ pub(crate) async fn copy_visibility(
     // older answer cannot overwrite a newer one.
     let lock = state.visibility_lock(&link.repo_id).await;
     let _guard = lock.lock().await;
-    let found = app
+    let found = match app
         .repo(
             &state.http,
             link.installation_id,
             &link.github_owner,
             &link.github_name,
         )
-        .await?;
+        .await
+    {
+        Ok(found) => found,
+        Err(e) => {
+            // Hide under this lock, and only while this link is still current, so a newer
+            // confirmation cannot be overwritten after we release it.
+            if state
+                .store
+                .github_link_by_repo(&link.repo_id)
+                .await?
+                .is_some_and(|current| same_link(&current, link))
+            {
+                write_private(state, &link.repo_id).await?;
+            }
+            return Err(e);
+        }
+    };
     // A later link or sync may have replaced this one while GitHub was answering.
     let Some(current) = state.store.github_link_by_repo(&link.repo_id).await? else {
         return Ok(());
     };
-    if current.installation_id != link.installation_id
-        || !current
-            .github_owner
-            .eq_ignore_ascii_case(&link.github_owner)
-        || !current.github_name.eq_ignore_ascii_case(&link.github_name)
-    {
+    if !same_link(&current, link) {
         return Ok(());
     }
     let want = match found {
@@ -701,8 +749,14 @@ pub(crate) async fn copy_visibility(
         return Ok(());
     };
     if repo.visibility != want {
-        state.store.set_repo_visibility(&repo.id, want).await?;
+        if want == lorx_core::Visibility::Private {
+            write_private(state, &repo.id).await?;
+        } else {
+            state.store.set_repo_visibility(&repo.id, want).await?;
+        }
     }
+    state.clear_visibility_unconfirmed(&repo.id);
+    state.bump_visibility_epoch(&repo.id);
     Ok(())
 }
 
