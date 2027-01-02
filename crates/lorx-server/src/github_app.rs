@@ -1219,6 +1219,31 @@ async fn handle_pull_request(
         return Ok(());
     }
     let trusted_branch = same_repo_head(&payload, &link).then_some(branch);
+    if let Some(base) = payload["pull_request"]["base"]["ref"].as_str()
+        && git::valid_branch_name(base).await
+    {
+        let app = state
+            .github_app
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("GitHub App is not configured"))?;
+        if let Ok(token) = app
+            .installation_token(&state.http, link.installation_id)
+            .await
+        {
+            let url = format!(
+                "{}/{}/{}.git",
+                app.git_base, link.github_owner, link.github_name
+            );
+            let dir = state.data.repo(&repo.id);
+            let _ = git::fetch(
+                &dir,
+                &url,
+                &format!("+refs/heads/{base}:refs/github/bases/{number}"),
+                &token,
+            )
+            .await;
+        }
+    }
     fetch_and_start(
         state,
         &repo,
@@ -1240,6 +1265,7 @@ async fn handle_pull_request(
                 "action": action,
             },
             "head_ref": branch,
+            "base_ref": payload["pull_request"]["base"]["ref"].as_str().unwrap_or("main"),
             "after": sha,
         }),
         Some(delivery),
@@ -1411,6 +1437,15 @@ async fn fetch_and_start(
         // so a stale handler cannot leave the trusted head behind.
         let tip = fetch_tip(&dir, &url, &token, &scope).await?;
         record_github_head(&dir, trusted, &tip).await?;
+    }
+    if let Scope::Pull { number, .. } = &scope {
+        let _ = git::fetch(
+            &dir,
+            &url,
+            &format!("+refs/heads/main:refs/github/bases/{number}"),
+            &token,
+        )
+        .await;
     }
 
     if let Some(id) = delivery {
@@ -1792,6 +1827,7 @@ async fn handle_run_event(
         return Ok(());
     };
     sync_check(state, &run).await?;
+    crate::github_pr_comment::sync_for_run(state, &run).await?;
     Ok(())
 }
 
@@ -1863,6 +1899,9 @@ async fn reconcile_checks(state: &AppState) -> anyhow::Result<()> {
                         tracing::warn!(error = %e, run = %run.id, "reconciling a GitHub Check Run failed");
                     }
                 }
+            }
+            if let Err(e) = crate::github_pr_comment::sync_for_run(state, &run).await {
+                tracing::warn!(error = %e, run = %run.id, "reconciling a GitHub pull request comment failed");
             }
         }
     }

@@ -11,7 +11,7 @@ use crate::{
     Error, Store,
     entity::{
         github_check_runs, github_deliveries, github_installation_members, github_installations,
-        github_repo_links, repos,
+        github_pr_comments, github_repo_links, repos,
     },
     new_id,
 };
@@ -101,6 +101,19 @@ pub struct GithubCheckRun {
     pub updated_at: DateTime<Utc>,
 }
 
+/// The GitHub comment Lorx keeps for one pull request.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GithubPrComment {
+    pub id: String,
+    pub github_owner: String,
+    pub github_name: String,
+    pub pull_number: i64,
+    pub installation_id: i64,
+    pub comment_id: Option<i64>,
+    pub head_sha: String,
+    pub updated_at: DateTime<Utc>,
+}
+
 /// Fields for recording or updating a Check Run.
 pub struct NewGithubCheckRun<'a> {
     pub run_id: &'a str,
@@ -161,6 +174,19 @@ fn delivery(m: github_deliveries::Model) -> GithubDelivery {
         processed_at: m.processed_at,
         error: m.error,
         next_attempt_at: m.next_attempt_at,
+    }
+}
+
+fn pr_comment(m: github_pr_comments::Model) -> GithubPrComment {
+    GithubPrComment {
+        id: m.id,
+        github_owner: m.github_owner,
+        github_name: m.github_name,
+        pull_number: m.pull_number,
+        installation_id: m.installation_id,
+        comment_id: m.comment_id,
+        head_sha: m.head_sha,
+        updated_at: m.updated_at,
     }
 }
 
@@ -881,6 +907,104 @@ impl Store {
             .rows_affected;
         Ok(n > 0)
     }
+
+    /// The stored comment row for a GitHub pull request, if Lorx has claimed one.
+    pub async fn github_pr_comment(
+        &self,
+        owner: &str,
+        name: &str,
+        pull_number: i64,
+    ) -> Result<Option<GithubPrComment>, Error> {
+        let Some(owner_key) = ascii_key(owner) else {
+            return Ok(None);
+        };
+        let Some(name_key) = ascii_key(name) else {
+            return Ok(None);
+        };
+        Ok(github_pr_comments::Entity::find()
+            .filter(github_pr_comments::Column::GithubOwnerKey.eq(owner_key))
+            .filter(github_pr_comments::Column::GithubNameKey.eq(name_key))
+            .filter(github_pr_comments::Column::PullNumber.eq(pull_number))
+            .one(&self.db)
+            .await?
+            .map(pr_comment))
+    }
+
+    /// Claims the one comment row for this pull request. The first caller inserts it;
+    /// later callers get the existing row, so two updates cannot each decide to create.
+    pub async fn claim_github_pr_comment(
+        &self,
+        owner: &str,
+        name: &str,
+        pull_number: i64,
+        installation_id: i64,
+        head_sha: &str,
+    ) -> Result<GithubPrComment, Error> {
+        let owner_key = ascii_key(owner).ok_or(Error::GithubRepoTaken)?;
+        let name_key = ascii_key(name).ok_or(Error::GithubRepoTaken)?;
+        if let Some(existing) = self.github_pr_comment(owner, name, pull_number).await? {
+            return Ok(existing);
+        }
+        let now = Utc::now();
+        let inserted = github_pr_comments::ActiveModel {
+            id: Set(new_id()),
+            github_owner: Set(owner.to_owned()),
+            github_name: Set(name.to_owned()),
+            github_owner_key: Set(owner_key),
+            github_name_key: Set(name_key),
+            pull_number: Set(pull_number),
+            installation_id: Set(installation_id),
+            comment_id: Set(None),
+            head_sha: Set(head_sha.to_owned()),
+            updated_at: Set(now),
+        }
+        .insert(&self.db)
+        .await;
+        match inserted {
+            Ok(row) => Ok(pr_comment(row)),
+            Err(e) if matches!(e.sql_err(), Some(SqlErr::UniqueConstraintViolation(_))) => self
+                .github_pr_comment(owner, name, pull_number)
+                .await?
+                .ok_or(Error::GithubRepoTaken),
+            Err(e) => Err(e.into()),
+        }
+    }
+
+    /// Records GitHub's comment id and the commit the comment now describes.
+    pub async fn set_github_pr_comment(
+        &self,
+        owner: &str,
+        name: &str,
+        pull_number: i64,
+        comment_id: i64,
+        head_sha: &str,
+    ) -> Result<(), Error> {
+        let Some(owner_key) = ascii_key(owner) else {
+            return Ok(());
+        };
+        let Some(name_key) = ascii_key(name) else {
+            return Ok(());
+        };
+        github_pr_comments::Entity::update_many()
+            .col_expr(
+                github_pr_comments::Column::CommentId,
+                Expr::value(Some(comment_id)),
+            )
+            .col_expr(
+                github_pr_comments::Column::HeadSha,
+                Expr::value(head_sha.to_owned()),
+            )
+            .col_expr(
+                github_pr_comments::Column::UpdatedAt,
+                Expr::value(Utc::now()),
+            )
+            .filter(github_pr_comments::Column::GithubOwnerKey.eq(owner_key))
+            .filter(github_pr_comments::Column::GithubNameKey.eq(name_key))
+            .filter(github_pr_comments::Column::PullNumber.eq(pull_number))
+            .exec(&self.db)
+            .await?;
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -1216,5 +1340,35 @@ mod tests {
             .unwrap();
         assert_eq!(stored.name, name);
         assert_eq!(stored.github_owner, "acme");
+    }
+
+    #[tokio::test]
+    async fn one_comment_row_is_claimed_per_pull_request() {
+        let (_dir, store) = store().await;
+        let first = store
+            .claim_github_pr_comment("Acme", "App", 7, 9, "aaa")
+            .await
+            .unwrap();
+        let second = store
+            .claim_github_pr_comment("acme", "app", 7, 9, "bbb")
+            .await
+            .unwrap();
+        assert_eq!(first.id, second.id);
+        store
+            .set_github_pr_comment("acme", "app", 7, 42, "bbb")
+            .await
+            .unwrap();
+        let stored = store
+            .github_pr_comment("ACME", "APP", 7)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(stored.comment_id, Some(42));
+        assert_eq!(stored.head_sha, "bbb");
+        let other = store
+            .claim_github_pr_comment("acme", "app", 8, 9, "ccc")
+            .await
+            .unwrap();
+        assert_ne!(other.id, first.id);
     }
 }

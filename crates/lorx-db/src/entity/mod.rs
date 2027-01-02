@@ -15,6 +15,7 @@ pub mod github_check_runs;
 pub mod github_deliveries;
 pub mod github_installation_members;
 pub mod github_installations;
+pub mod github_pr_comments;
 pub mod github_repo_links;
 pub mod identities;
 pub mod instance;
