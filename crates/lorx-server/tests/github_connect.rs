@@ -348,41 +348,46 @@ async fn an_older_visibility_lookup_does_not_reopen_a_private_repository() {
     });
     f.app.wait_repo_lookup().await;
     f.app.set_repo_private("acme", "app", true);
-    let sha2 = f
-        .app
-        .put_repo("acme", "app", &[("README.md", "private now\n")]);
-    let fresh = tokio::spawn({
-        let url = f.server.base_url();
-        let body_json = push(&sha2);
-        async move {
-            post_push(&url, "fresh-private", &body_json).await;
-        }
+    // A link request is independent of the delivery worker, so it can overlap the held lookup.
+    let anna = f.anna.clone();
+    let fresh = tokio::spawn(async move {
+        anna.send(
+            reqwest::Method::PUT,
+            "/api/v1/repos/anna/app/github",
+            Some(json!({
+                "owner": "acme",
+                "name": "app",
+                "installation_id": INSTALLATION_ID,
+            })),
+        )
+        .await
     });
-    // Give the newer lookup time to finish or to wait on the older one.
     tokio::time::sleep(Duration::from_millis(300)).await;
     f.app.release_repo_lookup();
     let _ = stale.await;
-    let _ = fresh.await;
-    for delivery in ["held-public", "fresh-private"] {
-        let mut done = false;
-        for _ in 0..100 {
-            if f.server
-                .state
-                .store
-                .github_delivery(delivery)
-                .await
-                .unwrap()
-                .is_some_and(|d| {
-                    d.status == "done" || d.status == "failed" || d.status == "exhausted"
-                })
-            {
-                done = true;
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(50)).await;
+    let fresh = fresh.await.unwrap();
+    assert_eq!(
+        fresh.status(),
+        200,
+        "{}",
+        fresh.text().await.unwrap_or_default()
+    );
+    let mut handled = false;
+    for _ in 0..100 {
+        if f.server
+            .state
+            .store
+            .github_delivery("held-public")
+            .await
+            .unwrap()
+            .is_some_and(|d| d.status == "done" || d.status == "failed" || d.status == "exhausted")
+        {
+            handled = true;
+            break;
         }
-        assert!(done, "{delivery} was not handled");
+        tokio::time::sleep(Duration::from_millis(50)).await;
     }
+    assert!(handled, "the held visibility lookup never finished");
     let res = reqwest::Client::new()
         .get(f.server.url("/api/v1/repos/anna/app"))
         .send()

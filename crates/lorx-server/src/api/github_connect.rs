@@ -661,6 +661,13 @@ pub async fn run_on_lorx(
             d => d.into_error("this repository"),
         })?;
     }
+    // Hide an existing public repository before the new link is stored, so a private
+    // GitHub repository is not readable while the link is being written.
+    if !created {
+        crate::github_app::hide_repo(&state, &repo.id)
+            .await
+            .map_err(ApiError::internal)?;
+    }
     let linked = state
         .store
         .connect_github_repo(NewGithubRepoLink {
@@ -700,15 +707,22 @@ pub async fn run_on_lorx(
         }),
     )
     .await;
-    if let Some(app) = state.github_app.as_ref()
-        && let Ok(Some(link)) = state.store.github_link_by_repo(&repo.id).await
-        && let Err(e) = crate::github_app::copy_visibility(&state, app, &link).await
-    {
-        let _ = state
-            .store
-            .set_repo_visibility(&repo.id, lorx_core::Visibility::Private)
-            .await;
-        return Err(ApiError::internal(e));
+    if let Some(app) = state.github_app.as_ref() {
+        crate::github_app::hide_repo(&state, &repo.id)
+            .await
+            .map_err(ApiError::internal)?;
+        match state.store.github_link_by_repo(&repo.id).await {
+            Ok(Some(link)) => {
+                if let Err(e) = crate::github_app::copy_visibility(&state, app, &link).await {
+                    crate::github_app::hide_repo(&state, &repo.id)
+                        .await
+                        .map_err(ApiError::internal)?;
+                    return Err(ApiError::internal(e));
+                }
+            }
+            Ok(None) => {}
+            Err(e) => return Err(e.into()),
+        }
     }
     Ok(Json(RunOnLorxOut {
         repo: format!("{}/{}", repo.owner_username, repo.name),

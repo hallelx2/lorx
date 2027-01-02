@@ -155,7 +155,7 @@ pub async fn build(config: Config, opts: BuildOptions) -> anyhow::Result<App> {
     state.hooks.listen(state.clone()).await?;
     // Copy GitHub visibility before SSH or HTTP can read a repository. A repository that
     // became private while Lorx was down must not be served from the old public row.
-    github_app::spawn(state.clone()).await;
+    github_app::spawn(state.clone()).await?;
     // git over SSH, when configured (HAL-1432).
     ssh::start(state.clone()).await?;
     // Settles updates no hook reported, once they are older than any push can run: at start
