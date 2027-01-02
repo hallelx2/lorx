@@ -702,10 +702,13 @@ pub async fn run_on_lorx(
     .await;
     if let Some(app) = state.github_app.as_ref()
         && let Ok(Some(link)) = state.store.github_link_by_repo(&repo.id).await
+        && let Err(e) = crate::github_app::copy_visibility(&state, app, &link).await
     {
-        crate::github_app::copy_visibility(&state, app, &link)
-            .await
-            .map_err(ApiError::internal)?;
+        let _ = state
+            .store
+            .set_repo_visibility(&repo.id, lorx_core::Visibility::Private)
+            .await;
+        return Err(ApiError::internal(e));
     }
     Ok(Json(RunOnLorxOut {
         repo: format!("{}/{}", repo.owner_username, repo.name),

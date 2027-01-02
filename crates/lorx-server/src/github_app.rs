@@ -471,6 +471,10 @@ pub(crate) async fn copy_visibility(
     app: &GithubApp,
     link: &GithubRepoLink,
 ) -> anyhow::Result<()> {
+    // One lookup at a time per repository, and the lookup happens under the lock, so an
+    // older answer cannot overwrite a newer one.
+    let lock = state.visibility_lock(&link.repo_id).await;
+    let _guard = lock.lock().await;
     let found = app
         .repo(
             &state.http,
