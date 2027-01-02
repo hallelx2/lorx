@@ -127,19 +127,49 @@ fn is_key_char(b: u8) -> bool {
     b.is_ascii_alphanumeric() || b == b'_'
 }
 
-/// Keeps an `http` or `https` URL; anything else is dropped so a webhook cannot plant a
-/// `javascript:` link.
+/// Query keys that would put a secret on a rendered check or deployment link.
+const SECRET_QUERY: &[&str] = &[
+    "access_token",
+    "api_key",
+    "apikey",
+    "auth",
+    "authorization",
+    "client_secret",
+    "key",
+    "password",
+    "refresh_token",
+    "secret",
+    "sig",
+    "signature",
+    "token",
+    "x-amz-credential",
+    "x-amz-security-token",
+    "x-amz-signature",
+];
+
+/// Keeps an `http` or `https` URL with a host and no userinfo or secret query keys.
+/// Anything else is dropped so a webhook cannot plant a `javascript:` link or a credential.
 pub fn safe_url(url: Option<&str>) -> Option<String> {
     let url = url?.trim();
-    if url.len() > 2000 {
+    if url.is_empty() || url.len() > 2000 {
         return None;
     }
-    let lower = url.to_ascii_lowercase();
-    if lower.starts_with("https://") || lower.starts_with("http://") {
-        Some(url.to_owned())
-    } else {
-        None
+    let parsed = url::Url::parse(url).ok()?;
+    if parsed.scheme() != "http" && parsed.scheme() != "https" {
+        return None;
     }
+    parsed.host_str()?;
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return None;
+    }
+    if parsed.query_pairs().any(|(k, _)| {
+        SECRET_QUERY
+            .iter()
+            .any(|secret| k.eq_ignore_ascii_case(secret))
+    }) {
+        return None;
+    }
+    Some(url.to_owned())
 }
 
 fn our_app_id(state: &AppState) -> Option<i64> {
@@ -594,5 +624,20 @@ mod tests {
         );
         assert!(safe_url(Some("javascript:alert(1)")).is_none());
         assert!(safe_url(Some("")).is_none());
+    }
+
+    #[test]
+    fn urls_with_credentials_or_secret_query_params_are_dropped() {
+        assert!(safe_url(Some("https://user:token@host.example/deploy")).is_none());
+        assert!(safe_url(Some("https://user@host.example/deploy")).is_none());
+        assert!(safe_url(Some("http://token@host.example/x")).is_none());
+        assert!(safe_url(Some("HTTPS://User:Pass@Host.example/x")).is_none());
+        assert!(safe_url(Some("https://host.example/x?access_token=secret")).is_none());
+        assert!(safe_url(Some("https://host.example/x?token=abc&ok=1")).is_none());
+        assert!(safe_url(Some("ftp://host.example/x")).is_none());
+        assert_eq!(
+            safe_url(Some("https://host.example/x?sha=abc")).as_deref(),
+            Some("https://host.example/x?sha=abc")
+        );
     }
 }
