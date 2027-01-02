@@ -250,11 +250,13 @@ pub fn parse(text: &str) -> Parsed {
         for step in &j.steps {
             check_github_expr(&mut cx, &step.run, step.line, &j.name);
         }
-        for (name, value) in &j.env {
-            check_github_expr(&mut cx, value, j.line, &format!("{}.{name}", j.name));
+        for (axis, values) in &j.matrix {
+            for value in values {
+                check_github_expr(&mut cx, value, j.line, &format!("{}.matrix.{axis}", j.name));
+            }
         }
-        if let Some(cond) = &j.condition {
-            check_github_expr(&mut cx, cond, j.line, &j.name);
+        for input in &j.cache_inputs {
+            check_github_expr(&mut cx, input, j.line, &format!("{}.cache_inputs", j.name));
         }
     }
     // Across jobs: what each needs must exist.
@@ -312,28 +314,42 @@ fn tab_indented(text: &str, line: usize) -> Option<Pos> {
 /// GitHub Actions writes `${{ matrix.os }}`. Lorx passes that text to the shell, which treats
 /// `${{` as a command substitution. Report it, unless it sits in single quotes as a literal.
 fn check_github_expr(cx: &mut Ctx, text: &str, line: usize, job: &str) {
+    let chars: Vec<char> = text.chars().collect();
     let mut i = 0;
-    let bytes = text.as_bytes();
     let mut single = false;
-    while i < bytes.len() {
-        let c = bytes[i];
-        if c == b'\'' {
+    let mut double = false;
+    while i < chars.len() {
+        let c = chars[i];
+        if c == '\\' && !single {
+            i += 2;
+            continue;
+        }
+        if c == '\'' && !double {
             single = !single;
             i += 1;
             continue;
         }
-        if !single && text[i..].starts_with("${{") {
-            let rest = &text[i + 3..];
-            let end = rest.find("}}").unwrap_or(rest.len());
-            let expr = rest[..end].trim();
-            let hint = lorx_form(expr);
+        if c == '"' && !single {
+            double = !double;
+            i += 1;
+            continue;
+        }
+        if !single && chars[i..].starts_with(&['$', '{', '{']) {
+            let rest = &chars[i + 3..];
+            let end = rest
+                .windows(2)
+                .position(|w| w == ['}', '}'])
+                .unwrap_or(rest.len());
+            let expr: String = rest[..end].iter().collect::<String>().trim().to_owned();
+            let shown: String = expr.chars().filter(|c| !c.is_control()).collect();
+            let hint = lorx_form(&shown);
             cx.err(
                 Pos { line, column: 1 },
                 format!(
-                    "{job} uses the GitHub expression “${{{{ {expr} }}}}”. Lorx does not expand those: {hint}"
+                    "{job} uses the GitHub expression “${{{{ {shown} }}}}”. Lorx does not expand those: {hint} See /docs/ci/workflows."
                 ),
             );
-            i += 3 + end + 2.min(rest.len().saturating_sub(end));
+            i += 3 + end + usize::from(end < rest.len()) * 2;
             continue;
         }
         i += 1;
@@ -342,12 +358,23 @@ fn check_github_expr(cx: &mut Ctx, text: &str, line: usize, job: &str) {
 
 fn lorx_form(expr: &str) -> String {
     if let Some(axis) = expr.strip_prefix("matrix.") {
-        let axis = axis
-            .chars()
-            .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
-            .collect::<String>();
-        if !axis.is_empty() {
-            return format!("use $MATRIX_{} instead.", axis.to_ascii_uppercase());
+        let axis = axis.trim();
+        if !axis.is_empty()
+            && axis
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+        {
+            let name: String = axis
+                .chars()
+                .map(|c| {
+                    if c.is_ascii_alphanumeric() {
+                        c.to_ascii_uppercase()
+                    } else {
+                        '_'
+                    }
+                })
+                .collect();
+            return format!("use $MATRIX_{name} instead.");
         }
     }
     "use Lorx environment variables instead, such as $MATRIX_OS for a matrix axis.".into()
@@ -592,7 +619,13 @@ fn job_key(cx: &mut Ctx, j: &mut Job, k: &Key, v: Node) {
                         continue;
                     }
                     match value {
-                        Node::Scalar { value, .. } => {
+                        Node::Scalar { value, pos, .. } => {
+                            check_github_expr(
+                                cx,
+                                value,
+                                pos.line,
+                                &format!("{}.{}", j.name, name.name),
+                            );
                             j.env.insert(name.name.clone(), value.clone());
                         }
                         other => cx.err(
@@ -652,6 +685,7 @@ fn job_key(cx: &mut Ctx, j: &mut Job, k: &Key, v: Node) {
                 if let Err(e) = crate::condition::eval(&c, "push", Some("")) {
                     cx.err(v.pos(), format!("{}'s condition “{c}”: {e}", j.name));
                 }
+                check_github_expr(cx, &c, v.pos().line, &j.name);
                 j.condition = Some(c);
             }
         }
@@ -932,6 +966,40 @@ nightly:
         assert!(
             p.problems.is_empty(),
             "a single-quoted literal must stay allowed: {:?}",
+            p.problems
+        );
+        let p = parse("a:\n  run: echo café\n");
+        assert!(
+            p.problems.is_empty(),
+            "non-ASCII text must not crash the parser: {:?}",
+            p.problems
+        );
+        let p = parse("a:\n  run: echo \"it's ${{ matrix.os }}\"\n");
+        assert!(
+            p.problems.iter().any(|p| p.message.contains("$MATRIX_OS")),
+            "an apostrophe inside double quotes must not hide the expression: {:?}",
+            p.problems
+        );
+        let p = parse("a:\n  matrix:\n    os: [\"${{ github.sha }}\"]\n  run: echo\n");
+        assert!(
+            p.problems.iter().any(|p| p.severity == Error),
+            "a matrix value must not carry a GitHub expression: {:?}",
+            p.problems
+        );
+        let p = parse("a:\n  run: echo\n  cache_inputs: [\"${{ matrix.os }}\"]\n");
+        assert!(
+            p.problems.iter().any(|p| p.message.contains("$MATRIX_OS")),
+            "cache_inputs must not carry a GitHub expression: {:?}",
+            p.problems
+        );
+        let p = parse(
+            "a:\n  matrix:\n    node-version: [20]\n  run: echo ${{ matrix.node-version }}\n",
+        );
+        assert!(
+            p.problems
+                .iter()
+                .any(|p| p.message.contains("$MATRIX_NODE_VERSION")),
+            "{:?}",
             p.problems
         );
 
