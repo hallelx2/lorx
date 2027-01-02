@@ -46,8 +46,9 @@ pub use devices::{
 };
 pub use github::{
     DeliveryClaim, GithubCheckRun, GithubDelivery, GithubDeployment, GithubExternalCheck,
-    GithubInstallation, GithubPull, GithubRepoLink, NewGithubCheckRun, NewGithubDeployment,
-    NewGithubExternalCheck, NewGithubInstallation, NewGithubPull, NewGithubRepoLink,
+    GithubInstallation, GithubPrComment, GithubPull, GithubRepoLink, NewGithubCheckRun,
+    NewGithubDeployment, NewGithubExternalCheck, NewGithubInstallation, NewGithubPull,
+    NewGithubRepoLink,
 };
 pub use identities::{FlowIntent, Identity, NewOAuthFlow, OAuthFlow, ProviderProfile};
 pub use migration::Migrator;

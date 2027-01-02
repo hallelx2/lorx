@@ -55,6 +55,9 @@ pub struct AppState {
     /// Serializes GitHub Check Run updates for one Lorx run.
     check_locks:
         Arc<tokio::sync::Mutex<std::collections::HashMap<String, Arc<tokio::sync::Mutex<()>>>>>,
+    /// Serializes the one GitHub pull request comment for one pull request.
+    pr_comment_locks:
+        Arc<tokio::sync::Mutex<std::collections::HashMap<String, Arc<tokio::sync::Mutex<()>>>>>,
     /// Repositories whose visibility could not be written private, and the copy generation
     /// used to ignore a failure that a newer confirmation has already replaced.
     visibility_hold: Arc<std::sync::Mutex<VisibilityHold>>,
@@ -83,6 +86,14 @@ impl AppState {
         let mut locks = self.check_locks.lock().await;
         locks
             .entry(run_id.to_owned())
+            .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(())))
+            .clone()
+    }
+
+    pub async fn pr_comment_lock(&self, key: &str) -> Arc<tokio::sync::Mutex<()>> {
+        let mut locks = self.pr_comment_locks.lock().await;
+        locks
+            .entry(key.to_owned())
             .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(())))
             .clone()
     }
@@ -168,6 +179,7 @@ impl AppState {
             github_app: None,
             visibility_locks: Arc::new(tokio::sync::Mutex::new(std::collections::HashMap::new())),
             check_locks: Arc::new(tokio::sync::Mutex::new(std::collections::HashMap::new())),
+            pr_comment_locks: Arc::new(tokio::sync::Mutex::new(std::collections::HashMap::new())),
             visibility_hold: Arc::new(std::sync::Mutex::new(VisibilityHold::default())),
             fail_visibility_write: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             job_masks: Default::default(),

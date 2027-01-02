@@ -217,6 +217,7 @@ pub struct GithubApp {
     key: EncodingKey,
     tokens: Mutex<HashMap<i64, CachedToken>>,
     page: OnceCell<String>,
+    slug: OnceCell<String>,
     wake: Notify,
 }
 
@@ -302,6 +303,7 @@ impl GithubApp {
             key,
             tokens: Mutex::new(HashMap::new()),
             page: OnceCell::new(),
+            slug: OnceCell::new(),
             wake: Notify::new(),
         })
     }
@@ -357,6 +359,23 @@ impl GithubApp {
                     .as_str()
                     .map(|u| u.trim_end_matches('/').to_owned())
                     .ok_or_else(|| anyhow::anyhow!("GitHub App page missing"))
+            })
+            .await
+            .map(String::as_str)
+    }
+
+    /// The App's slug, used to recognise comments this App wrote (`slug[bot]`).
+    pub async fn slug(&self, http: &reqwest::Client) -> anyhow::Result<&str> {
+        self.slug
+            .get_or_try_init(|| async {
+                let app = self
+                    .get(http, &self.jwt()?, "/app")
+                    .await?
+                    .ok_or_else(|| anyhow::anyhow!("GitHub does not know this App"))?;
+                app["slug"]
+                    .as_str()
+                    .map(str::to_owned)
+                    .ok_or_else(|| anyhow::anyhow!("GitHub App slug missing"))
             })
             .await
             .map(String::as_str)
@@ -1239,6 +1258,31 @@ async fn handle_pull_request(
         return Ok(());
     }
     let trusted_branch = same_repo_head(&payload, &link).then_some(branch);
+    if let Some(base) = payload["pull_request"]["base"]["ref"].as_str()
+        && git::valid_branch_name(base).await
+    {
+        let app = state
+            .github_app
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("GitHub App is not configured"))?;
+        if let Ok(token) = app
+            .installation_token(&state.http, link.installation_id)
+            .await
+        {
+            let url = format!(
+                "{}/{}/{}.git",
+                app.git_base, link.github_owner, link.github_name
+            );
+            let dir = state.data.repo(&repo.id);
+            let _ = git::fetch(
+                &dir,
+                &url,
+                &format!("+refs/heads/{base}:refs/github/bases/{number}"),
+                &token,
+            )
+            .await;
+        }
+    }
     fetch_and_start(
         state,
         &repo,
@@ -1260,6 +1304,7 @@ async fn handle_pull_request(
                 "action": action,
             },
             "head_ref": branch,
+            "base_ref": payload["pull_request"]["base"]["ref"].as_str().unwrap_or("main"),
             "after": sha,
         }),
         Some(delivery),
@@ -1431,6 +1476,18 @@ async fn fetch_and_start(
         // so a stale handler cannot leave the trusted head behind.
         let tip = fetch_tip(&dir, &url, &token, &scope).await?;
         record_github_head(&dir, trusted, &tip).await?;
+    }
+    if let Scope::Pull { number, .. } = &scope {
+        let base = detail["base_ref"].as_str().unwrap_or("main");
+        if git::valid_branch_name(base).await {
+            let _ = git::fetch(
+                &dir,
+                &url,
+                &format!("+refs/heads/{base}:refs/github/bases/{number}"),
+                &token,
+            )
+            .await;
+        }
     }
 
     if let Some(id) = delivery {
@@ -1812,6 +1869,7 @@ async fn handle_run_event(
         return Ok(());
     };
     sync_check(state, &run).await?;
+    crate::github_pr_comment::sync_for_run(state, &run).await?;
     Ok(())
 }
 
@@ -1883,6 +1941,9 @@ async fn reconcile_checks(state: &AppState) -> anyhow::Result<()> {
                         tracing::warn!(error = %e, run = %run.id, "reconciling a GitHub Check Run failed");
                     }
                 }
+            }
+            if let Err(e) = crate::github_pr_comment::sync_for_run(state, &run).await {
+                tracing::warn!(error = %e, run = %run.id, "reconciling a GitHub pull request comment failed");
             }
         }
     }

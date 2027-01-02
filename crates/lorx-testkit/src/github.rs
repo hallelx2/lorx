@@ -178,6 +178,17 @@ async fn emails(State(inner): State<Arc<Mutex<Inner>>>, headers: HeaderMap) -> R
     }
 }
 
+/// A recorded GitHub pull request comment.
+#[derive(Debug, Clone)]
+pub struct RecordedComment {
+    pub id: i64,
+    pub owner: String,
+    pub repo: String,
+    pub number: u64,
+    pub body: String,
+    pub user: String,
+}
+
 /// A recorded GitHub Check Run.
 #[derive(Debug, Clone)]
 pub struct RecordedCheck {
@@ -237,6 +248,13 @@ struct AppInner {
     last_jwt: Option<String>,
     /// Pull request state by `owner/name#n`. Missing means open.
     pulls: HashMap<(String, String, u64), String>,
+    comments: Vec<RecordedComment>,
+    next_comment: i64,
+    /// When set, listing, creating and editing pull request comments answers 403.
+    deny_pr_write: bool,
+    fail_comment_writes: u32,
+    comment_creates: u64,
+    comment_updates: u64,
     extra_checks: Vec<ValueCheck>,
     statuses: Vec<ValueStatus>,
     deployments: Vec<ValueDeployment>,
@@ -330,6 +348,12 @@ impl MockGitHubApp {
             next_check: 1000,
             last_jwt: None,
             pulls: HashMap::new(),
+            comments: Vec::new(),
+            next_comment: 5000,
+            deny_pr_write: false,
+            fail_comment_writes: 0,
+            comment_creates: 0,
+            comment_updates: 0,
             extra_checks: Vec::new(),
             statuses: Vec::new(),
             deployments: Vec::new(),
@@ -369,6 +393,14 @@ impl MockGitHubApp {
             .route(
                 "/repos/{owner}/{repo}/check-runs/{id}",
                 axum::routing::patch(update_check),
+            )
+            .route(
+                "/repos/{owner}/{repo}/issues/{number}/comments",
+                get(list_comments).post(create_comment),
+            )
+            .route(
+                "/repos/{owner}/{repo}/issues/comments/{id}",
+                get(one_comment).patch(update_comment),
             )
             .route("/git/{owner}/{repo}/info/refs", get(git_refs))
             .route("/git/{owner}/{repo}/git-upload-pack", post(git_upload_pack))
@@ -617,6 +649,53 @@ impl MockGitHubApp {
     /// The next `n` Check Run updates fail, so recovery can be tested.
     pub fn fail_check_updates(&self, n: u32) {
         self.inner.lock().unwrap().fail_updates = n;
+    }
+
+    /// Recorded pull request comments, oldest first.
+    pub fn comments(&self) -> Vec<RecordedComment> {
+        self.inner.lock().unwrap().comments.clone()
+    }
+
+    /// How many comments were created (not edited).
+    pub fn comment_creates(&self) -> u64 {
+        self.inner.lock().unwrap().comment_creates
+    }
+
+    /// How many comments were edited in place.
+    pub fn comment_updates(&self) -> u64 {
+        self.inner.lock().unwrap().comment_updates
+    }
+
+    /// GitHub answers 403 on pull request comments, as when the App still has
+    /// Pull requests: Read.
+    pub fn deny_pr_write(&self, deny: bool) {
+        self.inner.lock().unwrap().deny_pr_write = deny;
+    }
+
+    /// The next `n` comment creates or edits fail, so recovery can be tested.
+    pub fn fail_comment_writes(&self, n: u32) {
+        self.inner.lock().unwrap().fail_comment_writes = n;
+    }
+
+    /// A comment written by someone other than the Lorx App.
+    pub fn put_human_comment(&self, owner: &str, repo: &str, number: u64, body: &str) -> i64 {
+        let mut inner = self.inner.lock().unwrap();
+        inner.next_comment += 1;
+        let id = inner.next_comment;
+        inner.comments.push(RecordedComment {
+            id,
+            owner: owner.to_owned(),
+            repo: repo.to_owned(),
+            number,
+            body: body.to_owned(),
+            user: "human".into(),
+        });
+        id
+    }
+
+    /// Removes a comment, as a maintainer deleting it on GitHub.
+    pub fn delete_comment(&self, id: i64) {
+        self.inner.lock().unwrap().comments.retain(|c| c.id != id);
     }
 
     /// Hides the bare GitHub repository so a fetch fails until [`restore_repo`].
@@ -1179,6 +1258,123 @@ async fn update_check(
         check.summary = Some(summary);
     }
     inner.check_updates += 1;
+    Json(json!({ "id": id })).into_response()
+}
+
+fn comment_denied(inner: &AppInner) -> Option<Response> {
+    if inner.deny_pr_write {
+        Some(
+            (
+                StatusCode::FORBIDDEN,
+                Json(json!({ "message": "Resource not accessible by integration" })),
+            )
+                .into_response(),
+        )
+    } else {
+        None
+    }
+}
+
+async fn list_comments(
+    State(state): State<MockState>,
+    axum::extract::Path((owner, repo, number)): axum::extract::Path<(String, String, u64)>,
+    headers: HeaderMap,
+) -> Response {
+    let inner = state.inner.lock().unwrap();
+    if installation_of(&inner, &headers).is_none() {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    if let Some(denied) = comment_denied(&inner) {
+        return denied;
+    }
+    let comments: Vec<_> = inner
+        .comments
+        .iter()
+        .filter(|c| c.owner == owner && c.repo == repo && c.number == number)
+        .map(|c| json!({ "id": c.id, "body": c.body, "user": { "login": c.user } }))
+        .collect();
+    Json(comments).into_response()
+}
+
+#[derive(Deserialize)]
+struct CommentBody {
+    body: Option<String>,
+}
+
+async fn create_comment(
+    State(state): State<MockState>,
+    axum::extract::Path((owner, repo, number)): axum::extract::Path<(String, String, u64)>,
+    headers: HeaderMap,
+    Json(body): Json<CommentBody>,
+) -> Response {
+    let mut inner = state.inner.lock().unwrap();
+    if installation_of(&inner, &headers).is_none() {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    if let Some(denied) = comment_denied(&inner) {
+        return denied;
+    }
+    if inner.fail_comment_writes > 0 {
+        inner.fail_comment_writes -= 1;
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    }
+    inner.next_comment += 1;
+    let id = inner.next_comment;
+    inner.comments.push(RecordedComment {
+        id,
+        owner,
+        repo,
+        number,
+        body: body.body.unwrap_or_default(),
+        user: "lorx-test[bot]".into(),
+    });
+    inner.comment_creates += 1;
+    Json(json!({ "id": id })).into_response()
+}
+
+async fn one_comment(
+    State(state): State<MockState>,
+    axum::extract::Path((_owner, _repo, id)): axum::extract::Path<(String, String, i64)>,
+    headers: HeaderMap,
+) -> Response {
+    let inner = state.inner.lock().unwrap();
+    if installation_of(&inner, &headers).is_none() {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    if let Some(denied) = comment_denied(&inner) {
+        return denied;
+    }
+    let Some(comment) = inner.comments.iter().find(|c| c.id == id) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    Json(json!({ "id": comment.id, "body": comment.body, "user": { "login": comment.user } }))
+        .into_response()
+}
+
+async fn update_comment(
+    State(state): State<MockState>,
+    axum::extract::Path((_owner, _repo, id)): axum::extract::Path<(String, String, i64)>,
+    headers: HeaderMap,
+    Json(body): Json<CommentBody>,
+) -> Response {
+    let mut inner = state.inner.lock().unwrap();
+    if installation_of(&inner, &headers).is_none() {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    if let Some(denied) = comment_denied(&inner) {
+        return denied;
+    }
+    if inner.fail_comment_writes > 0 {
+        inner.fail_comment_writes -= 1;
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    }
+    let Some(comment) = inner.comments.iter_mut().find(|c| c.id == id) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    if let Some(text) = body.body {
+        comment.body = text;
+    }
+    inner.comment_updates += 1;
     Json(json!({ "id": id })).into_response()
 }
 

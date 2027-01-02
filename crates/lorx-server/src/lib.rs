@@ -20,6 +20,7 @@ pub mod git;
 pub mod git_http;
 pub mod github_app;
 pub mod github_external;
+pub mod github_pr_comment;
 pub mod hook_client;
 pub mod hooks;
 pub mod live;

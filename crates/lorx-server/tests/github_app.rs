@@ -2357,3 +2357,846 @@ async fn another_apps_suite_rerequest_is_ignored() {
         .unwrap();
     assert_eq!(runs["items"][0]["attempt"], 1);
 }
+
+const COMMENT_MARK: &str = "<!-- lorx:pr-status -->";
+
+async fn wait_comment(app: &MockGitHubApp) -> lorx_testkit::RecordedComment {
+    for _ in 0..120 {
+        let comments = app.comments();
+        if let Some(comment) = comments
+            .into_iter()
+            .find(|c| c.body.contains(COMMENT_MARK) && c.user != "human")
+        {
+            return comment;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!("no Lorx pull request comment: {:?}", app.comments());
+}
+
+async fn wait_comment_body(app: &MockGitHubApp, needle: &str) -> lorx_testkit::RecordedComment {
+    for _ in 0..120 {
+        if let Some(comment) = app
+            .comments()
+            .into_iter()
+            .find(|c| c.body.contains(COMMENT_MARK) && c.body.contains(needle) && c.user != "human")
+        {
+            return comment;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!(
+        "no Lorx comment containing {needle:?}: {:?}",
+        app.comments()
+    );
+}
+
+async fn wait_check_done(app: &MockGitHubApp, sha: &str, conclusion: &str) {
+    for _ in 0..80 {
+        if app.checks().iter().any(|c| {
+            c.head_sha == sha
+                && c.status == "completed"
+                && c.conclusion.as_deref() == Some(conclusion)
+        }) {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!(
+        "no completed {conclusion} check for {sha}: {:?}",
+        app.checks()
+    );
+}
+
+fn lorx_comments(app: &MockGitHubApp) -> Vec<lorx_testkit::RecordedComment> {
+    app.comments()
+        .into_iter()
+        .filter(|c| c.body.contains(COMMENT_MARK) && c.user != "human")
+        .collect()
+}
+
+async fn open_pr(f: &Fixture, delivery: &str, sha: &str, action: &str) {
+    let res = post_webhook(
+        &f.server,
+        "pull_request",
+        delivery,
+        &pr_payload(action, 1, sha, "feature", "acme/app"),
+        WEBHOOK_SECRET,
+    )
+    .await;
+    assert_eq!(res.status(), 202);
+}
+
+#[tokio::test]
+async fn a_failed_pull_request_posts_one_status_comment() {
+    let f = fixture().await;
+    link(&f).await;
+    let sha = f.app.put_repo(
+        "acme",
+        "app",
+        &[(".lorx/actions/ci.yml", CI), ("README.md", "fail\n")],
+    );
+    open_pr(&f, "del-pr-fail", &sha, "opened").await;
+    wait_runs(&f).await;
+    finish_queued_job_with(
+        &f,
+        json!({
+            "outcome": "failed",
+            "result": { "steps": [{ "name": "unit", "outcome": "failed", "seconds": 0.1, "code": 1 }] }
+        }),
+    )
+    .await;
+    wait_check_done(&f.app, &sha, "failure").await;
+    let comment = wait_comment(&f.app).await;
+    assert_eq!(lorx_comments(&f.app).len(), 1);
+    assert!(comment.body.contains(&sha[..7]), "{}", comment.body);
+    assert!(
+        comment.body.contains("failed") && comment.body.contains("unit"),
+        "{}",
+        comment.body
+    );
+    assert!(comment.body.contains("exit code 1"), "{}", comment.body);
+    assert!(
+        comment.body.contains("/anna/app/actions/runs/"),
+        "{}",
+        comment.body
+    );
+}
+
+#[tokio::test]
+async fn a_later_push_edits_the_same_status_comment() {
+    let f = fixture().await;
+    link(&f).await;
+    let first = f.app.put_repo(
+        "acme",
+        "app",
+        &[(".lorx/actions/ci.yml", CI), ("README.md", "one\n")],
+    );
+    open_pr(&f, "del-pr-edit-1", &first, "opened").await;
+    wait_run_status(&f, &first, "queued").await;
+    finish_queued_job_with(
+        &f,
+        json!({
+            "outcome": "failed",
+            "result": { "steps": [{ "name": "unit", "outcome": "failed", "seconds": 0.1, "code": 1 }] }
+        }),
+    )
+    .await;
+    let original = wait_comment(&f.app).await;
+    assert!(original.body.contains(&first[..7]), "{}", original.body);
+
+    let second = f.app.put_repo(
+        "acme",
+        "app",
+        &[(".lorx/actions/ci.yml", CI), ("README.md", "two\n")],
+    );
+    open_pr(&f, "del-pr-edit-2", &second, "synchronize").await;
+    wait_run_status(&f, &second, "queued").await;
+    finish_queued_job(&f).await;
+    wait_check_done(&f.app, &second, "success").await;
+    let updated = wait_comment_body(&f.app, &second[..7]).await;
+    assert_eq!(
+        updated.id, original.id,
+        "the same comment is edited in place"
+    );
+    assert_eq!(f.app.comment_creates(), 1);
+    assert!(f.app.comment_updates() >= 1);
+    assert_eq!(lorx_comments(&f.app).len(), 1);
+    assert!(
+        updated.body.contains("passed") || updated.body.contains("✅"),
+        "{}",
+        updated.body
+    );
+}
+
+#[tokio::test]
+async fn a_passing_pull_request_without_preview_or_findings_stays_silent() {
+    let f = fixture().await;
+    link(&f).await;
+    let sha = f.app.put_repo(
+        "acme",
+        "app",
+        &[(".lorx/actions/ci.yml", CI), ("README.md", "ok\n")],
+    );
+    open_pr(&f, "del-pr-silent", &sha, "opened").await;
+    wait_runs(&f).await;
+    finish_queued_job(&f).await;
+    wait_check_done(&f.app, &sha, "success").await;
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert!(lorx_comments(&f.app).is_empty(), "{:?}", f.app.comments());
+    assert_eq!(f.app.comment_creates(), 0);
+}
+
+#[tokio::test]
+async fn a_preview_link_posts_a_comment_on_a_passing_pull_request() {
+    let f = fixture().await;
+    link(&f).await;
+    let sha = f.app.put_repo(
+        "acme",
+        "app",
+        &[(".lorx/actions/ci.yml", CI), ("README.md", "preview\n")],
+    );
+    open_pr(&f, "del-pr-preview", &sha, "opened").await;
+    wait_runs(&f).await;
+    finish_queued_job_with(
+        &f,
+        json!({
+            "outcome": "passed",
+            "result": {
+                "steps": [{ "name": "lint", "outcome": "passed", "seconds": 0.1 }],
+                "preview": "https://my-app-pr-42.example.dev"
+            }
+        }),
+    )
+    .await;
+    wait_check_done(&f.app, &sha, "success").await;
+    let comment = wait_comment(&f.app).await;
+    assert!(
+        comment.body.contains("https://my-app-pr-42.example.dev"),
+        "{}",
+        comment.body
+    );
+}
+
+#[tokio::test]
+async fn review_findings_are_included_when_the_change_has_them() {
+    let f = fixture().await;
+    link(&f).await;
+    f.app.put_repo(
+        "acme",
+        "app",
+        &[
+            (".lorx/actions/ci.yml", CI),
+            ("src/a.rs", "fn f() {\n    tracing::info!(\"ok\");\n}\n"),
+        ],
+    );
+    let sha = f.app.put_repo_on(
+        "acme",
+        "app",
+        "feature",
+        &[
+            (".lorx/actions/ci.yml", CI),
+            (
+                "src/a.rs",
+                "fn f(token: &str) {\n    tracing::info!(\"a {token}\");\n}\n",
+            ),
+        ],
+        Some(1),
+    );
+    open_pr(&f, "del-pr-review", &sha, "opened").await;
+    wait_runs(&f).await;
+    finish_queued_job(&f).await;
+    wait_check_done(&f.app, &sha, "success").await;
+    let comment = wait_comment(&f.app).await;
+    assert!(
+        comment.body.to_lowercase().contains("review") && comment.body.contains("finding"),
+        "{}",
+        comment.body
+    );
+}
+
+#[tokio::test]
+async fn repeated_and_concurrent_webhooks_leave_one_status_comment() {
+    let f = fixture().await;
+    link(&f).await;
+    let sha = f.app.put_repo(
+        "acme",
+        "app",
+        &[(".lorx/actions/ci.yml", CI), ("README.md", "once\n")],
+    );
+    let body = pr_payload("opened", 1, &sha, "feature", "acme/app");
+    let a = post_webhook(
+        &f.server,
+        "pull_request",
+        "del-pr-once-a",
+        &body,
+        WEBHOOK_SECRET,
+    );
+    let b = post_webhook(
+        &f.server,
+        "pull_request",
+        "del-pr-once-b",
+        &body,
+        WEBHOOK_SECRET,
+    );
+    let (ra, rb) = tokio::join!(a, b);
+    assert_eq!(ra.status(), 202);
+    assert_eq!(rb.status(), 202);
+    wait_runs(&f).await;
+    // Finish every queued job the concurrent deliveries started.
+    for _ in 0..4 {
+        let queued = list_runs(&f)
+            .await
+            .into_iter()
+            .any(|r| r["status"] == "queued" || r["status"] == "running");
+        if !queued {
+            break;
+        }
+        finish_queued_job_with(
+            &f,
+            json!({
+                "outcome": "failed",
+                "result": { "steps": [{ "name": "unit", "outcome": "failed", "seconds": 0.1, "code": 1 }] }
+            }),
+        )
+        .await;
+    }
+    wait_comment(&f.app).await;
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert_eq!(lorx_comments(&f.app).len(), 1, "{:?}", f.app.comments());
+    assert_eq!(f.app.comment_creates(), 1);
+
+    let mut duplicate = false;
+    for _ in 0..40 {
+        let again = post_webhook(
+            &f.server,
+            "pull_request",
+            "del-pr-once-a",
+            &body,
+            WEBHOOK_SECRET,
+        )
+        .await;
+        if again.status() == 200 {
+            duplicate = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(
+        duplicate,
+        "a repeated delivery is acknowledged as a duplicate"
+    );
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(lorx_comments(&f.app).len(), 1);
+    assert_eq!(f.app.comment_creates(), 1);
+}
+
+#[tokio::test]
+async fn missing_pull_request_write_permission_does_not_fail_the_check() {
+    let f = fixture().await;
+    link(&f).await;
+    f.app.deny_pr_write(true);
+    let sha = f.app.put_repo(
+        "acme",
+        "app",
+        &[(".lorx/actions/ci.yml", CI), ("README.md", "deny\n")],
+    );
+    open_pr(&f, "del-pr-403", &sha, "opened").await;
+    wait_runs(&f).await;
+    finish_queued_job_with(
+        &f,
+        json!({
+            "outcome": "failed",
+            "result": { "steps": [{ "name": "unit", "outcome": "failed", "seconds": 0.1, "code": 1 }] }
+        }),
+    )
+    .await;
+    wait_check_done(&f.app, &sha, "failure").await;
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert!(f.app.comments().is_empty(), "{:?}", f.app.comments());
+    let run = wait_run_status(&f, &sha, "failed").await;
+    assert_eq!(run["status"], "failed");
+}
+
+#[tokio::test]
+async fn a_failed_comment_write_is_retried_without_a_second_comment() {
+    let f = fixture().await;
+    link(&f).await;
+    f.app.fail_comment_writes(2);
+    let sha = f.app.put_repo(
+        "acme",
+        "app",
+        &[(".lorx/actions/ci.yml", CI), ("README.md", "retry\n")],
+    );
+    open_pr(&f, "del-pr-retry", &sha, "opened").await;
+    wait_runs(&f).await;
+    finish_queued_job_with(
+        &f,
+        json!({
+            "outcome": "failed",
+            "result": { "steps": [{ "name": "unit", "outcome": "failed", "seconds": 0.1, "code": 1 }] }
+        }),
+    )
+    .await;
+    wait_check_done(&f.app, &sha, "failure").await;
+    let comment = wait_comment(&f.app).await;
+    assert!(comment.body.contains(&sha[..7]), "{}", comment.body);
+    assert_eq!(lorx_comments(&f.app).len(), 1);
+    assert_eq!(f.app.comment_creates(), 1);
+}
+
+#[tokio::test]
+async fn a_fork_pull_request_comment_does_not_include_secrets_or_log_text() {
+    let f = fixture().await;
+    link(&f).await;
+    let sha = f.app.put_repo(
+        "acme",
+        "app",
+        &[
+            (".lorx/actions/ci.yml", CI),
+            ("README.md", "fork-comment\n"),
+        ],
+    );
+    let body = json!({
+        "action": "opened",
+        "number": 1,
+        "pull_request": {
+            "number": 1,
+            "head": {
+                "sha": sha,
+                "ref": "feature",
+                "repo": { "full_name": "contributor/app" }
+            },
+            "base": { "ref": "main" }
+        },
+        "repository": {
+            "name": "app",
+            "private": true,
+            "owner": { "login": "acme" }
+        },
+        "installation": { "id": INSTALLATION_ID }
+    });
+    let res = post_webhook(
+        &f.server,
+        "pull_request",
+        "del-fork-comment",
+        &body,
+        WEBHOOK_SECRET,
+    )
+    .await;
+    assert_eq!(res.status(), 202);
+    wait_runs(&f).await;
+    finish_queued_job_with(
+        &f,
+        json!({
+            "outcome": "failed",
+            "result": {
+                "steps": [{ "name": "unit", "outcome": "failed", "seconds": 0.1, "code": 1 }],
+                "error": "leaked ghs_thisisnotarealtokenvalue and s3cret-deploy-token-value"
+            }
+        }),
+    )
+    .await;
+    wait_check_done(&f.app, &sha, "failure").await;
+    let comment = wait_comment(&f.app).await;
+    assert!(
+        !comment.body.contains("ghs_thisisnotarealtokenvalue"),
+        "{}",
+        comment.body
+    );
+    assert!(
+        !comment.body.contains("s3cret-deploy-token-value"),
+        "{}",
+        comment.body
+    );
+    assert!(!comment.body.contains("leaked"), "{}", comment.body);
+}
+
+#[tokio::test]
+async fn a_failed_comment_compares_duration_with_main_when_available() {
+    let f = fixture().await;
+    link(&f).await;
+    let main = f.app.put_repo(
+        "acme",
+        "app",
+        &[(".lorx/actions/ci.yml", CI), ("README.md", "main\n")],
+    );
+    let res = post_webhook(
+        &f.server,
+        "push",
+        "del-main-pass",
+        &push_payload(&main),
+        WEBHOOK_SECRET,
+    )
+    .await;
+    assert_eq!(res.status(), 202);
+    wait_run_status(&f, &main, "queued").await;
+    finish_queued_job(&f).await;
+    wait_check_done(&f.app, &main, "success").await;
+
+    let sha = f.app.put_repo_on(
+        "acme",
+        "app",
+        "feature",
+        &[(".lorx/actions/ci.yml", CI), ("README.md", "pr\n")],
+        Some(1),
+    );
+    open_pr(&f, "del-pr-timing", &sha, "opened").await;
+    wait_run_status(&f, &sha, "queued").await;
+    finish_queued_job_with(
+        &f,
+        json!({
+            "outcome": "failed",
+            "result": { "steps": [{ "name": "unit", "outcome": "failed", "seconds": 0.2, "code": 1 }] }
+        }),
+    )
+    .await;
+    wait_check_done(&f.app, &sha, "failure").await;
+    let comment = wait_comment(&f.app).await;
+    assert!(
+        comment.body.contains("main"),
+        "timing should compare with main: {}",
+        comment.body
+    );
+}
+
+fn pr_payload_into(
+    action: &str,
+    number: u64,
+    sha: &str,
+    branch: &str,
+    head_repo: &str,
+    base: &str,
+) -> Value {
+    let mut body = pr_payload(action, number, sha, branch, head_repo);
+    body["pull_request"]["base"]["ref"] = json!(base);
+    body
+}
+
+#[tokio::test]
+async fn a_pull_request_into_release_is_reviewed_against_release() {
+    let f = fixture().await;
+    link(&f).await;
+    f.app.put_repo(
+        "acme",
+        "app",
+        &[
+            (".lorx/actions/ci.yml", CI),
+            ("src/a.rs", "fn f() {\n    tracing::info!(\"ok\");\n}\n"),
+        ],
+    );
+    f.app.put_repo_on(
+        "acme",
+        "app",
+        "release",
+        &[
+            (".lorx/actions/ci.yml", CI),
+            (
+                "src/a.rs",
+                "fn f(token: &str) {\n    tracing::info!(\"a {token}\");\n}\n",
+            ),
+        ],
+        None,
+    );
+    let sha = f.app.put_repo_on(
+        "acme",
+        "app",
+        "feature",
+        &[
+            (".lorx/actions/ci.yml", CI),
+            (
+                "src/a.rs",
+                "fn f(token: &str) {\n    tracing::info!(\"a {token}\");\n}\n",
+            ),
+            ("README.md", "release-pr\n"),
+        ],
+        Some(1),
+    );
+    let res = post_webhook(
+        &f.server,
+        "pull_request",
+        "del-pr-release",
+        &pr_payload_into("opened", 1, &sha, "feature", "acme/app", "release"),
+        WEBHOOK_SECRET,
+    )
+    .await;
+    assert_eq!(res.status(), 202);
+    wait_runs(&f).await;
+    finish_queued_job(&f).await;
+    wait_check_done(&f.app, &sha, "success").await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(
+        lorx_comments(&f.app).is_empty(),
+        "reviewing against main would invent findings: {:?}",
+        f.app.comments()
+    );
+}
+
+#[tokio::test]
+async fn a_cancelled_run_does_not_rewrite_the_comment_as_passed() {
+    let f = fixture().await;
+    link(&f).await;
+    let sha = f.app.put_repo(
+        "acme",
+        "app",
+        &[(".lorx/actions/ci.yml", CI), ("README.md", "cancel\n")],
+    );
+    open_pr(&f, "del-pr-cancel-comment", &sha, "opened").await;
+    wait_runs(&f).await;
+    finish_queued_job_with(
+        &f,
+        json!({
+            "outcome": "failed",
+            "result": { "steps": [{ "name": "unit", "outcome": "failed", "seconds": 0.1, "code": 1 }] }
+        }),
+    )
+    .await;
+    wait_comment(&f.app).await;
+
+    let next = f.app.put_repo(
+        "acme",
+        "app",
+        &[(".lorx/actions/ci.yml", CI), ("README.md", "cancel2\n")],
+    );
+    open_pr(&f, "del-pr-cancel-sync", &next, "synchronize").await;
+    wait_run_status(&f, &next, "queued").await;
+    f.app.set_pull_state("acme", "app", 1, "closed");
+    let res = post_webhook(
+        &f.server,
+        "pull_request",
+        "del-pr-cancel-close",
+        &pr_payload("closed", 1, &next, "feature", "acme/app"),
+        WEBHOOK_SECRET,
+    )
+    .await;
+    assert_eq!(res.status(), 202);
+    wait_run_status(&f, &next, "cancelled").await;
+    let comment = wait_comment_body(&f.app, "cancelled").await;
+    assert!(
+        !comment.body.contains("passed"),
+        "cancelled must not look passed: {}",
+        comment.body
+    );
+}
+
+#[tokio::test]
+async fn a_preview_url_drops_query_and_fragment_secrets() {
+    let f = fixture().await;
+    link(&f).await;
+    let sha = f.app.put_repo(
+        "acme",
+        "app",
+        &[
+            (".lorx/actions/ci.yml", CI),
+            ("README.md", "preview-secret\n"),
+        ],
+    );
+    open_pr(&f, "del-pr-preview-secret", &sha, "opened").await;
+    wait_runs(&f).await;
+    finish_queued_job_with(
+        &f,
+        json!({
+            "outcome": "passed",
+            "result": {
+                "steps": [{ "name": "lint", "outcome": "passed", "seconds": 0.1 }],
+                "preview": "https://my-app-pr-42.example.dev/ok?token=ghs_thisisnotarealtokenvalue#access_token=secret"
+            }
+        }),
+    )
+    .await;
+    wait_check_done(&f.app, &sha, "success").await;
+    let comment = wait_comment(&f.app).await;
+    assert!(
+        comment.body.contains("https://my-app-pr-42.example.dev/ok"),
+        "{}",
+        comment.body
+    );
+    assert!(
+        !comment.body.contains("ghs_thisisnotarealtokenvalue"),
+        "{}",
+        comment.body
+    );
+    assert!(!comment.body.contains("access_token"), "{}", comment.body);
+    assert!(!comment.body.contains("token="), "{}", comment.body);
+}
+
+#[tokio::test]
+async fn reconcile_does_not_patch_an_unchanged_comment() {
+    let f = fixture().await;
+    link(&f).await;
+    let sha = f.app.put_repo(
+        "acme",
+        "app",
+        &[(".lorx/actions/ci.yml", CI), ("README.md", "noop\n")],
+    );
+    open_pr(&f, "del-pr-noop", &sha, "opened").await;
+    wait_runs(&f).await;
+    finish_queued_job_with(
+        &f,
+        json!({
+            "outcome": "failed",
+            "result": { "steps": [{ "name": "unit", "outcome": "failed", "seconds": 0.1, "code": 1 }] }
+        }),
+    )
+    .await;
+    wait_comment(&f.app).await;
+    let updates = f.app.comment_updates();
+    tokio::time::sleep(Duration::from_secs(6)).await;
+    assert_eq!(
+        f.app.comment_updates(),
+        updates,
+        "idle reconcile must not PATCH an unchanged comment"
+    );
+}
+
+#[tokio::test]
+async fn a_deleted_status_comment_is_recreated() {
+    let f = fixture().await;
+    link(&f).await;
+    let sha = f.app.put_repo(
+        "acme",
+        "app",
+        &[(".lorx/actions/ci.yml", CI), ("README.md", "deleted\n")],
+    );
+    open_pr(&f, "del-pr-deleted", &sha, "opened").await;
+    wait_runs(&f).await;
+    finish_queued_job_with(
+        &f,
+        json!({
+            "outcome": "failed",
+            "result": { "steps": [{ "name": "unit", "outcome": "failed", "seconds": 0.1, "code": 1 }] }
+        }),
+    )
+    .await;
+    let original = wait_comment(&f.app).await;
+    f.app.delete_comment(original.id);
+    let restored = wait_comment(&f.app).await;
+    assert_ne!(restored.id, original.id);
+    assert!(restored.body.contains(&sha[..7]), "{}", restored.body);
+}
+
+#[tokio::test]
+async fn a_human_comment_quoting_the_marker_is_not_adopted() {
+    let f = fixture().await;
+    link(&f).await;
+    let sha = f.app.put_repo(
+        "acme",
+        "app",
+        &[(".lorx/actions/ci.yml", CI), ("README.md", "human\n")],
+    );
+    let human = f.app.put_human_comment(
+        "acme",
+        "app",
+        1,
+        &format!("{COMMENT_MARK}\nplease look at this"),
+    );
+    open_pr(&f, "del-pr-human", &sha, "opened").await;
+    wait_runs(&f).await;
+    finish_queued_job_with(
+        &f,
+        json!({
+            "outcome": "failed",
+            "result": { "steps": [{ "name": "unit", "outcome": "failed", "seconds": 0.1, "code": 1 }] }
+        }),
+    )
+    .await;
+    let comment = wait_comment(&f.app).await;
+    assert_ne!(comment.id, human);
+    let kept = f
+        .app
+        .comments()
+        .into_iter()
+        .find(|c| c.id == human)
+        .expect("human comment");
+    assert!(kept.body.contains("please look at this"), "{}", kept.body);
+}
+
+#[tokio::test]
+async fn a_fork_step_name_cannot_mention_github_users() {
+    let f = fixture().await;
+    link(&f).await;
+    let sha = f.app.put_repo(
+        "acme",
+        "app",
+        &[(".lorx/actions/ci.yml", CI), ("README.md", "mention\n")],
+    );
+    let body = json!({
+        "action": "opened",
+        "number": 1,
+        "pull_request": {
+            "number": 1,
+            "head": {
+                "sha": sha,
+                "ref": "feature",
+                "repo": { "full_name": "contributor/app" }
+            },
+            "base": { "ref": "main" }
+        },
+        "repository": {
+            "name": "app",
+            "owner": { "login": "acme" }
+        },
+        "installation": { "id": INSTALLATION_ID }
+    });
+    let res = post_webhook(
+        &f.server,
+        "pull_request",
+        "del-fork-mention",
+        &body,
+        WEBHOOK_SECRET,
+    )
+    .await;
+    assert_eq!(res.status(), 202);
+    wait_runs(&f).await;
+    finish_queued_job_with(
+        &f,
+        json!({
+            "outcome": "failed",
+            "result": { "steps": [{ "name": "@victim", "outcome": "failed", "seconds": 0.1, "code": 1 }] }
+        }),
+    )
+    .await;
+    let comment = wait_comment(&f.app).await;
+    assert!(
+        comment.body.contains("`@victim`") || comment.body.contains("` @victim`"),
+        "mention must be neutralized: {}",
+        comment.body
+    );
+    assert!(
+        !comment.body.contains(" @victim ") && !comment.body.ends_with("@victim"),
+        "{}",
+        comment.body
+    );
+}
+
+#[tokio::test]
+async fn an_older_commit_does_not_overwrite_a_newer_comment() {
+    let f = fixture().await;
+    link(&f).await;
+    let first = f.app.put_repo(
+        "acme",
+        "app",
+        &[(".lorx/actions/ci.yml", CI), ("README.md", "old\n")],
+    );
+    open_pr(&f, "del-pr-stale-1", &first, "opened").await;
+    wait_run_status(&f, &first, "queued").await;
+    finish_queued_job_with(
+        &f,
+        json!({
+            "outcome": "failed",
+            "result": { "steps": [{ "name": "unit", "outcome": "failed", "seconds": 0.1, "code": 1 }] }
+        }),
+    )
+    .await;
+    wait_comment_body(&f.app, &first[..7]).await;
+
+    let second = f.app.put_repo(
+        "acme",
+        "app",
+        &[(".lorx/actions/ci.yml", CI), ("README.md", "new\n")],
+    );
+    open_pr(&f, "del-pr-stale-2", &second, "synchronize").await;
+    wait_run_status(&f, &second, "queued").await;
+    finish_queued_job_with(
+        &f,
+        json!({
+            "outcome": "failed",
+            "result": { "steps": [{ "name": "unit", "outcome": "failed", "seconds": 0.1, "code": 1 }] }
+        }),
+    )
+    .await;
+    let comment = wait_comment_body(&f.app, &second[..7]).await;
+    tokio::time::sleep(Duration::from_secs(6)).await;
+    let latest = wait_comment(&f.app).await;
+    assert_eq!(latest.id, comment.id);
+    assert!(
+        latest.body.contains(&second[..7]),
+        "older commit overwrote the comment: {}",
+        latest.body
+    );
+    assert!(
+        !latest.body.contains(&first[..7]),
+        "older commit overwrote the comment: {}",
+        latest.body
+    );
+}

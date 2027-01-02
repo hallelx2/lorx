@@ -216,6 +216,10 @@ impl Store {
         // be rid of its credentials is rid of them once it is purged, backups after that
         // included. Restoring before then keeps them.
         let txn = self.begin_write().await?;
+        let link = crate::entity::github_repo_links::Entity::find()
+            .filter(crate::entity::github_repo_links::Column::RepoId.eq(id))
+            .one(&txn)
+            .await?;
         let res = repos::Entity::delete_many()
             .filter(repos::Column::Id.eq(id))
             .filter(repos::Column::DeletedAt.is_not_null())
@@ -234,6 +238,19 @@ impl Store {
                 .filter(crate::entity::secret_repos::Column::RepoId.eq(id))
                 .exec(&txn)
                 .await?;
+            if let Some(link) = link {
+                crate::entity::github_pr_comments::Entity::delete_many()
+                    .filter(
+                        crate::entity::github_pr_comments::Column::GithubOwnerKey
+                            .eq(link.github_owner_key),
+                    )
+                    .filter(
+                        crate::entity::github_pr_comments::Column::GithubNameKey
+                            .eq(link.github_name_key),
+                    )
+                    .exec(&txn)
+                    .await?;
+            }
         }
         txn.commit().await?;
         Ok(claimed)
