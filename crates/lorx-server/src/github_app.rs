@@ -1223,6 +1223,24 @@ impl Scope {
     }
 }
 
+fn scope_of(detail: &Value, branch: Option<&str>) -> Option<Scope> {
+    let owner = detail.pointer("/github/owner")?.as_str()?.to_owned();
+    let name = detail.pointer("/github/name")?.as_str()?.to_owned();
+    match detail.pointer("/github/event").and_then(Value::as_str) {
+        Some("push") => Some(Scope::Push {
+            owner,
+            name,
+            branch: branch?.to_owned(),
+        }),
+        Some("pull_request") => Some(Scope::Pull {
+            owner,
+            name,
+            number: detail.pointer("/github/number")?.as_u64()?,
+        }),
+        _ => None,
+    }
+}
+
 fn is_zero(sha: &str) -> bool {
     sha.bytes().all(|b| b == b'0')
 }
@@ -1328,10 +1346,58 @@ async fn fetch_and_start(
         &already,
     )
     .await?;
+    // A run cancelled before this one existed named only the commit. Name the run now.
+    name_replacements(state, repo, sha).await?;
     // Read the tip again immediately before cancelling, so a newer commit that arrived
     // while this delivery ran is not cancelled.
     let tip = fetch_tip(&dir, &url, &token, &scope).await?;
     cancel_superseded(state, repo, &scope, &tip).await?;
+    Ok(())
+}
+
+/// Fills in the replacing run on checks that were cancelled before that run existed.
+async fn name_replacements(
+    state: &AppState,
+    repo: &lorx_core::Repo,
+    commit: &str,
+) -> anyhow::Result<()> {
+    let runs = state
+        .store
+        .runs_of_repo(
+            &repo.id,
+            &lorx_db::RunFilter {
+                commit: None,
+                ..Default::default()
+            },
+            1000,
+        )
+        .await?;
+    for run in runs {
+        if run.status != "cancelled" {
+            continue;
+        }
+        let mut detail: Value = serde_json::from_str(&run.trigger_detail).unwrap_or_default();
+        let by = &detail["superseded_by"];
+        if by["commit"].as_str() != Some(commit) || by["number"].as_i64().is_some() {
+            continue;
+        }
+        let Some(scope) = scope_of(&detail, run.branch.as_deref()) else {
+            continue;
+        };
+        let Some(replacement) = replacement_run(state, repo, &scope, commit, &run.workflow).await?
+        else {
+            continue;
+        };
+        detail["superseded_by"]["number"] = json!(replacement.number);
+        state
+            .store
+            .set_run_trigger_detail(&run.id, &detail.to_string())
+            .await?;
+        let Some(updated) = state.store.run_by_id(&run.id).await? else {
+            continue;
+        };
+        sync_check(state, &updated).await?;
+    }
     Ok(())
 }
 
