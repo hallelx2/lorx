@@ -4,6 +4,7 @@ import { blobPath, commitPath, treePath } from "@/lib/paths";
 import type { CommitDetail, Repo } from "../data.server";
 import { ago, plural, stamp } from "../format";
 import { CodePage } from "../components/CodePage";
+import { ExternalChecks } from "../components/ExternalChecks";
 import { Av, SigBadge } from "../components/bits";
 import { DiffFileBlock, FileToc, diffId } from "../components/Diff";
 
@@ -63,6 +64,8 @@ export function CommitView({ repo, detail }: { repo: Repo; detail: CommitDetail 
           </span>
         </div>
       </section>
+
+      <ExternalChecks checks={detail.checks} />
 
       <div className="dstat">
         <span>

@@ -11,9 +11,11 @@ Lorx can run a linked GitHub repository's CI and report the result as a native G
 5. Permissions:
    - Contents: Read
    - Checks: Read and write
+   - Commit statuses: Read
+   - Deployments: Read
    - Metadata: Read
    - Pull requests: Read
-6. Subscribe to events: **Push** and **Pull request**. **Checks: Read and write** already delivers `check_run` and `check_suite` (including **Re-run**); GitHub Apps with that permission are subscribed automatically. If Re-run on a Lorx check does nothing after this server is deployed, open the App → **Permissions & events** → **Subscribe to events**, tick **Check run** and **Check suite**, save, and accept the update on the installation if GitHub asks.
+6. Subscribe to events: **Push**, **Pull request**, **Status**, **Deployment** and **Deployment status**. **Checks: Read and write** already delivers `check_run` and `check_suite` (including **Re-run**); GitHub Apps with that permission are subscribed automatically. If Re-run on a Lorx check does nothing after this server is deployed, open the App → **Permissions & events** → **Subscribe to events**, tick **Check run** and **Check suite**, save, and accept the update on the installation if GitHub asks. Existing installations must approve **Commit statuses: Read** and **Deployments: Read** (and the new events) before Lorx can show Cloudflare, Vercel and other Apps' results. Until then Lorx still runs its own CI; missing permission is logged and those external results stay empty.
 7. Under **Post installation**, set Setup URL to `<web_url>/api/v1/github/connect/callback` and tick **Redirect on update**. This brings people back to Lorx after they install. Leave "Request user authorization (OAuth) during installation" off: it disables the Setup URL.
 8. Generate a private key and download the PEM file.
 9. Note the App ID.
@@ -89,6 +91,7 @@ The GitHub repository should contain Lorx workflows in `.lorx/actions/` (or `.lo
 5. Lorx creates or updates a Check Run on that commit, with `details_url` pointing at the Lorx run page.
 6. When the run does not pass, the Check Run's summary names each failed job and its step (the first 10), or the workflow file, line and message when the workflow is not valid.
 7. **Re-run** on one Lorx check sends `check_run` `rerequested` and runs that Lorx run again. **Re-run all checks** sends `check_suite` `rerequested` and runs every Lorx run on the commit again. The check goes back to queued, then shows the new result. A repeated delivery starts one re-run. A disabled link, a removed or suspended installation, and a fork's pull request keep the same rules as a push, including no secrets for forks.
+8. Lorx also reads check runs, commit statuses and deployments that other GitHub Apps (Cloudflare, Vercel, and any other) report on the same commit, and shows them on the commit, run and change request pages. Lorx's own `Lorx / <workflow>` checks are not imported back. Linear issue keys (`HAL-1234`) in a change request's title, body or branch, or in a GitHub pull request's title, body or branch, are shown as links. A private repository stays 404 to anyone who cannot see it, including these checks.
 
 ## API
 
@@ -96,6 +99,7 @@ The GitHub repository should contain Lorx workflows in `.lorx/actions/` (or `.lo
 |---|---|---|
 | PUT | `/api/v1/repos/{owner}/{repo}/github` | Link or replace `{ owner, name, installation_id, enabled? }` |
 | GET | `/api/v1/repos/{owner}/{repo}/github` | The current link |
+| GET | `/api/v1/repos/{owner}/{repo}/commits/{sha}/checks` | External GitHub checks and deployments of that commit |
 | GET | `/api/v1/repos/{owner}/{repo}/github/deliveries` | Pushes Lorx gave up on |
 | POST | `/api/v1/repos/{owner}/{repo}/github/deliveries/{id}/retry` | Try one of those again |
 | DELETE | `/api/v1/repos/{owner}/{repo}/github` | Unlink |

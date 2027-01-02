@@ -165,6 +165,10 @@ pub struct CrDetail {
     /// the head finishes.
     pub merge_blockers: Vec<crate::merge_gate::Blocker>,
     pub viewer: CrViewer,
+    /// Checks and deployments other GitHub Apps reported for the head commit.
+    pub checks: crate::github_external::CommitChecksOut,
+    /// Linear issues named in the title, body or head branch.
+    pub linear_issues: Vec<crate::github_external::LinearIssueOut>,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -330,6 +334,8 @@ pub(super) async fn detail(
         }),
         None => None,
     };
+    let checks = crate::github_external::report(state, &repo.id, &cr.head_sha).await;
+    let linear_issues = crate::github_external::linear_issues(&[&cr.title, &cr.body, &cr.head_ref]);
     Ok(CrDetail {
         mergeable,
         auto_merge,
@@ -349,6 +355,8 @@ pub(super) async fn detail(
             )
             .is_ok(),
         },
+        checks,
+        linear_issues,
     })
 }
 
