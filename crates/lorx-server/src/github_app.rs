@@ -1361,54 +1361,66 @@ async fn name_replacements(
     repo: &lorx_core::Repo,
     commit: &str,
 ) -> anyhow::Result<()> {
-    let mut before = None;
-    loop {
-        let runs = state
-            .store
-            .runs_of_repo(
-                &repo.id,
-                &lorx_db::RunFilter {
-                    status: Some("cancelled".into()),
-                    before,
-                    ..Default::default()
-                },
-                200,
-            )
-            .await?;
-        if runs.is_empty() {
-            break;
-        }
-        before = runs.last().map(|r| r.number);
-        for run in runs {
-            let mut detail: Value = serde_json::from_str(&run.trigger_detail).unwrap_or_default();
-            let by = &detail["superseded_by"];
-            if by["commit"].as_str() != Some(commit) || by["number"].as_i64().is_some() {
-                continue;
-            }
-            let Some(scope) = scope_of(&detail, run.branch.as_deref()) else {
-                continue;
-            };
-            let Some(replacement) =
-                replacement_run(state, repo, &scope, commit, &run.workflow).await?
-            else {
-                continue;
-            };
-            detail["superseded_by"]["number"] = json!(replacement.number);
-            state
+    // Two passes: a cancellation created during the first pass has a higher number
+    // and would otherwise be skipped by the cursor.
+    for _ in 0..2 {
+        let mut before = None;
+        loop {
+            let runs = state
                 .store
-                .set_run_trigger_detail(&run.id, &detail.to_string())
+                .runs_of_repo(
+                    &repo.id,
+                    &lorx_db::RunFilter {
+                        status: Some("cancelled".into()),
+                        before,
+                        ..Default::default()
+                    },
+                    200,
+                )
                 .await?;
-            let Some(updated) = state.store.run_by_id(&run.id).await? else {
-                continue;
-            };
-            if let Err(e) = sync_check(state, &updated).await {
-                // Leave the number unset so a later attempt updates the check again.
-                detail["superseded_by"]["number"] = Value::Null;
-                let _ = state
+            if runs.is_empty() {
+                break;
+            }
+            before = runs.last().map(|r| r.number);
+            for run in runs {
+                // Reload so a concurrent cancellation reason is not overwritten.
+                let Some(run) = state.store.run_by_id(&run.id).await? else {
+                    continue;
+                };
+                let mut detail: Value =
+                    serde_json::from_str(&run.trigger_detail).unwrap_or_default();
+                let by = &detail["superseded_by"];
+                if by["commit"].as_str() != Some(commit) || by["named"].as_bool() == Some(true) {
+                    continue;
+                }
+                let Some(scope) = scope_of(&detail, run.branch.as_deref()) else {
+                    continue;
+                };
+                let Some(replacement) =
+                    replacement_run(state, repo, &scope, commit, &run.workflow).await?
+                else {
+                    continue;
+                };
+                detail["superseded_by"]["number"] = json!(replacement.number);
+                detail["superseded_by"]["named"] = json!(false);
+                state
                     .store
                     .set_run_trigger_detail(&run.id, &detail.to_string())
-                    .await;
-                return Err(e);
+                    .await?;
+                let Some(updated) = state.store.run_by_id(&run.id).await? else {
+                    continue;
+                };
+                sync_check(state, &updated).await?;
+                let Some(latest) = state.store.run_by_id(&run.id).await? else {
+                    continue;
+                };
+                let mut detail: Value =
+                    serde_json::from_str(&latest.trigger_detail).unwrap_or_default();
+                detail["superseded_by"]["named"] = json!(true);
+                state
+                    .store
+                    .set_run_trigger_detail(&run.id, &detail.to_string())
+                    .await?;
             }
         }
     }
@@ -1650,9 +1662,18 @@ async fn reconcile_checks(state: &AppState) -> anyhow::Result<()> {
     for run in runs {
         let (status, conclusion) = check_state(&run.status);
         let stored = state.store.github_check_run(&run.id).await?;
+        let pending_name = run.status == "cancelled"
+            && serde_json::from_str::<Value>(&run.trigger_detail)
+                .ok()
+                .is_some_and(|detail| {
+                    detail["superseded_by"]["number"].as_i64().is_some()
+                        && detail["superseded_by"]["named"].as_bool() != Some(true)
+                });
         let stale = match &stored {
             None => true,
-            Some(check) => check.status != status || check.conclusion.as_deref() != conclusion,
+            Some(check) => {
+                check.status != status || check.conclusion.as_deref() != conclusion || pending_name
+            }
         };
         if stale && let Err(e) = sync_check(state, &run).await {
             tracing::warn!(error = %e, run = %run.id, "reconciling a GitHub Check Run failed");
@@ -1784,6 +1805,13 @@ fn code(text: &str) -> String {
 }
 
 async fn sync_check(state: &AppState, run: &Run) -> anyhow::Result<()> {
+    let lock = state.check_lock(&run.id).await;
+    let _guard = lock.lock().await;
+    // Reload under the lock so an older snapshot cannot PATCH after a newer one.
+    let Some(run) = state.store.run_by_id(&run.id).await? else {
+        return Ok(());
+    };
+    let run = &run;
     let app = state
         .github_app
         .as_ref()
