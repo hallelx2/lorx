@@ -877,6 +877,10 @@ async fn fetch_and_start(
     if let Some(trusted) = trusted_branch {
         let tip = fetch_tip(&dir, &url, &token, &scope).await?;
         record_github_head(&dir, trusted, &tip).await?;
+        // Another delivery may have recorded a newer tip while this one wrote. Read again
+        // so a stale handler cannot leave the trusted head behind.
+        let tip = fetch_tip(&dir, &url, &token, &scope).await?;
+        record_github_head(&dir, trusted, &tip).await?;
     }
 
     if let Some(id) = delivery {
@@ -1019,7 +1023,7 @@ async fn replacement_run(
                 commit: Some(tip.to_owned()),
                 ..Default::default()
             },
-            200,
+            1000,
         )
         .await?;
     Ok(runs
@@ -1047,7 +1051,10 @@ async fn mark_cancelled_because(state: &AppState, run: &Run, extra: Value) -> an
         .store
         .set_run_trigger_detail(&run.id, &detail.to_string())
         .await?;
-    state.store.cancel_run(&run.id).await?;
+    let status = state.store.cancel_run(&run.id).await?;
+    if status != "cancelled" {
+        state.store.mark_run_cancelled(&run.id).await?;
+    }
     Ok(())
 }
 

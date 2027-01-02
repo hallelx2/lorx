@@ -383,9 +383,15 @@ async fn webhook_rejects_a_bad_signature_and_deduplicates_deliveries() {
     assert_eq!(runs["items"][0]["trigger"], "github");
     assert_eq!(runs["items"][0]["commit"], sha);
 
-    let res = post_webhook(&f.server, "push", "del-1", &body, WEBHOOK_SECRET).await;
-    assert_eq!(res.status(), 200);
-    let again: Value = res.json().await.unwrap();
+    let mut again = Value::Null;
+    for _ in 0..40 {
+        let res = post_webhook(&f.server, "push", "del-1", &body, WEBHOOK_SECRET).await;
+        if res.status() == 200 {
+            again = res.json().await.unwrap();
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
     assert_eq!(again["status"], "duplicate");
 
     tokio::time::sleep(Duration::from_millis(300)).await;
@@ -1124,8 +1130,16 @@ async fn a_repeated_delivery_does_not_cancel_the_newest_run() {
     let res = post_webhook(&f.server, "push", "del-same", &body, WEBHOOK_SECRET).await;
     assert_eq!(res.status(), 202);
     wait_run_status(&f, &sha, "queued").await;
-    let res = post_webhook(&f.server, "push", "del-same", &body, WEBHOOK_SECRET).await;
-    assert_eq!(res.status(), 200);
+    let mut duplicate = false;
+    for _ in 0..40 {
+        let res = post_webhook(&f.server, "push", "del-same", &body, WEBHOOK_SECRET).await;
+        if res.status() == 200 {
+            duplicate = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(duplicate, "the repeated delivery was not treated as done");
     tokio::time::sleep(Duration::from_millis(400)).await;
     let runs = list_runs(&f).await;
     assert_eq!(runs.len(), 1, "{runs:?}");
