@@ -177,6 +177,71 @@ fn push(sha: &str) -> Value {
     })
 }
 
+/// Reproduction for #166: a public GitHub repository is created private on Lorx, so a
+/// signed-out visitor gets 404.
+#[tokio::test]
+async fn a_public_github_repository_is_visible_signed_out() {
+    let f = fixture().await;
+    f.app.put_repo(
+        "acme",
+        "app",
+        &[(".lorx/actions/ci.yml", "lint: echo lint\n")],
+    );
+    f.app.set_repo_private("acme", "app", false);
+    let landed = connect(&f.anna, INSTALLATION_ID).await;
+    assert_eq!(landed, format!("installation={INSTALLATION_ID}"));
+    let made = body(run_on_lorx(&f.anna, wanted("app")).await, 200).await;
+    assert_eq!(made["created"], true);
+    let res = reqwest::Client::new()
+        .get(f.server.url("/api/v1/repos/anna/app"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(
+        res.status(),
+        200,
+        "signed-out read of a public GitHub repository: {}",
+        res.text().await.unwrap_or_default()
+    );
+
+    // A private GitHub repository stays hidden.
+    f.app.put_repo("acme", "secret", &[("README.md", "no\n")]);
+    let made = body(run_on_lorx(&f.anna, wanted("secret")).await, 200).await;
+    assert_eq!(made["created"], true);
+    let res = reqwest::Client::new()
+        .get(f.server.url("/api/v1/repos/anna/secret"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 404);
+
+    let sha = f.app.put_repo(
+        "acme",
+        "app",
+        &[(".lorx/actions/ci.yml", "lint: echo lint\n")],
+    );
+    webhook(&f, "push", "public-run", &push(&sha)).await;
+    let mut number = None;
+    for _ in 0..80 {
+        let runs = body(f.anna.get("/api/v1/repos/anna/app/runs").await, 200).await;
+        if let Some(n) = runs["items"][0]["number"].as_i64() {
+            number = Some(n);
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let number = number.expect("a run for the public repository");
+    let res = reqwest::Client::new()
+        .get(
+            f.server
+                .url(&format!("/api/v1/repos/anna/app/runs/{number}")),
+        )
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200, "signed-out run read");
+}
+
 #[tokio::test]
 async fn connecting_shows_the_repositories_and_one_press_runs_one() {
     let f = fixture().await;
@@ -193,7 +258,7 @@ async fn connecting_shows_the_repositories_and_one_press_runs_one() {
     assert_eq!(list["items"][0]["lorx_repo"], Value::Null);
     assert_eq!(list["next_page"], Value::Null);
 
-    // Anna has no Lorx repository: one is made, private.
+    // Anna has no Lorx repository: one is made, matching GitHub. This mock repo is private.
     let made = body(run_on_lorx(&f.anna, wanted("app")).await, 200).await;
     assert_eq!(made["repo"], "anna/app");
     assert_eq!(made["created"], true);

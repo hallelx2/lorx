@@ -102,6 +102,18 @@ impl Store {
             .map(|m| repo(m, u.username)))
     }
 
+    /// Sets a repository public or private. Used when a linked GitHub repository's
+    /// visibility is copied onto Lorx.
+    pub async fn set_repo_visibility(&self, id: &str, visibility: Visibility) -> Result<(), Error> {
+        repos::Entity::update_many()
+            .col_expr(repos::Column::Visibility, Expr::value(visibility.as_str()))
+            .col_expr(repos::Column::UpdatedAt, Expr::value(Utc::now()))
+            .filter(repos::Column::Id.eq(id))
+            .exec(&self.db)
+            .await?;
+        Ok(())
+    }
+
     pub async fn repo_by_id(&self, id: &str) -> Result<Option<Repo>, Error> {
         let Some(m) = repos::Entity::find_by_id(id.to_owned())
             .one(&self.db)

@@ -221,6 +221,7 @@ struct AppInner {
     down: bool,
     slow: std::time::Duration,
     broken: Option<String>,
+    public_repos: std::collections::HashSet<String>,
     tokens: HashMap<String, i64>,
     checks: Vec<RecordedCheck>,
     permissions: HashMap<String, String>,
@@ -262,6 +263,7 @@ impl MockGitHubApp {
             down: false,
             slow: std::time::Duration::ZERO,
             broken: None,
+            public_repos: std::collections::HashSet::new(),
             tokens: HashMap::new(),
             checks: Vec::new(),
             permissions: HashMap::new(),
@@ -457,6 +459,17 @@ impl MockGitHubApp {
         self.inner.lock().unwrap().down = down;
     }
 
+    /// Marks a mock repository public or private. The default is private.
+    pub fn set_repo_private(&self, owner: &str, name: &str, private: bool) {
+        let key = format!("{owner}/{name}").to_ascii_lowercase();
+        let mut inner = self.inner.lock().unwrap();
+        if private {
+            inner.public_repos.remove(&key);
+        } else {
+            inner.public_repos.insert(key);
+        }
+    }
+
     /// Looking up the installation of this one `owner/name` answers 503.
     pub fn set_broken(&self, full_name: Option<&str>) {
         self.inner.lock().unwrap().broken = full_name.map(str::to_owned);
@@ -567,15 +580,21 @@ fn installation_json(id: i64, i: &MockInstallation) -> serde_json::Value {
     })
 }
 
-fn repo_json(owner: &str, name: &str) -> serde_json::Value {
+fn repo_json(owner: &str, name: &str, private: bool) -> serde_json::Value {
     json!({
         "name": name,
         "full_name": format!("{owner}/{name}"),
         "owner": { "login": owner },
-        "private": true,
+        "private": private,
         "archived": false,
         "default_branch": "main",
     })
+}
+
+fn repo_is_private(inner: &AppInner, owner: &str, name: &str) -> bool {
+    !inner
+        .public_repos
+        .contains(&format!("{owner}/{name}").to_ascii_lowercase())
 }
 
 async fn the_app(State(state): State<MockState>, headers: HeaderMap) -> Response {
@@ -666,7 +685,15 @@ async fn installation_repositories(
         .iter()
         .skip((q.page - 1) * q.per_page)
         .take(q.per_page)
-        .map(|n| repo_json(&i.account, n))
+        .map(|n| {
+            let private = !state
+                .inner
+                .lock()
+                .unwrap()
+                .public_repos
+                .contains(&format!("{}/{n}", i.account).to_ascii_lowercase());
+            repo_json(&i.account, n, private)
+        })
         .collect();
     Json(json!({ "total_count": names.len(), "repositories": page })).into_response()
 }
@@ -695,7 +722,8 @@ async fn one_repo(
     if !covered || !has_repo(&state, &owner, &repo) {
         return StatusCode::NOT_FOUND.into_response();
     }
-    Json(repo_json(&owner, &repo)).into_response()
+    let private = repo_is_private(&inner, &owner, &repo);
+    Json(repo_json(&owner, &repo, private)).into_response()
 }
 
 async fn one_pull(

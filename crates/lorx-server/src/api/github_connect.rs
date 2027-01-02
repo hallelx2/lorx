@@ -700,6 +700,11 @@ pub async fn run_on_lorx(
         }),
     )
     .await;
+    if let Some(app) = state.github_app.as_ref()
+        && let Ok(Some(link)) = state.store.github_link_by_repo(&repo.id).await
+    {
+        let _ = crate::github_app::copy_visibility(&state, app, &link).await;
+    }
     Ok(Json(RunOnLorxOut {
         repo: format!("{}/{}", repo.owner_username, repo.name),
         created,
@@ -779,7 +784,11 @@ async fn create(
             owner: me,
             name: &gh.name,
             description: "",
-            visibility: Visibility::Private,
+            visibility: if gh.private {
+                Visibility::Private
+            } else {
+                Visibility::Public
+            },
             default_branch: branch,
             init_readme: false,
         },

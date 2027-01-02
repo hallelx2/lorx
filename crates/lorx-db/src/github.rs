@@ -340,6 +340,16 @@ impl Store {
     }
 
     /// The GitHub link for a Lorx repository, if any.
+    /// Every GitHub link, for copying visibility after a restart.
+    pub async fn github_links(&self) -> Result<Vec<GithubRepoLink>, Error> {
+        Ok(github_repo_links::Entity::find()
+            .all(&self.db)
+            .await?
+            .into_iter()
+            .map(link)
+            .collect())
+    }
+
     pub async fn github_link_by_repo(
         &self,
         repo_id: &str,

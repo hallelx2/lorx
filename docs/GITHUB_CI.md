@@ -56,7 +56,7 @@ In Lorx, open **Integrations** and press **Connect GitHub**:
 
 1. Link your GitHub account, if it isn't linked yet. Lorx uses it to check what you administer.
 2. Choose repositories on GitHub. It brings you back to Lorx.
-3. Press **Run on Lorx** beside a repository. That creates a private Lorx repository, or uses one you already have, and links it.
+3. Press **Run on Lorx** beside a repository. That creates a Lorx repository with the same visibility as the GitHub repository, or uses one you already have, and links it. A public GitHub repository's runs are visible to signed-out visitors. A private one stays 404.
 
 Only repositories you administer on GitHub are listed, and linking checks again. The `installation_id` GitHub sends back can be forged, so Lorx never takes it as proof: it asks GitHub for your permission on the installation's repositories, by your numeric account id. The return is also bound to the browser session that started it, once, for an hour. In an organisation with more than 300 repositories in the installation, the return looks at the first 300 for one you administer; past that, link by hand. When that takes longer than 15 seconds, Lorx sends you on and finishes the check in the background.
 
