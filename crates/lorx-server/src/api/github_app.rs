@@ -278,6 +278,7 @@ pub async fn put_link(
         )
         .await;
     }
+    let _ = github_app::copy_visibility(&state, app, &link).await;
     Ok(Json(link_out(link)))
 }
 

@@ -407,7 +407,54 @@ pub fn spawn(state: AppState) {
         return;
     }
     tokio::spawn(delivery_loop(state.clone()));
-    tokio::spawn(check_loop(state));
+    tokio::spawn(check_loop(state.clone()));
+    tokio::spawn(sync_linked_visibility(state));
+}
+
+/// Copies each linked GitHub repository's visibility onto Lorx, so a public GitHub
+/// repository's runs are readable signed-out and a private one stays hidden.
+async fn sync_linked_visibility(state: AppState) {
+    let Some(app) = state.github_app.clone() else {
+        return;
+    };
+    let Ok(links) = state.store.github_links().await else {
+        return;
+    };
+    for link in links {
+        if let Err(e) = copy_visibility(&state, &app, &link).await {
+            tracing::warn!(error = %e, repo = %link.repo_id, "copying GitHub visibility failed");
+        }
+    }
+}
+
+pub(crate) async fn copy_visibility(
+    state: &AppState,
+    app: &GithubApp,
+    link: &GithubRepoLink,
+) -> anyhow::Result<()> {
+    let Some(gh) = app
+        .repo(
+            &state.http,
+            link.installation_id,
+            &link.github_owner,
+            &link.github_name,
+        )
+        .await?
+    else {
+        return Ok(());
+    };
+    let want = if gh.private {
+        lorx_core::Visibility::Private
+    } else {
+        lorx_core::Visibility::Public
+    };
+    let Some(repo) = state.store.repo_by_id(&link.repo_id).await? else {
+        return Ok(());
+    };
+    if repo.visibility != want {
+        state.store.set_repo_visibility(&repo.id, want).await?;
+    }
+    Ok(())
 }
 
 async fn delivery_loop(state: AppState) {
