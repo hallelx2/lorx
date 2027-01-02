@@ -240,6 +240,32 @@ async fn a_public_github_repository_is_visible_signed_out() {
         .await
         .unwrap();
     assert_eq!(res.status(), 200, "signed-out run read");
+
+    // Made private on GitHub: the next push hides it from signed-out visitors.
+    f.app.set_repo_private("acme", "app", true);
+    let sha = f.app.put_repo(
+        "acme",
+        "app",
+        &[
+            (".lorx/actions/ci.yml", "lint: echo lint\n"),
+            ("README.md", "now private\n"),
+        ],
+    );
+    webhook(&f, "push", "made-private", &push(&sha)).await;
+    let mut hidden = false;
+    for _ in 0..80 {
+        let res = reqwest::Client::new()
+            .get(f.server.url("/api/v1/repos/anna/app"))
+            .send()
+            .await
+            .unwrap();
+        if res.status() == 404 {
+            hidden = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(hidden, "a repository made private on GitHub stayed public");
 }
 
 #[tokio::test]

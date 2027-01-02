@@ -3626,8 +3626,8 @@ export interface components {
             /** Format: int64 */
             installation_id: number;
             /**
-             * @description The name of a Lorx repository of yours to use. Without it a private one is created
-             *     under the GitHub repository's name.
+             * @description The name of a Lorx repository of yours to use. Without it one is created under the
+             *     GitHub repository's name, with the same visibility.
              */
             into?: string | null;
             /** @description GitHub repository name. */
