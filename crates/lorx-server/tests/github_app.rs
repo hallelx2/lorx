@@ -35,6 +35,7 @@ async fn fixture() -> Fixture {
                 webhook_secret: WEBHOOK_SECRET.into(),
                 api_base: api,
                 git_base: git,
+                fast_retry: true,
             });
         })
         .start()
@@ -805,6 +806,126 @@ async fn an_exhausted_delivery_is_requeued_when_github_redelivers_it() {
     assert_eq!(res.status(), 202);
     let again: Value = res.json().await.unwrap();
     assert_eq!(again["status"], "accepted");
+    let runs = wait_runs(&f).await;
+    assert_eq!(runs["items"][0]["commit"], sha);
+}
+
+/// Reproduction for #156: a push Lorx gives up on currently tells nobody.
+#[tokio::test]
+async fn a_push_lorx_gives_up_on_posts_a_failed_check() {
+    let f = fixture().await;
+    link(&f).await;
+    let sha = f.app.put_repo(
+        "acme",
+        "app",
+        &[(".lorx/actions/ci.yml", CI), ("README.md", "lost\n")],
+    );
+    f.app.hide_repo("acme", "app");
+    let res = post_webhook(
+        &f.server,
+        "push",
+        "del-lost",
+        &push_payload(&sha),
+        WEBHOOK_SECRET,
+    )
+    .await;
+    assert_eq!(res.status(), 202);
+    let mut exhausted = false;
+    for _ in 0..200 {
+        if let Some(delivery) = f
+            .server
+            .state
+            .store
+            .github_delivery("del-lost")
+            .await
+            .unwrap()
+            && delivery.status == "exhausted"
+        {
+            exhausted = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let last = f
+        .server
+        .state
+        .store
+        .github_delivery("del-lost")
+        .await
+        .unwrap();
+    assert!(exhausted, "the delivery never reached exhausted: {last:?}");
+    for _ in 0..80 {
+        if f.app.checks().iter().any(|c| {
+            c.head_sha == sha
+                && c.conclusion.as_deref() == Some("failure")
+                && c.summary
+                    .as_deref()
+                    .is_some_and(|s| s.contains("could not start"))
+        }) {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!(
+        "no failed check said Lorx could not start: {:?}",
+        f.app.checks()
+    );
+}
+
+#[tokio::test]
+async fn a_lost_push_shows_on_github_settings_and_can_be_retried() {
+    let f = fixture().await;
+    link(&f).await;
+    let sha = f.app.put_repo(
+        "acme",
+        "app",
+        &[(".lorx/actions/ci.yml", CI), ("README.md", "retry-ui\n")],
+    );
+    f.app.hide_repo("acme", "app");
+    post_webhook(
+        &f.server,
+        "push",
+        "del-settings",
+        &push_payload(&sha),
+        WEBHOOK_SECRET,
+    )
+    .await;
+    let mut exhausted = false;
+    for _ in 0..200 {
+        if f.server
+            .state
+            .store
+            .github_delivery("del-settings")
+            .await
+            .unwrap()
+            .is_some_and(|d| d.status == "exhausted")
+        {
+            exhausted = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(exhausted);
+    let listed = f
+        .anna
+        .get("/api/v1/repos/anna/app/github/deliveries")
+        .await
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert_eq!(listed[0]["id"], "del-settings");
+    let reason = listed[0]["error"].as_str().unwrap_or("");
+    assert!(!reason.is_empty(), "{listed}");
+    assert!(!reason.contains("ghs_"), "{reason}");
+    f.app.restore_repo("acme", "app");
+    let res = f
+        .anna
+        .post(
+            "/api/v1/repos/anna/app/github/deliveries/del-settings/retry",
+            json!({}),
+        )
+        .await;
+    assert_eq!(res.status(), 204);
     let runs = wait_runs(&f).await;
     assert_eq!(runs["items"][0]["commit"], sha);
 }

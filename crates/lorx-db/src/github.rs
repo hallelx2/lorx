@@ -2,8 +2,8 @@
 
 use chrono::{DateTime, Utc};
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, DatabaseTransaction, EntityTrait, QueryFilter, QueryOrder,
-    QuerySelect, QueryTrait, Select, Set, SqlErr,
+    ActiveModelTrait, ColumnTrait, DatabaseTransaction, EntityTrait, ExprTrait, QueryFilter,
+    QueryOrder, QuerySelect, QueryTrait, Select, Set, SqlErr,
     sea_query::{Expr, OnConflict},
 };
 
@@ -72,6 +72,8 @@ pub struct GithubDelivery {
     pub attempts: i32,
     pub received_at: DateTime<Utc>,
     pub processed_at: Option<DateTime<Utc>>,
+    pub error: Option<String>,
+    pub next_attempt_at: Option<DateTime<Utc>>,
 }
 
 /// Whether claiming a delivery id is the first time it was seen, a retry of unfinished
@@ -141,6 +143,13 @@ fn installation(m: github_installations::Model) -> GithubInstallation {
     }
 }
 
+fn payload_repo(payload: &str) -> Option<(String, String)> {
+    let v: serde_json::Value = serde_json::from_str(payload).ok()?;
+    let owner = v.pointer("/repository/owner/login")?.as_str()?;
+    let name = v.pointer("/repository/name")?.as_str()?;
+    Some((owner.to_ascii_lowercase(), name.to_ascii_lowercase()))
+}
+
 fn delivery(m: github_deliveries::Model) -> GithubDelivery {
     GithubDelivery {
         id: m.id,
@@ -150,6 +159,8 @@ fn delivery(m: github_deliveries::Model) -> GithubDelivery {
         attempts: m.attempts,
         received_at: m.received_at,
         processed_at: m.processed_at,
+        error: m.error,
+        next_attempt_at: m.next_attempt_at,
     }
 }
 
@@ -561,6 +572,8 @@ impl Store {
             attempts: Set(0),
             received_at: Set(Utc::now()),
             processed_at: Set(None),
+            error: Set(None),
+            next_attempt_at: Set(None),
         }
         .insert(&self.db)
         .await;
@@ -591,6 +604,7 @@ impl Store {
             active.status = Set("pending".into());
             active.attempts = Set(0);
             active.processed_at = Set(None);
+            active.next_attempt_at = Set(None);
             active.update(&self.db).await?;
         }
         Ok(DeliveryClaim::Retry)
@@ -603,6 +617,11 @@ impl Store {
     ) -> Result<Vec<GithubDelivery>, Error> {
         Ok(github_deliveries::Entity::find()
             .filter(github_deliveries::Column::Status.is_in(["pending", "failed"]))
+            .filter(
+                github_deliveries::Column::NextAttemptAt
+                    .is_null()
+                    .or(github_deliveries::Column::NextAttemptAt.lte(Utc::now())),
+            )
             .order_by_asc(github_deliveries::Column::ReceivedAt)
             .limit(limit)
             .all(&self.db)
@@ -628,6 +647,19 @@ impl Store {
         status: &str,
         attempts: i32,
     ) -> Result<(), Error> {
+        self.finish_github_delivery_with(id, status, attempts, None, None)
+            .await
+    }
+
+    /// Like [`Self::finish_github_delivery`], and records why it failed and when to try again.
+    pub async fn finish_github_delivery_with(
+        &self,
+        id: &str,
+        status: &str,
+        attempts: i32,
+        error: Option<&str>,
+        next_attempt_at: Option<DateTime<Utc>>,
+    ) -> Result<(), Error> {
         if let Some(row) = github_deliveries::Entity::find_by_id(id.to_owned())
             .one(&self.db)
             .await?
@@ -636,9 +668,52 @@ impl Store {
             active.status = Set(status.to_owned());
             active.attempts = Set(attempts);
             active.processed_at = Set(Some(Utc::now()));
+            active.error = Set(error.map(str::to_owned));
+            active.next_attempt_at = Set(next_attempt_at);
             active.update(&self.db).await?;
         }
         Ok(())
+    }
+
+    /// Exhausted deliveries whose payload names this GitHub repository, newest first.
+    pub async fn exhausted_github_deliveries(
+        &self,
+        owner: &str,
+        name: &str,
+    ) -> Result<Vec<GithubDelivery>, Error> {
+        let rows = github_deliveries::Entity::find()
+            .filter(github_deliveries::Column::Status.eq("exhausted"))
+            .order_by_desc(github_deliveries::Column::ReceivedAt)
+            .limit(50)
+            .all(&self.db)
+            .await?;
+        let owner = owner.to_ascii_lowercase();
+        let name = name.to_ascii_lowercase();
+        Ok(rows
+            .into_iter()
+            .map(delivery)
+            .filter(|d| payload_repo(&d.payload).is_some_and(|(o, n)| o == owner && n == name))
+            .collect())
+    }
+
+    /// Puts an exhausted delivery back in the queue.
+    pub async fn retry_github_delivery(&self, id: &str) -> Result<bool, Error> {
+        let Some(row) = github_deliveries::Entity::find_by_id(id.to_owned())
+            .one(&self.db)
+            .await?
+        else {
+            return Ok(false);
+        };
+        if row.status != "exhausted" {
+            return Ok(false);
+        }
+        let mut active: github_deliveries::ActiveModel = row.into();
+        active.status = Set("pending".into());
+        active.attempts = Set(0);
+        active.processed_at = Set(None);
+        active.next_attempt_at = Set(None);
+        active.update(&self.db).await?;
+        Ok(true)
     }
 
     /// Records or updates the GitHub Check Run for a Lorx run. The GitHub repository

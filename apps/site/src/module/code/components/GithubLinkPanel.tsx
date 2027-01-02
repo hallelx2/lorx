@@ -4,7 +4,7 @@
 // owner's linked GitHub account administers it; its refusals show here in its own words.
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { components } from "@lorx/api";
 import { useConfirm } from "@/module/app/components/account/Confirm";
 import { Ico } from "@/module/app/components/Ico";
@@ -22,7 +22,18 @@ export function GithubLinkPanel({ owner, repo, link, mine }: { owner: string; re
   const [install, setInstall] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const [failed, setFailed] = useState<{ id: string; event: string; error: string | null }[]>([]);
   const path = { owner, repo };
+
+  useEffect(() => {
+    if (!link) return;
+    void api()
+      .GET("/api/v1/repos/{owner}/{repo}/github/deliveries", { params: { path } })
+      .then((r) => {
+        if (r.data) setFailed(r.data.map((d) => ({ id: d.id, event: d.event, error: d.error ?? null })));
+      })
+      .catch(() => undefined);
+  }, [link, owner, repo]);
 
   const run = async (what: () => Promise<unknown>) => {
     setBusy(true);
@@ -96,6 +107,36 @@ export function GithubLinkPanel({ owner, repo, link, mine }: { owner: string; re
               <i />
             </button>
           </div>
+          {failed.length ? (
+            <div className="note bad" role="status">
+              <Ico n="warn" />
+              <div>
+                <b>Lorx could not start CI for {failed.length === 1 ? "a push" : `${failed.length} pushes`}.</b>
+                {failed.map((d) => (
+                  <p key={d.id} className="st2">
+                    {d.event}: {d.error ?? "no reason stored"}{" "}
+                    <button
+                      type="button"
+                      className="btn ghost sm"
+                      disabled={busy}
+                      onClick={() =>
+                        void run(() =>
+                          send((headers) =>
+                            api().POST("/api/v1/repos/{owner}/{repo}/github/deliveries/{id}/retry", {
+                              params: { path: { ...path, id: d.id } },
+                              headers,
+                            }),
+                          ),
+                        )
+                      }
+                    >
+                      Retry
+                    </button>
+                  </p>
+                ))}
+              </div>
+            </div>
+          ) : null}
           <div className="srow">
             <div>
               <p className="st1">Unlink</p>

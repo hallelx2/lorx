@@ -84,7 +84,7 @@ The GitHub repository should contain Lorx workflows in `.lorx/actions/` (or `.lo
 
 1. GitHub delivers `push` or `pull_request` (`opened`, `synchronize`, `reopened`, `closed`) to the webhook.
 2. Lorx verifies `X-Hub-Signature-256` and ignores a repeated `X-GitHub-Delivery`.
-3. Lorx obtains an installation token, fetches the commit into the linked Lorx repository, and starts the usual CI pipeline.
+3. Lorx obtains an installation token, fetches the commit into the linked Lorx repository, and starts the usual CI pipeline. A delivery that fails is retried with backoff over minutes. If Lorx still cannot start, it posts a failed check saying so, stores the reason without secrets, and shows the delivery on the repository's GitHub settings with a retry.
 4. A newer commit on the same branch, or on the same pull request, cancels that workflow's older queued and running runs. The commit GitHub has now is what counts, not which webhook arrived last, so a late or repeated delivery never cancels the newest commit's run. Runs on another branch, another workflow, another repository, or a fork's pull request of the same branch name are left alone. The default branch is treated like any other. A workflow can keep its older runs with `cancel_in_progress: false` (for a deploy, say). Closing a pull request cancels its remaining runs. The older Check Run ends as cancelled and names the run that replaced it, or says the pull request was closed.
 5. Lorx creates or updates a Check Run on that commit, with `details_url` pointing at the Lorx run page.
 6. When the run does not pass, the Check Run's summary names each failed job and its step (the first 10), or the workflow file, line and message when the workflow is not valid.
@@ -95,6 +95,8 @@ The GitHub repository should contain Lorx workflows in `.lorx/actions/` (or `.lo
 |---|---|---|
 | PUT | `/api/v1/repos/{owner}/{repo}/github` | Link or replace `{ owner, name, installation_id, enabled? }` |
 | GET | `/api/v1/repos/{owner}/{repo}/github` | The current link |
+| GET | `/api/v1/repos/{owner}/{repo}/github/deliveries` | Pushes Lorx gave up on |
+| POST | `/api/v1/repos/{owner}/{repo}/github/deliveries/{id}/retry` | Try one of those again |
 | DELETE | `/api/v1/repos/{owner}/{repo}/github` | Unlink |
 | GET | `/api/v1/github/connect/start` | Sends the browser to GitHub to install the App |
 | GET | `/api/v1/github/connect/callback` | The App's Setup URL |

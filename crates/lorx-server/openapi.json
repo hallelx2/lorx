@@ -4407,6 +4407,103 @@
         }
       }
     },
+    "/api/v1/repos/{owner}/{repo}/github/deliveries": {
+      "get": {
+        "tags": [
+          "github"
+        ],
+        "summary": "Pushes and pull requests Lorx gave up on for this linked repository.",
+        "operationId": "list_failed_deliveries",
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "repo",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/FailedDeliveryOut"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/repos/{owner}/{repo}/github/deliveries/{id}/retry": {
+      "post": {
+        "tags": [
+          "github"
+        ],
+        "summary": "Tries an exhausted delivery again.",
+        "operationId": "retry_failed_delivery",
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "repo",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/repos/{owner}/{repo}/import/change-requests": {
       "post": {
         "tags": [
@@ -10093,6 +10190,37 @@
           "test",
           "api_call"
         ]
+      },
+      "FailedDeliveryOut": {
+        "type": "object",
+        "required": [
+          "id",
+          "event",
+          "attempts",
+          "received_at"
+        ],
+        "properties": {
+          "attempts": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "event": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "received_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
       },
       "FileDiff": {
         "type": "object",

@@ -29,6 +29,7 @@ async fn main() {
                 webhook_secret: WEBHOOK_SECRET.into(),
                 api_base: api,
                 git_base: git,
+                fast_retry: false,
             });
         })
         .start()

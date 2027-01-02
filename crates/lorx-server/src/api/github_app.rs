@@ -322,6 +322,95 @@ pub async fn delete_link(
 }
 
 #[derive(Serialize, ToSchema)]
+pub struct FailedDeliveryOut {
+    pub id: String,
+    pub event: String,
+    pub attempts: i32,
+    pub error: Option<String>,
+    pub received_at: DateTime<Utc>,
+}
+
+/// Pushes and pull requests Lorx gave up on for this linked repository.
+#[utoipa::path(
+    get,
+    path = "/repos/{owner}/{repo}/github/deliveries",
+    tag = "github",
+    params(("owner" = String, Path), ("repo" = String, Path)),
+    responses((status = 200, body = Vec<FailedDeliveryOut>), (status = 404, body = ErrorBody))
+)]
+pub async fn list_failed_deliveries(
+    State(state): State<AppState>,
+    principal: Principal,
+    Path((owner, name)): Path<(String, String)>,
+) -> ApiResult<Json<Vec<FailedDeliveryOut>>> {
+    app_configured(&state)?;
+    let repo = load(&state, &principal, &owner, &name, Action::Admin).await?;
+    let link = state
+        .store
+        .github_link_by_repo(&repo.id)
+        .await?
+        .ok_or_else(|| ApiError::not_found("This repository is not linked to GitHub."))?;
+    let rows = state
+        .store
+        .exhausted_github_deliveries(&link.github_owner, &link.github_name)
+        .await?;
+    Ok(Json(
+        rows.into_iter()
+            .map(|d| FailedDeliveryOut {
+                id: d.id,
+                event: d.event,
+                attempts: d.attempts,
+                error: d.error,
+                received_at: d.received_at,
+            })
+            .collect(),
+    ))
+}
+
+/// Tries an exhausted delivery again.
+#[utoipa::path(
+    post,
+    path = "/repos/{owner}/{repo}/github/deliveries/{id}/retry",
+    tag = "github",
+    params(("owner" = String, Path), ("repo" = String, Path), ("id" = String, Path)),
+    responses((status = 204), (status = 404, body = ErrorBody))
+)]
+pub async fn retry_failed_delivery(
+    State(state): State<AppState>,
+    principal: Principal,
+    Path((owner, name, id)): Path<(String, String, String)>,
+) -> ApiResult<StatusCode> {
+    app_configured(&state)?;
+    let repo = load(&state, &principal, &owner, &name, Action::Admin).await?;
+    let link = state
+        .store
+        .github_link_by_repo(&repo.id)
+        .await?
+        .ok_or_else(|| ApiError::not_found("This repository is not linked to GitHub."))?;
+    let Some(delivery) = state.store.github_delivery(&id).await? else {
+        return Err(ApiError::not_found("No such delivery."));
+    };
+    let belongs = serde_json::from_str::<serde_json::Value>(&delivery.payload)
+        .ok()
+        .and_then(|v| {
+            let o = v.pointer("/repository/owner/login")?.as_str()?;
+            let n = v.pointer("/repository/name")?.as_str()?;
+            Some(
+                o.eq_ignore_ascii_case(&link.github_owner)
+                    && n.eq_ignore_ascii_case(&link.github_name),
+            )
+        })
+        .unwrap_or(false);
+    if !belongs || !state.store.retry_github_delivery(&id).await? {
+        return Err(ApiError::not_found("No such delivery."));
+    }
+    if let Some(app) = &state.github_app {
+        app.notify();
+    }
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Serialize, ToSchema)]
 pub struct WebhookAccepted {
     /// `accepted`, `duplicate` or `ignored`.
     pub status: String,

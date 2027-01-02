@@ -109,6 +109,8 @@ pub fn api_routes() -> OpenApiRouter<AppState> {
             github_app::put_link,
             github_app::delete_link
         ))
+        .routes(routes!(github_app::list_failed_deliveries))
+        .routes(routes!(github_app::retry_failed_delivery))
         .routes(routes!(github_app::webhook))
         .routes(routes!(github_connect::start))
         .routes(routes!(github_connect::callback))
