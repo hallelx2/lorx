@@ -55,8 +55,19 @@ pub struct AppState {
     /// Serializes GitHub Check Run updates for one Lorx run.
     check_locks:
         Arc<tokio::sync::Mutex<std::collections::HashMap<String, Arc<tokio::sync::Mutex<()>>>>>,
+    /// Repositories whose visibility could not be written private, and the copy generation
+    /// used to ignore a failure that a newer confirmation has already replaced.
+    visibility_hold: Arc<std::sync::Mutex<VisibilityHold>>,
+    /// Test hook: the next private visibility write fails after the repository is held.
+    fail_visibility_write: Arc<std::sync::atomic::AtomicBool>,
     /// What running jobs' log lines are masked with (HAL-2343).
     pub job_masks: Arc<crate::secrets::JobMasks>,
+}
+
+#[derive(Default)]
+struct VisibilityHold {
+    unconfirmed: std::collections::HashSet<String>,
+    epoch: std::collections::HashMap<String, u64>,
 }
 
 impl AppState {
@@ -74,6 +85,64 @@ impl AppState {
             .entry(run_id.to_owned())
             .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(())))
             .clone()
+    }
+
+    /// Readers treat this repository as private until a visibility write succeeds.
+    pub fn hold_visibility_unconfirmed(&self, repo_id: &str) {
+        self.visibility_hold
+            .lock()
+            .expect("visibility hold")
+            .unconfirmed
+            .insert(repo_id.to_owned());
+    }
+
+    pub fn clear_visibility_unconfirmed(&self, repo_id: &str) {
+        self.visibility_hold
+            .lock()
+            .expect("visibility hold")
+            .unconfirmed
+            .remove(repo_id);
+    }
+
+    pub fn visibility_unconfirmed(&self, repo_id: &str) -> bool {
+        self.visibility_hold
+            .lock()
+            .expect("visibility hold")
+            .unconfirmed
+            .contains(repo_id)
+    }
+
+    pub fn visibility_epoch(&self, repo_id: &str) -> u64 {
+        self.visibility_hold
+            .lock()
+            .expect("visibility hold")
+            .epoch
+            .get(repo_id)
+            .copied()
+            .unwrap_or(0)
+    }
+
+    pub fn bump_visibility_epoch(&self, repo_id: &str) {
+        let mut hold = self.visibility_hold.lock().expect("visibility hold");
+        *hold.epoch.entry(repo_id.to_owned()).or_insert(0) += 1;
+    }
+
+    /// A repository whose private write failed stays hidden from readers.
+    pub fn conceal_unconfirmed(&self, repo: &mut lorx_core::Repo) {
+        if self.visibility_unconfirmed(&repo.id) {
+            repo.visibility = lorx_core::Visibility::Private;
+        }
+    }
+
+    /// Makes the next private visibility write fail, for the fail-closed reader test.
+    pub fn fail_next_visibility_write(&self) {
+        self.fail_visibility_write
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    pub(crate) fn take_visibility_write_failure(&self) -> bool {
+        self.fail_visibility_write
+            .swap(false, std::sync::atomic::Ordering::SeqCst)
     }
 
     pub fn new(
@@ -99,6 +168,8 @@ impl AppState {
             github_app: None,
             visibility_locks: Arc::new(tokio::sync::Mutex::new(std::collections::HashMap::new())),
             check_locks: Arc::new(tokio::sync::Mutex::new(std::collections::HashMap::new())),
+            visibility_hold: Arc::new(std::sync::Mutex::new(VisibilityHold::default())),
+            fail_visibility_write: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             job_masks: Default::default(),
             live: Arc::new(crate::live::Fanout::new(&config.live)),
             config: Arc::new(config),

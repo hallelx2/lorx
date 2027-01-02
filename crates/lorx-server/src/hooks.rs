@@ -532,9 +532,10 @@ async fn still_allowed(
     state: &AppState,
     session: &PushSession,
 ) -> Result<Result<Repo, String>, lorx_db::Error> {
-    let Some(repo) = state.store.repo_by_id(&session.repo.id).await? else {
+    let Some(mut repo) = state.store.repo_by_id(&session.repo.id).await? else {
         return Ok(Err("The repository was deleted during the push.".into()));
     };
+    state.conceal_unconfirmed(&mut repo);
     if repo.deleted_at.is_some() {
         return Ok(Err("The repository was deleted during the push.".into()));
     }

@@ -424,10 +424,12 @@ async fn list_repositories(
             .await?;
         let exhausted = (rows.len() as u64) <= limit;
         scan = rows.last().map(|r| r.id.clone());
-        shown.extend(
-            rows.into_iter()
-                .filter(|r| permit(principal, Action::View, &Resource::Repo(r)).is_ok()),
-        );
+        shown.extend(rows.into_iter().filter_map(|mut repo| {
+            state.conceal_unconfirmed(&mut repo);
+            permit(principal, Action::View, &Resource::Repo(&repo))
+                .is_ok()
+                .then_some(repo)
+        }));
         if shown.len() as u64 > limit || exhausted {
             break;
         }

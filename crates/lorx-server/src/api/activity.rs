@@ -147,11 +147,13 @@ async fn readable(
         if !seen.insert(id.clone()) {
             continue;
         }
-        if let Some(r) = state.store.repo_by_id(&id).await?
-            && r.deleted_at.is_none()
-            && permit(principal, Action::Read(Area::Code), &Resource::Repo(&r)).is_ok()
-        {
-            out.insert(id, r);
+        if let Some(mut r) = state.store.repo_by_id(&id).await? {
+            state.conceal_unconfirmed(&mut r);
+            if r.deleted_at.is_none()
+                && permit(principal, Action::Read(Area::Code), &Resource::Repo(&r)).is_ok()
+            {
+                out.insert(id, r);
+            }
         }
     }
     Ok(out)
