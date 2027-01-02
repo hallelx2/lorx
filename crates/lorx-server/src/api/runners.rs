@@ -522,6 +522,11 @@ pub struct LeaseRequest {
     /// How long to wait for a job, up to 30 seconds (0: answer at once).
     #[serde(default)]
     pub wait_secs: u64,
+    /// Whether this runner puts a lease's `secrets` in the job's steps. Older runners
+    /// omit it: they are given no secret values, and a job that names secrets fails
+    /// rather than running with an empty environment.
+    #[serde(default)]
+    pub secrets: bool,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -684,6 +689,47 @@ pub async fn lease(
             let names = serde_json::from_str::<lorx_actions::spec::JobSpec>(&l.job.spec)
                 .map(|s| s.secrets)
                 .unwrap_or_default();
+            // Published bit 0.1.7 ignores the lease's secrets map, so a job that named
+            // them ran with empty variables. A runner that does not take secrets is
+            // given none, and the job fails here.
+            if !names.is_empty() && !req.secrets {
+                let why = "This runner cannot take secrets. Upgrade it to a release that puts a job's secrets in its steps.";
+                audit::record_after(
+                    &state,
+                    &ctx,
+                    Actor::System,
+                    "secret.withheld",
+                    Some(&repo.owner_id),
+                    serde_json::json!({
+                        "repo": repo.id,
+                        "job": l.job.id,
+                        "runner": runner.id,
+                        "names": names,
+                        "why": why,
+                    }),
+                )
+                .await;
+                state
+                    .store
+                    .append_runner_log(
+                        &l.job.id,
+                        &[format!("(lorx: {why})")],
+                        MAX_LOG_LINES,
+                        MAX_LOG_BYTES,
+                    )
+                    .await?;
+                state
+                    .store
+                    .finish_job(
+                        &l.job.id,
+                        &runner.id,
+                        JobStatus::Failed,
+                        &serde_json::json!({ "steps": [], "error": why }).to_string(),
+                    )
+                    .await?;
+                let _ = state.log_signals.send(l.job.id.clone());
+                continue;
+            }
             let found = crate::secrets::for_job(
                 &state,
                 &repo,

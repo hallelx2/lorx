@@ -723,3 +723,41 @@ async fn a_secret_reaches_the_step_and_the_log_shows_it_masked() {
     );
     assert!(!printed.contains(value), "{printed}");
 }
+
+/// Prod printed `len=0` and `val=` for a 20-character secret the server had delivered.
+/// The current runner must put that value in the step environment, and the log must mask it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_twenty_character_secret_reaches_the_step_environment() {
+    let key = tempfile::tempdir().unwrap();
+    let key_file = key.path().join("secrets.key");
+    std::fs::write(&key_file, hex::encode([3u8; 32])).unwrap();
+    let f = Fixture::with(move |c| c.secrets.master_key_file = Some(key_file)).await;
+    let value = "fake-token-len-20!!!";
+    assert_eq!(value.len(), 20);
+    let res = f
+        .web
+        .send(
+            reqwest::Method::PUT,
+            "/api/v1/repos/anna/app/secrets/FAKE_TOKEN",
+            Some(json!({ "value": value })),
+        )
+        .await;
+    assert_eq!(res.status(), 200);
+    let r = f.runner("laptop").await;
+    f.push(&[(
+        ".lorx/actions/ci.yml",
+        "deploy:\n  secrets: [FAKE_TOKEN]\n  run: echo \"len=${#FAKE_TOKEN}\" && echo \"val=$FAKE_TOKEN\"\n",
+    )]);
+    let out = tokio::task::spawn_blocking(move || r.once()).await.unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let (status, log) = status_and_log(&f, 1).await;
+    assert_eq!(status, "passed", "{log}");
+    assert!(log.contains("len=20"), "{log}");
+    assert!(log.contains("val=***"), "{log}");
+    assert!(!log.contains("len=0"), "{log}");
+    assert!(!log.contains(value), "the value reached the log: {log}");
+}

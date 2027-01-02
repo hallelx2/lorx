@@ -372,6 +372,9 @@ impl Api {
                 "arch": arch(),
                 "version": identity().version,
                 "wait_secs": wait.as_secs().clamp(1, 30),
+                // Tells the server this runner puts a lease's secrets in the step
+                // environment. Older runners omit it and must not be given the values.
+                "secrets": true,
             }))
             .send()
             .with_context(|| format!("could not reach {}", self.config.host))?;
