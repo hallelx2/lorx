@@ -226,6 +226,7 @@ struct AppInner {
     /// visibility it saw when it started.
     hold_repo: Option<std::sync::Arc<tokio::sync::Notify>>,
     repo_waiting: std::sync::Arc<tokio::sync::Notify>,
+    repo_lookup_started: bool,
     tokens: HashMap<String, i64>,
     checks: Vec<RecordedCheck>,
     permissions: HashMap<String, String>,
@@ -270,6 +271,7 @@ impl MockGitHubApp {
             public_repos: std::collections::HashSet::new(),
             hold_repo: None,
             repo_waiting: std::sync::Arc::new(tokio::sync::Notify::new()),
+            repo_lookup_started: false,
             tokens: HashMap::new(),
             checks: Vec::new(),
             permissions: HashMap::new(),
@@ -467,13 +469,22 @@ impl MockGitHubApp {
 
     /// Hold the next repository lookup and answer with the visibility seen when it started.
     pub fn hold_repo_lookup(&self) {
-        self.inner.lock().unwrap().hold_repo =
-            Some(std::sync::Arc::new(tokio::sync::Notify::new()));
+        let mut inner = self.inner.lock().unwrap();
+        inner.repo_lookup_started = false;
+        inner.hold_repo = Some(std::sync::Arc::new(tokio::sync::Notify::new()));
     }
 
     pub async fn wait_repo_lookup(&self) {
-        let waiting = self.inner.lock().unwrap().repo_waiting.clone();
-        waiting.notified().await;
+        loop {
+            let (started, waiting) = {
+                let inner = self.inner.lock().unwrap();
+                (inner.repo_lookup_started, inner.repo_waiting.clone())
+            };
+            if started {
+                return;
+            }
+            waiting.notified().await;
+        }
     }
 
     pub fn release_repo_lookup(&self) {
@@ -756,6 +767,7 @@ async fn one_repo(
     }
     if let Some(hold) = hold {
         let notified = hold.notified();
+        state.inner.lock().unwrap().repo_lookup_started = true;
         waiting.notify_waiters();
         notified.await;
     }

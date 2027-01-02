@@ -236,16 +236,35 @@ pub async fn put_link(
     )
     .await
     {
-        // GitHub could not confirm this repository. Do not leave it readable signed-out.
-        if state.store.github_link_by_repo(&repo.id).await?.is_some() {
-            let _ = state
-                .store
-                .set_repo_visibility(&repo.id, lorx_core::Visibility::Private)
-                .await;
+        // Hide only when this request is about the repository already linked. A mistyped
+        // name must not hide a public repository whose link was not in question.
+        match state.store.github_link_by_repo(&repo.id).await {
+            Ok(Some(link))
+                if link.github_owner.eq_ignore_ascii_case(gh_owner)
+                    && link.github_name.eq_ignore_ascii_case(gh_name) =>
+            {
+                github_app::hide_repo(&state, &repo.id)
+                    .await
+                    .map_err(ApiError::internal)?;
+            }
+            Ok(_) => {}
+            Err(read) => {
+                github_app::hide_repo(&state, &repo.id)
+                    .await
+                    .map_err(ApiError::internal)?;
+                return Err(read.into());
+            }
         }
         return Err(e);
     }
     let enabled = req.enabled.unwrap_or(true);
+    // Stay private, and replace the link, under the same lock as visibility copies.
+    let lock = state.visibility_lock(&repo.id).await;
+    let guard = lock.lock().await;
+    state
+        .store
+        .set_repo_visibility(&repo.id, lorx_core::Visibility::Private)
+        .await?;
     let link = match state
         .store
         .put_github_link(NewGithubRepoLink {
@@ -270,6 +289,7 @@ pub async fn put_link(
         }
         Err(e) => return Err(e.into()),
     };
+    drop(guard);
     if let Some(user) = principal.user() {
         audit::record_after(
             &state,
@@ -289,10 +309,9 @@ pub async fn put_link(
         .await;
     }
     if let Err(e) = github_app::copy_visibility(&state, app, &link).await {
-        let _ = state
-            .store
-            .set_repo_visibility(&repo.id, lorx_core::Visibility::Private)
-            .await;
+        github_app::hide_repo(&state, &repo.id)
+            .await
+            .map_err(ApiError::internal)?;
         return Err(ApiError::internal(e));
     }
     Ok(Json(link_out(link)))

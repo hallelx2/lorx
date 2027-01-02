@@ -583,16 +583,38 @@ fn query_escape(s: &str) -> String {
 
 /// Starts webhook processing and the Check Run consumer. Does nothing when the App is off,
 /// so an unconfigured deployment runs the same background work as before.
-pub async fn spawn(state: AppState) {
+pub async fn spawn(state: AppState) -> anyhow::Result<()> {
     if state.github_app.is_none() {
-        return;
+        return Ok(());
     }
-    // Finish the first copy before the server answers, so a repository that became
-    // private while Lorx was down is not readable signed-out.
-    sync_linked_visibility(&state).await;
+    // Hide every linked repository before SSH or HTTP can read it, then copy GitHub's
+    // answer. A repository stays private until that copy confirms it is public.
+    hide_linked(&state).await?;
+    sync_linked_visibility(&state).await?;
     tokio::spawn(delivery_loop(state.clone()));
     tokio::spawn(check_loop(state.clone()));
     tokio::spawn(visibility_loop(state));
+    Ok(())
+}
+
+/// Makes every linked repository private. Used before the first visibility copy.
+async fn hide_linked(state: &AppState) -> anyhow::Result<()> {
+    let links = state.store.github_links().await?;
+    for link in links {
+        hide_repo(state, &link.repo_id).await?;
+    }
+    Ok(())
+}
+
+/// Sets a repository private while holding its visibility lock.
+pub(crate) async fn hide_repo(state: &AppState, repo_id: &str) -> anyhow::Result<()> {
+    let lock = state.visibility_lock(repo_id).await;
+    let _guard = lock.lock().await;
+    state
+        .store
+        .set_repo_visibility(repo_id, lorx_core::Visibility::Private)
+        .await?;
+    Ok(())
 }
 
 async fn visibility_loop(state: AppState) {
@@ -601,36 +623,26 @@ async fn visibility_loop(state: AppState) {
             () = state.shutdown.cancelled() => return,
             () = tokio::time::sleep(Duration::from_secs(60)) => {}
         }
-        sync_linked_visibility(&state).await;
+        if let Err(e) = sync_linked_visibility(&state).await {
+            tracing::error!(error = %e, "GitHub visibility sync failed");
+        }
     }
 }
 
 /// Copies each linked GitHub repository's visibility onto Lorx, so a public GitHub
 /// repository's runs are readable signed-out and a private one stays hidden.
-async fn sync_linked_visibility(state: &AppState) {
+async fn sync_linked_visibility(state: &AppState) -> anyhow::Result<()> {
     let Some(app) = state.github_app.clone() else {
-        return;
+        return Ok(());
     };
-    let links = match state.store.github_links().await {
-        Ok(links) => links,
-        Err(e) => {
-            tracing::error!(error = %e, "reading GitHub links for visibility sync failed");
-            return;
-        }
-    };
+    let links = state.store.github_links().await?;
     for link in links {
         if let Err(e) = copy_visibility(state, &app, &link).await {
             tracing::warn!(error = %e, repo = %link.repo_id, "copying GitHub visibility failed");
-            // Unconfirmed visibility must not stay public.
-            if let Err(hide) = state
-                .store
-                .set_repo_visibility(&link.repo_id, lorx_core::Visibility::Private)
-                .await
-            {
-                tracing::error!(error = %hide, repo = %link.repo_id, "hiding a linked repository failed");
-            }
+            hide_repo(state, &link.repo_id).await?;
         }
     }
+    Ok(())
 }
 
 async fn refresh_visibility(state: &AppState, link: &GithubRepoLink) -> anyhow::Result<()> {
@@ -638,10 +650,7 @@ async fn refresh_visibility(state: &AppState, link: &GithubRepoLink) -> anyhow::
         return Ok(());
     };
     if let Err(e) = copy_visibility(state, app, link).await {
-        let _ = state
-            .store
-            .set_repo_visibility(&link.repo_id, lorx_core::Visibility::Private)
-            .await;
+        hide_repo(state, &link.repo_id).await?;
         return Err(e);
     }
     Ok(())
