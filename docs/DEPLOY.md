@@ -82,6 +82,7 @@ Secrets come from `~/.config/lorx` (`mail.env`, `relay.env`) and go straight ont
 A deploy rewrites `/etc/lorx/lorx.toml` and keeps what the server already runs with. The generated file is staged next to the running one, then merged with it on the VM (`server-config.py --in-place --keep-running`), so the VM's secrets never leave it:
 
 - `[github_app]` (GitHub App CI) always comes from the running config. See [GITHUB_CI.md](GITHUB_CI.md). `/etc/lorx/github-app.pem` is left as it is.
+- `[secrets]` (including `master_key_file` and any other keys) always comes from the running config. The key file itself is left as it is.
 - `[github]` and `[google]` come from the laptop's `lorx.toml`, or from the running config when the laptop has none, so deploying from any machine leaves sign-in on.
 - Any other setting the running config has and the new one lacks stops the deploy, which names it. Add it to `server-config.py`, or remove it from the running config first.
 

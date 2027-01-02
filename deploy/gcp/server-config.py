@@ -13,11 +13,11 @@ file of its own, a log or a terminal.
 lists the runner pools' machines instead.
 
 `--keep-running` carries over from EXISTING, the running config, what GENERATED lacks:
-`[github_app]` always, and `[github]` and `[google]` when the laptop has none. Deploy runs that on
-the VM with `--in-place`, so those secrets stay on the server and never appear in a deploy log. Any
-other setting EXISTING has and GENERATED would drop stops the deploy, named by its key only. A
-missing EXISTING leaves GENERATED unchanged. An incomplete `[github_app]` fails rather than
-dropping GitHub App CI.
+`[github_app]` and `[secrets]` always, and `[github]` and `[google]` when the laptop has none.
+Deploy runs that on the VM with `--in-place`, so those secrets stay on the server and never appear
+in a deploy log. Any other setting EXISTING has and GENERATED would drop stops the deploy, named
+by its key only. A missing EXISTING leaves GENERATED unchanged. An incomplete `[github_app]` fails
+rather than dropping GitHub App CI. `[secrets]` is kept as it is, including `master_key_file`.
 """
 
 import os
@@ -128,6 +128,21 @@ def github_app_from(existing, path):
     return kept
 
 
+def secrets_from(existing, path):
+    """The `[secrets]` table to keep, or None when the running config has none."""
+    if "secrets" not in existing:
+        return None
+    section = existing["secrets"]
+    if not isinstance(section, dict):
+        sys.exit(f"{path}: [secrets] is not a table")
+    kept = {}
+    for k, v in section.items():
+        if v is None:
+            continue
+        kept[k] = v
+    return kept
+
+
 # Sign-in comes from the laptop, or from the running config when the laptop deploying has none.
 SIGN_IN = ("github", "google")
 
@@ -160,6 +175,9 @@ def merged_config(generated_text, existing_path):
     section = github_app_from(existing, existing_path)
     if section is not None:
         kept["github_app"] = section
+    secrets = secrets_from(existing, existing_path)
+    if secrets is not None:
+        kept["secrets"] = secrets
     new |= kept
     lost = dropped(existing, new)
     if lost:
