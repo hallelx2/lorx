@@ -100,7 +100,7 @@ export function HomeView({ username, data, mine, gitOrigin, now }: Props) {
         </div>
         <div>
           <p className="k">Median run</p>
-          <p className="v">{stats.median != null ? (stats.median < 60 ? `${Math.round(stats.median)}s` : clock(stats.median)) : "—"}</p>
+          <p className="v">{stats.median != null ? (stats.median < 1 ? "<1s" : stats.median < 60 ? `${Math.round(stats.median)}s` : clock(stats.median)) : "—"}</p>
         </div>
         <div>
           <p className="k">Jobs left out</p>
