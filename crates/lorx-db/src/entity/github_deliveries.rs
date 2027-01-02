@@ -13,6 +13,10 @@ pub struct Model {
     pub attempts: i32,
     pub received_at: DateTimeUtc,
     pub processed_at: Option<DateTimeUtc>,
+    /// Why the last try failed, with secrets removed. Set while failed or exhausted.
+    pub error: Option<String>,
+    /// When a failed delivery may be tried again.
+    pub next_attempt_at: Option<DateTimeUtc>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

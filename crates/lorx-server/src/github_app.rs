@@ -27,6 +27,187 @@ const CONSUMER: &str = "github_checks";
 const ATTEMPTS: u32 = 5;
 const USER_AGENT: &str = concat!("lorx/", env!("CARGO_PKG_VERSION"));
 
+fn backoff(state: &AppState, attempt: u32) -> Duration {
+    if state
+        .config
+        .github_app
+        .as_ref()
+        .is_some_and(|c| c.fast_retry)
+    {
+        Duration::from_millis(20)
+    } else {
+        match attempt {
+            1 => Duration::from_secs(15),
+            2 => Duration::from_secs(45),
+            3 => Duration::from_secs(120),
+            4 => Duration::from_secs(300),
+            _ => Duration::from_secs(600),
+        }
+    }
+}
+
+fn safe_reason(err: &anyhow::Error) -> String {
+    let mut text = format!("{err:#}");
+    for prefix in ["ghs_", "ghu_", "ghp_", "gho_", "github_pat_"] {
+        while let Some(at) = text.find(prefix) {
+            let end = text[at..]
+                .find(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+                .map(|n| at + n)
+                .unwrap_or(text.len());
+            text.replace_range(at..end, "***");
+        }
+    }
+    text.chars().filter(|c| !c.is_control()).take(300).collect()
+}
+
+/// Tells GitHub that Lorx could not start CI for this delivery.
+async fn notice_failed_start(
+    state: &AppState,
+    event: &str,
+    payload: &str,
+    reason: &str,
+) -> anyhow::Result<()> {
+    if event != "push" && event != "pull_request" {
+        return Ok(());
+    }
+    let payload: Value = serde_json::from_str(payload)?;
+    let Some((repo, link)) = linked(state, &payload).await? else {
+        return Ok(());
+    };
+    let sha = payload["after"]
+        .as_str()
+        .or_else(|| payload["pull_request"]["head"]["sha"].as_str())
+        .filter(|s| !is_zero(s));
+    let Some(sha) = sha else {
+        return Ok(());
+    };
+    let app = state
+        .github_app
+        .as_ref()
+        .ok_or_else(|| anyhow::anyhow!("GitHub App is not configured"))?;
+    let token = app
+        .installation_token(&state.http, link.installation_id)
+        .await?;
+    let summary = format!("Lorx could not start a run for this commit. {reason}");
+    let details = format!(
+        "{}/{}/{}/settings/github",
+        state.config.web_base(),
+        repo.owner_username,
+        repo.name
+    );
+    let body = json!({
+        "name": "Lorx",
+        "head_sha": sha,
+        "status": "completed",
+        "conclusion": "failure",
+        "completed_at": Utc::now().to_rfc3339(),
+        "details_url": details,
+        "output": {
+            "title": "Lorx could not start",
+            "summary": summary,
+        }
+    });
+    let url = format!(
+        "{}/repos/{}/{}/check-runs",
+        app.api_base, link.github_owner, link.github_name
+    );
+    let res = state
+        .http
+        .post(&url)
+        .header("accept", "application/vnd.github+json")
+        .header("x-github-api-version", "2022-11-28")
+        .header("user-agent", USER_AGENT)
+        .bearer_auth(token)
+        .json(&body)
+        .send()
+        .await?;
+    anyhow::ensure!(
+        res.status().is_success(),
+        "GitHub refused the failed check: {}",
+        res.status()
+    );
+    Ok(())
+}
+
+/// A retry that starts CI must not leave the "could not start" check failing the commit.
+async fn clear_failed_start(state: &AppState, event: &str, payload: &str) -> anyhow::Result<()> {
+    if event != "push" && event != "pull_request" {
+        return Ok(());
+    }
+    let payload: Value = serde_json::from_str(payload)?;
+    let Some((_, link)) = linked(state, &payload).await? else {
+        return Ok(());
+    };
+    let sha = payload["after"]
+        .as_str()
+        .or_else(|| payload["pull_request"]["head"]["sha"].as_str())
+        .filter(|s| !is_zero(s));
+    let Some(sha) = sha else {
+        return Ok(());
+    };
+    let app = state
+        .github_app
+        .as_ref()
+        .ok_or_else(|| anyhow::anyhow!("GitHub App is not configured"))?;
+    let token = app
+        .installation_token(&state.http, link.installation_id)
+        .await?;
+    let url = format!(
+        "{}/repos/{}/{}/commits/{sha}/check-runs?check_name=Lorx",
+        app.api_base, link.github_owner, link.github_name
+    );
+    let res = state
+        .http
+        .get(&url)
+        .header("accept", "application/vnd.github+json")
+        .header("x-github-api-version", "2022-11-28")
+        .header("user-agent", USER_AGENT)
+        .bearer_auth(&token)
+        .send()
+        .await?;
+    anyhow::ensure!(res.status().is_success(), "GitHub refused to list checks");
+    let body: Value = res.json().await?;
+    let Some(checks) = body["check_runs"].as_array() else {
+        return Ok(());
+    };
+    for check in checks {
+        let summary = check["output"]["summary"].as_str().unwrap_or("");
+        if !summary.contains("Lorx could not start") {
+            continue;
+        }
+        let Some(id) = check["id"].as_i64() else {
+            continue;
+        };
+        let patch = format!(
+            "{}/repos/{}/{}/check-runs/{id}",
+            app.api_base, link.github_owner, link.github_name
+        );
+        let res = state
+            .http
+            .patch(&patch)
+            .header("accept", "application/vnd.github+json")
+            .header("x-github-api-version", "2022-11-28")
+            .header("user-agent", USER_AGENT)
+            .bearer_auth(&token)
+            .json(&json!({
+                "status": "completed",
+                "conclusion": "success",
+                "completed_at": Utc::now().to_rfc3339(),
+                "output": {
+                    "title": "Lorx started",
+                    "summary": "A retry started CI for this commit.",
+                }
+            }))
+            .send()
+            .await?;
+        anyhow::ensure!(
+            res.status().is_success(),
+            "GitHub refused to clear the failed check"
+        );
+    }
+    Ok(())
+}
+
 /// Loaded GitHub App credentials. Absent when the feature is off.
 pub struct GithubApp {
     pub api_base: String,
@@ -542,22 +723,46 @@ async fn drain_deliveries(state: &AppState) -> anyhow::Result<()> {
                     .store
                     .finish_github_delivery(&d.id, "done", attempts)
                     .await?;
+                if d.error.is_some()
+                    && let Err(e) = clear_failed_start(state, &d.event, &d.payload).await
+                {
+                    tracing::warn!(error = %e, delivery = %d.id, "could not clear a failed-start check");
+                }
             }
             Err(e) => {
-                tracing::warn!(error = %e, delivery = %d.id, attempt = attempts, "GitHub delivery failed");
+                let reason = safe_reason(&e);
+                tracing::warn!(error = %reason, delivery = %d.id, attempt = attempts, "GitHub delivery failed");
                 let exhausted = attempts >= ATTEMPTS as i32;
                 // Keep failed so a later sweep retries until ATTEMPTS, then mark exhausted.
                 // A GitHub redelivery of the same id requeues an exhausted row.
                 if exhausted {
                     tracing::error!(delivery = %d.id, "giving up on a GitHub delivery");
+                    if let Err(notice) =
+                        notice_failed_start(state, &d.event, &d.payload, &reason).await
+                    {
+                        tracing::warn!(error = %notice, delivery = %d.id, "could not post a failed check for a lost push");
+                    }
                     state
                         .store
-                        .finish_github_delivery(&d.id, "exhausted", attempts)
+                        .finish_github_delivery_with(
+                            &d.id,
+                            "exhausted",
+                            attempts,
+                            Some(&reason),
+                            None,
+                        )
                         .await?;
                 } else {
+                    let wait = backoff(state, attempts as u32);
                     state
                         .store
-                        .finish_github_delivery(&d.id, "failed", attempts)
+                        .finish_github_delivery_with(
+                            &d.id,
+                            "failed",
+                            attempts,
+                            Some(&reason),
+                            Some(Utc::now() + chrono::Duration::from_std(wait).unwrap_or_default()),
+                        )
                         .await?;
                 }
             }

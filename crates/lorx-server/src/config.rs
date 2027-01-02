@@ -329,6 +329,9 @@ pub struct GitHubAppConfig {
     /// Where git fetches GitHub repositories from (`https://github.com`).
     #[serde(default = "github_oauth_base")]
     pub git_base: String,
+    /// Tests only: retry a failed delivery in milliseconds, not minutes.
+    #[serde(default)]
+    pub fast_retry: bool,
 }
 
 impl std::fmt::Debug for GitHubAppConfig {
@@ -343,6 +346,7 @@ impl std::fmt::Debug for GitHubAppConfig {
             .field("webhook_secret", &"<redacted>")
             .field("api_base", &self.api_base)
             .field("git_base", &self.git_base)
+            .field("fast_retry", &self.fast_retry)
             .finish()
     }
 }

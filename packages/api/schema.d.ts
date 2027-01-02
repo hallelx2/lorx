@@ -1078,6 +1078,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/repos/{owner}/{repo}/github/deliveries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Pushes and pull requests Lorx gave up on for this linked repository. */
+        get: operations["list_failed_deliveries"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/repos/{owner}/{repo}/github/deliveries/{id}/retry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Tries an exhausted delivery again. */
+        post: operations["retry_failed_delivery"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/repos/{owner}/{repo}/import/change-requests": {
         parameters: {
             query?: never;
@@ -2690,6 +2724,15 @@ export interface components {
          * @enum {string}
          */
         FactKind: "symbol" | "public_api" | "import" | "call" | "complexity" | "query" | "query_table" | "table" | "column" | "migration" | "route" | "api_schema" | "api_field" | "directive" | "sink" | "secret" | "dynamic_sql" | "dynamic_shell" | "loop_call" | "nested_loop" | "handler" | "test" | "api_call";
+        FailedDeliveryOut: {
+            /** Format: int32 */
+            attempts: number;
+            error?: string | null;
+            event: string;
+            id: string;
+            /** Format: date-time */
+            received_at: string;
+        };
         FileDiff: {
             added: components["schemas"]["Fact"][];
             blob_after?: string | null;
@@ -6908,6 +6951,65 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
+                owner: string;
+                repo: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    list_failed_deliveries: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                owner: string;
+                repo: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FailedDeliveryOut"][];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    retry_failed_delivery: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
                 owner: string;
                 repo: string;
             };

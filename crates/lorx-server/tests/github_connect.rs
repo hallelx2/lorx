@@ -40,6 +40,7 @@ async fn fixture_with(request_timeout_ms: u64) -> Fixture {
                 webhook_secret: WEBHOOK_SECRET.into(),
                 api_base: api,
                 git_base: git,
+                fast_retry: true,
             });
         })
         .start()
