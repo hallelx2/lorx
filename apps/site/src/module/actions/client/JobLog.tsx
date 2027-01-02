@@ -281,9 +281,13 @@ export function groupLog(lines: LogLine[], job: Job): Group[] {
     if (text.startsWith(END)) {
       const m = /^■ (.*): (\w+)/.exec(text);
       if (m) outcomes.set(m[1], m[2]);
-      // Keep the outcome in the step: a command that prints nothing (`exit 1`) would
-      // otherwise open an empty panel, and the exit code is the failure.
-      if (cur) cur.lines.push({ n: i + 1, text });
+      // The runner writes every outcome at the end of the job, after the last step.
+      // Put a non-passing outcome on the step it names. A command that prints nothing
+      // (`exit 1`) would otherwise open an empty panel. Passing steps stay as they were.
+      if (m && m[2] !== "passed" && m[2] !== "cached") {
+        const group = out.find((g) => g.name === m[1]);
+        if (group) group.lines.push({ n: i + 1, text });
+      }
       return;
     }
     if (text.startsWith(START)) {

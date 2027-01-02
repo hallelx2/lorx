@@ -103,8 +103,34 @@ const quietGroups = groupLog(
   quietFail,
 );
 check(
-  quietGroups.some((g) => g.lines.some((l) => l.text.includes("exit 1"))),
+  quietGroups.find((g) => g.name === "this step fails")?.lines.some((l) => l.text.includes("exit 1")) === true,
   "a failed step that printed nothing still shows its exit",
+);
+
+const twoSteps = {
+  status: "failed",
+  steps: [
+    { name: "first", outcome: "passed", seconds: 0 },
+    { name: "second", outcome: "failed", seconds: 0 },
+  ],
+} as Job;
+const twoGroups = groupLog(
+  [
+    { seq: 1, line: "▶ first", at: "" },
+    { seq: 2, line: "ok", at: "" },
+    { seq: 3, line: "▶ second", at: "" },
+    { seq: 4, line: "■ first: passed after 0.0s", at: "" },
+    { seq: 5, line: "■ second: failed (exit 1) after 0.0s", at: "" },
+  ],
+  twoSteps,
+);
+check(
+  twoGroups.find((g) => g.name === "first")?.lines.every((l) => !l.text.startsWith("■")) === true,
+  "a passing step does not gain an outcome line",
+);
+check(
+  twoGroups.find((g) => g.name === "second")?.lines.some((l) => l.text.includes("exit 1")) === true,
+  "the failed step's outcome stays on that step",
 );
 
 process.exit(bad ? 1 : 0);
