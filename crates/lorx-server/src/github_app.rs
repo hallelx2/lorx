@@ -1410,17 +1410,23 @@ async fn name_replacements(
                 let Some(updated) = state.store.run_by_id(&run.id).await? else {
                     continue;
                 };
-                sync_check(state, &updated).await?;
+                if !sync_check(state, &updated).await? {
+                    continue;
+                }
                 let Some(latest) = state.store.run_by_id(&run.id).await? else {
                     continue;
                 };
                 let mut detail: Value =
                     serde_json::from_str(&latest.trigger_detail).unwrap_or_default();
-                detail["superseded_by"]["named"] = json!(true);
-                state
-                    .store
-                    .set_run_trigger_detail(&run.id, &detail.to_string())
-                    .await?;
+                if detail["superseded_by"]["commit"].as_str() == Some(commit)
+                    && detail["superseded_by"]["number"].as_i64() == Some(replacement.number)
+                {
+                    detail["superseded_by"]["named"] = json!(true);
+                    state
+                        .store
+                        .set_run_trigger_detail(&run.id, &detail.to_string())
+                        .await?;
+                }
             }
         }
     }
@@ -1651,14 +1657,15 @@ async fn handle_run_event(
     let Some(run) = state.store.run_by_id(&run_id).await? else {
         return Ok(());
     };
-    sync_check(state, &run).await
+    sync_check(state, &run).await?;
+    Ok(())
 }
 
 async fn reconcile_checks(state: &AppState) -> anyhow::Result<()> {
     if state.github_app.is_none() {
         return Ok(());
     }
-    let runs = state.store.github_triggered_runs(50).await?;
+    let runs = state.store.github_triggered_runs(1000).await?;
     for run in runs {
         let (status, conclusion) = check_state(&run.status);
         let stored = state.store.github_check_run(&run.id).await?;
@@ -1675,8 +1682,26 @@ async fn reconcile_checks(state: &AppState) -> anyhow::Result<()> {
                 check.status != status || check.conclusion.as_deref() != conclusion || pending_name
             }
         };
-        if stale && let Err(e) = sync_check(state, &run).await {
-            tracing::warn!(error = %e, run = %run.id, "reconciling a GitHub Check Run failed");
+        if stale {
+            match sync_check(state, &run).await {
+                Ok(true) if pending_name => {
+                    if let Some(latest) = state.store.run_by_id(&run.id).await? {
+                        let mut detail: Value =
+                            serde_json::from_str(&latest.trigger_detail).unwrap_or_default();
+                        if detail["superseded_by"]["number"].as_i64().is_some() {
+                            detail["superseded_by"]["named"] = json!(true);
+                            let _ = state
+                                .store
+                                .set_run_trigger_detail(&run.id, &detail.to_string())
+                                .await;
+                        }
+                    }
+                }
+                Ok(_) => {}
+                Err(e) => {
+                    tracing::warn!(error = %e, run = %run.id, "reconciling a GitHub Check Run failed");
+                }
+            }
         }
     }
     Ok(())
@@ -1804,12 +1829,12 @@ fn code(text: &str) -> String {
     out
 }
 
-async fn sync_check(state: &AppState, run: &Run) -> anyhow::Result<()> {
+async fn sync_check(state: &AppState, run: &Run) -> anyhow::Result<bool> {
     let lock = state.check_lock(&run.id).await;
     let _guard = lock.lock().await;
     // Reload under the lock so an older snapshot cannot PATCH after a newer one.
     let Some(run) = state.store.run_by_id(&run.id).await? else {
-        return Ok(());
+        return Ok(false);
     };
     let run = &run;
     let app = state
@@ -1825,10 +1850,10 @@ async fn sync_check(state: &AppState, run: &Run) -> anyhow::Result<()> {
         }
     } else {
         let Some(link) = state.store.github_link_by_repo(&run.repo_id).await? else {
-            return Ok(());
+            return Ok(false);
         };
         if !link.enabled {
-            return Ok(());
+            return Ok(false);
         }
         CheckTarget {
             owner: link.github_owner,
@@ -1837,7 +1862,7 @@ async fn sync_check(state: &AppState, run: &Run) -> anyhow::Result<()> {
         }
     };
     let Some(repo) = state.store.repo_by_id(&run.repo_id).await? else {
-        return Ok(());
+        return Ok(false);
     };
     // GitHub refuses checks from an App that is removed or suspended. A suspended one is
     // brought up to date when it returns.
@@ -1847,7 +1872,7 @@ async fn sync_check(state: &AppState, run: &Run) -> anyhow::Result<()> {
         .await?
         && (i.removed_at.is_some() || i.suspended_at.is_some())
     {
-        return Ok(());
+        return Ok(false);
     }
     let token = app
         .installation_token(&state.http, target.installation_id)
@@ -1931,7 +1956,7 @@ async fn sync_check(state: &AppState, run: &Run) -> anyhow::Result<()> {
             conclusion,
         })
         .await?;
-    Ok(())
+    Ok(true)
 }
 
 async fn find_check(
