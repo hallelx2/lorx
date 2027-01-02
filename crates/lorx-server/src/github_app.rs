@@ -799,7 +799,10 @@ async fn drain_deliveries(state: &AppState) -> anyhow::Result<()> {
     if state.github_app.is_none() {
         return Ok(());
     }
-    let pending = state.store.pending_github_deliveries(20).await?;
+    let pending = state
+        .store
+        .claim_due_github_deliveries(20, chrono::Duration::minutes(30))
+        .await?;
     for d in pending {
         let attempts = d.attempts + 1;
         match handle_delivery(state, &d.id, &d.event, &d.payload).await {

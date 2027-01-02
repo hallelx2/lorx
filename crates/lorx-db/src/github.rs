@@ -1,6 +1,6 @@
 //! GitHub App CI bridge: repository links, webhook deliveries and Check Run ids.
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, Duration, Utc};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, DatabaseTransaction, EntityTrait, ExprTrait, QueryFilter,
     QueryOrder, QuerySelect, QueryTrait, Select, Set, SqlErr,
@@ -631,6 +631,54 @@ impl Store {
             .collect())
     }
 
+    /// Takes due deliveries for this worker. Each row moves to `processing` in the same
+    /// write, so a second worker listing at the same time gets none of them. A row left
+    /// `processing` longer than `stale_after` (the worker died) is due again.
+    pub async fn claim_due_github_deliveries(
+        &self,
+        limit: u64,
+        stale_after: Duration,
+    ) -> Result<Vec<GithubDelivery>, Error> {
+        let now = Utc::now();
+        let txn = self.begin_write().await?;
+        github_deliveries::Entity::update_many()
+            .col_expr(github_deliveries::Column::Status, Expr::value("pending"))
+            .filter(github_deliveries::Column::Status.eq("processing"))
+            .filter(github_deliveries::Column::ProcessedAt.lt(now - stale_after))
+            .exec(&txn)
+            .await?;
+        let due = github_deliveries::Entity::find()
+            .filter(github_deliveries::Column::Status.is_in(["pending", "failed"]))
+            .filter(
+                github_deliveries::Column::NextAttemptAt
+                    .is_null()
+                    .or(github_deliveries::Column::NextAttemptAt.lte(now)),
+            )
+            .order_by_asc(github_deliveries::Column::ReceivedAt)
+            .limit(limit)
+            .all(&txn)
+            .await?;
+        let mut claimed = Vec::new();
+        for row in due {
+            let n = github_deliveries::Entity::update_many()
+                .col_expr(github_deliveries::Column::Status, Expr::value("processing"))
+                .col_expr(github_deliveries::Column::ProcessedAt, Expr::value(now))
+                .filter(github_deliveries::Column::Id.eq(row.id.as_str()))
+                .filter(github_deliveries::Column::Status.is_in(["pending", "failed"]))
+                .exec(&txn)
+                .await?
+                .rows_affected;
+            if n == 1 {
+                let mut taken = delivery(row);
+                taken.status = "processing".into();
+                taken.processed_at = Some(now);
+                claimed.push(taken);
+            }
+        }
+        txn.commit().await?;
+        Ok(claimed)
+    }
+
     /// A delivery by id.
     pub async fn github_delivery(&self, id: &str) -> Result<Option<GithubDelivery>, Error> {
         Ok(github_deliveries::Entity::find_by_id(id.to_owned())
@@ -1057,6 +1105,71 @@ mod tests {
         let pending = store.pending_github_deliveries(10).await.unwrap();
         assert_eq!(pending.len(), 1);
         assert_eq!(pending[0].attempts, 0);
+    }
+
+    /// Two delivery workers that both list due rows see the same delivery, so both can
+    /// start CI for it. Claiming must give each due delivery to one worker.
+    #[tokio::test]
+    async fn two_workers_do_not_take_the_same_due_delivery() {
+        let (_dir, store) = store().await;
+        store
+            .claim_github_delivery("race-1", "push", "{}")
+            .await
+            .unwrap();
+        let a = store.clone();
+        let b = store.clone();
+        let stale = Duration::minutes(30);
+        let (left, right) = tokio::join!(
+            a.claim_due_github_deliveries(10, stale),
+            b.claim_due_github_deliveries(10, stale)
+        );
+        let left = left.unwrap();
+        let right = right.unwrap();
+        let taken = left.len() + right.len();
+        assert_eq!(
+            taken, 1,
+            "both workers claimed the same due delivery: left={left:?} right={right:?}"
+        );
+        let held = store.github_delivery("race-1").await.unwrap().unwrap();
+        assert_eq!(held.status, "processing");
+        assert!(
+            store
+                .pending_github_deliveries(10)
+                .await
+                .unwrap()
+                .is_empty(),
+            "a claimed delivery is still listed as due"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_stale_processing_delivery_is_due_again() {
+        let (_dir, store) = store().await;
+        store
+            .claim_github_delivery("stale-1", "push", "{}")
+            .await
+            .unwrap();
+        let claimed = store
+            .claim_due_github_deliveries(10, Duration::minutes(30))
+            .await
+            .unwrap();
+        assert_eq!(claimed.len(), 1);
+        // Still held: a second claim gets nothing.
+        assert!(
+            store
+                .claim_due_github_deliveries(10, Duration::minutes(30))
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        // Held longer than the stale window: due again.
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        let again = store
+            .claim_due_github_deliveries(10, Duration::zero())
+            .await
+            .unwrap();
+        assert_eq!(again.len(), 1);
+        assert_eq!(again[0].id, "stale-1");
     }
 
     #[tokio::test]
